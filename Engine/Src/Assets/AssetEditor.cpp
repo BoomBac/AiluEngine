@@ -543,7 +543,7 @@ namespace Ailu
             {
                 documents.push_back(std::move(document));
             }
-            else if (!removing)
+            else if (!removing && directory)
             {
                 LOG_WARNING("Asset delete cannot validate source references in {}", record._uri);
                 return false;
@@ -828,6 +828,7 @@ namespace Ailu
         context._sub_assets = candidate._sub_assets;
         context._import_setting = candidate._import_setting ? candidate._import_setting.get() : GetImportSetting(record._guid);
         context._system_path = _system._storage.ResolvePath(record._uri);
+        context._metadata_only = true;
         const auto description = handler->Save(context);
         if (!description)
         {

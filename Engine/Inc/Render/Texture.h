@@ -768,6 +768,17 @@ namespace Ailu
             i32 _bindless_srv_index = -1, _bindless_uav_index = -1;
         };
 
+        struct Texture2DRegionUploadParams : public UploadParams
+        {
+            u16 _mipmap = 0u;
+            u16 _x = 0u;
+            u16 _y = 0u;
+            u16 _width = 0u;
+            u16 _height = 0u;
+            u32 _source_row_pitch = 0u;
+            Vector<u8> _bytes;
+        };
+
         ACLASS()
         class AILU_API Texture2D : public Texture
         {
@@ -798,6 +809,8 @@ namespace Ailu
             void SetPixel(u16 x, u16 y, Color color, u16 mipmap);
             void SetPixel32(u16 x, u16 y, Color32 color, u16 mipmap);
             void SetPixelData(u8 *data, u16 mipmap, u64 offset = 0u);
+            // Updates a CPU mip shadow and records an uncompressed 2D region upload without recreating the texture.
+            void UpdateRegion(u16 mipmap, u16 x, u16 y, u16 width, u16 height, std::span<const u8> bytes, u32 source_row_pitch);
             void SetImportedPixelData(HeapVector<u8, EMemoryTag::kResource> pixel_data, HeapVector<TextureSubresourceData, EMemoryTag::kResource> subresources);
             const HeapVector<u8, EMemoryTag::kResource> &ImportedPixelData() const { return _imported_pixel_data; }
             CpuPayloadUsage GetCpuPayloadUsage() const override;

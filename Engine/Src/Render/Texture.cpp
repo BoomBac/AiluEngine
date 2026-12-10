@@ -852,6 +852,44 @@ namespace Ailu::Render
         memcpy(_pixel_data[mipmap], data + offset, w * h * _pixel_size);
     }
 
+    void Texture2D::UpdateRegion(u16 mipmap, u16 x, u16 y, u16 width, u16 height, std::span<const u8> bytes, u32 source_row_pitch)
+    {
+        if (mipmap != 0u || width == 0u || height == 0u || _pixel_size == 0u)
+            throw std::invalid_argument("Texture2D region upload supports only nonempty uncompressed mip-zero regions");
+        if (_mipmap_count != 1u)
+            throw std::invalid_argument("Texture2D region upload requires a single-mip texture");
+        const u64 row_bytes = static_cast<u64>(width) * _pixel_size;
+        if (source_row_pitch < row_bytes ||
+            static_cast<u64>(source_row_pitch) * (height - 1u) + row_bytes > bytes.size())
+            throw std::invalid_argument("Texture2D region upload source layout is too small");
+        {
+            auto metadata_lock = LockMetadata();
+            if (mipmap >= _mipmap_count || mipmap >= _pixel_data.size() || _pixel_data[mipmap] == nullptr ||
+                mipmap >= _is_data_filled.size())
+                throw std::out_of_range("Texture2D region upload mip has no CPU backing");
+            const auto [mip_width, mip_height] = CalculateMipSize(_width, _height, mipmap);
+            if (x > mip_width || width > mip_width - x || y > mip_height || height > mip_height - y)
+                throw std::out_of_range("Texture2D region upload exceeds the mip extent");
+            for (u16 row = 0u; row < height; ++row)
+            {
+                const auto *source = bytes.data() + static_cast<u64>(row) * source_row_pitch;
+                auto *destination = _pixel_data[mipmap] + (static_cast<u64>(y + row) * mip_width + x) * _pixel_size;
+                memcpy(destination, source, static_cast<size_t>(row_bytes));
+            }
+            _is_data_filled[mipmap] = true;
+        }
+
+        auto *params = new Texture2DRegionUploadParams();
+        params->_mipmap = mipmap;
+        params->_x = x;
+        params->_y = y;
+        params->_width = width;
+        params->_height = height;
+        params->_source_row_pitch = source_row_pitch;
+        params->_bytes.assign(bytes.begin(), bytes.end());
+        GraphicsContext::Get().CreateResource(this, params);
+    }
+
     void Texture2D::SetImportedPixelData(HeapVector<u8, EMemoryTag::kResource> pixel_data,
                                        HeapVector<TextureSubresourceData, EMemoryTag::kResource> subresources)
     {

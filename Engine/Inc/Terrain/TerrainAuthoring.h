@@ -2,12 +2,14 @@
 
 #include "Terrain/TerrainAsset.h"
 #include <array>
+#include <memory>
 #include <span>
 
 namespace Ailu
 {
     inline constexpr u32 kTerrainAuthoringVersion = 1u;
     inline constexpr u64 kTerrainHistoryBudgetBytes = 64ull * 1024ull * 1024ull;
+    inline constexpr u32 kTerrainEditBlockSize = 64u;
 
     enum class ETerrainRegion : u8 { kAll, kRectangle, kCircle, kPolygon, kPolyline };
     enum class ETerrainOperation : u8
@@ -89,13 +91,6 @@ namespace Ailu
         ETerrainMaskBlend _mask_blend = ETerrainMaskBlend::kSet;
     };
 
-    struct TerrainEditRect
-    {
-        Math::Vector2UInt _minimum = {0u, 0u};
-        Math::Vector2UInt _maximum = {0u, 0u}; // Half-open; empty when either extent is zero.
-        bool Empty() const { return _minimum.x >= _maximum.x || _minimum.y >= _maximum.y; }
-    };
-
     struct TerrainEditBudget
     {
         bool _allow_protected = false; // Trusted owner policy only; never persisted as an operation.
@@ -109,6 +104,9 @@ namespace Ailu
         TerrainEditRect _dirty_height_samples;
         TerrainEditRect _dirty_weight_texels;
         TerrainEditRect _dirty_mask_texels;
+        Vector<TerrainEditRect> _dirty_height_blocks;
+        Vector<TerrainEditRect> _dirty_weight_blocks;
+        Vector<TerrainMaskEditBlock> _dirty_mask_blocks;
         u64 _changed_mask_texels = 0u;
         bool _mask_metadata_changed = false;
         u64 _changed_samples = 0u;
@@ -117,13 +115,35 @@ namespace Ailu
         bool Changed() const { return _changed_samples != 0u || _changed_weight_texels != 0u || _changed_mask_texels != 0u || _mask_metadata_changed; }
     };
 
-    struct TerrainRecipe
+    struct TerrainRecipeV1
     {
         u32 _version = 1u;
         u32 _algorithm_version = kTerrainAuthoringVersion;
         TerrainData _base; // Owned immutable replay origin. Never replace with the current baked output implicitly.
         u64 _base_hash = 0u;
         Vector<TerrainOperation> _operations;
+        u64 _baked_content_hash = 0u;
+    };
+
+    struct TerrainRecipeBase
+    {
+        TerrainData _data; // Baked only; recursive authoring metadata is always empty.
+        u64 _content_hash = 0u;
+    };
+
+    struct TerrainRecipeRecord
+    {
+        Guid _id = Guid::EmptyGuid();
+        bool _enabled = true;
+        Vector<TerrainOperation> _operations;
+    };
+
+    struct TerrainRecipe
+    {
+        u32 _version = 2u;
+        u32 _algorithm_version = kTerrainAuthoringVersion;
+        std::shared_ptr<const TerrainRecipeBase> _base;
+        Vector<std::shared_ptr<const TerrainRecipeRecord>> _records;
         u64 _baked_content_hash = 0u;
     };
 
@@ -136,9 +156,19 @@ namespace Ailu
     // Pure CPU candidate transaction. Any failure preserves output/result. Source and output may alias.
     AILU_API bool ApplyTerrainOperations(const TerrainData &source, std::span<const TerrainOperation> operations, TerrainData &output,
                                         TerrainEditResult &result, String *error = nullptr, const TerrainEditBudget &budget = {});
+    // In-place stroke transaction for already-validated working data. Any failure restores modified blocks and preserves result.
+    AILU_API bool ApplyTerrainOperationsIncremental(TerrainData &working, std::span<const TerrainOperation> operations,
+                                                   TerrainEditResult &result, String *error = nullptr, const TerrainEditBudget &budget = {});
+    AILU_API TerrainRecipe UpgradeTerrainRecipe(const TerrainRecipeV1 &legacy);
+    AILU_API bool ExportTerrainRecipeV1(const TerrainRecipe &recipe, TerrainRecipeV1 &legacy, String *error = nullptr);
+    AILU_API Vector<TerrainOperation> FlattenTerrainRecipe(const TerrainRecipe &recipe);
     AILU_API bool ReplayTerrainRecipe(const TerrainRecipe &recipe, TerrainData &output, TerrainEditResult &result,
                                      String *error = nullptr, const TerrainEditBudget &budget = {});
-    // Versioned bounded JSON. Embeds immutable base/Stamp inputs; no IO, asset lookup or arbitrary path resolution.
-    AILU_API bool SerializeTerrainRecipe(const TerrainRecipe &recipe, String &json, String *error = nullptr);
-    AILU_API bool DeserializeTerrainRecipe(StringView json, TerrainRecipe &recipe, String *error = nullptr);
+    AILU_API bool ReplayTerrainRecipe(const TerrainRecipeV1 &recipe, TerrainData &output, TerrainEditResult &result,
+                                     String *error = nullptr, const TerrainEditBudget &budget = {});
+    AILU_API bool SerializeTerrainRecipeSidecar(const TerrainRecipe &recipe, Vector<u8> &bytes, String *error = nullptr);
+    AILU_API bool DeserializeTerrainRecipeSidecar(std::span<const u8> bytes, TerrainRecipe &recipe, String *error = nullptr);
+    // V1 bounded JSON is retained only for legacy migration and explicit compatibility export.
+    AILU_API bool SerializeTerrainRecipe(const TerrainRecipeV1 &recipe, String &json, String *error = nullptr);
+    AILU_API bool DeserializeTerrainRecipe(StringView json, TerrainRecipeV1 &recipe, String *error = nullptr);
 }

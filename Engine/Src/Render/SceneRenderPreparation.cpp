@@ -15,6 +15,7 @@
 #include "Render/ShadowSystem.h"
 #include "Scene/LightUnits.h"
 #include "Scene/Scene.h"
+#include "Terrain/TerrainAuthoring.h"
 #include "Terrain/TerrainInstanceQuery.h"
 
 #include <iterator>
@@ -87,7 +88,6 @@ namespace Ailu::Render
     void SceneRenderPreparation::PrepareTerrains(const Scene &scene, FrameResource &frame_resource, u64 frame_index)
     {
         _terrains.clear();
-        std::erase_if(_terrain_bounds, [](const auto &entry) { return entry.second._asset.expired(); });
         std::erase_if(_terrain_history, [&scene](const auto &entry) { return !scene.IsValidEntity(entry.first); });
         const auto &registry = scene.GetRegister();
         const auto &components = registry.View<ECS::TerrainComponent>();
@@ -130,8 +130,76 @@ namespace Ailu::Render
                     auto [bounds, inserted] = _terrain_bounds.try_emplace(snapshot->ID());
                     if (inserted)
                     {
-                        const auto range = std::minmax_element(snapshot->GetData()._heights.begin(), snapshot->GetData()._heights.end());
-                        bounds->second = {snapshot, *range.first, *range.second};
+                        const auto &data = snapshot->GetData();
+                        const auto change_set = snapshot->GetPublishedChangeSet();
+                        auto source = _terrain_bounds.end();
+                        if (change_set && !change_set->_layout_changed && !change_set->_terrain_metadata_changed &&
+                            change_set->_target_content_hash != 0u)
+                        {
+                            source = std::find_if(_terrain_bounds.begin(), _terrain_bounds.end(), [&](const auto &candidate)
+                            {
+                                const auto &cached = candidate.second;
+                                return cached._guid == instance._asset_guid && cached._revision == change_set->_from_snapshot_revision &&
+                                    cached._content_hash == change_set->_source_content_hash && cached._resolution == data._height_resolution;
+                            });
+                        }
+                        auto &cached = bounds->second;
+                        cached._asset = snapshot;
+                        cached._guid = instance._asset_guid;
+                        cached._revision = change_set ? change_set->_to_snapshot_revision : instance._asset_revision;
+                        cached._resolution = data._height_resolution;
+                        const u32 blocks_x = (data._height_resolution.x + 63u) / 64u;
+                        const u32 blocks_y = (data._height_resolution.y + 63u) / 64u;
+                        const auto update_block = [&](u32 block_x, u32 block_y)
+                        {
+                            const u32 x0 = block_x * 64u;
+                            const u32 y0 = block_y * 64u;
+                            const u32 x1 = std::min(x0 + 64u, data._height_resolution.x);
+                            const u32 y1 = std::min(y0 + 64u, data._height_resolution.y);
+                            f32 minimum = std::numeric_limits<f32>::max();
+                            f32 maximum = std::numeric_limits<f32>::lowest();
+                            for (u32 y = y0; y < y1; ++y)
+                            {
+                                const auto row = data._heights.begin() + static_cast<ptrdiff_t>(y) * data._height_resolution.x + x0;
+                                const auto [row_min, row_max] = std::minmax_element(row, row + (x1 - x0));
+                                minimum = std::min(minimum, *row_min);
+                                maximum = std::max(maximum, *row_max);
+                            }
+                            cached._height_block_ranges[static_cast<size_t>(block_y) * blocks_x + block_x] = {minimum, maximum};
+                        };
+                        if (source != _terrain_bounds.end() && source->second._height_block_ranges.size() == static_cast<size_t>(blocks_x) * blocks_y)
+                        {
+                            cached._height_block_ranges = source->second._height_block_ranges;
+                            for (const auto &rect : change_set->_dirty_height_blocks)
+                            {
+                                if (rect.Empty())
+                                    continue;
+                                const u32 first_x = rect._minimum.x / 64u;
+                                const u32 last_x = (rect._maximum.x - 1u) / 64u;
+                                const u32 first_y = rect._minimum.y / 64u;
+                                const u32 last_y = (rect._maximum.y - 1u) / 64u;
+                                for (u32 block_y = first_y; block_y <= last_y; ++block_y)
+                                {
+                                    for (u32 block_x = first_x; block_x <= last_x; ++block_x)
+                                        update_block(block_x, block_y);
+                                }
+                            }
+                        }
+                        else
+                        {
+                            cached._height_block_ranges.resize(static_cast<size_t>(blocks_x) * blocks_y);
+                            for (u32 block_y = 0u; block_y < blocks_y; ++block_y)
+                            {
+                                for (u32 block_x = 0u; block_x < blocks_x; ++block_x)
+                                    update_block(block_x, block_y);
+                            }
+                        }
+                        cached._minimum = std::min_element(cached._height_block_ranges.begin(), cached._height_block_ranges.end(),
+                            [](const auto &lhs, const auto &rhs) { return lhs.first < rhs.first; })->first;
+                        cached._maximum = std::max_element(cached._height_block_ranges.begin(), cached._height_block_ranges.end(),
+                            [](const auto &lhs, const auto &rhs) { return lhs.second < rhs.second; })->second;
+                        cached._content_hash = change_set && change_set->_target_content_hash != 0u
+                            ? change_set->_target_content_hash : TerrainContentHash(data);
                     }
                     const auto size = snapshot->GetData()._size;
                     instance._world_bounds = AABB(instance._translation + Vector3f(0.0f, bounds->second._minimum, 0.0f),
@@ -159,6 +227,7 @@ namespace Ailu::Render
             history._last_frame = frame_index;
             _terrains.emplace_back(std::move(instance));
         }
+        std::erase_if(_terrain_bounds, [](const auto &entry) { return entry.second._asset.expired(); });
         _scene_render_data._terrains = &_terrains;
     }
 

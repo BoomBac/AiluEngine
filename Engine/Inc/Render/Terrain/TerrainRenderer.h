@@ -2,6 +2,7 @@
 
 #include "Render/Features/RenderFeature.h"
 #include "Framework/Core/Containers/Vector.h"
+#include "Terrain/TerrainAsset.h"
 #include "Terrain/TerrainRuntime.h"
 #include "Framework/Math/Guid.h"
 #include <span>
@@ -32,6 +33,18 @@ namespace Ailu::Render
         u32 _visible_patches = 0u;
         u32 _triangles = 0u;
         u32 _shadow_patches = 0u;
+        u32 _incremental_updates = 0u;
+        u32 _height_region_uploads = 0u;
+        u32 _weight_region_uploads = 0u;
+        u32 _texture_generations = 0u;
+        u32 _preview_promotions = 0u;
+        u64 _preview_generation = 0u;
+        u64 _preview_sequence = 0u;
+        u64 _preview_queued_sequence = 0u;
+        u64 _preview_consumed_sequence = 0u;
+        u64 _preview_recorded_sequence = 0u;
+        u64 _preview_completed_sequence = 0u;
+        bool _preview_active = false;
         ETerrainDerivedState _state = ETerrainDerivedState::kPending;
         String _error;
     };
@@ -44,6 +57,8 @@ namespace Ailu::Render
         ~TerrainRenderer();
         bool SupportsView(const ResolvedRenderViewConfig &view_config) const override;
         void PrepareResources(const SceneRenderData &scene, u64 frame_index);
+        bool QueuePreviewUpdate(TerrainRenderUpdate update);
+        bool TerminatePreview(TerrainRenderUpdate terminal);
         void PrepareView(RenderPassContext &data);
         void AddRenderPasses(Renderer &renderer, const RenderPassContext &data, const ResolvedRenderViewConfig &view_config) override;
         Vector<TerrainRenderStatus> Statuses() const;

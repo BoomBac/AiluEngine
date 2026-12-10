@@ -15,6 +15,7 @@
 #include "Framework/Common/TimeMgr.h"
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Terrain/TerrainAuthoring.h"
+#include "Terrain/TerrainEditSession.h"
 #include "Terrain/TerrainQuery.h"
 #include <Windows.h>
 #include <cmath>
@@ -327,7 +328,8 @@ namespace
     {
         const auto listed = Ok(service, "automation.list_methods", {}, false);
         Write(root / "registry-discovery.json", AutomationValue(listed));
-        for (const auto *name : {"terrain.describe", "terrain.query", "terrain.preview", "terrain.apply", "terrain.capture", "terrain.validate"})
+        for (const auto *name : {"terrain.describe", "terrain.query", "terrain.preview", "terrain.apply", "terrain.checkpoint",
+                                 "terrain.capture", "terrain.validate"})
         {
             const auto *desc = service.Registry().Find(name);
             Require(desc != nullptr && desc->_version == 1u, String(name) + " discoverable version 1");
@@ -336,6 +338,9 @@ namespace
         Require(service.Registry().Find("terrain.apply")->_permission == EAutomationPermission::kSafeWrite &&
                 service.Registry().Find("terrain.apply")->_run_mode == EAutomationRunMode::kEdit, "apply declares safe-write and Edit mode");
         Require(service.Registry().Find("terrain.preview")->_permission == EAutomationPermission::kReadOnly, "preview declares read-only");
+        Require(service.Registry().Find("terrain.checkpoint")->_permission == EAutomationPermission::kDestructiveWrite &&
+                service.Registry().Find("terrain.checkpoint")->_run_mode == EAutomationRunMode::kEdit,
+                "Recipe checkpoint requires explicit destructive-write grant in Edit mode");
         auto create = JsonObject(R"({"kind":"terrain","asset_path":"project://Terrain/Automation.alasset","terrain":{"size_x":128,"size_z":128,)"
             R"("height_resolution_x":129,"height_resolution_z":129,"base_height":3}})");
         auto denied = Invoke(service, "asset.create", create, false);
@@ -441,6 +446,25 @@ namespace
         Require(handle.GetRevision() == before_recipe_revision && TerrainContentHash(handle.Resolve()->GetData()) == committed_hash &&
                 EditorCommandManager::Get().UndoCount() == before_recipe_undo,
                 "repeated same fixed-base Recipe is idempotent and does not publish or accumulate relative AddHeight");
+        Require(owned.at("recipe_version").AsUInt() == 2u && owned.at("recipe_record_count").AsString() == "1" &&
+                owned.at("recipe_dab_count").AsString() == "1", "terrain.describe exposes grouped Recipe version, record and dab counts");
+        AutomationArray record_rows;
+        for (const auto &record : handle.Resolve()->GetRecipe()->_records)
+            record_rows.emplace_back(AutomationObject{{"id", AutomationValue(record->_id.ToString())}, {"enabled", AutomationValue(record->_enabled)},
+                {"operations", apply_args.at("operations")}});
+        AutomationObject recipe_v2{{"version", AutomationValue(2u)}, {"algorithm_version", AutomationValue(1u)},
+            {"base_hash", owned.at("base_hash")}, {"records", AutomationValue(std::move(record_rows))}};
+        AutomationObject v2_request = Target(guid);
+        v2_request["expected_revision"] = AutomationValue(std::to_string(handle.GetRevision()));
+        v2_request["recipe"] = AutomationValue(recipe_v2);
+        const String committed_hash_text = std::format("{:016x}", committed_hash);
+        v2_request["expected_candidate_hash"] = AutomationValue(committed_hash_text);
+        const u64 before_v2_revision = handle.GetRevision();
+        const auto v2_preview = Invoke(service, "terrain.preview", v2_request, false);
+        Require(v2_preview._success && v2_preview._data.AsObject().at("candidate_hash").AsString() == committed_hash_text &&
+                handle.GetRevision() == before_v2_revision, "V2 Automation record replay previews the stored grouped Recipe without publishing");
+        Require(Invoke(service, "terrain.apply", v2_request)._success && handle.GetRevision() == before_v2_revision,
+                "V2 Automation replay of identical grouped records is idempotent");
         auto invalid_guid = Target(guid);
         invalid_guid["asset_guid"] = AutomationValue("invalid-guid");
         Require(!Invoke(service, "terrain.describe", invalid_guid, false)._success, "invalid GUID returns structured failure");
@@ -562,8 +586,53 @@ namespace
         StopResources();
         StartResources(root);
         const auto reopened = AssetSystem::Get().LoadSnapshot<TerrainAsset>(guid);
-        Require(reopened && TerrainContentHash(reopened->GetData()) == committed_hash && !reopened->GetData()._recipe_json.empty(),
+        Require(reopened && TerrainContentHash(reopened->GetData()) == committed_hash && reopened->GetRecipe(),
                 "AssetSystem close/reopen preserves GUID, content and replay Recipe");
+        auto checkpoint_args = Target(guid);
+        checkpoint_args["expected_revision"] = AutomationValue(std::to_string(AssetSystem::Get().GetHandle<TerrainAsset>(guid).GetRevision()));
+        checkpoint_args["expected_hash"] = AutomationValue(std::format("{:016x}", TerrainContentHash(reopened->GetData())));
+        const auto denied_checkpoint = Invoke(service, "terrain.checkpoint", checkpoint_args, true, &safe_write);
+        Require(!denied_checkpoint._success && denied_checkpoint._error._code == "permission_denied",
+                "Recipe checkpoint rejects safe_write without destructive history-rebase grant");
+        const auto destructive = AutomationPermissionSet::With(EAutomationPermission::kDestructiveWrite);
+        const u64 checkpoint_revision = AssetSystem::Get().GetHandle<TerrainAsset>(guid).GetRevision();
+        const auto checkpointed = Invoke(service, "terrain.checkpoint", checkpoint_args, true, &destructive);
+        const auto checkpoint_snapshot = AssetSystem::Get().LoadSnapshot<TerrainAsset>(guid);
+        Require(checkpointed._success && checkpoint_snapshot && checkpoint_snapshot->GetRecipe() &&
+                checkpoint_snapshot->GetRecipe()->_records.empty() && TerrainContentHash(checkpoint_snapshot->GetData()) == committed_hash &&
+                AssetSystem::Get().GetHandle<TerrainAsset>(guid).GetRevision() > checkpoint_revision,
+                "authorized checkpoint rebases the immutable Recipe base without changing baked content");
+        Require(EditorCommandManager::Get().Undo()._success &&
+                !AssetSystem::Get().LoadSnapshot<TerrainAsset>(guid)->GetRecipe()->_records.empty() &&
+                EditorCommandManager::Get().Redo()._success &&
+                AssetSystem::Get().LoadSnapshot<TerrainAsset>(guid)->GetRecipe()->_records.empty(),
+                "checkpoint remains one managed Undo command and restores prior records exactly");
+
+        auto shared_history = TerrainEditSession::SharedHistoryBudget();
+        const u64 old_history_limit = shared_history->_limit_bytes;
+        shared_history->_limit_bytes = 1u;
+        const u64 bulk_revision = AssetSystem::Get().GetHandle<TerrainAsset>(guid).GetRevision();
+        const u64 bulk_hash = TerrainContentHash(AssetSystem::Get().LoadSnapshot<TerrainAsset>(guid)->GetData());
+        auto denied_bulk_args = Edit(guid, std::to_string(bulk_revision), "add_height", 1.0f);
+        const auto denied_bulk = Invoke(service, "terrain.apply", denied_bulk_args, true, &safe_write);
+        Require(!denied_bulk._success && denied_bulk._error._code == "budget_exceeded" &&
+                AssetSystem::Get().GetHandle<TerrainAsset>(guid).GetRevision() == bulk_revision &&
+                TerrainContentHash(AssetSystem::Get().LoadSnapshot<TerrainAsset>(guid)->GetData()) == bulk_hash,
+                "Automation over-budget bulk edit rejects by default without publication");
+        auto unauthorized_bulk_args = denied_bulk_args;
+        unauthorized_bulk_args["allow_non_undo"] = AutomationValue(true);
+        const auto unauthorized_bulk = Invoke(service, "terrain.apply", unauthorized_bulk_args, true, &safe_write);
+        Require(!unauthorized_bulk._success && unauthorized_bulk._error._code == "permission_denied" &&
+                AssetSystem::Get().GetHandle<TerrainAsset>(guid).GetRevision() == bulk_revision,
+                "Automation non-Undo option requires destructive_write before publication");
+        const auto safe_destructive = AutomationPermissionSet::With(EAutomationPermission::kDestructiveWrite).Grant(EAutomationPermission::kSafeWrite);
+        const auto allowed_bulk = Invoke(service, "terrain.apply", unauthorized_bulk_args, true, &safe_destructive);
+        Require(allowed_bulk._success && allowed_bulk._data.AsObject().at("committed").AsBool() &&
+                !allowed_bulk._data.AsObject().at("undoable").AsBool() &&
+                AssetSystem::Get().GetHandle<TerrainAsset>(guid).GetRevision() > bulk_revision && EditorCommandManager::Get().UndoCount() == 0u &&
+                shared_history->_used_bytes == 0u,
+                "authorized over-budget Automation publish clears all managed command history and reports non-undoable");
+        shared_history->_limit_bytes = old_history_limit;
     }
 }
 

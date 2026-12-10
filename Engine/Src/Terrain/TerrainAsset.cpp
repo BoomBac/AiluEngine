@@ -1,4 +1,5 @@
 #include "Terrain/TerrainAsset.h"
+#include "Terrain/TerrainAuthoring.h"
 #include "Framework/Core/FnvHash.h"
 #include <algorithm>
 #include <bit>
@@ -107,7 +108,7 @@ namespace Ailu
         return true;
     }
 
-    bool ValidateTerrainData(const TerrainData &data, String *error)
+    bool ValidateTerrainMetadata(const TerrainData &data, String *error)
     {
         u64 height_count = 0u, weight_bytes = 0u;
         if (!ValidateTerrainLayout(data, height_count, weight_bytes, error))
@@ -123,10 +124,6 @@ namespace Ailu
             data._import_min_height > data._import_max_height || data._import_min_height < -10000.0f || data._import_max_height > 10000.0f)
         {
             return Fail(error, "import: invalid source length, encoding or range");
-        }
-        if (data._recipe_json.size() > 32ull * 1024ull * 1024ull)
-        {
-            return Fail(error, "recipe: metadata exceeds 32 MiB");
         }
         u64 source_bytes = height_count * sizeof(f32) + weight_bytes;
         source_bytes += data._import_source.size() + data._import_encoding.size();
@@ -186,28 +183,42 @@ namespace Ailu
         {
             return Fail(error, "payload: array lengths mismatch layout or total data exceeds 128 MiB");
         }
-        for (size_t index = 0u; index < data._heights.size(); ++index)
+        return true;
+    }
+
+    bool ValidateTerrainData(const TerrainData &data, String *error)
+    {
+        if (!ValidateTerrainMetadata(data, error))
         {
-            if (!std::isfinite(data._heights[index]) || std::abs(data._heights[index]) > 10000.0f)
+            return false;
+        }
+        const f32 *heights = data._heights.data();
+        const size_t height_sample_count = data._heights.size();
+        for (size_t index = 0u; index < height_sample_count; ++index)
+        {
+            const f32 h = heights[index];
+            if (!std::isfinite(h) || std::abs(h) > 10000.0f)
             {
                 return Fail(error, "heights[" + std::to_string(index % data._height_resolution.x) + "," +
                                        std::to_string(index / data._height_resolution.x) + "]: must be finite and within [-10000,10000]");
             }
         }
-        for (size_t index = 0u; index < data._weights.size(); index += 4u)
+        const u8 *weights = data._weights.data();
+        const size_t weight_byte_count = data._weights.size();
+        const size_t active_layers = data._layers.size();
+        for (size_t index = 0u; index < weight_byte_count; index += 4u)
         {
-            u32 sum = 0u;
-            for (u32 layer = 0u; layer < 4u; ++layer)
-            {
-                sum += data._weights[index + layer];
-                if (layer >= data._layers.size() && data._weights[index + layer] != 0u)
-                {
-                    return Fail(error, "weights[" + std::to_string(index / 4u) + "]: inactive channel is nonzero");
-                }
-            }
-            if (sum != 255u)
+            const u32 w0 = weights[index];
+            const u32 w1 = weights[index + 1u];
+            const u32 w2 = weights[index + 2u];
+            const u32 w3 = weights[index + 3u];
+            if (w0 + w1 + w2 + w3 != 255u)
             {
                 return Fail(error, "weights[" + std::to_string(index / 4u) + "]: channels must sum to 255");
+            }
+            if ((active_layers < 4u && w3 != 0u) || (active_layers < 3u && w2 != 0u) || (active_layers < 2u && w1 != 0u))
+            {
+                return Fail(error, "weights[" + std::to_string(index / 4u) + "]: inactive channel is nonzero");
             }
         }
         return true;
@@ -264,9 +275,17 @@ namespace Ailu
         Write64(result, data._heights.size());
         Write64(result, data._weights.size());
         Write64(result, 0u);
-        for (const f32 height : data._heights)
+        if constexpr (std::endian::native == std::endian::little)
         {
-            Write32(result, std::bit_cast<u32>(height));
+            const auto *height_bytes = reinterpret_cast<const u8 *>(data._heights.data());
+            result.insert(result.end(), height_bytes, height_bytes + data._heights.size() * sizeof(f32));
+        }
+        else
+        {
+            for (const f32 height : data._heights)
+            {
+                Write32(result, std::bit_cast<u32>(height));
+            }
         }
         result.insert(result.end(), data._weights.begin(), data._weights.end());
         if (!data._masks.empty())
@@ -338,7 +357,6 @@ namespace Ailu
         candidate._height_resolution = data._height_resolution;
         candidate._weight_resolution = data._weight_resolution;
         candidate._layers = data._layers;
-        candidate._recipe_json = data._recipe_json;
         candidate._import_source = data._import_source;
         candidate._import_encoding = data._import_encoding;
         candidate._import_min_height = data._import_min_height;
@@ -476,7 +494,8 @@ namespace Ailu
     TerrainAsset::TerrainAsset() : Object("TerrainAsset") {}
     TerrainAsset::TerrainAsset(const String &name) : Object(name) {}
 
-    bool TerrainAsset::SetData(TerrainData data, String *error)
+    bool TerrainAsset::SetData(TerrainData data, String *error, std::shared_ptr<const TerrainRecipe> recipe,
+                               std::shared_ptr<const TerrainPublishedChangeSet> change_set)
     {
         if (_initialized)
         {
@@ -487,6 +506,8 @@ namespace Ailu
             return false;
         }
         _data = std::move(data);
+        _recipe = recipe ? std::make_shared<const TerrainRecipe>(*recipe) : nullptr;
+        _change_set = std::move(change_set);
         _initialized = true;
         return true;
     }
@@ -506,7 +527,46 @@ namespace Ailu
         }
         usage.AddString(_data._import_source);
         usage.AddString(_data._import_encoding);
-        usage.AddString(_data._recipe_json);
+        if (_recipe && _recipe->_base)
+        {
+            const auto &base = _recipe->_base->_data;
+            usage.AddVector(base._heights);
+            usage.AddVector(base._weights);
+            usage.AddVector(base._layers);
+            usage.AddVector(base._masks);
+            usage.AddString(base._import_source);
+            usage.AddString(base._import_encoding);
+            for (const auto &layer : base._layers)
+            {
+                usage.AddString(layer._name);
+                usage.AddString(layer._guid.ToString());
+                usage.AddString(layer._albedo.ToString());
+                usage.AddString(layer._normal.ToString());
+                usage.AddString(layer._mask.ToString());
+            }
+            for (const auto &mask : base._masks)
+            {
+                usage.AddVector(mask._values);
+                usage.AddString(mask._name);
+                usage.AddString(mask._guid.ToString());
+            }
+            for (const auto &record : _recipe->_records)
+            {
+                if (!record)
+                    continue;
+                usage.AddString(record->_id.ToString());
+                usage.AddVector(record->_operations);
+                for (const auto &operation : record->_operations)
+                {
+                    usage.AddString(operation._stamp._source_reference);
+                    usage.AddVector(operation._stamp._heights);
+                    usage.AddVector(operation._profile);
+                    usage.AddVector(operation._region._vertices);
+                    usage.AddVector(operation._rules);
+                    usage.AddString(operation._mask_name);
+                }
+            }
+        }
         for (const auto &layer : _data._layers)
         {
             usage.AddString(layer._name);
@@ -514,6 +574,13 @@ namespace Ailu
             usage.AddString(layer._albedo.ToString());
             usage.AddString(layer._normal.ToString());
             usage.AddString(layer._mask.ToString());
+        }
+        if (_change_set)
+        {
+            usage.AddBytes(sizeof(TerrainPublishedChangeSet), sizeof(TerrainPublishedChangeSet));
+            usage.AddVector(_change_set->_dirty_height_blocks);
+            usage.AddVector(_change_set->_dirty_weight_blocks);
+            usage.AddVector(_change_set->_dirty_mask_blocks);
         }
         return usage;
     }

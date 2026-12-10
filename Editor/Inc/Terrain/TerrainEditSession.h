@@ -5,6 +5,7 @@
 #include "Terrain/TerrainRuntime.h"
 #include <map>
 #include <memory>
+#include <set>
 
 namespace Ailu::Editor
 {
@@ -17,6 +18,8 @@ namespace Ailu::Editor
         u64 _limit_bytes = kTerrainHistoryBudgetBytes;
         std::map<Guid, std::shared_ptr<TerrainEditLineage>> _lineages;
     };
+
+    void ClearSharedTerrainHistory();
 
     struct TerrainCommitStatus
     {
@@ -32,12 +35,20 @@ namespace Ailu::Editor
     {
     public:
         explicit TerrainEditSession(std::shared_ptr<TerrainHistoryBudget> history = {});
+        static std::shared_ptr<TerrainHistoryBudget> SharedHistoryBudget();
         bool Begin(const Guid &guid, String *error = nullptr, bool reset_recipe = false);
         bool Apply(std::span<const TerrainOperation> operations, String *error = nullptr, const TerrainEditBudget &budget = {});
+        bool BeginStroke(String *error = nullptr);
+        bool ApplyStrokeSamples(std::span<const TerrainOperation> operations, String *error = nullptr,
+                                const TerrainEditBudget &budget = {});
+        bool CollectPreviewUpdate(ObjectId scene_identity, u64 session_generation, TerrainRenderUpdate &update,
+                                  String *error = nullptr);
+        EditorCommandResult CommitStroke(bool allow_non_undo = false);
         bool Replay(const TerrainRecipe &recipe, String *error = nullptr, const TerrainEditBudget &budget = {});
+        bool Replay(const TerrainRecipeV1 &recipe, String *error = nullptr, const TerrainEditBudget &budget = {});
         // Explicit user-approved import/layer change starts a new replay origin; previous edits remain Undoable.
         bool ResetBase(TerrainData data, String *error = nullptr);
-        EditorCommandResult Commit();
+        EditorCommandResult Commit(bool allow_non_undo = false);
         void Cancel();
         bool Save(String *error = nullptr);
 
@@ -46,13 +57,24 @@ namespace Ailu::Editor
         Ref<const TerrainAsset> Snapshot() const { return _snapshot; }
         const TerrainData &Working() const { return _working; }
         const TerrainRecipe &Recipe() const { return _recipe; }
+        bool ExportRecipeV1(TerrainRecipeV1 &recipe, String *error = nullptr) const { return Ailu::ExportTerrainRecipeV1(_recipe, recipe, error); }
         const TerrainEditResult &LastResult() const { return _last_result; }
         const TerrainCommitStatus &LastCommit() const { return _last_commit; }
         u64 HistoryBytes() const { return _history->_used_bytes; }
         u64 HistoryLimit() const { return _history->_limit_bytes; }
+        u64 StrokeEstimatedBytes() const { return _stroke_delta_estimate + _stroke_recipe_bytes; }
         u64 BaseRevision() const { return _snapshot_revision; }
 
     private:
+        struct BlockDiffSummary
+        {
+            TerrainEditRect _block_rect;
+            TerrainEditRect _dirty_rect;
+            u64 _changed_count = 0u;
+        };
+        void ResetAccumulatedDiff();
+        void SeedAccumulatedDiffFromResult(const TerrainData &before, const TerrainData &after, const TerrainEditResult &result);
+        void UpdateAccumulatedStrokeDiff(const TerrainData &before, const TerrainData &after, const TerrainEditResult &latest);
         bool CheckCurrent(String *error) const;
         std::shared_ptr<TerrainHistoryBudget> _history;
         std::shared_ptr<TerrainEditLineage> _lineage;
@@ -65,7 +87,17 @@ namespace Ailu::Editor
         TerrainCommitStatus _last_commit;
         u64 _edit_revision = 0u;
         u64 _snapshot_revision = 0u;
+        u64 _snapshot_content_hash = 0u;
+        std::map<std::pair<u32, u32>, BlockDiffSummary> _accumulated_height_blocks;
+        std::map<std::pair<u32, u32>, BlockDiffSummary> _accumulated_weight_blocks;
         bool _active = false;
+        bool _stroke_batch_active = false;
+        u64 _stroke_recipe_bytes = 0u;
+        u64 _stroke_delta_estimate = 0u;
+        u64 _stroke_preview_sequence = 0u;
+        Vector<TerrainOperation> _stroke_operations;
+        TerrainEditResult _stroke_preview_result;
+        std::set<Guid> _stroke_operation_ids;
         bool _explicit_history_change = false;
         bool _allow_protected_commit = false; // Trusted per-session capability retained only after an explicitly authorized candidate.
     };

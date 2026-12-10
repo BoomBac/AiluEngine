@@ -270,6 +270,71 @@ namespace Ailu::RHI::DX12
         auto p_device = d3d_ctx->GetDevice();
         auto d3dcmd = static_cast<D3DCommandBuffer *>(rhi_cmd);
         auto p_cmdlist = d3dcmd->NativeCmdList();
+        if (auto *region = dynamic_cast<Texture2DRegionUploadParams *>(params))
+        {
+            if (rhi_cmd == nullptr || !_p_d3dres.Get() || region->_mipmap != 0u ||
+                region->_width == 0u || region->_height == 0u || region->_mipmap >= _mipmap_count)
+                throw std::invalid_argument("Texture2D region upload has no compatible existing resource");
+            const auto texture_desc = _p_d3dres.Get()->GetDesc();
+            if (texture_desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || texture_desc.DepthOrArraySize != 1u ||
+                texture_desc.SampleDesc.Count != 1u)
+                throw std::invalid_argument("Texture2D region upload supports only single-sample, non-array 2D textures");
+            const u64 mip_width = std::max<u64>(1u, texture_desc.Width >> region->_mipmap);
+            const u64 mip_height = std::max<u64>(1u, texture_desc.Height >> region->_mipmap);
+            if (region->_x > mip_width || region->_width > mip_width - region->_x ||
+                region->_y > mip_height || region->_height > mip_height - region->_y)
+                throw std::out_of_range("Texture2D region upload exceeds the existing native mip extent");
+
+            auto upload_desc = texture_desc;
+            upload_desc.Width = region->_width;
+            upload_desc.Height = region->_height;
+            upload_desc.DepthOrArraySize = 1u;
+            upload_desc.MipLevels = 1u;
+            upload_desc.SampleDesc.Count = 1u;
+            upload_desc.SampleDesc.Quality = 0u;
+            upload_desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+            upload_desc.Flags = D3D12_RESOURCE_FLAG_NONE;
+            D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
+            UINT row_count = 0u;
+            UINT64 row_size = 0u;
+            UINT64 upload_size = 0u;
+            p_device->GetCopyableFootprints(&upload_desc, 0u, 1u, 0u, &footprint, &row_count, &row_size, &upload_size);
+            if (row_count != region->_height || row_size == 0u || region->_source_row_pitch < row_size ||
+                static_cast<u64>(region->_source_row_pitch) * (region->_height - 1u) + row_size > region->_bytes.size())
+                throw std::invalid_argument("Texture2D region upload source does not cover its copy footprint");
+
+            CD3DX12_HEAP_PROPERTIES upload_heap(D3D12_HEAP_TYPE_UPLOAD);
+            const auto buffer_desc = CD3DX12_RESOURCE_DESC::Buffer(upload_size);
+            ComPtr<ID3D12Resource> upload_resource;
+            ThrowIfFailed(p_device->CreateCommittedResource(&upload_heap, D3D12_HEAP_FLAG_NONE, &buffer_desc,
+                D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(upload_resource.GetAddressOf())));
+            SetDebugResourceName(upload_resource.Get(), DebugTextureName("tex2d_region_upload", _name));
+            void *mapped = nullptr;
+            const D3D12_RANGE read_range{0u, 0u};
+            ThrowIfFailed(upload_resource->Map(0u, &read_range, &mapped));
+            const auto *source = region->_bytes.data();
+            auto *destination = static_cast<u8 *>(mapped) + footprint.Offset;
+            for (u16 row = 0u; row < region->_height; ++row)
+                memcpy(destination + static_cast<u64>(row) * footprint.Footprint.RowPitch,
+                       source + static_cast<u64>(row) * region->_source_row_pitch, static_cast<size_t>(row_size));
+            upload_resource->Unmap(0u, nullptr);
+
+            d3dcmd->RequireState(_p_d3dres, EResourceState::kCopyDest, region->_mipmap);
+            D3D12_TEXTURE_COPY_LOCATION source_location{};
+            source_location.pResource = upload_resource.Get();
+            source_location.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            source_location.PlacedFootprint = footprint;
+            D3D12_TEXTURE_COPY_LOCATION destination_location{};
+            destination_location.pResource = _p_d3dres.Get();
+            destination_location.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            destination_location.SubresourceIndex = region->_mipmap;
+            p_cmdlist->CopyTextureRegion(&destination_location, region->_x, region->_y, 0u, &source_location, nullptr);
+            constexpr auto shader_resource_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
+                                                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+            d3dcmd->RequireState(_p_d3dres, D3DConvertUtils::ToALResState(shader_resource_state), region->_mipmap);
+            d3dcmd->RetainResource(upload_resource.Get());
+            return;
+        }
         //ComPtr<ID3D12Resource> pTextureGPU;
 
         const auto physical_desc = _pool_key._resource;

@@ -3,6 +3,8 @@
 #include "Assets/AssetEditor.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Scene/Component.h"
+#include "Terrain/TerrainAuthoring.h"
+#include "Terrain/TerrainEditSession.h"
 
 namespace Ailu
 {
@@ -77,10 +79,9 @@ namespace Ailu
 
         void EditorCommandManager::Clear()
         {
-            while (!_undo_stack.empty())
-                _undo_stack.pop();
-            while (!_redo_stack.empty())
-                _redo_stack.pop();
+            _undo_stack.clear();
+            _redo_stack.clear();
+            ClearSharedTerrainHistory();
         }
 
         EditorCommandContext EditorCommandManager::MakeContext() const
@@ -99,6 +100,24 @@ namespace Ailu
             EditorCommandResult result = command->Validate(context);
             if (!result._success)
                 return result;
+
+            size_t evict_count = 0u;
+            const u64 command_cost = command->AllowUndo() ? command->HistoryCostBytes() : 0u;
+            if (command_cost > kTerrainHistoryBudgetBytes)
+                return {false, "terrain_history_budget", "Command exceeds the shared Editor history budget"};
+            if (command_cost != 0u)
+            {
+                u64 retained_bytes = 0u;
+                for (const auto &retained : _undo_stack)
+                    retained_bytes += retained->HistoryCostBytes();
+                while (retained_bytes > kTerrainHistoryBudgetBytes - command_cost && evict_count < _undo_stack.size())
+                {
+                    retained_bytes -= _undo_stack[evict_count]->HistoryCostBytes();
+                    ++evict_count;
+                }
+                if (retained_bytes > kTerrainHistoryBudgetBytes - command_cost)
+                    return {false, "terrain_history_budget", "Command cannot fit within the shared Editor history budget"};
+            }
             result = command->Execute(context);
             if (!result._success)
             {
@@ -106,9 +125,8 @@ namespace Ailu
                 if (restored != result._details.end() && !restored->second.AsBool(true))
                 {
                     if (command->AllowUndo())
-                        _undo_stack.push(std::move(command));
-                    while (!_redo_stack.empty())
-                        _redo_stack.pop();
+                        _undo_stack.push_back(std::move(command));
+                    _redo_stack.clear();
                 }
                 return result;
             }
@@ -122,9 +140,13 @@ namespace Ailu
 
             if (command->AllowUndo())
             {
-                _undo_stack.push(std::move(command));
-                while (!_redo_stack.empty())
-                    _redo_stack.pop();
+                _redo_stack.clear();
+                if (evict_count != 0u)
+                    _undo_stack.erase(_undo_stack.begin(), _undo_stack.begin() + static_cast<std::ptrdiff_t>(evict_count));
+                _undo_stack.push_back(std::move(command));
+                if (evict_count != 0u)
+                    result._message = std::format("{}; {} older undo command(s) were removed to fit the shared history budget",
+                        result._message, evict_count);
             }
             return result;
         }
@@ -133,14 +155,14 @@ namespace Ailu
         {
             if (_undo_stack.empty())
                 return {false, AutomationErrors::kCommandFailed, "nothing to undo"};
-            auto command = std::move(_undo_stack.top());
-            _undo_stack.pop();
+            auto command = std::move(_undo_stack.back());
+            _undo_stack.pop_back();
 
             EditorCommandContext context = MakeContext();
             EditorCommandResult result = command->Undo(context);
             if (!result._success)
             {
-                _undo_stack.push(std::move(command));
+                _undo_stack.push_back(std::move(command));
                 return result;
             }
 
@@ -149,7 +171,7 @@ namespace Ailu
                 _on_property_changed.Invoke(event);
 
             if (command->AllowRedo())
-                _redo_stack.push(std::move(command));
+                _redo_stack.push_back(std::move(command));
             return result;
         }
 
@@ -157,8 +179,8 @@ namespace Ailu
         {
             if (_redo_stack.empty())
                 return {false, AutomationErrors::kCommandFailed, "nothing to redo"};
-            auto command = std::move(_redo_stack.top());
-            _redo_stack.pop();
+            auto command = std::move(_redo_stack.back());
+            _redo_stack.pop_back();
 
             EditorCommandContext context = MakeContext();
             EditorCommandResult result = command->Execute(context);
@@ -167,12 +189,11 @@ namespace Ailu
                 const auto restored = result._details.find("state_restored");
                 if (restored != result._details.end() && !restored->second.AsBool(true))
                 {
-                    _undo_stack.push(std::move(command));
-                    while (!_redo_stack.empty())
-                        _redo_stack.pop();
+                    _undo_stack.push_back(std::move(command));
+                    _redo_stack.clear();
                 }
                 else
-                    _redo_stack.push(std::move(command));
+                    _redo_stack.push_back(std::move(command));
                 return result;
             }
 
@@ -180,7 +201,7 @@ namespace Ailu
             if (command->GetPropertyChange(event))
                 _on_property_changed.Invoke(event);
 
-            _undo_stack.push(std::move(command));
+            _undo_stack.push_back(std::move(command));
             return result;
         }
 

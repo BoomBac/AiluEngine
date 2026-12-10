@@ -711,15 +711,19 @@ namespace
             "mask-only batch commits exactly one existing managed Undo command");
         const auto baked_masks = handle.Resolve()->GetData()._masks;
         const auto mask_hash = TerrainContentHash(handle.Resolve()->GetData());
-        const auto mask_recipe = handle.Resolve()->GetData()._recipe_json;
+        Vector<u8> mask_recipe;
+        Require(handle.Resolve()->GetRecipe() && SerializeTerrainRecipeSidecar(*handle.Resolve()->GetRecipe(), mask_recipe),
+                "serialize mask Recipe sidecar for Undo/Redo verification");
         Require(baked_masks.size() == 2u && mask_hash != initial_hash, "semantic masks are baked authoritative data and affect content hash");
         Require(Invoke(service, "editor.undo", {})._success && handle.Resolve()->GetData()._masks.empty() &&
             TerrainContentHash(handle.Resolve()->GetData()) == initial_hash && handle.GetRevision() > initial_revision,
             "mask Undo restores absent metadata and bytes with a newer registry revision");
+        Vector<u8> redone_recipe;
         Require(Invoke(service, "editor.redo", {})._success && TerrainContentHash(handle.Resolve()->GetData()) == mask_hash &&
             handle.Resolve()->GetData()._masks[0]._values == baked_masks[0]._values &&
             handle.Resolve()->GetData()._masks[1]._values == baked_masks[1]._values &&
-            handle.Resolve()->GetData()._recipe_json == mask_recipe, "mask Redo restores exact bytes, metadata and Recipe");
+            handle.Resolve()->GetRecipe() && SerializeTerrainRecipeSidecar(*handle.Resolve()->GetRecipe(), redone_recipe) && redone_recipe == mask_recipe,
+            "mask Redo restores exact bytes, metadata and Recipe");
         const auto described = Ok(service, "terrain.describe", Target(guid), false);
         Require(described.at("masks").AsArray().size() == 2u && described.at("supported_operations").AsArray().size() == 11u,
             "discovery exposes all11 authoring operations and stable semantic mask metadata");

@@ -1649,7 +1649,7 @@ namespace Ailu
                     "_ddgi_volume_component", "_surfel_gi_component", "_environment_component", "_character_controller_3d_component",
                     "_rigidbody_component", "_collider_component", "_rigidbody_2d_component", "_collider_2d_component",
                     "_skeleton_mesh_component", "_animator_component", "_vxgi_component", "_local_fog_volume_component",
-                    "_postprocess_volume_component", "_sprite_renderer_component", "_vfx_component"};
+                    "_postprocess_volume_component", "_sprite_renderer_component", "_vfx_component", "_terrain_component"};
                 for (const String &key : json_ar->GetCurrentObjectKeys())
                 {
                     const bool component_payload = key.size() > 10u && key.ends_with("_component") && !key.starts_with("_has_");

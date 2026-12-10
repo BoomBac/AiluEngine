@@ -13,7 +13,7 @@
 #include <memory>
 #include <optional>
 #include <utility>
-#include <stack>
+#include <deque>
 
 namespace Ailu
 {
@@ -85,6 +85,8 @@ namespace Ailu
             virtual bool AllowUndo() const { return true; }
             // A failed execution may retain only recovery work, which must never become a redo entry.
             virtual bool AllowRedo() const { return true; }
+            // Retained-command cost for bounded histories; unrelated commands default to zero.
+            virtual u64 HistoryCostBytes() const { return 0u; }
         };
 
         // Resolved target pointing at live scene/asset data (only valid during the call).
@@ -129,8 +131,8 @@ namespace Ailu
         private:
             EditorCommandContext MakeContext() const;
 
-            std::stack<std::unique_ptr<IEditorCommand>> _undo_stack;
-            std::stack<std::unique_ptr<IEditorCommand>> _redo_stack;
+            std::deque<std::unique_ptr<IEditorCommand>> _undo_stack;
+            std::deque<std::unique_ptr<IEditorCommand>> _redo_stack;
             Delegate<const AutomationPropertyChangedEvent &> _on_property_changed;
         };
 

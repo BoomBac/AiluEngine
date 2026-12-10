@@ -163,6 +163,10 @@ namespace Ailu::Editor
             {
                 for (const auto *key : {"asset_path", "type", "kind", "coordinate_contract", "recipe_hash", "base_hash"})
                     add(Field(key, "Asset URI, type, axes/units contract or persistent hash as named.", Type::kString));
+                for (const auto *key : {"recipe_record_count", "recipe_dab_count", "recipe_estimated_bytes"})
+                    add(Field(key, "Versioned Recipe record, dab or retained byte count; decimal string.", Type::kString));
+                add(Field("recipe_version", "In-memory grouped Recipe schema version, zero when absent.", Type::kInteger));
+                add(Field("checkpoint_available", "True when the current bounded Recipe can be explicitly rebased.", Type::kBool));
                 add(OutputTuple("size", "Physical XZ meters.", 2u));
                 add(OutputTuple("height_resolution", "Endpoint-inclusive samples.", 2u, true));
                 add(OutputTuple("weight_resolution", "Cell-centered texels.", 2u, true));
@@ -216,10 +220,19 @@ namespace Ailu::Editor
                     add(stats);
                 }
                 add(Field("mask_metadata_changed", "Stable mask metadata changed, independent of byte-change count.", Type::kBool));
-                add(Field("committed", "New CPU revision and one Undo command were committed.", Type::kBool, true));
+                add(Field("committed", "Whether a new CPU revision was committed.", Type::kBool, true));
+                add(Field("undoable", "Whether the successful apply retained an Undo command.", Type::kBool));
                 add(Field("saved", "Explicitly requested save completed.", Type::kBool, true));
                 add(OutputArray("warnings", "Bounded warnings.", Type::kString, 128u));
                 add(OutputArray("conflicts", "Bounded conflict descriptions.", Type::kString, 128u));
+            }
+            else if (method == "terrain.checkpoint")
+            {
+                add(Enum("status", "Explicit immutable-base checkpoint result.", {"checkpointed"}, true));
+                add(Field("recipe_version", "Grouped Recipe schema version.", Type::kInteger, true));
+                add(Field("recipe_record_count", "Records after the checkpoint; decimal string.", Type::kString, true));
+                add(Field("recipe_dab_count", "Dabs after the checkpoint; decimal string.", Type::kString, true));
+                add(Field("checkpoint_available", "Whether further records can be checkpointed.", Type::kBool, true));
             }
             else if (method == "terrain.query")
             {
@@ -734,6 +747,20 @@ namespace Ailu::Editor
         AutomationResult Describe(Target &target)
         {
             const auto &data = target._snapshot->GetData();
+            Vector<u8> recipe_bytes;
+            const bool has_recipe = target._snapshot->GetRecipe() != nullptr;
+            String recipe_error;
+            if (has_recipe && !SerializeTerrainRecipeSidecar(*target._snapshot->GetRecipe(), recipe_bytes, &recipe_error))
+                return Failure("terrain_recipe_invalid", recipe_error);
+            u64 recipe_dab_count = 0u;
+            if (has_recipe)
+            {
+                for (const auto &record : target._snapshot->GetRecipe()->_records)
+                {
+                    if (record)
+                        recipe_dab_count += record->_operations.size();
+                }
+            }
             const auto record = AssetSystem::Get().Database().Find(target._guid);
             AutomationArray layers;
             for (u32 index = 0u; index < data._layers.size(); ++index)
@@ -756,8 +783,11 @@ namespace Ailu::Editor
                 {"weight_resolution", AutomationValue(AutomationArray{AutomationValue(data._weight_resolution.x), AutomationValue(data._weight_resolution.y)})},
                 {"coordinate_contract", AutomationValue("local XZ meters,+Y up,minimum XZ corner; columns+X,rows+Z; h00-h11 triangles")},
                 {"layers", AutomationValue(std::move(layers))}, {"affected_instances", Affected(target)},
-                {"recipe_owned", AutomationValue(!data._recipe_json.empty())}, {"recipe_hash", AutomationValue(Hex(TerrainPayloadHash(
-                    std::span<const u8>(reinterpret_cast<const u8 *>(data._recipe_json.data()), data._recipe_json.size()))))},
+                {"recipe_owned", AutomationValue(has_recipe)}, {"recipe_hash", AutomationValue(Hex(has_recipe ? TerrainPayloadHash(recipe_bytes) : 0u))},
+                {"recipe_version", AutomationValue(has_recipe ? target._snapshot->GetRecipe()->_version : 0u)},
+                {"recipe_record_count", Text(has_recipe ? target._snapshot->GetRecipe()->_records.size() : 0u)},
+                {"recipe_dab_count", Text(recipe_dab_count)}, {"recipe_estimated_bytes", Text(recipe_bytes.size())},
+                {"checkpoint_available", AutomationValue(has_recipe && !target._snapshot->GetRecipe()->_records.empty())},
                 {"limits", AutomationValue(AutomationObject{{"batch_operations", AutomationValue(128u)}, {"query_samples", AutomationValue(4096u)},
                     {"map_resolution_max", AutomationValue(256u)}, {"history_bytes", Text(kTerrainHistoryBudgetBytes)}})},
                 {"supported_operations", AutomationValue(AutomationArray{AutomationValue("set_height"), AutomationValue("add_height"),
@@ -770,10 +800,8 @@ namespace Ailu::Editor
                 {"asset_property", AutomationValue("_terrain_guid")}}));
             result.at("limits").Object().emplace("flat_cells", AutomationValue(4096u));
             result.at("limits").Object().emplace("flat_probe_samples", AutomationValue(20480u));
-            TerrainRecipe recipe;
-            String error;
-            if (!data._recipe_json.empty() && DeserializeTerrainRecipe(data._recipe_json, recipe, &error))
-                result.emplace("base_hash", AutomationValue(Hex(recipe._base_hash)));
+            if (has_recipe)
+                result.emplace("base_hash", AutomationValue(Hex(target._snapshot->GetRecipe()->_base->_content_hash)));
             const auto range = std::minmax_element(data._heights.begin(), data._heights.end());
             result.emplace("bounds", AutomationValue(AutomationObject{{"min", ToAutomationValue(target._translation + Vector3f(0, *range.first, 0))},
                 {"max", ToAutomationValue(target._translation + Vector3f(data._size.x, *range.second, data._size.y))},
@@ -794,19 +822,35 @@ namespace Ailu::Editor
         {
             TargetSchema(schema, true);
             schema._params.push_back(OperationsSchema());
-            auto recipe = Field("recipe", "Replay existing immutable recipe base; non-owned assets conflict. Exclusive with operations.", Type::kObject);
-            recipe._fields = {Field("base_hash", "Existing base hash16 hex.", Type::kString, true), Number("version", "Recipe version.", 1, 1, true, true),
-                Number("algorithm_version", "Evaluator version.", 1, 1, true, true), OperationsSchema()};
-            recipe._fields.back()._required = true;
+            auto recipe = Field("recipe", "Replay existing immutable base; V1 flat operations remain supported and V2 records preserve brush groups.",
+                                Type::kObject);
+            recipe._fields = {Field("base_hash", "Existing base hash16 hex.", Type::kString, true),
+                Number("version", "Recipe API version.", 1, 2, true, true), Number("algorithm_version", "Evaluator version.", 1, 1, true, true)};
+            auto operations = OperationsSchema();
+            operations._required = false;
+            recipe._fields.push_back(std::move(operations));
+            auto records = Field("records", "Ordered V2 history records; each record may group one brush stroke's ordered dabs.", Type::kObject);
+            records._is_array = true;
+            records._min_items = 1u;
+            records._max_items = 16384u;
+            records._fields = {Field("id", "Stable record GUID.", Type::kGuid, true), Field("enabled", "Record replay state.", Type::kBool),
+                OperationsSchema()};
+            records._fields.back()._required = true;
+            recipe._fields.push_back(std::move(records));
             schema._params.push_back(recipe);
             schema._params.push_back(Field("override_protected",
                 "Explicit protection override/unprotect request; requires trusted destructive_write for preview and apply; default false.", Type::kBool));
             schema._params.push_back(Field("expected_hash", "Optional current baked content hash16 hex.", Type::kString));
             schema._params.push_back(Field("expected_candidate_hash", "Optional preview candidate content hash16 hex.", Type::kString));
             if (apply)
+            {
+                schema._params.push_back(Field("allow_non_undo",
+                    "Explicitly publish when retained history exceeds its budget; requires destructive_write and clears all Editor command history.",
+                    Type::kBool));
                 schema._params.push_back(Field("save",
                     "Explicit save after commit requires the existing destructive_write save grant; failure retains Undo and reports "
                         "persistence.", Type::kBool));
+            }
         }
         AutomationResult Edit(Target &target, const AutomationObject &arguments, bool apply, const std::shared_ptr<TerrainHistoryBudget> &history)
         {
@@ -830,11 +874,7 @@ namespace Ailu::Editor
             if (!session.Begin(target._guid, &error))
                 return Failure("revision_conflict", error, {}, target._revision);
             Vector<TerrainOperation> operations;
-            u32 operation_index = 0u;
             const Vector3f translation = ReadStringMember(arguments, "coordinate_space", "local") == "world" ? target._translation : Vector3f(0);
-            const auto &rows = operations_value ? *operations_value : *Member(recipe_value->AsObject(), "operations");
-            if (!ParseOperations(rows, operations, translation, error, operation_index))
-                return Failure("invalid_argument", error, std::format("operations[{}]", operation_index), target._revision);
             TerrainEditBudget budget;
             // 128 limits one request; the existing bounded persistent history may contain multiple batches.
             budget._max_operations = 4096u;
@@ -843,25 +883,82 @@ namespace Ailu::Editor
             if (recipe_value)
             {
                 const auto &recipe_args = recipe_value->AsObject();
+                const auto version_it = recipe_args.find("version");
+                const u32 recipe_version = version_it == recipe_args.end() ? 1u : version_it->second.AsUInt();
+                if ((recipe_version == 1u && (!Member(recipe_args, "operations") || Member(recipe_args, "records"))) ||
+                    (recipe_version == 2u && (!Member(recipe_args, "records") || Member(recipe_args, "operations"))) ||
+                    (recipe_version != 1u && recipe_version != 2u))
+                    return Failure("invalid_argument", "recipe version 1 requires operations; version 2 requires records", "recipe.version");
                 u64 base_hash = 0u;
                 if (!ReadU64(recipe_args, "base_hash", base_hash, 16))
                     return Failure("invalid_argument", "recipe.base_hash requires16 hex digits", "recipe.base_hash");
-                if (target._snapshot->GetData()._recipe_json.empty() || session.Recipe()._base_hash != base_hash)
+                if (!target._snapshot->GetRecipe() || !session.Recipe()._base || session.Recipe()._base->_content_hash != base_hash)
                     return Failure("revision_conflict", "Recipe is not owned or base_hash differs; use normal operations for manual assets",
                                    "recipe.base_hash", target._revision);
-                const auto &owned_operations = session.Recipe()._operations;
-                if (operations.size() < owned_operations.size() ||
-                    !std::equal(owned_operations.begin(), owned_operations.end(), operations.begin(),
-                                [](const auto &before, const auto &after) { return before._id == after._id; }))
-                    return Failure("revision_conflict", "Recipe replacement would remove or reorder existing/manual history; preserve its stable IDs",
-                                   "recipe.operations", target._revision);
-                auto recipe = session.Recipe();
-                recipe._operations = std::move(operations);
-                recipe._baked_content_hash = 0u;
-                evaluated = session.Replay(recipe, &error, budget);
+                if (recipe_version == 1u)
+                {
+                    u32 operation_index = 0u;
+                    const auto *rows = Member(recipe_args, "operations");
+                    if (!ParseOperations(*rows, operations, translation, error, operation_index))
+                        return Failure("invalid_argument", error, std::format("operations[{}]", operation_index), target._revision);
+                    TerrainRecipeV1 owned_recipe;
+                    if (!session.ExportRecipeV1(owned_recipe, &error))
+                        return Failure("terrain_recipe_invalid", error);
+                    const auto &owned_operations = owned_recipe._operations;
+                    if (operations.size() < owned_operations.size() ||
+                        !std::equal(owned_operations.begin(), owned_operations.end(), operations.begin(),
+                                    [](const auto &before, const auto &after) { return before._id == after._id; }))
+                        return Failure("revision_conflict", "Recipe replacement would remove or reorder existing/manual history; preserve its stable IDs",
+                                       "recipe.operations", target._revision);
+                    owned_recipe._operations = std::move(operations);
+                    owned_recipe._baked_content_hash = 0u;
+                    evaluated = session.Replay(owned_recipe, &error, budget);
+                }
+                else
+                {
+                    TerrainRecipe recipe = session.Recipe();
+                    recipe._records.clear();
+                    const auto *records = Member(recipe_args, "records");
+                    if (!records || !records->IsArray() || records->AsArray().empty() || records->AsArray().size() > 16384u)
+                        return Failure("invalid_argument", "recipe.records must contain 1..16384 records", "recipe.records");
+                    for (u32 record_index = 0u; record_index < records->AsArray().size(); ++record_index)
+                    {
+                        const auto &row = records->AsArray()[record_index].AsObject();
+                        auto record = std::make_shared<TerrainRecipeRecord>();
+                        if (!ReadGuid(ReadStringMember(row, "id"), record->_id))
+                            return Failure("invalid_argument", "record id must be a stable nonempty GUID",
+                                std::format("records[{}].id", record_index), target._revision);
+                        record->_enabled = ReadBoolMember(row, "enabled", true);
+                        const auto *record_operations = Member(row, "operations");
+                        u32 operation_index = 0u;
+                        Vector<TerrainOperation> parsed_operations;
+                        if (!record_operations || !ParseOperations(*record_operations, parsed_operations, translation, error, operation_index))
+                            return Failure("invalid_argument", error.empty() ? "record requires operations" : error,
+                                std::format("records[{}].operations[{}]", record_index, operation_index), target._revision);
+                        record->_operations = std::move(parsed_operations);
+                        operations.insert(operations.end(), record->_operations.begin(), record->_operations.end());
+                        recipe._records.push_back(std::move(record));
+                    }
+                    TerrainRecipeV1 owned_recipe;
+                    if (!session.ExportRecipeV1(owned_recipe, &error))
+                        return Failure("terrain_recipe_invalid", error);
+                    for (size_t index = 0u; index < owned_recipe._operations.size(); ++index)
+                    {
+                        if (index >= operations.size() || owned_recipe._operations[index]._id != operations[index]._id)
+                            return Failure("revision_conflict", "V2 record replacement cannot remove or reorder existing/manual history",
+                                           "recipe.records", target._revision);
+                    }
+                    recipe._baked_content_hash = 0u;
+                    evaluated = session.Replay(recipe, &error, budget);
+                }
             }
             else
+            {
+                u32 operation_index = 0u;
+                if (!ParseOperations(*operations_value, operations, translation, error, operation_index))
+                    return Failure("invalid_argument", error, std::format("operations[{}]", operation_index), target._revision);
                 evaluated = session.Apply(operations, &error, budget);
+            }
             if (!evaluated)
                 return Failure(error.find("protected") != String::npos ? "protected_conflict" :
                     error.find("budget") != String::npos ? "budget_exceeded" : "invalid_argument", error, "operations", target._revision);
@@ -894,12 +991,13 @@ namespace Ailu::Editor
             if (apply)
             {
                 // Existing command validates registry/edit lineage again at the main-thread publication boundary.
-                const auto commit = session.Commit();
+                const auto commit = session.Commit(ReadBoolMember(arguments, "allow_non_undo"));
                 if (!commit._success)
                     return Failure(commit._error_code == "terrain_history_budget" ? "budget_exceeded" :
                         commit._error_code == "terrain_protected_conflict" ? "protected_conflict" : "revision_conflict", commit._message, {}, target._revision);
                 result["committed"] = AutomationValue(commit._message != "no_change");
                 result["status"] = AutomationValue(commit._message == "no_change" ? "no_change" : "committed");
+                result["undoable"] = AutomationValue(commit._message != "no_change" && commit._message.find("without Undo") == String::npos);
                 target._snapshot = AssetSystem::Get().LoadSnapshot<TerrainAsset>(target._guid);
                 target._revision = AssetSystem::Get().GetHandle<TerrainAsset>(target._guid).GetRevision();
                 if (ReadBoolMember(arguments, "save"))
@@ -921,6 +1019,37 @@ namespace Ailu::Editor
             Identity(result, target);
             return AutomationResult::Ok(AutomationValue(std::move(result)));
         }
+        AutomationResult Checkpoint(Target &target, const AutomationObject &arguments,
+                                     const std::shared_ptr<TerrainHistoryBudget> &history)
+        {
+            if (!CanEdit())
+                return Failure("unsupported_mode", "Terrain Recipe checkpoint is available only in Edit mode");
+            const auto &snapshot = target._snapshot;
+            if (!snapshot || !snapshot->GetRecipe())
+                return Failure("invalid_argument", "Terrain asset has no Recipe to checkpoint");
+            const auto *expected = Member(arguments, "expected_hash");
+            if (!expected || !expected->IsString() || Hex(TerrainContentHash(snapshot->GetData())) != expected->AsString())
+                return Failure("revision_conflict", "Expected baked content hash differs", "expected_hash", target._revision);
+            TerrainEditSession session(history);
+            String error;
+            if (!session.Begin(target._guid, &error))
+                return Failure("revision_conflict", error, {}, target._revision);
+            if (session.Recipe()._records.empty())
+                return Failure("invalid_argument", "Terrain Recipe already has no prior records to checkpoint");
+            TerrainData baked = session.Working();
+            if (!session.ResetBase(std::move(baked), &error))
+                return Failure("invalid_argument", error, "checkpoint", target._revision);
+            const auto committed = session.Commit();
+            if (!committed._success)
+                return Failure(committed._error_code, committed._message, "checkpoint", target._revision);
+            target._snapshot = AssetSystem::Get().LoadSnapshot<TerrainAsset>(target._guid);
+            target._revision = AssetSystem::Get().GetHandle<TerrainAsset>(target._guid).GetRevision();
+            AutomationObject result{{"status", AutomationValue("checkpointed")}, {"recipe_version", AutomationValue(2u)},
+                {"recipe_record_count", Text(0u)}, {"recipe_dab_count", Text(0u)}, {"checkpoint_available", AutomationValue(false)}};
+            Identity(result, target);
+            return AutomationResult::Ok(AutomationValue(std::move(result)));
+        }
+
         void AddDerivedChecks(AutomationObject &result, const Target &target, const AutomationObject &arguments)
         {
             auto &checks = result["checks"].EnsureArray();
@@ -978,8 +1107,8 @@ namespace Ailu::Editor
     void AutomationTerrainService::Register(EditorAutomationRegistry &registry)
     {
         // Registry owns one bounded editing context, so repeated RPCs cannot reset its history budget.
-        auto history = std::make_shared<TerrainHistoryBudget>();
-        for (const auto *name : {"terrain.describe", "terrain.query", "terrain.preview", "terrain.apply", "terrain.capture", "terrain.validate"})
+        auto history = TerrainEditSession::SharedHistoryBudget();
+        for (const auto *name : {"terrain.describe", "terrain.query", "terrain.preview", "terrain.apply", "terrain.checkpoint", "terrain.capture", "terrain.validate"})
         {
             const String method(name);
             AutomationMethodDesc desc;
@@ -988,11 +1117,18 @@ namespace Ailu::Editor
             desc._strict_input = true;
             desc._description = "Immutable Terrain authoring/observation; positions/heights meters, slopes degrees; revision decimal u64 "
                 "string, hash16 hex. Bounded requests.";
-            const bool apply = method == "terrain.apply", preview = method == "terrain.preview";
-            desc._permission = apply ? EAutomationPermission::kSafeWrite : EAutomationPermission::kReadOnly;
-            desc._run_mode = apply || preview ? EAutomationRunMode::kEdit : EAutomationRunMode::kAny;
+            const bool apply = method == "terrain.apply", preview = method == "terrain.preview", checkpoint = method == "terrain.checkpoint";
+            desc._permission = apply ? EAutomationPermission::kSafeWrite : checkpoint ? EAutomationPermission::kDestructiveWrite :
+                EAutomationPermission::kReadOnly;
+            desc._run_mode = apply || preview || checkpoint ? EAutomationRunMode::kEdit : EAutomationRunMode::kAny;
             if (apply || preview)
                 EditSchema(desc._input_schema, apply);
+            else if (checkpoint)
+            {
+                TargetSchema(desc._input_schema, true);
+                desc._input_schema._params.push_back(Field("expected_hash", "Current baked content hash16 hex; required to prevent blind rebase.",
+                    Type::kString, true));
+            }
             else
             {
                 TargetSchema(desc._input_schema, false);
@@ -1019,18 +1155,27 @@ namespace Ailu::Editor
                     (!context._policy || !context._policy->Allows(EAutomationPermission::kDestructiveWrite)))
                     return Failure("permission_denied",
                         "Explicit Terrain save requires the existing asset.save destructive_write grant; nothing committed", "save");
+                if (method == "terrain.apply" && ReadBoolMember(arguments, "allow_non_undo") &&
+                    (!context._policy || !context._policy->Allows(EAutomationPermission::kDestructiveWrite)))
+                    return Failure("permission_denied", "Non-Undo Terrain publication requires destructive_write; nothing committed", "allow_non_undo");
                 if ((method == "terrain.preview" || method == "terrain.apply") && ReadBoolMember(arguments, "override_protected") &&
                     (!context._policy || !context._policy->Allows(EAutomationPermission::kDestructiveWrite)))
                     return Failure("permission_denied", "Protection override/unprotect requires trusted destructive_write; nothing evaluated or committed",
                         "override_protected");
                 Target target;
-                auto resolved = Resolve(arguments, target, method == "terrain.apply" || method == "terrain.preview");
+                auto resolved = Resolve(arguments, target, method == "terrain.apply" || method == "terrain.preview" || method == "terrain.checkpoint");
                 if (!resolved._success)
                     return resolved;
                 if (method == "terrain.describe")
                     return Describe(target);
                 if (method == "terrain.preview" || method == "terrain.apply")
                     return Edit(target, arguments, method == "terrain.apply", history);
+                if (method == "terrain.checkpoint")
+                {
+                    if (!context._policy || !context._policy->Allows(EAutomationPermission::kDestructiveWrite))
+                        return Failure("permission_denied", "Recipe checkpoint requires an explicit destructive_write grant", "checkpoint");
+                    return Checkpoint(target, arguments, history);
+                }
                 const Vector3f translation = ReadStringMember(arguments, "coordinate_space", "local") == "world" ? target._translation : Vector3f(0);
                 AutomationResult result = method == "terrain.query" ? TerrainAutomationAnalysis::Query(*target._snapshot, arguments, translation) :
                     method == "terrain.capture" ? TerrainAutomationAnalysis::Capture(*target._snapshot, arguments, translation, target._revision) :

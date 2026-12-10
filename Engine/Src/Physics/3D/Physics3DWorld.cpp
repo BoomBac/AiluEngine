@@ -520,7 +520,8 @@ namespace Ailu
         catch (const std::exception &error) { return {EPhysics3DError::kSdk, std::string("Body creation failed: ") + error.what()}; }
     }
     Physics3DResult Physics3DWorld::SynchronizeTerrain(const TerrainData &data, const Math::Vector3f &translation, u64 owner,
-                                                     Physics3DBodyHandle &handle, Physics3DTerrainBuildStats &stats)
+                                                     Physics3DBodyHandle &handle, Physics3DTerrainBuildStats &stats,
+                                                     std::span<const Math::Vector2UInt> dirty_tiles, bool incremental)
     {
         if (!_impl)
             return Error(EPhysics3DError::kInvalidState, "World is not initialized");
@@ -544,7 +545,7 @@ namespace Ailu
         try
         {
             auto candidate = std::make_unique<TerrainPhysicsShape>();
-            result = BuildTerrainPhysicsShape(data, existing ? existing->_terrain.get() : nullptr, *candidate);
+            result = BuildTerrainPhysicsShape(data, existing ? existing->_terrain.get() : nullptr, *candidate, dirty_tiles, incremental);
             if (!result)
                 return result;
             auto &bodies = _impl->_world->GetBodyInterface();

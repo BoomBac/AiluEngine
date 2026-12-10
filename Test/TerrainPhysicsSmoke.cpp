@@ -10,6 +10,7 @@
 #include "Physics/3D/Physics3DSystem.h"
 #include "Scene/Scene.h"
 #include "Terrain/TerrainAsset.h"
+#include "Terrain/TerrainAuthoring.h"
 #include "Terrain/TerrainQuery.h"
 #include <algorithm>
 #include <cmath>
@@ -223,11 +224,11 @@ namespace
                   << " sphere_begins=" << sphere_begins << " capsule_begins=" << capsule_begins << '\n';
     }
 
-    Ref<TerrainAsset> Snapshot(TerrainData data)
+    Ref<TerrainAsset> Snapshot(TerrainData data, std::shared_ptr<const TerrainPublishedChangeSet> change_set = {})
     {
         auto object = MakeRef<TerrainAsset>("Physics snapshot");
         String error;
-        Check(object->SetData(std::move(data), &error), "sealed physics fixture: " + error);
+        Check(object->SetData(std::move(data), &error, {}, std::move(change_set)), "sealed physics fixture: " + error);
         return object;
     }
 
@@ -280,6 +281,15 @@ namespace
         auto &resources = AssetSystem::Get();
         const String uri = "project://Terrain/Lifecycle.alasset";
         auto data = Flat({257u, 257u}, {256, 256});
+        TerrainLayer second_layer;
+        second_layer._guid = Guid::Generate();
+        second_layer._name = "Second";
+        data._layers.push_back(second_layer);
+        for (size_t index = 0u; index < data._weights.size(); index += 4u)
+        {
+            data._weights[index] = 128u;
+            data._weights[index + 1u] = 127u;
+        }
         const auto created = resources.Authoring().Create(uri, Snapshot(data));
         Check(created._success, "registered terrain scene fixture");
         Scene scene("Terrain physics lifecycle", false);
@@ -295,15 +305,78 @@ namespace
         Check(physics->ReadTerrainStatus(first, before) && before._state == ETerrainDerivedState::kReady && before._applied_revision > 0u &&
                   physics->ReadTerrainStatus(second, other) && other._scene_id == before._scene_id && physics->GetBodyCount() == 2u,
               "shared asset creates independently translated full-Entity static bodies with ready revision/epoch");
+        const auto asset_handle = resources.GetHandle<TerrainAsset>(created._guid);
+        const u64 source_revision = asset_handle.GetRevision();
+        const u64 source_hash = TerrainContentHash(asset_handle.Resolve()->GetData());
         data._heights[100u * 257u + 100u] = 1.0f;
-        Check(resources.Authoring().Create(uri, Snapshot(data), true)._success, "publish fresh canonical height snapshot");
+        auto height_change = std::make_shared<TerrainPublishedChangeSet>();
+        height_change->_from_snapshot_revision = source_revision;
+        height_change->_to_snapshot_revision = source_revision + 1u;
+        height_change->_source_content_hash = source_hash;
+        height_change->_target_content_hash = TerrainContentHash(data);
+        height_change->_dirty_height_blocks.push_back({{64u, 64u}, {128u, 128u}});
+        Check(resources.Authoring().Create(uri, Snapshot(data, height_change), true)._success, "publish fresh canonical height snapshot");
         physics->Synchronize(registry);
         TerrainPhysicsStatus updated;
         Check(physics->ReadTerrainStatus(first, updated) && updated._applied_revision > before._applied_revision &&
-                  updated._applied_epoch == updated._instance_epoch && updated._tiles._rebuilt_tiles == 1u && updated._tiles._reused_tiles == 3u,
+                  updated._applied_epoch == updated._instance_epoch && updated._tiles._rebuilt_tiles == 1u && updated._tiles._reused_tiles == 3u &&
+                  updated._tiles._source_bytes_copied == 129u * 129u * sizeof(float) && updated._tiles._compound_rebuilds == 1u,
               "publication refreshes collision with exact dirty-tile reuse and current applied revision");
         Check(physics->ReadTerrainStatus(second, other) && other._applied_revision == updated._applied_revision,
               "every shared asset instance refreshes collision independently");
+        const u64 height_applied_revision = updated._applied_revision;
+        const u64 weight_source_hash = TerrainContentHash(data);
+        const size_t weight_offset = (100u * 256u + 100u) * 4u;
+        data._weights[weight_offset] = 129u;
+        data._weights[weight_offset + 1u] = 126u;
+        auto weight_change = std::make_shared<TerrainPublishedChangeSet>();
+        weight_change->_from_snapshot_revision = asset_handle.GetRevision();
+        weight_change->_to_snapshot_revision = weight_change->_from_snapshot_revision + 1u;
+        weight_change->_source_content_hash = weight_source_hash;
+        weight_change->_target_content_hash = TerrainContentHash(data);
+        weight_change->_dirty_weight_blocks.push_back({{64u, 64u}, {128u, 128u}});
+        Check(resources.Authoring().Create(uri, Snapshot(data, weight_change), true)._success, "publish weight-only terrain snapshot");
+        physics->Synchronize(registry);
+        Check(physics->ReadTerrainStatus(first, updated) && updated._applied_revision > height_applied_revision &&
+                  updated._applied_epoch == updated._instance_epoch && updated._state == ETerrainDerivedState::kReady &&
+                  updated._tiles._rebuilt_tiles == 0u && updated._tiles._reused_tiles == updated._tiles._tile_count &&
+                  updated._tiles._source_bytes_copied == 0u && updated._tiles._compound_rebuilds == 0u,
+              "weight-only publication advances logical collision revision without copying tiles or rebuilding compound");
+        data._heights[101u * 257u + 101u] = 0.25f;
+        Check(resources.Authoring().Create(uri, Snapshot(data), true)._success, "publish revision without a change set");
+        physics->Synchronize(registry);
+        Check(physics->ReadTerrainStatus(first, updated) && updated._state == ETerrainDerivedState::kReady &&
+                  updated._tiles._rebuilt_tiles == 1u && updated._tiles._reused_tiles == 3u &&
+                  updated._tiles._source_bytes_copied == 4u * 129u * 129u * sizeof(float) && updated._tiles._compound_rebuilds == 1u,
+              "missing change chain takes full source validation and copy fallback");
+        const u64 undo_source_hash = TerrainContentHash(data);
+        const u64 undo_source_revision = asset_handle.GetRevision();
+        data._heights[100u * 257u + 100u] = 0.0f;
+        auto undo_change = std::make_shared<TerrainPublishedChangeSet>();
+        undo_change->_from_snapshot_revision = undo_source_revision;
+        undo_change->_to_snapshot_revision = undo_source_revision + 1u;
+        undo_change->_source_content_hash = undo_source_hash;
+        undo_change->_target_content_hash = TerrainContentHash(data);
+        undo_change->_dirty_height_blocks.push_back({{64u, 64u}, {128u, 128u}});
+        Check(resources.Authoring().Create(uri, Snapshot(data, undo_change), true)._success, "publish reverse height revision");
+        physics->Synchronize(registry);
+        Check(physics->ReadTerrainStatus(first, updated) && updated._tiles._rebuilt_tiles == 1u &&
+                  updated._tiles._reused_tiles == 3u && updated._applied_revision == undo_change->_to_snapshot_revision,
+              "reverse height revision rebuilds only its changed tile");
+        const u64 redo_source_hash = TerrainContentHash(data);
+        const u64 redo_source_revision = asset_handle.GetRevision();
+        data._heights[100u * 257u + 100u] = 1.0f;
+        auto redo_change = std::make_shared<TerrainPublishedChangeSet>();
+        redo_change->_from_snapshot_revision = redo_source_revision;
+        redo_change->_to_snapshot_revision = redo_source_revision + 1u;
+        redo_change->_source_content_hash = redo_source_hash;
+        redo_change->_target_content_hash = TerrainContentHash(data);
+        redo_change->_dirty_height_blocks.push_back({{64u, 64u}, {128u, 128u}});
+        Check(resources.Authoring().Create(uri, Snapshot(data, redo_change), true)._success, "publish forward height revision");
+        physics->Synchronize(registry);
+        Check(physics->ReadTerrainStatus(first, updated) && updated._tiles._rebuilt_tiles == 1u &&
+                  updated._tiles._reused_tiles == 3u && updated._applied_revision == redo_change->_to_snapshot_revision,
+              "forward height revision rebuilds only its changed tile");
         registry.GetComponent<TransformComponent>(first)->SetLocalScale({2, 1, 1});
         physics->Synchronize(registry);
         TerrainPhysicsStatus failed;

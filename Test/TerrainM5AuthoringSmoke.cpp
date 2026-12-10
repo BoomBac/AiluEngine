@@ -214,11 +214,11 @@ namespace
         for (auto &entry : tiny_ops)
             entry._id = Guid::Generate();
         TerrainEditBudget scan_budget;
-        scan_budget._max_footprint = 100000u;
+        scan_budget._max_footprint = 1000u;
         Check(!ApplyTerrainOperations(guarded, tiny_ops, out, result, &error, scan_budget) && error.find("footprint") != String::npos,
-              "one nonzero protected cell still budgets full snapshot and mask scans for tiny operations");
+              "many small protected operations still honor a tight local footprint limit");
         TerrainEditBudget expansion_budget;
-        expansion_budget._max_footprint = 900000u;
+        expansion_budget._max_footprint = 100000u;
         auto grow = protect;
         grow._id = Guid::Generate();
         grow._region = {};
@@ -248,12 +248,20 @@ namespace
         auto enable = protect;
         enable._id = Guid::Generate();
         enable._mask_blend = ETerrainMaskBlend::kMax;
-        reject_expansion(unprotected, {enable}, "tiny region enabling protection charges pre-existing dense mask and preserves outputs");
+        Vector<TerrainOperation> dense_enable = {enable, unchanged, unchanged, unchanged};
+        for (auto &entry : dense_enable)
+            entry._id = Guid::Generate();
+        Check(ApplyTerrainOperations(unprotected, dense_enable, out, result, &error, expansion_budget) && result.Changed(),
+              "tiny region enabling protection scans only its affected cells on a dense unprotected mask");
         unprotected = guarded;
         unprotected._masks[0]._protected = false;
         auto grow_unprotected = grow;
         grow_unprotected._mask_protected = false;
-        reject_expansion(unprotected, {grow_unprotected, enable}, "unprotected growth before enabling protection retains its per-GUID nonzero bound");
+        Vector<TerrainOperation> unprotected_growth = {grow_unprotected, enable, unchanged, unchanged};
+        for (auto &entry : unprotected_growth)
+            entry._id = Guid::Generate();
+        Check(ApplyTerrainOperations(unprotected, unprotected_growth, out, result, &error, expansion_budget),
+              "full unprotected growth followed by local protection remains within the actual bounded footprint");
         auto sparse_growth = grow;
         sparse_growth._region._kind = ETerrainRegion::kRectangle;
         sparse_growth._region._center = {2.0f, 2.0f};
@@ -302,7 +310,7 @@ namespace
         rule._layer = rock._guid;
         rule._mask_include = mask._mask;
         paint._rules.push_back(rule);
-        TerrainRecipe recipe;
+        TerrainRecipeV1 recipe;
         recipe._base = source;
         recipe._base_hash = TerrainContentHash(source);
         recipe._operations = {mask, paint};
@@ -313,13 +321,12 @@ namespace
         recipe._baked_content_hash = TerrainContentHash(out);
         String json;
         Check(SerializeTerrainRecipe(recipe, json), "M5 recipe serializes operations");
-        TerrainRecipe restored;
+        TerrainRecipeV1 restored;
         Check(DeserializeTerrainRecipe(json, restored), "M5 recipe deserializes operations");
         TerrainData repeated;
         Check(ReplayTerrainRecipe(restored, repeated, result) && TerrainContentHash(repeated) == recipe._baked_content_hash &&
               repeated._masks[0]._values == out._masks[0]._values, "fixed base replay reproduces masks and layer bytes");
         recipe._base = out;
-        recipe._base._recipe_json.clear();
         recipe._base_hash = TerrainContentHash(out);
         recipe._operations.clear();
         Check(SerializeTerrainRecipe(recipe, json) && DeserializeTerrainRecipe(json, restored) &&

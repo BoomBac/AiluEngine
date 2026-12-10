@@ -890,12 +890,13 @@ namespace Ailu::Editor::TerrainAutomationAnalysis
             }
             else if (check == "recipe_consistency")
             {
-                if (data._recipe_json.empty())
+                if (!asset.GetRecipe())
                     error = "no authoring recipe; baked data remains authoritative";
                 else
                 {
-                    TerrainRecipe recipe;
-                    valid = DeserializeTerrainRecipe(data._recipe_json, recipe, &error) && recipe._baked_content_hash == TerrainContentHash(data);
+                    TerrainRecipeV1 recipe;
+                    valid = ExportTerrainRecipeV1(*asset.GetRecipe(), recipe, &error) &&
+                        recipe._baked_content_hash == TerrainContentHash(data);
                     if (valid)
                     {
                         TerrainData replayed;

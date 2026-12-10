@@ -16,6 +16,32 @@ namespace Ailu
             return false;
         }
 
+        f32 CellError(const TerrainData &data, const TerrainLodNode &node, u32 cell_x, u32 cell_z)
+        {
+            const u32 stride = 1u << node._lod, width = data._height_resolution.x;
+            const u32 x_start = cell_x * stride, z_start = cell_z * stride;
+            const f32 *heights = data._heights.data();
+            const size_t row = static_cast<size_t>(node._cell_origin.y + z_start) * width + node._cell_origin.x + x_start;
+            const double h00 = heights[row], h10 = heights[row + stride];
+            const double h01 = heights[row + static_cast<size_t>(stride) * width];
+            const double h11 = heights[row + static_cast<size_t>(stride) * width + stride];
+            const double inv_stride = 1.0 / stride;
+            double maximum_error = 0.0;
+            for (u32 z = z_start; z <= z_start + stride; ++z)
+            {
+                const size_t z_row = static_cast<size_t>(node._cell_origin.y + z) * width + node._cell_origin.x;
+                const double v = double(z - z_start) * inv_stride;
+                for (u32 x = x_start; x <= x_start + stride; ++x)
+                {
+                    const f32 height = heights[z_row + x];
+                    const double u = double(x - x_start) * inv_stride;
+                    const double approximation = v >= u ? h00 + v * (h01 - h00) + u * (h11 - h01) : h00 + u * (h10 - h00) + v * (h11 - h10);
+                    maximum_error = std::max(maximum_error, std::abs(height - approximation));
+                }
+            }
+            return maximum_error == 0.0 ? 0.0f : std::nextafter(static_cast<f32>(maximum_error), std::numeric_limits<f32>::infinity());
+        }
+
         u32 BuildNode(const TerrainData &data, TerrainLodData &tree, Math::Vector2UInt origin, u32 lod)
         {
             const u32 index = static_cast<u32>(tree._nodes.size());
@@ -23,47 +49,65 @@ namespace Ailu
             TerrainLodNode node;
             node._cell_origin = origin;
             node._lod = lod;
-            node._min_height = std::numeric_limits<f32>::infinity();
-            node._max_height = -std::numeric_limits<f32>::infinity();
             const u32 stride = 1u << lod, cells = kTerrainPatchCells * stride, width = data._height_resolution.x;
-            double maximum_error = 0.0;
-            for (u32 z = 0u; z <= cells; ++z)
-            {
-                for (u32 x = 0u; x <= cells; ++x)
-                {
-                    const f32 height = data._heights[static_cast<size_t>(origin.y + z) * width + origin.x + x];
-                    node._min_height = std::min(node._min_height, height);
-                    node._max_height = std::max(node._max_height, height);
-                    if (lod == 0u)
-                    {
-                        continue;
-                    }
-                    const u32 coarse_x = std::min(x / stride, kTerrainPatchCells - 1u);
-                    const u32 coarse_z = std::min(z / stride, kTerrainPatchCells - 1u);
-                    const double u = double(x - coarse_x * stride) / stride, v = double(z - coarse_z * stride) / stride;
-                    const size_t row = static_cast<size_t>(origin.y + coarse_z * stride) * width + origin.x + coarse_x * stride;
-                    const double h00 = data._heights[row], h10 = data._heights[row + stride];
-                    const double h01 = data._heights[row + static_cast<size_t>(stride) * width];
-                    const double h11 = data._heights[row + static_cast<size_t>(stride) * width + stride];
-                    const double approximation = v >= u ? h00 + v * (h01 - h00) + u * (h11 - h01) : h00 + u * (h10 - h00) + v * (h11 - h10);
-                    maximum_error = std::max(maximum_error, std::abs(height - approximation));
-                }
-            }
-            node._geometric_error = maximum_error == 0.0 ? 0.0f : std::nextafter(static_cast<f32>(maximum_error), std::numeric_limits<f32>::infinity());
             if (lod > 0u)
             {
+                node._min_height = std::numeric_limits<f32>::infinity();
+                node._max_height = -std::numeric_limits<f32>::infinity();
                 const u32 half = cells / 2u;
                 node._children[0] = BuildNode(data, tree, origin, lod - 1u);
                 node._children[1] = BuildNode(data, tree, {origin.x + half, origin.y}, lod - 1u);
                 node._children[2] = BuildNode(data, tree, {origin.x, origin.y + half}, lod - 1u);
                 node._children[3] = BuildNode(data, tree, {origin.x + half, origin.y + half}, lod - 1u);
+                node._error_cache_index = static_cast<u32>(tree._cell_error_cache.size());
+                tree._cell_error_cache.emplace_back();
+                auto &cache = tree._cell_error_cache.back();
+                for (u32 cell_z = 0u; cell_z < kTerrainPatchCells; ++cell_z)
+                {
+                    for (u32 cell_x = 0u; cell_x < kTerrainPatchCells; ++cell_x)
+                    {
+                        cache[cell_z * kTerrainPatchCells + cell_x] = CellError(data, node, cell_x, cell_z);
+                        node._geometric_error = std::max(node._geometric_error, cache[cell_z * kTerrainPatchCells + cell_x]);
+                    }
+                }
                 for (const u32 child : node._children)
                 {
+                    node._min_height = std::min(node._min_height, tree._nodes[child]._min_height);
+                    node._max_height = std::max(node._max_height, tree._nodes[child]._max_height);
                     node._geometric_error = std::max(node._geometric_error, tree._nodes[child]._geometric_error);
+                }
+            }
+            else
+            {
+                node._min_height = std::numeric_limits<f32>::infinity();
+                node._max_height = -std::numeric_limits<f32>::infinity();
+                for (u32 z = 0u; z <= cells; ++z)
+                {
+                    for (u32 x = 0u; x <= cells; ++x)
+                    {
+                        const f32 height = data._heights[static_cast<size_t>(origin.y + z) * width + origin.x + x];
+                        node._min_height = std::min(node._min_height, height);
+                        node._max_height = std::max(node._max_height, height);
+                    }
                 }
             }
             tree._nodes[index] = node;
             return index;
+        }
+
+        bool RectIntersectsNode(const TerrainEditRect &rect, const TerrainLodNode &node)
+        {
+            const u32 size = kTerrainPatchCells << node._lod;
+            return rect._minimum.x <= node._cell_origin.x + size && rect._maximum.x > node._cell_origin.x &&
+                   rect._minimum.y <= node._cell_origin.y + size && rect._maximum.y > node._cell_origin.y;
+        }
+
+        bool RectIntersectsCell(const TerrainEditRect &rect, const TerrainLodNode &node, u32 cell_x, u32 cell_z)
+        {
+            const u32 stride = 1u << node._lod;
+            const u32 min_x = node._cell_origin.x + cell_x * stride, min_z = node._cell_origin.y + cell_z * stride;
+            return rect._minimum.x <= min_x + stride && rect._maximum.x > min_x &&
+                   rect._minimum.y <= min_z + stride && rect._maximum.y > min_z;
         }
 
         bool Finite(Math::Vector3f value) { return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z); }
@@ -219,6 +263,116 @@ namespace Ailu
             }
         }
         lod = std::move(result);
+        return true;
+    }
+
+    bool UpdateTerrainLodHeights(const TerrainData &data, const Vector<TerrainEditRect> &dirty_height_regions,
+                                 TerrainLodData &lod, String *error)
+    {
+        if (data._height_resolution.x != lod._height_resolution.x || data._height_resolution.y != lod._height_resolution.y ||
+            data._size.x != lod._size.x || data._size.y != lod._size.y || !ValidTree(lod, error) ||
+            data._heights.size() != static_cast<size_t>(data._height_resolution.x) * data._height_resolution.y)
+        {
+            return Fail(error, "lod_update: source layout does not match cached topology");
+        }
+        bool has_dirty = false;
+        for (const auto &rect : dirty_height_regions)
+        {
+            if (rect.Empty())
+            {
+                continue;
+            }
+            if (rect._maximum.x > data._height_resolution.x || rect._maximum.y > data._height_resolution.y)
+            {
+                return Fail(error, "lod_update: dirty height region is outside source bounds");
+            }
+            for (u32 z = rect._minimum.y; z < rect._maximum.y; ++z)
+            {
+                for (u32 x = rect._minimum.x; x < rect._maximum.x; ++x)
+                {
+                    if (!std::isfinite(data._heights[static_cast<size_t>(z) * data._height_resolution.x + x]))
+                    {
+                        return Fail(error, "lod_update: dirty height sample is non-finite");
+                    }
+                }
+            }
+            has_dirty = true;
+        }
+        if (!has_dirty)
+        {
+            return true;
+        }
+
+        Vector<u32> touched;
+        touched.reserve(lod._nodes.size());
+        for (u32 index = 0u; index < lod._nodes.size(); ++index)
+        {
+            const auto &node = lod._nodes[index];
+            if (std::any_of(dirty_height_regions.begin(), dirty_height_regions.end(), [&](const auto &rect)
+                { return !rect.Empty() && RectIntersectsNode(rect, node); }))
+            {
+                touched.push_back(index);
+            }
+        }
+        std::sort(touched.begin(), touched.end(), [&](u32 lhs, u32 rhs)
+        {
+            return lod._nodes[lhs]._lod < lod._nodes[rhs]._lod;
+        });
+        for (const u32 index : touched)
+        {
+            const auto &node = lod._nodes[index];
+            if (node._lod > 0u && (node._error_cache_index >= lod._cell_error_cache.size() ||
+                std::any_of(node._children.begin(), node._children.end(), [&](u32 child) { return child >= lod._nodes.size(); })))
+            {
+                return Fail(error, "lod_update: cached topology is incomplete");
+            }
+        }
+
+        const u32 width = data._height_resolution.x;
+        const f32 *heights = data._heights.data();
+        for (const u32 index : touched)
+        {
+            auto &node = lod._nodes[index];
+            if (node._lod == 0u)
+            {
+                node._min_height = std::numeric_limits<f32>::infinity();
+                node._max_height = -std::numeric_limits<f32>::infinity();
+                for (u32 z = 0u; z <= kTerrainPatchCells; ++z)
+                {
+                    const size_t row = static_cast<size_t>(node._cell_origin.y + z) * width + node._cell_origin.x;
+                    for (u32 x = 0u; x <= kTerrainPatchCells; ++x)
+                    {
+                        const f32 height = heights[row + x];
+                        node._min_height = std::min(node._min_height, height);
+                        node._max_height = std::max(node._max_height, height);
+                    }
+                }
+                node._geometric_error = 0.0f;
+                continue;
+            }
+            auto &cache = lod._cell_error_cache[node._error_cache_index];
+            node._geometric_error = 0.0f;
+            node._min_height = std::numeric_limits<f32>::infinity();
+            node._max_height = -std::numeric_limits<f32>::infinity();
+            for (u32 cell_z = 0u; cell_z < kTerrainPatchCells; ++cell_z)
+            {
+                for (u32 cell_x = 0u; cell_x < kTerrainPatchCells; ++cell_x)
+                {
+                    if (std::any_of(dirty_height_regions.begin(), dirty_height_regions.end(), [&](const auto &rect)
+                        { return !rect.Empty() && RectIntersectsCell(rect, node, cell_x, cell_z); }))
+                    {
+                        cache[cell_z * kTerrainPatchCells + cell_x] = CellError(data, node, cell_x, cell_z);
+                    }
+                    node._geometric_error = std::max(node._geometric_error, cache[cell_z * kTerrainPatchCells + cell_x]);
+                }
+            }
+            for (const u32 child : node._children)
+            {
+                node._min_height = std::min(node._min_height, lod._nodes[child]._min_height);
+                node._max_height = std::max(node._max_height, lod._nodes[child]._max_height);
+                node._geometric_error = std::max(node._geometric_error, lod._nodes[child]._geometric_error);
+            }
+        }
         return true;
     }
 

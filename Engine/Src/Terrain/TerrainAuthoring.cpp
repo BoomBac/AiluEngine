@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <map>
 #include <set>
@@ -17,10 +18,36 @@ namespace Ailu
     {
         constexpr f64 kPi = 3.14159265358979323846;
         constexpr u64 kMaxRecipeBytes = 32ull * 1024ull * 1024ull;
-        bool Fail(String *error, const char *message)
+        constexpr u64 kMaxRecipeBaseMetadataBytes = 4ull * 1024ull * 1024ull;
+        constexpr u32 kTerrainRecipeSidecarHeaderBytes = 56u;
+        void WriteLe32(Vector<u8> &bytes, size_t offset, u32 value)
+        {
+            for (u32 index = 0u; index < 4u; ++index)
+                bytes[offset + index] = static_cast<u8>(value >> (index * 8u));
+        }
+        void WriteLe64(Vector<u8> &bytes, size_t offset, u64 value)
+        {
+            for (u32 index = 0u; index < 8u; ++index)
+                bytes[offset + index] = static_cast<u8>(value >> (index * 8u));
+        }
+        u32 ReadLe32(std::span<const u8> bytes, size_t offset)
+        {
+            u32 value = 0u;
+            for (u32 index = 0u; index < 4u; ++index)
+                value |= u32(bytes[offset + index]) << (index * 8u);
+            return value;
+        }
+        u64 ReadLe64(std::span<const u8> bytes, size_t offset)
+        {
+            u64 value = 0u;
+            for (u32 index = 0u; index < 8u; ++index)
+                value |= u64(bytes[offset + index]) << (index * 8u);
+            return value;
+        }
+        bool Fail(String *error, StringView message)
         {
             if (error)
-                *error = message;
+                *error = String(message);
             return false;
         }
         bool Finite(f32 value) { return std::isfinite(value); }
@@ -85,6 +112,40 @@ namespace Ailu
                 rect._maximum.x = std::max(rect._maximum.x, x + 1u);
                 rect._maximum.y = std::max(rect._maximum.y, z + 1u);
             }
+        }
+        void IncludeRect(TerrainEditRect &target, const TerrainEditRect &source)
+        {
+            if (source.Empty())
+                return;
+            if (target.Empty())
+                target = source;
+            else
+            {
+                target._minimum.x = std::min(target._minimum.x, source._minimum.x);
+                target._minimum.y = std::min(target._minimum.y, source._minimum.y);
+                target._maximum.x = std::max(target._maximum.x, source._maximum.x);
+                target._maximum.y = std::max(target._maximum.y, source._maximum.y);
+            }
+        }
+        void IncludeBlocks(const TerrainEditRect &rect, std::set<std::pair<u32, u32>> &blocks)
+        {
+            if (rect.Empty())
+                return;
+            const u32 first_x = rect._minimum.x / kTerrainEditBlockSize;
+            const u32 first_z = rect._minimum.y / kTerrainEditBlockSize;
+            const u32 last_x = (rect._maximum.x - 1u) / kTerrainEditBlockSize;
+            const u32 last_z = (rect._maximum.y - 1u) / kTerrainEditBlockSize;
+            for (u32 z = first_z; z <= last_z; ++z)
+            {
+                for (u32 x = first_x; x <= last_x; ++x)
+                    blocks.emplace(x, z);
+            }
+        }
+        TerrainEditRect BlockRect(u32 block_x, u32 block_z, Math::Vector2UInt resolution)
+        {
+            const Math::Vector2UInt minimum{block_x * kTerrainEditBlockSize, block_z * kTerrainEditBlockSize};
+            return {minimum, {std::min(resolution.x, minimum.x + kTerrainEditBlockSize),
+                              std::min(resolution.y, minimum.y + kTerrainEditBlockSize)}};
         }
         struct PathNearest
         {
@@ -309,21 +370,35 @@ namespace Ailu
             const u32 z_begin = rect._minimum.y > rz ? rect._minimum.y - rz : 0u;
             const u32 z_end = std::min(height, rect._maximum.y + rz);
             const u32 roi_width = rect._maximum.x - rect._minimum.x;
+            const u32 x_begin = rect._minimum.x > rx ? rect._minimum.x - rx : 0u;
+            const u32 x_end = std::min(width, rect._maximum.x + rx + 1u);
+            const u32 frozen_width = x_end - x_begin;
+            Vector<f32> frozen_patch(size_t(z_end - z_begin) * frozen_width);
             Vector<f64> horizontal(size_t(z_end - z_begin) * roi_width);
             for (u32 iteration = 0u; iteration < op._smooth_iterations; ++iteration)
             {
-                const auto frozen = data._heights;
+                for (u32 z = z_begin; z < z_end; ++z)
+                {
+                    const size_t source_index = size_t(z) * width + x_begin;
+                    const size_t patch_index = size_t(z - z_begin) * frozen_width;
+                    std::copy_n(data._heights.begin() + source_index, frozen_width, frozen_patch.begin() + patch_index);
+                }
+                const auto frozen = [&](i64 x, u32 z)
+                {
+                    const u32 sx = static_cast<u32>(std::clamp(x, i64(0), i64(width - 1u)));
+                    return frozen_patch[size_t(z - z_begin) * frozen_width + sx - x_begin];
+                };
                 for (u32 z = z_begin; z < z_end; ++z)
                 {
                     f64 sum = 0.0;
                     const i64 first_x = rect._minimum.x;
                     for (i64 x = first_x - rx; x <= first_x + rx; ++x)
-                        sum += frozen[size_t(z) * width + static_cast<size_t>(std::clamp(x, i64(0), i64(width - 1u)))];
+                        sum += frozen(x, z);
                     for (u32 x = rect._minimum.x; x < rect._maximum.x; ++x)
                     {
                         horizontal[size_t(z - z_begin) * roi_width + x - rect._minimum.x] = sum / (2ull * rx + 1ull);
-                        sum -= frozen[size_t(z) * width + static_cast<size_t>(std::clamp(i64(x) - rx, i64(0), i64(width - 1u)))];
-                        sum += frozen[size_t(z) * width + static_cast<size_t>(std::clamp(i64(x) + rx + 1, i64(0), i64(width - 1u)))];
+                        sum -= frozen(i64(x) - rx, z);
+                        sum += frozen(i64(x) + rx + 1, z);
                     }
                 }
                 for (u32 x = rect._minimum.x; x < rect._maximum.x; ++x)
@@ -340,7 +415,7 @@ namespace Ailu
                     {
                         const Math::Vector2f p{x * data._size.x / (width - 1u), z * data._size.y / (height - 1u)};
                         const f32 w = TerrainRegionCoverage(op._region, p) * op._strength;
-                        data._heights[size_t(z) * width + x] = static_cast<f32>(std::lerp(f64(frozen[size_t(z) * width + x]),
+                        data._heights[size_t(z) * width + x] = static_cast<f32>(std::lerp(f64(frozen(x, z)),
                                                                                                      sum / (2ull * rz + 1ull), f64(w)));
                         if (z + 1u < rect._maximum.y)
                         {
@@ -350,6 +425,70 @@ namespace Ailu
                     }
                 }
             }
+        }
+
+        bool ValidateProtectedChangesInRect(const TerrainData &before, const TerrainData &after, TerrainEditRect dirty,
+                                            bool edits_heights, String *error)
+        {
+            const u32 cell_width = before._weight_resolution.x;
+            const u32 cell_height = before._weight_resolution.y;
+            if (edits_heights)
+            {
+                dirty._minimum.x = dirty._minimum.x > 0u ? dirty._minimum.x - 1u : 0u;
+                dirty._minimum.y = dirty._minimum.y > 0u ? dirty._minimum.y - 1u : 0u;
+                dirty._maximum.x = std::min(dirty._maximum.x, cell_width);
+                dirty._maximum.y = std::min(dirty._maximum.y, cell_height);
+            }
+            for (const auto &mask : before._masks)
+            {
+                if (!mask._protected)
+                    continue;
+                const auto *next = FindTerrainMask(after, mask._guid);
+                if (!next || !next->_protected || next->_name != mask._name)
+                {
+                    if (error)
+                        *error = "protected_mask:" + mask._guid.ToString() + " metadata removal/downgrade requires destructive authorization";
+                    return false;
+                }
+                for (u32 z = dirty._minimum.y; z < dirty._maximum.y; ++z)
+                {
+                    for (u32 x = dirty._minimum.x; x < dirty._maximum.x; ++x)
+                    {
+                        const size_t cell = size_t(z) * cell_width + x;
+                        if (mask._values[cell] == 0u)
+                            continue;
+                        const size_t sample = size_t(z) * before._height_resolution.x + x;
+                        bool changed = false;
+                        if (edits_heights)
+                        {
+                            for (const size_t index : {sample, sample + 1u, sample + before._height_resolution.x,
+                                                       sample + before._height_resolution.x + 1u})
+                                changed = changed || std::bit_cast<u32>(before._heights[index]) != std::bit_cast<u32>(after._heights[index]);
+                        }
+                        for (u32 layer = 0u; layer < 4u; ++layer)
+                            changed = changed || before._weights[cell * 4u + layer] != after._weights[cell * 4u + layer];
+                        for (const auto &old_mask : before._masks)
+                        {
+                            const auto *new_mask = FindTerrainMask(after, old_mask._guid);
+                            changed = changed || !new_mask || old_mask._values[cell] != new_mask->_values[cell];
+                        }
+                        for (const auto &new_mask : after._masks)
+                        {
+                            if (!FindTerrainMask(before, new_mask._guid) && new_mask._values[cell] != 0u)
+                                changed = true;
+                        }
+                        if (changed)
+                        {
+                            if (error)
+                                *error = "protected_mask:" + mask._guid.ToString() + " conflict_cells:1 cell_bounds:[" +
+                                    std::to_string(x) + "," + std::to_string(z) + "," + std::to_string(x + 1u) + "," +
+                                    std::to_string(z + 1u) + "]";
+                            return false;
+                        }
+                    }
+                }
+            }
+            return true;
         }
     }
 
@@ -602,111 +741,109 @@ namespace Ailu
         return true;
     }
 
-    bool ApplyTerrainOperations(const TerrainData &source, std::span<const TerrainOperation> operations, TerrainData &output,
-                                TerrainEditResult &result, String *error, const TerrainEditBudget &budget)
+    namespace
     {
-        if (!ValidateTerrainData(source, error) || operations.size() > budget._max_operations)
-            return Fail(error, "Invalid source or terrain operation count exceeds budget");
-        u64 source_bytes = source._heights.size() * sizeof(f32) + source._weights.size() + source._recipe_json.size() +
-                           source._import_source.size() + source._import_encoding.size() + source._layers.size() * sizeof(TerrainLayer);
-        for (const auto &layer : source._layers)
-            source_bytes += layer._name.size() + layer._guid.ToString().size() + layer._albedo.ToString().size() +
-                            layer._normal.ToString().size() + layer._mask.ToString().size();
-        for (const auto &mask : source._masks)
-            source_bytes += mask._values.size() + sizeof(TerrainMask) + mask._name.size() + mask._guid.ToString().size();
-        std::set<Guid> planned_masks;
-        for (const auto &mask : source._masks)
-            planned_masks.insert(mask._guid);
-        for (const auto &op : operations)
+        bool ValidateOperationsAndBudget(const TerrainData &source, std::span<const TerrainOperation> operations,
+                                         const TerrainEditBudget &budget, String *error)
         {
-            if (op._enabled && op._strength > 0.0f && op._kind == ETerrainOperation::kGenerateMask && planned_masks.insert(op._mask).second)
-                source_bytes += u64(source._weight_resolution.x) * source._weight_resolution.y + sizeof(TerrainMask) + op._mask_name.size() + 64u;
-        }
-        if (source_bytes > budget._max_working_bytes / 4u || planned_masks.size() > 8u)
-            return Fail(error, "Terrain working memory or mask count exceeds budget");
-        std::set<Guid> ids;
-        u64 visits = 0u;
-        u64 protected_masks = 0u, protected_cells = 0u;
-        std::set<Guid> protection_ids;
-        std::map<Guid, u64> mask_cell_bounds;
-        const u64 mask_cells = u64(source._weight_resolution.x) * source._weight_resolution.y;
-        for (const auto &mask : source._masks)
-        {
-            const u64 nonzero_cells = std::count_if(mask._values.begin(), mask._values.end(), [](u8 value) { return value != 0u; });
-            mask_cell_bounds.emplace(mask._guid, nonzero_cells);
-            if (mask._protected)
+            if (operations.size() > budget._max_operations)
+                return Fail(error, "Invalid source or terrain operation count exceeds budget");
+            u64 source_bytes = source._heights.size() * sizeof(f32) + source._weights.size() +
+                               source._import_source.size() + source._import_encoding.size() + source._layers.size() * sizeof(TerrainLayer);
+            for (const auto &layer : source._layers)
+                source_bytes += layer._name.size() + layer._guid.ToString().size() + layer._albedo.ToString().size() +
+                                layer._normal.ToString().size() + layer._mask.ToString().size();
+            for (const auto &mask : source._masks)
+                source_bytes += mask._values.size() + sizeof(TerrainMask) + mask._name.size() + mask._guid.ToString().size();
+            std::set<Guid> planned_masks;
+            for (const auto &mask : source._masks)
+                planned_masks.insert(mask._guid);
+            for (const auto &op : operations)
             {
-                ++protected_masks;
-                protected_cells += nonzero_cells;
-                protection_ids.insert(mask._guid);
+                if (op._enabled && op._strength > 0.0f && op._kind == ETerrainOperation::kGenerateMask && planned_masks.insert(op._mask).second)
+                    source_bytes += u64(source._weight_resolution.x) * source._weight_resolution.y + sizeof(TerrainMask) + op._mask_name.size() + 64u;
             }
-        }
-        for (const auto &op : operations)
-        {
-            if (!ValidateOperation(op, source, error) || !ids.insert(op._id).second)
-                return Fail(error, "Invalid terrain operation or duplicate operation ID");
-            const bool weights = op._kind == ETerrainOperation::kPaintLayer || op._kind == ETerrainOperation::kPaintByRule ||
-                                 op._kind == ETerrainOperation::kGenerateMask;
-            const auto rect = GridBounds(op._region, source, weights);
-            if (!op._enabled || rect.Empty())
-                continue;
-            u64 cost = u64(rect._maximum.x - rect._minimum.x) * (rect._maximum.y - rect._minimum.y);
-            if (op._kind == ETerrainOperation::kSmooth)
-                cost = std::max(cost, u64(source._heights.size())) * op._smooth_iterations * 2u;
-            if (op._region._kind == ETerrainRegion::kPolyline)
-                cost *= op._region._vertices.size() - 1u;
-            if (op._kind == ETerrainOperation::kPaintByRule)
-                cost *= std::max<size_t>(1u, op._rules.size());
-            if (!budget._allow_protected && protected_masks != 0u)
+            if (source_bytes > budget._max_working_bytes / 4u || planned_masks.size() > 8u)
+                return Fail(error, "Terrain working memory or mask count exceeds budget");
+            std::set<Guid> ids;
+            u64 visits = 0u;
+            u64 protected_masks = 0u;
+            std::set<Guid> protection_ids;
+            for (const auto &mask : source._masks)
             {
-                // The guard validates both complete snapshots, then scans every cell of every protected mask.
-                // Nonzero cells additionally compare four vertices, weights and mask identities/bytes.
-                cost += 2u * (u64(source._heights.size()) + source._weights.size()) +
-                        u64(source._weight_resolution.x) * source._weight_resolution.y * protected_masks +
-                        protected_cells * (8u + 2u * planned_masks.size() * planned_masks.size());
-            }
-            if (!budget._allow_protected && op._kind == ETerrainOperation::kGenerateMask && op._strength > 0.0f)
-            {
-                auto &cell_bound = mask_cell_bounds[op._mask];
-                const u64 previous_bound = cell_bound;
-                const u64 region_cells = u64(rect._maximum.x - rect._minimum.x) * (rect._maximum.y - rect._minimum.y);
-                // Set/max may grow an existing mask repeatedly, including before protection is first enabled.
-                // Retain a conservative per-GUID upper bound without charging untouched zero cells as nonzero.
-                cell_bound = std::min(mask_cells, cell_bound + region_cells);
-                if (protection_ids.contains(op._mask))
-                    protected_cells += cell_bound - previous_bound;
-                else if (op._mask_protected)
+                if (mask._protected)
                 {
-                    protection_ids.insert(op._mask);
                     ++protected_masks;
-                    protected_cells += cell_bound;
+                    protection_ids.insert(mask._guid);
                 }
             }
-            if (cost > budget._max_footprint || visits > budget._max_footprint - cost)
-                return Fail(error, "Terrain operation footprint exceeds budget");
-            visits += cost;
+            for (const auto &op : operations)
+            {
+                if (!ValidateOperation(op, source, error) || !ids.insert(op._id).second)
+                    return Fail(error, "Invalid terrain operation or duplicate operation ID");
+                const bool weights = op._kind == ETerrainOperation::kPaintLayer || op._kind == ETerrainOperation::kPaintByRule ||
+                                     op._kind == ETerrainOperation::kGenerateMask;
+                const auto rect = GridBounds(op._region, source, weights);
+                if (!op._enabled || rect.Empty())
+                    continue;
+                u64 cost = u64(rect._maximum.x - rect._minimum.x) * (rect._maximum.y - rect._minimum.y);
+                if (op._kind == ETerrainOperation::kSmooth)
+                {
+                    const u32 rx = std::min(source._height_resolution.x - 1u,
+                        static_cast<u32>(std::ceil(op._smooth_radius * (source._height_resolution.x - 1u) / source._size.x)));
+                    const u32 rz = std::min(source._height_resolution.y - 1u,
+                        static_cast<u32>(std::ceil(op._smooth_radius * (source._height_resolution.y - 1u) / source._size.y)));
+                    const u64 roi_width = rect._maximum.x - rect._minimum.x;
+                    const u64 roi_height = rect._maximum.y - rect._minimum.y;
+                    const u64 read_width = std::min<u64>(source._height_resolution.x, roi_width + 2ull * rx + 1u);
+                    const u64 read_height = std::min<u64>(source._height_resolution.y, roi_height + 2ull * rz);
+                    const u64 horizontal_visits = read_height * (2ull * rx + 1u + 2ull * roi_width);
+                    const u64 vertical_visits = roi_width * (2ull * rz + 1u + 2ull * roi_height + roi_height);
+                    cost = (read_width * read_height + horizontal_visits + vertical_visits) * op._smooth_iterations;
+                    const u64 scratch_bytes = read_width * read_height * sizeof(f32) + read_height * roi_width * sizeof(f64);
+                    if (scratch_bytes > budget._max_working_bytes - std::min(budget._max_working_bytes, source_bytes))
+                        return Fail(error, "Terrain Smooth operation scratch exceeds working memory budget");
+                }
+                if (op._region._kind == ETerrainRegion::kPolyline)
+                    cost *= op._region._vertices.size() - 1u;
+                if (op._kind == ETerrainOperation::kPaintByRule)
+                    cost *= std::max<size_t>(1u, op._rules.size());
+                if (!budget._allow_protected && protected_masks != 0u)
+                {
+                    u64 guard_width = rect._maximum.x - rect._minimum.x;
+                    u64 guard_height = rect._maximum.y - rect._minimum.y;
+                    if (!weights)
+                    {
+                        guard_width = std::min<u64>(source._weight_resolution.x,
+                            guard_width + (rect._minimum.x > 0u ? 1u : 0u));
+                        guard_height = std::min<u64>(source._weight_resolution.y,
+                            guard_height + (rect._minimum.y > 0u ? 1u : 0u));
+                    }
+                    const u64 mask_count = std::max<size_t>(1u, planned_masks.size());
+                    cost += guard_width * guard_height * protected_masks * (5u + 2u * mask_count);
+                }
+                if (!budget._allow_protected && op._kind == ETerrainOperation::kGenerateMask && op._strength > 0.0f)
+                {
+                    if (!protection_ids.contains(op._mask) && op._mask_protected)
+                    {
+                        protection_ids.insert(op._mask);
+                        ++protected_masks;
+                    }
+                }
+                if (cost > budget._max_footprint || visits > budget._max_footprint - cost)
+                    return Fail(error, "Terrain operation footprint exceeds budget");
+                visits += cost;
+            }
+            return true;
         }
-        TerrainData candidate = source;
-        for (const auto &op : operations)
+
+        bool ApplySingleOperationToData(TerrainData &candidate, const TerrainOperation &op, const TerrainEditRect &rect, bool weights,
+                                        bool &touched_mask_metadata, String *error)
         {
-            if (!op._enabled || op._strength == 0.0f)
-                continue;
-            const bool weights = op._kind == ETerrainOperation::kPaintLayer || op._kind == ETerrainOperation::kPaintByRule ||
-                                 op._kind == ETerrainOperation::kGenerateMask;
-            const auto rect = GridBounds(op._region, candidate, weights);
-            if (rect.Empty())
-                continue;
-            TerrainData protected_before;
-            const bool guarded = !budget._allow_protected && std::any_of(candidate._masks.begin(), candidate._masks.end(),
-                                                                        [](const auto &mask) { return mask._protected; });
-            if (guarded)
-                protected_before = candidate;
             if (op._kind == ETerrainOperation::kSmooth)
             {
                 SmoothHeight(candidate, op, rect);
-                if (guarded && !ValidateTerrainProtectedChanges(protected_before, candidate, false, error))
-                    return false;
-                continue;
+                return true;
             }
             i32 mask_index = -1;
             if (op._kind == ETerrainOperation::kGenerateMask)
@@ -726,11 +863,13 @@ namespace Ailu
                     mask._values.assign(size_t(candidate._weight_resolution.x) * candidate._weight_resolution.y, 0u);
                     candidate._masks.push_back(std::move(mask));
                     mask_index = static_cast<i32>(candidate._masks.size() - 1u);
+                    touched_mask_metadata = true;
                 }
                 else
                 {
                     if (candidate._masks[mask_index]._name != op._mask_name)
                         return Fail(error, "Mask stable identity cannot be renamed by GenerateMask");
+                    touched_mask_metadata = touched_mask_metadata || candidate._masks[mask_index]._protected != op._mask_protected;
                     candidate._masks[mask_index]._protected = op._mask_protected;
                 }
             }
@@ -744,6 +883,11 @@ namespace Ailu
             const f32 dx = candidate._size.x / (weights ? resolution.x : resolution.x - 1u);
             const f32 dz = candidate._size.y / (weights ? resolution.y : resolution.y - 1u);
             const f32 offset = weights ? 0.5f : 0.0f;
+            const i32 paint_layer_index = op._kind == ETerrainOperation::kPaintLayer ? LayerIndex(candidate, op._layer) : -1;
+            const u32 layer_count = static_cast<u32>(candidate._layers.size());
+            f32 *heights_ptr = candidate._heights.data();
+            u8 *weights_ptr = candidate._weights.data();
+            u8 *mask_ptr = mask_index >= 0 ? candidate._masks[mask_index]._values.data() : nullptr;
             for (u32 z = rect._minimum.y; z < rect._maximum.y; ++z)
             {
                 for (u32 x = rect._minimum.x; x < rect._maximum.x; ++x)
@@ -755,7 +899,7 @@ namespace Ailu
                     const size_t index = size_t(z) * resolution.x + x;
                     if (op._kind == ETerrainOperation::kGenerateMask)
                     {
-                        auto &value = candidate._masks[mask_index]._values[index];
+                        auto &value = mask_ptr[index];
                         const f32 target = op._mask_value;
                         const f32 next = op._mask_blend == ETerrainMaskBlend::kSet ? std::lerp(f32(value), target, w) :
                                          op._mask_blend == ETerrainMaskBlend::kMax ? std::max(f32(value), target * w) :
@@ -765,15 +909,15 @@ namespace Ailu
                     else if (weights)
                     {
                         std::array<f32, 4> value = {};
-                        for (u32 layer = 0u; layer < candidate._layers.size(); ++layer)
-                            value[layer] = candidate._weights[index * 4u + layer] / 255.0f;
+                        for (u32 layer = 0u; layer < layer_count; ++layer)
+                            value[layer] = weights_ptr[index * 4u + layer] / 255.0f;
                         const auto paint = [&](i32 target, f32 factor)
                         {
-                            for (u32 layer = 0u; layer < candidate._layers.size(); ++layer)
+                            for (u32 layer = 0u; layer < layer_count; ++layer)
                                 value[layer] = std::lerp(value[layer], layer == static_cast<u32>(target) ? 1.0f : 0.0f, factor);
                         };
                         if (op._kind == ETerrainOperation::kPaintLayer)
-                            paint(LayerIndex(candidate, op._layer), w);
+                            paint(paint_layer_index, w);
                         else
                         {
                             if (op._reset_to_base)
@@ -795,13 +939,13 @@ namespace Ailu
                             }
                         }
                         std::array<u8, 4> quantized;
-                        if (!QuantizeTerrainWeights(value, static_cast<u32>(candidate._layers.size()), quantized))
+                        if (!QuantizeTerrainWeights(value, layer_count, quantized))
                             return Fail(error, "Terrain weight quantization failed");
-                        std::copy(quantized.begin(), quantized.end(), candidate._weights.begin() + index * 4u);
+                        std::memcpy(weights_ptr + index * 4u, quantized.data(), 4u);
                     }
                     else
                     {
-                        f32 &height = candidate._heights[index];
+                        f32 &height = heights_ptr[index];
                         switch (op._kind)
                         {
                         case ETerrainOperation::kSetHeight:
@@ -834,31 +978,549 @@ namespace Ailu
                     }
                 }
             }
-            if (!ValidateTerrainData(candidate, error) ||
-                (guarded && !ValidateTerrainProtectedChanges(protected_before, candidate, false, error)))
+            return true;
+        }
+    }
+
+    bool ApplyTerrainOperations(const TerrainData &source, std::span<const TerrainOperation> operations, TerrainData &output,
+                                TerrainEditResult &result, String *error, const TerrainEditBudget &budget)
+    {
+        if (!ValidateTerrainData(source, error) || !ValidateOperationsAndBudget(source, operations, budget, error))
+            return false;
+        TerrainData candidate = source;
+        std::set<std::pair<u32, u32>> touched_height_blocks;
+        std::set<std::pair<u32, u32>> touched_weight_blocks;
+        std::map<Guid, std::set<std::pair<u32, u32>>> touched_mask_blocks;
+        bool touched_mask_metadata = false;
+        for (const auto &op : operations)
+        {
+            if (!op._enabled || op._strength == 0.0f)
+                continue;
+            const bool weights = op._kind == ETerrainOperation::kPaintLayer || op._kind == ETerrainOperation::kPaintByRule ||
+                                 op._kind == ETerrainOperation::kGenerateMask;
+            const auto rect = GridBounds(op._region, candidate, weights);
+            if (rect.Empty())
+                continue;
+            if (op._kind == ETerrainOperation::kGenerateMask)
+                IncludeBlocks(rect, touched_mask_blocks[op._mask]);
+            else if (weights)
+                IncludeBlocks(rect, touched_weight_blocks);
+            else
+                IncludeBlocks(rect, touched_height_blocks);
+            TerrainData protected_before;
+            const bool guarded = !budget._allow_protected && std::any_of(candidate._masks.begin(), candidate._masks.end(),
+                                                                        [](const auto &mask) { return mask._protected; });
+            if (guarded)
+                protected_before = candidate;
+            if (!ApplySingleOperationToData(candidate, op, rect, weights, touched_mask_metadata, error))
+                return false;
+            if (guarded && !ValidateTerrainProtectedChanges(protected_before, candidate, false, error))
                 return false;
         }
         if (!ValidateTerrainData(candidate, error))
             return false;
         TerrainEditResult changes;
-        for (u32 z = 0u; z < source._height_resolution.y; ++z)
+        changes._mask_metadata_changed = touched_mask_metadata || source._masks.size() != candidate._masks.size();
+        const auto add_tiles = [&](const TerrainEditRect &rect, bool heights, std::set<std::pair<u32, u32>> &tiles)
         {
-            for (u32 x = 0u; x < source._height_resolution.x; ++x)
+            if (rect.Empty())
+                return;
+            for (const auto tile : TerrainDirtyTiles(source, rect._minimum, {rect._maximum.x - 1u, rect._maximum.y - 1u}, heights))
+                tiles.emplace(tile.x, tile.y);
+        };
+        std::set<std::pair<u32, u32>> tiles;
+        const f32 *source_heights = source._heights.data();
+        const f32 *candidate_heights = candidate._heights.data();
+        for (const auto &[block_x, block_z] : touched_height_blocks)
+        {
+            const auto rect = BlockRect(block_x, block_z, source._height_resolution);
+            bool changed = false;
+            for (u32 z = rect._minimum.y; z < rect._maximum.y; ++z)
             {
-                const size_t index = size_t(z) * source._height_resolution.x + x;
-                if (std::bit_cast<u32>(source._heights[index]) != std::bit_cast<u32>(candidate._heights[index]))
+                const size_t row_base = size_t(z) * source._height_resolution.x;
+                for (u32 x = rect._minimum.x; x < rect._maximum.x; ++x)
                 {
+                    const size_t index = row_base + x;
+                    if (std::bit_cast<u32>(source_heights[index]) == std::bit_cast<u32>(candidate_heights[index]))
+                        continue;
                     ++changes._changed_samples;
                     Include(changes._dirty_height_samples, x, z);
+                    changed = true;
+                }
+            }
+            if (changed)
+            {
+                changes._dirty_height_blocks.push_back(rect);
+                add_tiles(rect, true, tiles);
+            }
+        }
+        const u8 *source_weights = source._weights.data();
+        const u8 *candidate_weights = candidate._weights.data();
+        for (const auto &[block_x, block_z] : touched_weight_blocks)
+        {
+            const auto rect = BlockRect(block_x, block_z, source._weight_resolution);
+            bool changed = false;
+            for (u32 z = rect._minimum.y; z < rect._maximum.y; ++z)
+            {
+                const size_t row_base = size_t(z) * source._weight_resolution.x;
+                for (u32 x = rect._minimum.x; x < rect._maximum.x; ++x)
+                {
+                    const size_t index = (row_base + x) * 4u;
+                    if (std::memcmp(source_weights + index, candidate_weights + index, 4u) == 0)
+                        continue;
+                    ++changes._changed_weight_texels;
+                    Include(changes._dirty_weight_texels, x, z);
+                    changed = true;
+                }
+            }
+            if (changed)
+            {
+                changes._dirty_weight_blocks.push_back(rect);
+                add_tiles(rect, false, tiles);
+            }
+        }
+        for (const auto &[mask_guid, blocks] : touched_mask_blocks)
+        {
+            const auto *mask = FindTerrainMask(candidate, mask_guid);
+            const auto *old = FindTerrainMask(source, mask_guid);
+            changes._mask_metadata_changed = changes._mask_metadata_changed || !mask || !old || mask->_name != old->_name || mask->_protected != old->_protected;
+            if (!mask)
+                continue;
+            for (const auto &[block_x, block_z] : blocks)
+            {
+                const auto rect = BlockRect(block_x, block_z, source._weight_resolution);
+                bool changed = false;
+                for (u32 z = rect._minimum.y; z < rect._maximum.y; ++z)
+                {
+                    for (u32 x = rect._minimum.x; x < rect._maximum.x; ++x)
+                    {
+                        const size_t index = size_t(z) * source._weight_resolution.x + x;
+                        if ((old ? old->_values[index] : 0u) == mask->_values[index])
+                            continue;
+                        ++changes._changed_mask_texels;
+                        Include(changes._dirty_mask_texels, x, z);
+                        changed = true;
+                    }
+                }
+                if (changed)
+                {
+                    changes._dirty_mask_blocks.push_back({mask_guid, rect});
+                    add_tiles(rect, false, tiles);
                 }
             }
         }
-        for (u32 z = 0u; z < source._weight_resolution.y; ++z)
+        for (const auto &[x, z] : tiles)
+            changes._affected_tiles.push_back({x, z});
+        output = std::move(candidate);
+        result = std::move(changes);
+        if (error)
+            error->clear();
+        return true;
+    }
+
+    bool ApplyTerrainOperationsIncremental(TerrainData &working, std::span<const TerrainOperation> operations,
+                                           TerrainEditResult &result, String *error, const TerrainEditBudget &budget)
+    {
+        const bool has_protected_masks = !budget._allow_protected &&
+            std::any_of(working._masks.begin(), working._masks.end(), [](const auto &mask) { return mask._protected; });
+        const bool has_generate_mask = std::any_of(operations.begin(), operations.end(),
+            [](const auto &op) { return op._kind == ETerrainOperation::kGenerateMask; });
+        if (has_protected_masks || has_generate_mask)
         {
-            for (u32 x = 0u; x < source._weight_resolution.x; ++x)
+            TerrainData candidate;
+            if (!ApplyTerrainOperations(working, operations, candidate, result, error, budget))
+                return false;
+            working = std::move(candidate);
+            return true;
+        }
+        if (!ValidateTerrainMetadata(working, error) || !ValidateOperationsAndBudget(working, operations, budget, error))
+            return false;
+
+        std::set<std::pair<u32, u32>> touched_height_blocks;
+        std::set<std::pair<u32, u32>> touched_weight_blocks;
+        struct OpDispatch
+        {
+            const TerrainOperation *_op = nullptr;
+            TerrainEditRect _rect;
+            bool _weights = false;
+        };
+        Vector<OpDispatch> dispatches;
+        dispatches.reserve(operations.size());
+        for (const auto &op : operations)
+        {
+            if (!op._enabled || op._strength == 0.0f)
+                continue;
+            const bool weights = op._kind == ETerrainOperation::kPaintLayer || op._kind == ETerrainOperation::kPaintByRule;
+            const auto rect = GridBounds(op._region, working, weights);
+            if (rect.Empty())
+                continue;
+            if (weights)
+                IncludeBlocks(rect, touched_weight_blocks);
+            else
+                IncludeBlocks(rect, touched_height_blocks);
+            dispatches.push_back({&op, rect, weights});
+        }
+
+        struct SavedBlock
+        {
+            TerrainEditRect _rect;
+            Vector<u8> _bytes;
+        };
+        Vector<SavedBlock> saved_height_blocks;
+        saved_height_blocks.reserve(touched_height_blocks.size());
+        for (const auto &[block_x, block_z] : touched_height_blocks)
+        {
+            SavedBlock block;
+            block._rect = BlockRect(block_x, block_z, working._height_resolution);
+            const u32 width = block._rect._maximum.x - block._rect._minimum.x;
+            const u32 height = block._rect._maximum.y - block._rect._minimum.y;
+            const size_t row_bytes = size_t(width) * sizeof(f32);
+            block._bytes.resize(row_bytes * height);
+            for (u32 row = 0u; row < height; ++row)
             {
-                const size_t index = (size_t(z) * source._weight_resolution.x + x) * 4u;
-                if (!std::equal(source._weights.begin() + index, source._weights.begin() + index + 4u, candidate._weights.begin() + index))
+                const size_t src_offset = size_t(block._rect._minimum.y + row) * working._height_resolution.x + block._rect._minimum.x;
+                std::memcpy(block._bytes.data() + size_t(row) * row_bytes, working._heights.data() + src_offset, row_bytes);
+            }
+            saved_height_blocks.push_back(std::move(block));
+        }
+
+        Vector<SavedBlock> saved_weight_blocks;
+        saved_weight_blocks.reserve(touched_weight_blocks.size());
+        for (const auto &[block_x, block_z] : touched_weight_blocks)
+        {
+            SavedBlock block;
+            block._rect = BlockRect(block_x, block_z, working._weight_resolution);
+            const u32 width = block._rect._maximum.x - block._rect._minimum.x;
+            const u32 height = block._rect._maximum.y - block._rect._minimum.y;
+            const size_t row_bytes = size_t(width) * 4u;
+            block._bytes.resize(row_bytes * height);
+            for (u32 row = 0u; row < height; ++row)
+            {
+                const size_t src_offset = (size_t(block._rect._minimum.y + row) * working._weight_resolution.x + block._rect._minimum.x) * 4u;
+                std::memcpy(block._bytes.data() + size_t(row) * row_bytes, working._weights.data() + src_offset, row_bytes);
+            }
+            saved_weight_blocks.push_back(std::move(block));
+        }
+
+        const auto rollback = [&]()
+        {
+            for (const auto &block : saved_height_blocks)
+            {
+                const u32 width = block._rect._maximum.x - block._rect._minimum.x;
+                const u32 height = block._rect._maximum.y - block._rect._minimum.y;
+                const size_t row_bytes = size_t(width) * sizeof(f32);
+                for (u32 row = 0u; row < height; ++row)
+                {
+                    const size_t dst_offset = size_t(block._rect._minimum.y + row) * working._height_resolution.x + block._rect._minimum.x;
+                    std::memcpy(working._heights.data() + dst_offset, block._bytes.data() + size_t(row) * row_bytes, row_bytes);
+                }
+            }
+            for (const auto &block : saved_weight_blocks)
+            {
+                const u32 width = block._rect._maximum.x - block._rect._minimum.x;
+                const u32 height = block._rect._maximum.y - block._rect._minimum.y;
+                const size_t row_bytes = size_t(width) * 4u;
+                for (u32 row = 0u; row < height; ++row)
+                {
+                    const size_t dst_offset = (size_t(block._rect._minimum.y + row) * working._weight_resolution.x + block._rect._minimum.x) * 4u;
+                    std::memcpy(working._weights.data() + dst_offset, block._bytes.data() + size_t(row) * row_bytes, row_bytes);
+                }
+            }
+        };
+
+        bool touched_mask_metadata = false;
+        for (const auto &dispatch : dispatches)
+        {
+            if (!ApplySingleOperationToData(working, *dispatch._op, dispatch._rect, dispatch._weights, touched_mask_metadata, error))
+            {
+                rollback();
+                return false;
+            }
+        }
+
+        TerrainEditResult changes;
+        std::set<std::pair<u32, u32>> tiles;
+        const auto add_tiles = [&](const TerrainEditRect &rect, bool heights)
+        {
+            if (rect.Empty())
+                return;
+            for (const auto tile : TerrainDirtyTiles(working, rect._minimum, {rect._maximum.x - 1u, rect._maximum.y - 1u}, heights))
+                tiles.emplace(tile.x, tile.y);
+        };
+
+        const f32 *working_heights = working._heights.data();
+        for (const auto &block : saved_height_blocks)
+        {
+            const u32 width = block._rect._maximum.x - block._rect._minimum.x;
+            const auto *before_heights = reinterpret_cast<const f32 *>(block._bytes.data());
+            bool changed = false;
+            for (u32 z = block._rect._minimum.y; z < block._rect._maximum.y; ++z)
+            {
+                const size_t row_base = size_t(z) * working._height_resolution.x;
+                const size_t saved_row = size_t(z - block._rect._minimum.y) * width;
+                for (u32 x = block._rect._minimum.x; x < block._rect._maximum.x; ++x)
+                {
+                    const f32 after_val = working_heights[row_base + x];
+                    if (!std::isfinite(after_val) || std::abs(after_val) > 10000.0f)
+                    {
+                        rollback();
+                        return Fail(error, "heights[" + std::to_string(x) + "," + std::to_string(z) +
+                                               "]: must be finite and within [-10000,10000]");
+                    }
+                    const f32 before_val = before_heights[saved_row + (x - block._rect._minimum.x)];
+                    if (std::bit_cast<u32>(before_val) == std::bit_cast<u32>(after_val))
+                        continue;
+                    ++changes._changed_samples;
+                    Include(changes._dirty_height_samples, x, z);
+                    changed = true;
+                }
+            }
+            if (changed)
+            {
+                changes._dirty_height_blocks.push_back(block._rect);
+                add_tiles(block._rect, true);
+            }
+        }
+
+        const u8 *working_weights = working._weights.data();
+        for (const auto &block : saved_weight_blocks)
+        {
+            const u32 width = block._rect._maximum.x - block._rect._minimum.x;
+            const u8 *before_weights = block._bytes.data();
+            bool changed = false;
+            for (u32 z = block._rect._minimum.y; z < block._rect._maximum.y; ++z)
+            {
+                const size_t row_base = size_t(z) * working._weight_resolution.x;
+                const size_t saved_row = size_t(z - block._rect._minimum.y) * width;
+                for (u32 x = block._rect._minimum.x; x < block._rect._maximum.x; ++x)
+                {
+                    const size_t after_offset = (row_base + x) * 4u;
+                    const size_t before_offset = (saved_row + (x - block._rect._minimum.x)) * 4u;
+                    if (std::memcmp(before_weights + before_offset, working_weights + after_offset, 4u) == 0)
+                        continue;
+                    ++changes._changed_weight_texels;
+                    Include(changes._dirty_weight_texels, x, z);
+                    changed = true;
+                }
+            }
+            if (changed)
+            {
+                changes._dirty_weight_blocks.push_back(block._rect);
+                add_tiles(block._rect, false);
+            }
+        }
+
+        for (const auto &[x, z] : tiles)
+            changes._affected_tiles.push_back({x, z});
+        result = std::move(changes);
+        if (error)
+            error->clear();
+        return true;
+    }
+
+    TerrainRecipe UpgradeTerrainRecipe(const TerrainRecipeV1 &legacy)
+    {
+        TerrainRecipe recipe;
+        auto base = std::make_shared<TerrainRecipeBase>();
+        base->_data = legacy._base;
+        base->_content_hash = legacy._base_hash;
+        recipe._base = std::move(base);
+        recipe._baked_content_hash = legacy._baked_content_hash;
+        for (const auto &operation : legacy._operations)
+        {
+            auto record = std::make_shared<TerrainRecipeRecord>();
+            record->_id = operation._id;
+            record->_enabled = operation._enabled;
+            auto migrated_operation = operation;
+            migrated_operation._enabled = true;
+            record->_operations.push_back(std::move(migrated_operation));
+            recipe._records.push_back(std::move(record));
+        }
+        return recipe;
+    }
+
+    bool ExportTerrainRecipeV1(const TerrainRecipe &recipe, TerrainRecipeV1 &legacy, String *error)
+    {
+        if (recipe._version != 2u || recipe._algorithm_version != kTerrainAuthoringVersion || !recipe._base ||
+            recipe._base->_content_hash == 0u || recipe._base->_content_hash != TerrainContentHash(recipe._base->_data))
+            return Fail(error, "Terrain recipe cannot be exported: invalid immutable base or version");
+        TerrainRecipeV1 candidate;
+        candidate._base = recipe._base->_data;
+        candidate._base_hash = recipe._base->_content_hash;
+        candidate._baked_content_hash = recipe._baked_content_hash;
+        for (const auto &record : recipe._records)
+        {
+            if (!record)
+                return Fail(error, "Terrain recipe contains a missing record");
+            for (const auto &operation : record->_operations)
+            {
+                auto legacy_operation = operation;
+                legacy_operation._enabled = legacy_operation._enabled && record->_enabled;
+                candidate._operations.push_back(std::move(legacy_operation));
+            }
+        }
+        legacy = std::move(candidate);
+        if (error)
+            error->clear();
+        return true;
+    }
+
+    Vector<TerrainOperation> FlattenTerrainRecipe(const TerrainRecipe &recipe)
+    {
+        Vector<TerrainOperation> operations;
+        for (const auto &record : recipe._records)
+        {
+            if (!record)
+                continue;
+            for (const auto &operation : record->_operations)
+            {
+                auto flattened = operation;
+                flattened._enabled = flattened._enabled && record->_enabled;
+                operations.push_back(std::move(flattened));
+            }
+        }
+        return operations;
+    }
+
+    bool ReplayTerrainRecipe(const TerrainRecipe &recipe, TerrainData &output, TerrainEditResult &result, String *error,
+                             const TerrainEditBudget &budget)
+    {
+        if (recipe._version != 2u || recipe._algorithm_version != kTerrainAuthoringVersion || !recipe._base ||
+            recipe._base->_content_hash == 0u || recipe._base->_content_hash != TerrainContentHash(recipe._base->_data) ||
+            recipe._records.size() > 16384u)
+            return Fail(error, "Terrain recipe version or immutable base hash mismatch");
+        const TerrainData &base_data = recipe._base->_data;
+        u64 operation_count = 0u, total_visits = 0u;
+        std::set<Guid> record_ids, operation_ids;
+        u64 potential_protected_masks = 0u;
+        for (const auto &mask : base_data._masks)
+            potential_protected_masks += mask._protected ? 1u : 0u;
+        for (const auto &record : recipe._records)
+        {
+            if (!record)
+                continue;
+            for (const auto &operation : record->_operations)
+            {
+                if (operation._kind == ETerrainOperation::kGenerateMask && operation._mask_protected)
+                    ++potential_protected_masks;
+            }
+        }
+        potential_protected_masks = std::min<u64>(8u, potential_protected_masks);
+        for (const auto &record : recipe._records)
+        {
+            if (!record || !record->_id.IsValid() || !record_ids.insert(record->_id).second || record->_operations.empty() ||
+                record->_operations.size() > budget._max_operations || operation_count > 1'000'000u - record->_operations.size())
+                return Fail(error, "Terrain recipe record identity or replay operation limit is invalid");
+            operation_count += record->_operations.size();
+            for (const auto &operation : record->_operations)
+            {
+                if (!ValidateOperation(operation, base_data, error) || !operation_ids.insert(operation._id).second)
+                    return Fail(error, "Terrain recipe operation is invalid or duplicated across records");
+                if (!record->_enabled || !operation._enabled || operation._strength == 0.0f)
+                    continue;
+                const bool weights = operation._kind == ETerrainOperation::kPaintLayer || operation._kind == ETerrainOperation::kPaintByRule ||
+                    operation._kind == ETerrainOperation::kGenerateMask;
+                const auto rect = GridBounds(operation._region, base_data, weights);
+                if (rect.Empty())
+                    continue;
+                u64 visits = u64(rect._maximum.x - rect._minimum.x) * (rect._maximum.y - rect._minimum.y);
+                if (operation._kind == ETerrainOperation::kSmooth)
+                {
+                    const u32 rx = std::min(base_data._height_resolution.x - 1u,
+                        static_cast<u32>(std::ceil(operation._smooth_radius * (base_data._height_resolution.x - 1u) / base_data._size.x)));
+                    const u32 rz = std::min(base_data._height_resolution.y - 1u,
+                        static_cast<u32>(std::ceil(operation._smooth_radius * (base_data._height_resolution.y - 1u) / base_data._size.y)));
+                    const u64 roi_width = rect._maximum.x - rect._minimum.x;
+                    const u64 roi_height = rect._maximum.y - rect._minimum.y;
+                    const u64 read_width = std::min<u64>(base_data._height_resolution.x, roi_width + 2ull * rx + 1u);
+                    const u64 read_height = std::min<u64>(base_data._height_resolution.y, roi_height + 2ull * rz);
+                    visits = (read_width * read_height + read_height * (2ull * rx + 1u + 2ull * roi_width) +
+                              roi_width * (2ull * rz + 1u + 3ull * roi_height)) * operation._smooth_iterations;
+                }
+                if (operation._region._kind == ETerrainRegion::kPolyline)
+                    visits *= operation._region._vertices.size() - 1u;
+                if (operation._kind == ETerrainOperation::kPaintByRule)
+                    visits *= std::max<size_t>(1u, operation._rules.size());
+                if (!budget._allow_protected && potential_protected_masks != 0u)
+                {
+                    u64 guard_width = rect._maximum.x - rect._minimum.x;
+                    u64 guard_height = rect._maximum.y - rect._minimum.y;
+                    if (!weights)
+                    {
+                        guard_width += rect._minimum.x > 0u ? 1u : 0u;
+                        guard_height += rect._minimum.y > 0u ? 1u : 0u;
+                    }
+                    visits += guard_width * guard_height * potential_protected_masks * (5u + 2u * std::max<size_t>(1u, base_data._masks.size() + 8u));
+                }
+                if (visits > budget._max_footprint || total_visits > budget._max_footprint - visits)
+                    return Fail(error, "Terrain recipe total replay footprint exceeds budget");
+                total_visits += visits;
+            }
+        }
+        TerrainData candidate = base_data;
+        TerrainEditRect touched_heights, touched_weights, touched_masks;
+        bool mask_metadata_changed = false;
+        Vector<TerrainOperation> batch;
+        batch.reserve(std::min<u32>(budget._max_operations, 4096u));
+        const auto flush_batch = [&]()
+        {
+            if (batch.empty())
+                return true;
+            TerrainData next;
+            TerrainEditResult batch_result;
+            if (!ApplyTerrainOperations(candidate, batch, next, batch_result, error, budget))
+                return false;
+            candidate = std::move(next);
+            IncludeRect(touched_heights, batch_result._dirty_height_samples);
+            IncludeRect(touched_weights, batch_result._dirty_weight_texels);
+            IncludeRect(touched_masks, batch_result._dirty_mask_texels);
+            mask_metadata_changed = mask_metadata_changed || batch_result._mask_metadata_changed;
+            batch.clear();
+            return true;
+        };
+        for (const auto &record : recipe._records)
+        {
+            if (!record->_enabled)
+                continue;
+            for (const auto &source_operation : record->_operations)
+            {
+                auto operation = source_operation;
+                operation._enabled = operation._enabled && source_operation._enabled;
+                batch.push_back(std::move(operation));
+                if (batch.size() == budget._max_operations && !flush_batch())
+                    return false;
+            }
+        }
+        if (!flush_batch())
+            return false;
+        const u64 baked_hash = TerrainContentHash(candidate);
+        if (recipe._baked_content_hash != 0u && recipe._baked_content_hash != baked_hash)
+            return Fail(error, "Terrain recipe replay does not match its stored baked content hash");
+        TerrainEditResult changes;
+        changes._mask_metadata_changed = mask_metadata_changed;
+        const auto compare_heights = [&]
+        {
+            for (u32 z = touched_heights._minimum.y; z < touched_heights._maximum.y; ++z)
+            {
+                for (u32 x = touched_heights._minimum.x; x < touched_heights._maximum.x; ++x)
+                {
+                    const size_t index = size_t(z) * base_data._height_resolution.x + x;
+                    if (std::bit_cast<u32>(base_data._heights[index]) != std::bit_cast<u32>(candidate._heights[index]))
+                    {
+                        ++changes._changed_samples;
+                        Include(changes._dirty_height_samples, x, z);
+                    }
+                }
+            }
+        };
+        compare_heights();
+        for (u32 z = touched_weights._minimum.y; z < touched_weights._maximum.y; ++z)
+        {
+            for (u32 x = touched_weights._minimum.x; x < touched_weights._maximum.x; ++x)
+            {
+                const size_t index = (size_t(z) * base_data._weight_resolution.x + x) * 4u;
+                if (!std::equal(base_data._weights.begin() + index, base_data._weights.begin() + index + 4u,
+                                candidate._weights.begin() + index))
                 {
                     ++changes._changed_weight_texels;
                     Include(changes._dirty_weight_texels, x, z);
@@ -867,13 +1529,13 @@ namespace Ailu
         }
         for (const auto &mask : candidate._masks)
         {
-            const auto *old = FindTerrainMask(source, mask._guid);
+            const auto *old = FindTerrainMask(base_data, mask._guid);
             changes._mask_metadata_changed = changes._mask_metadata_changed || !old || old->_name != mask._name || old->_protected != mask._protected;
-            for (u32 z = 0u; z < source._weight_resolution.y; ++z)
+            for (u32 z = touched_masks._minimum.y; z < touched_masks._maximum.y; ++z)
             {
-                for (u32 x = 0u; x < source._weight_resolution.x; ++x)
+                for (u32 x = touched_masks._minimum.x; x < touched_masks._maximum.x; ++x)
                 {
-                    const size_t index = size_t(z) * source._weight_resolution.x + x;
+                    const size_t index = size_t(z) * base_data._weight_resolution.x + x;
                     if ((old ? old->_values[index] : 0u) != mask._values[index])
                     {
                         ++changes._changed_mask_texels;
@@ -887,7 +1549,8 @@ namespace Ailu
         {
             if (rect.Empty())
                 return;
-            for (const auto tile : TerrainDirtyTiles(source, rect._minimum, {rect._maximum.x - 1u, rect._maximum.y - 1u}, heights))
+            for (const auto tile : TerrainDirtyTiles(candidate, rect._minimum,
+                {rect._maximum.x - 1u, rect._maximum.y - 1u}, heights))
                 tiles.emplace(tile.x, tile.y);
         };
         add_tiles(changes._dirty_height_samples, true);
@@ -902,7 +1565,7 @@ namespace Ailu
         return true;
     }
 
-    bool ReplayTerrainRecipe(const TerrainRecipe &recipe, TerrainData &output, TerrainEditResult &result, String *error, const TerrainEditBudget &budget)
+    bool ReplayTerrainRecipe(const TerrainRecipeV1 &recipe, TerrainData &output, TerrainEditResult &result, String *error, const TerrainEditBudget &budget)
     {
         if (recipe._version != 1u || recipe._algorithm_version != kTerrainAuthoringVersion || recipe._base_hash == 0u ||
             recipe._base_hash != TerrainContentHash(recipe._base))
@@ -1025,7 +1688,7 @@ namespace Ailu
             writer.EndObject();
             writer.EndObject();
         }
-        void WriteBase(JsonWriter &writer, const TerrainData &data, const Vector<u8> &payload)
+        void WriteBase(JsonWriter &writer, const TerrainData &data, const Vector<u8> &payload, bool include_payload_hex = true)
         {
             writer.StartObject();
             writer.Key("size"); WriteVector(writer, data._size);
@@ -1050,7 +1713,10 @@ namespace Ailu
             writer.Key("import_encoding"); WriteString(writer, data._import_encoding);
             writer.Key("import_min_height"); writer.Double(data._import_min_height);
             writer.Key("import_max_height"); writer.Double(data._import_max_height);
-            writer.Key("payload_hex"); WriteString(writer, HexBytes(payload));
+            if (include_payload_hex)
+            {
+                writer.Key("payload_hex"); WriteString(writer, HexBytes(payload));
+            }
             writer.EndObject();
         }
         const rapidjson::Value &Member(const rapidjson::Value &value, const char *key)
@@ -1219,7 +1885,7 @@ namespace Ailu
             stamp._blend = static_cast<ETerrainStampBlend>(blend);
             return op;
         }
-        TerrainData ReadBase(const rapidjson::Value &value)
+        TerrainData ReadBase(const rapidjson::Value &value, std::span<const u8> binary_payload = {})
         {
             TerrainData data;
             data._size = ReadVector(Member(value, "size"));
@@ -1245,31 +1911,39 @@ namespace Ailu
             u64 height_count = 0u, weight_bytes = 0u;
             if (!ValidateTerrainLayout(data, height_count, weight_bytes))
                 throw std::runtime_error("Terrain recipe base layout invalid");
-            const auto &payload = Member(value, "payload_hex");
-            if (!payload.IsString())
-                throw std::runtime_error("Terrain recipe base payload missing");
-            const u64 expected_bytes = payload.GetStringLength() / 2u;
-            if ((payload.GetStringLength() & 1u) != 0u || expected_bytes < kTerrainPayloadHeaderBytes + height_count * sizeof(f32) + weight_bytes ||
-                expected_bytes > kTerrainMaxPayloadBytes + kTerrainPayloadHeaderBytes || expected_bytes * 2u > kMaxRecipeBytes)
-                throw std::runtime_error("Terrain recipe base payload missing or length invalid");
-            Vector<u8> bytes(static_cast<size_t>(expected_bytes));
-            const auto digit = [](char c) -> u8
+            Vector<u8> bytes;
+            if (!binary_payload.empty())
+                bytes.assign(binary_payload.begin(), binary_payload.end());
+            else
             {
-                if (c >= '0' && c <= '9')
-                    return static_cast<u8>(c - '0');
-                if (c >= 'a' && c <= 'f')
-                    return static_cast<u8>(c - 'a' + 10);
-                throw std::runtime_error("Invalid terrain recipe payload hex");
-            };
-            for (size_t index = 0u; index < bytes.size(); ++index)
-                bytes[index] = static_cast<u8>((digit(payload.GetString()[index * 2u]) << 4u) | digit(payload.GetString()[index * 2u + 1u]));
+                const auto &payload = Member(value, "payload_hex");
+                if (!payload.IsString())
+                    throw std::runtime_error("Terrain recipe base payload missing");
+                const u64 expected_bytes = payload.GetStringLength() / 2u;
+                if ((payload.GetStringLength() & 1u) != 0u || expected_bytes * 2u > kMaxRecipeBytes)
+                    throw std::runtime_error("Terrain recipe base payload missing or length invalid");
+                bytes.resize(static_cast<size_t>(expected_bytes));
+                const auto digit = [](char c) -> u8
+                {
+                    if (c >= '0' && c <= '9')
+                        return static_cast<u8>(c - '0');
+                    if (c >= 'a' && c <= 'f')
+                        return static_cast<u8>(c - 'a' + 10);
+                    throw std::runtime_error("Invalid terrain recipe payload hex");
+                };
+                for (size_t index = 0u; index < bytes.size(); ++index)
+                    bytes[index] = static_cast<u8>((digit(payload.GetString()[index * 2u]) << 4u) | digit(payload.GetString()[index * 2u + 1u]));
+            }
+            if (bytes.size() < kTerrainPayloadHeaderBytes + height_count * sizeof(f32) + weight_bytes ||
+                bytes.size() > kTerrainMaxPayloadBytes + kTerrainPayloadHeaderBytes)
+                throw std::runtime_error("Terrain recipe base payload length invalid");
             if (!DeserializeTerrainPayload(bytes, data))
                 throw std::runtime_error("Terrain recipe base payload corrupt");
             return data;
         }
     }
 
-    bool SerializeTerrainRecipe(const TerrainRecipe &recipe, String &json, String *error)
+    bool SerializeTerrainRecipe(const TerrainRecipeV1 &recipe, String &json, String *error)
     {
         if (recipe._version != 1u || recipe._algorithm_version != kTerrainAuthoringVersion || recipe._operations.size() > 4096u ||
             !ValidateTerrainData(recipe._base, error) || recipe._base_hash == 0u || recipe._base_hash != TerrainContentHash(recipe._base))
@@ -1315,7 +1989,7 @@ namespace Ailu
         return true;
     }
 
-    bool DeserializeTerrainRecipe(StringView json, TerrainRecipe &recipe, String *error)
+    bool DeserializeTerrainRecipe(StringView json, TerrainRecipeV1 &recipe, String *error)
     {
         if (json.empty() || json.size() > kMaxRecipeBytes)
             return Fail(error, "Terrain recipe missing or exceeds 32 MiB authoring metadata budget");
@@ -1355,7 +2029,7 @@ namespace Ailu
             return Fail(error, "Terrain recipe JSON is malformed");
         try
         {
-            TerrainRecipe candidate;
+            TerrainRecipeV1 candidate;
             candidate._version = ReadU32(Member(document, "version"));
             candidate._algorithm_version = ReadU32(Member(document, "algorithm_version"));
             candidate._base_hash = ReadU64(Member(document, "base_hash"));
@@ -1373,6 +2047,195 @@ namespace Ailu
                 candidate._operations.push_back(std::move(op));
             }
             recipe = std::move(candidate);
+            return true;
+        }
+        catch (const std::exception &exception)
+        {
+            if (error)
+                *error = exception.what();
+            return false;
+        }
+    }
+
+    bool SerializeTerrainRecipeSidecar(const TerrainRecipe &recipe, Vector<u8> &bytes, String *error)
+    {
+        if (recipe._version != 2u || recipe._algorithm_version != kTerrainAuthoringVersion || !recipe._base ||
+            recipe._base->_content_hash == 0u || recipe._base->_content_hash != TerrainContentHash(recipe._base->_data) ||
+            recipe._records.size() > 16384u)
+            return Fail(error, "Terrain recipe sidecar version, base or record count is invalid");
+        TerrainData base_data = recipe._base->_data;
+        Vector<u8> base_payload;
+        if (!SerializeTerrainPayload(base_data, base_payload, error))
+            return false;
+        rapidjson::StringBuffer base_buffer;
+        JsonWriter base_writer(base_buffer);
+        WriteBase(base_writer, base_data, {}, false);
+        if (!base_writer.IsComplete() || base_buffer.GetSize() > kMaxRecipeBaseMetadataBytes)
+            return Fail(error, "Terrain recipe base metadata exceeds 4 MiB");
+
+        rapidjson::StringBuffer records_buffer;
+        JsonWriter records_writer(records_buffer);
+        records_writer.StartObject();
+        records_writer.Key("version"); records_writer.Uint(2u);
+        records_writer.Key("algorithm_version"); records_writer.Uint(recipe._algorithm_version);
+        records_writer.Key("records"); records_writer.StartArray();
+        std::set<Guid> record_ids, operation_ids;
+        u64 operation_count = 0u;
+        u64 estimated_records_bytes = 1024u;
+        for (const auto &record : recipe._records)
+        {
+            if (!record || !record->_id.IsValid() || !record_ids.insert(record->_id).second || record->_operations.size() > 4096u ||
+                record->_operations.empty() || operation_count > 1'000'000u - record->_operations.size())
+                return Fail(error, "Terrain recipe record identity or operation count is invalid");
+            operation_count += record->_operations.size();
+            if (estimated_records_bytes > kMaxRecipeBytes - 128u)
+                return Fail(error, "Terrain recipe records exceed 32 MiB");
+            estimated_records_bytes += 128u;
+            for (const auto &operation : record->_operations)
+            {
+                if (!ValidateOperation(operation, base_data, error) || !operation_ids.insert(operation._id).second)
+                    return Fail(error, "Terrain recipe contains an invalid or duplicate operation ID");
+                const u64 estimate = 4096u + u64(operation._stamp._heights.size()) * 32u + u64(operation._profile.size()) * 32u +
+                    u64(operation._region._vertices.size()) * 64u + u64(operation._rules.size()) * 512u +
+                    6u * (operation._stamp._source_reference.size() + operation._mask_name.size());
+                if (estimate > kMaxRecipeBytes - estimated_records_bytes)
+                    return Fail(error, "Terrain recipe records exceed 32 MiB");
+                estimated_records_bytes += estimate;
+            }
+            records_writer.StartObject();
+            records_writer.Key("id"); WriteString(records_writer, record->_id.ToString());
+            records_writer.Key("enabled"); records_writer.Bool(record->_enabled);
+            records_writer.Key("operations"); records_writer.StartArray();
+            for (const auto &operation : record->_operations)
+            {
+                WriteOperation(records_writer, operation);
+            }
+            records_writer.EndArray();
+            records_writer.EndObject();
+        }
+        records_writer.EndArray();
+        records_writer.EndObject();
+        if (!records_writer.IsComplete() || records_buffer.GetSize() > kMaxRecipeBytes)
+            return Fail(error, "Terrain recipe records exceed 32 MiB");
+        const u64 total_size = kTerrainRecipeSidecarHeaderBytes + base_buffer.GetSize() + base_payload.size() + records_buffer.GetSize();
+        if (total_size > kMaxRecipeBytes + kMaxRecipeBaseMetadataBytes + kTerrainMaxPayloadBytes + kTerrainRecipeSidecarHeaderBytes)
+            return Fail(error, "Terrain recipe sidecar exceeds its total byte limit");
+        Vector<u8> candidate(static_cast<size_t>(total_size));
+        constexpr std::array<u8, 8> kMagic = {'A', 'T', 'R', 'C', 'P', 'V', '2', 0u};
+        std::copy(kMagic.begin(), kMagic.end(), candidate.begin());
+        WriteLe32(candidate, 8u, 1u);
+        WriteLe32(candidate, 12u, kTerrainRecipeSidecarHeaderBytes);
+        WriteLe64(candidate, 16u, base_buffer.GetSize());
+        WriteLe64(candidate, 24u, base_payload.size());
+        WriteLe64(candidate, 32u, records_buffer.GetSize());
+        WriteLe64(candidate, 40u, recipe._base->_content_hash);
+        WriteLe64(candidate, 48u, recipe._baked_content_hash);
+        size_t offset = kTerrainRecipeSidecarHeaderBytes;
+        std::copy_n(reinterpret_cast<const u8 *>(base_buffer.GetString()), base_buffer.GetSize(), candidate.begin() + offset);
+        offset += base_buffer.GetSize();
+        std::copy(base_payload.begin(), base_payload.end(), candidate.begin() + offset);
+        offset += base_payload.size();
+        std::copy_n(reinterpret_cast<const u8 *>(records_buffer.GetString()), records_buffer.GetSize(), candidate.begin() + offset);
+        bytes = std::move(candidate);
+        if (error)
+            error->clear();
+        return true;
+    }
+
+    bool DeserializeTerrainRecipeSidecar(std::span<const u8> bytes, TerrainRecipe &recipe, String *error)
+    {
+        if (bytes.size() < kTerrainRecipeSidecarHeaderBytes)
+            return Fail(error, "Terrain recipe sidecar header is truncated");
+        constexpr std::array<u8, 8> kMagic = {'A', 'T', 'R', 'C', 'P', 'V', '2', 0u};
+        if (!std::equal(kMagic.begin(), kMagic.end(), bytes.begin()) || ReadLe32(bytes, 8u) != 1u ||
+            ReadLe32(bytes, 12u) != kTerrainRecipeSidecarHeaderBytes)
+            return Fail(error, "Terrain recipe sidecar magic or format version is unsupported");
+        const u64 base_metadata_size = ReadLe64(bytes, 16u);
+        const u64 base_payload_size = ReadLe64(bytes, 24u);
+        const u64 records_size = ReadLe64(bytes, 32u);
+        const u64 base_hash = ReadLe64(bytes, 40u);
+        const u64 baked_hash = ReadLe64(bytes, 48u);
+        const u64 expected_size = u64(kTerrainRecipeSidecarHeaderBytes) + base_metadata_size + base_payload_size + records_size;
+        if (base_metadata_size == 0u || base_metadata_size > kMaxRecipeBaseMetadataBytes || base_payload_size < kTerrainPayloadHeaderBytes ||
+            base_payload_size > kTerrainMaxPayloadBytes + kTerrainPayloadHeaderBytes || records_size == 0u || records_size > kMaxRecipeBytes ||
+            expected_size != bytes.size() || base_hash == 0u)
+            return Fail(error, "Terrain recipe sidecar section lengths exceed limits or do not match the file");
+        const StringView base_json(reinterpret_cast<const char *>(bytes.data() + kTerrainRecipeSidecarHeaderBytes),
+                                   static_cast<size_t>(base_metadata_size));
+        const size_t payload_offset = kTerrainRecipeSidecarHeaderBytes + static_cast<size_t>(base_metadata_size);
+        const auto payload = bytes.subspan(payload_offset, static_cast<size_t>(base_payload_size));
+        const StringView records_json(reinterpret_cast<const char *>(bytes.data() + payload_offset + static_cast<size_t>(base_payload_size)),
+                                      static_cast<size_t>(records_size));
+        const auto valid_depth = [](StringView json)
+        {
+            u32 depth = 0u;
+            bool in_string = false, escaped = false;
+            for (const char c : json)
+            {
+                if (in_string)
+                {
+                    if (escaped) escaped = false;
+                    else if (c == '\\') escaped = true;
+                    else if (c == '"') in_string = false;
+                }
+                else if (c == '"') in_string = true;
+                else if (c == '{' || c == '[')
+                {
+                    if (++depth > 16u) return false;
+                }
+                else if (c == '}' || c == ']')
+                {
+                    if (depth == 0u) return false;
+                    --depth;
+                }
+            }
+            return depth == 0u && !in_string;
+        };
+        if (!valid_depth(base_json) || !valid_depth(records_json))
+            return Fail(error, "Terrain recipe sidecar JSON nesting is malformed or exceeds 16 levels");
+        rapidjson::Document base_document;
+        base_document.Parse<rapidjson::kParseFullPrecisionFlag | rapidjson::kParseValidateEncodingFlag>(base_json.data(), base_json.size());
+        rapidjson::Document records_document;
+        records_document.Parse<rapidjson::kParseFullPrecisionFlag | rapidjson::kParseValidateEncodingFlag>(records_json.data(), records_json.size());
+        if (base_document.HasParseError() || records_document.HasParseError() || !base_document.IsObject() || !records_document.IsObject())
+            return Fail(error, "Terrain recipe sidecar JSON is malformed");
+        try
+        {
+            TerrainData base_data = ReadBase(base_document, payload);
+            if (TerrainContentHash(base_data) != base_hash || records_document.HasMember("version") == false ||
+                ReadU32(Member(records_document, "version")) != 2u ||
+                ReadU32(Member(records_document, "algorithm_version")) != kTerrainAuthoringVersion)
+                return Fail(error, "Terrain recipe sidecar base hash, schema or algorithm version mismatch");
+            TerrainRecipe candidate;
+            auto base = std::make_shared<TerrainRecipeBase>();
+            base->_content_hash = base_hash;
+            base->_data = std::move(base_data);
+            candidate._base = std::move(base);
+            candidate._baked_content_hash = baked_hash;
+            std::set<Guid> record_ids, operation_ids;
+            u64 operation_count = 0u;
+            for (const auto &row : RequireJsonArray(Member(records_document, "records"), 16384u).GetArray())
+            {
+                auto record = std::make_shared<TerrainRecipeRecord>();
+                record->_id = Guid(ReadString(Member(row, "id")));
+                record->_enabled = ReadBool(Member(row, "enabled"));
+                const auto &operations = RequireJsonArray(Member(row, "operations"), 4096u);
+                if (operations.Empty() || !record->_id.IsValid() || !record_ids.insert(record->_id).second ||
+                    operation_count > 1'000'000u - operations.Size())
+                    return Fail(error, "Terrain recipe record identity or total operation count is invalid");
+                operation_count += operations.Size();
+                for (const auto &operation_json : operations.GetArray())
+                {
+                    auto operation = ReadOperation(operation_json);
+                    if (!ValidateOperation(operation, candidate._base->_data, error) || !operation_ids.insert(operation._id).second)
+                        return Fail(error, "Terrain recipe operation is invalid or has a duplicate ID");
+                    record->_operations.push_back(std::move(operation));
+                }
+                candidate._records.push_back(std::move(record));
+            }
+            recipe = std::move(candidate);
+            if (error)
+                error->clear();
             return true;
         }
         catch (const std::exception &exception)

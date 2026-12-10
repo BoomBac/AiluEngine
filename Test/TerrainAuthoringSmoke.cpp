@@ -116,6 +116,7 @@ namespace
         Check(Apply(base, op, output, result) && result._changed_samples == 9u, "footprint only 3x3 inclusive source points");
         Check(result._dirty_height_samples._minimum.x == 63u && result._dirty_height_samples._maximum.x == 66u,
               "dirty rectangle half-open");
+        Check(result._dirty_height_blocks.size() == 4u, "64-square height blocks include both sides of the internal block seam");
         bool outside_unchanged = true;
         for (u32 z = 0u; z < 129u; ++z)
         {
@@ -126,6 +127,18 @@ namespace
             }
         }
         Check(outside_unchanged, "unaffected source bytes preserved");
+        auto sparse_left = Op(ETerrainOperation::kAddHeight);
+        sparse_left._height = 1.0f;
+        sparse_left._region._kind = ETerrainRegion::kCircle;
+        sparse_left._region._center = {4.0f, 4.0f};
+        sparse_left._region._radius = 1.0f;
+        auto sparse_right = sparse_left;
+        sparse_right._id = Guid::Generate();
+        sparse_right._region._center = {124.0f, 124.0f};
+        const std::array sparse_operations{sparse_left, sparse_right};
+        Check(ApplyTerrainOperations(base, sparse_operations, output, result) && result._dirty_height_blocks.size() == 2u &&
+              result._dirty_height_samples._minimum.x < 10u && result._dirty_height_samples._maximum.x > 120u,
+              "sparse separated edits retain two blocks instead of expanding to their bounding rectangle");
         op._region._center = {-100.0f, -100.0f};
         Check(Apply(base, op, output, result) && !result.Changed(), "fully outside region no_change");
         op._region._center = {64.0f, 64.0f};
@@ -234,6 +247,8 @@ namespace
         TerrainEditResult result;
         Check(Apply(base, paint, output, result) && output._weights[0] == 128u && output._weights[1] == 127u,
               "paint ordered lerp stable quantization");
+        Check(result._dirty_height_blocks.empty() && !result._dirty_weight_blocks.empty(),
+              "paint publishes only dirty weight blocks without height blocks");
         paint._layer = base._layers[0]._guid;
         paint._strength = 1.0f;
         Check(Apply(output, paint, output, result) && output._weights[0] == 255u, "paint base erases without all-zero");
@@ -293,7 +308,7 @@ namespace
         budget = {};
         budget._max_operations = 0u;
         Check(!ApplyTerrainOperations(base, std::span(&op, 1u), output, result, nullptr, budget), "operation count budget");
-        TerrainRecipe recipe;
+        TerrainRecipeV1 recipe;
         recipe._base = base;
         recipe._base_hash = TerrainContentHash(base);
         auto noise = Op(ETerrainOperation::kNoise);
@@ -310,7 +325,7 @@ namespace
         recipe._baked_content_hash = baked;
         String json;
         Check(SerializeTerrainRecipe(recipe, json), "recipe serialization");
-        TerrainRecipe restored;
+        TerrainRecipeV1 restored;
         Check(DeserializeTerrainRecipe(json, restored) && restored._baked_content_hash == baked, "recipe serialized baked hash restore");
         Check(ReplayTerrainRecipe(restored, output, result) && TerrainContentHash(output) == baked, "save reopen replay exact hash");
         restored._operations[0]._enabled = false;
@@ -341,13 +356,112 @@ namespace
         invalid_utf8 += "\"}";
         Check(!DeserializeTerrainRecipe(invalid_utf8, restored), "invalid UTF8 rejected");
         TerrainData large_metadata = base;
-        large_metadata._recipe_json.assign(1024u * 1024u, 'x');
+        large_metadata._import_source.assign(32768u, 'x');
         budget = {};
-        budget._max_working_bytes = 1024u * 1024u;
+        budget._max_working_bytes = 64u * 1024u;
         Check(!ApplyTerrainOperations(large_metadata, std::span(&op, 1u), output, result, nullptr, budget),
-              "working byte budget includes retained authoring metadata");
+              "working byte budget includes retained import metadata");
         recipe._operations[0]._algorithm_version = 99u;
         Check(!SerializeTerrainRecipe(recipe, json), "unknown algorithm version rejected");
+    }
+
+    void RecipeSidecarChecks()
+    {
+        TerrainData small_base;
+        String error;
+        Check(CreateFlatTerrain({129u, 129u}, {128.0f, 128.0f}, 0.0f, small_base, &error), "create long Recipe replay fixture");
+        TerrainRecipe ordered_recipe;
+        auto ordered_base = std::make_shared<TerrainRecipeBase>();
+        ordered_base->_data = small_base;
+        ordered_base->_content_hash = TerrainContentHash(small_base);
+        ordered_recipe._base = ordered_base;
+        auto flatten_record = std::make_shared<TerrainRecipeRecord>();
+        flatten_record->_id = Guid::Generate();
+        auto flatten = Op(ETerrainOperation::kFlatten);
+        flatten._height = 0.0f;
+        flatten_record->_operations.push_back(flatten);
+        auto raise_record = std::make_shared<TerrainRecipeRecord>();
+        raise_record->_id = Guid::Generate();
+        auto raise = Op(ETerrainOperation::kAddHeight);
+        raise._height = 2.0f;
+        raise_record->_operations.push_back(raise);
+        ordered_recipe._records = {flatten_record, raise_record};
+        TerrainData ordered_result;
+        TerrainEditResult ordered_changes;
+        Check(ReplayTerrainRecipe(ordered_recipe, ordered_result, ordered_changes, &error) && ordered_result._heights[64u * 129u + 64u] == 2.0f,
+              "grouped Recipe record order replays sequentially");
+        auto reordered_recipe = ordered_recipe;
+        std::swap(reordered_recipe._records[0], reordered_recipe._records[1]);
+        Check(ReplayTerrainRecipe(reordered_recipe, ordered_result, ordered_changes, &error) &&
+              ordered_result._heights[64u * 129u + 64u] == 0.0f, "record reorder changes deterministic replay order");
+        auto disabled_record = std::make_shared<TerrainRecipeRecord>(*reordered_recipe._records[0]);
+        disabled_record->_enabled = false;
+        reordered_recipe._records[0] = disabled_record;
+        Check(ReplayTerrainRecipe(reordered_recipe, ordered_result, ordered_changes, &error) &&
+              ordered_result._heights[64u * 129u + 64u] == 0.0f, "record disable skips its complete grouped operation set");
+        TerrainRecipe long_recipe;
+        auto small_recipe_base = std::make_shared<TerrainRecipeBase>();
+        small_recipe_base->_data = small_base;
+        small_recipe_base->_content_hash = TerrainContentHash(small_base);
+        long_recipe._base = small_recipe_base;
+        for (u32 index = 0u; index < 4097u; ++index)
+        {
+            auto record = std::make_shared<TerrainRecipeRecord>();
+            record->_id = Guid::Generate();
+            auto operation = Op(ETerrainOperation::kAddHeight);
+            operation._height = 0.001f;
+            operation._region._kind = ETerrainRegion::kCircle;
+            operation._region._center = {64.0f, 64.0f};
+            operation._region._radius = 2.0f;
+            record->_operations.push_back(std::move(operation));
+            long_recipe._records.push_back(std::move(record));
+        }
+        Vector<u8> long_bytes;
+        Check(SerializeTerrainRecipeSidecar(long_recipe, long_bytes, &error) && long_bytes.size() < 32ull * 1024ull * 1024ull,
+              "4097 ordered Recipe records encode within the record metadata budget");
+        TerrainRecipe decoded_long;
+        Check(DeserializeTerrainRecipeSidecar(long_bytes, decoded_long, &error) && decoded_long._records.size() == 4097u,
+              "V2 sidecar preserves more than the legacy 4096-operation cap");
+        const auto retained_base = decoded_long._base;
+        auto damaged_bytes = long_bytes;
+        damaged_bytes.back() ^= 0x1u;
+        Check(!DeserializeTerrainRecipeSidecar(damaged_bytes, decoded_long, &error) && decoded_long._base == retained_base &&
+              decoded_long._records.size() == 4097u,
+              "damaged V2 records fail closed without replacing the caller's Recipe");
+        Check(!DeserializeTerrainRecipeSidecar(std::span<const u8>(long_bytes.data(), long_bytes.size() - 1u), decoded_long, &error) &&
+              decoded_long._base == retained_base, "truncated V2 sidecar fails closed without replacing the caller's Recipe");
+        TerrainEditBudget replay_budget;
+        TerrainData long_result;
+        TerrainEditResult long_changes;
+        Check(ReplayTerrainRecipe(decoded_long, long_result, long_changes, &error, replay_budget) && long_changes.Changed(),
+              "4097 grouped records replay in bounded batches without publishing intermediate states");
+
+        TerrainData large_base;
+        Check(CreateFlatTerrain({2049u, 2049u}, {2048.0f, 2048.0f}, 0.0f, large_base, &error),
+              "create maximum-resolution flat recipe base");
+        TerrainRecipe large_recipe;
+        auto large_recipe_base = std::make_shared<TerrainRecipeBase>();
+        large_recipe_base->_data = large_base;
+        large_recipe_base->_content_hash = TerrainContentHash(large_base);
+        large_recipe._base = large_recipe_base;
+        auto large_record = std::make_shared<TerrainRecipeRecord>();
+        large_record->_id = Guid::Generate();
+        auto large_operation = Op(ETerrainOperation::kAddHeight);
+        large_operation._height = 1.0f;
+        large_operation._region._kind = ETerrainRegion::kCircle;
+        large_operation._region._center = {1024.0f, 1024.0f};
+        large_operation._region._radius = 2.0f;
+        large_record->_operations.push_back(std::move(large_operation));
+        large_recipe._records.push_back(std::move(large_record));
+        Vector<u8> large_bytes;
+        Check(SerializeTerrainRecipeSidecar(large_recipe, large_bytes, &error) && large_bytes.size() > 32ull * 1024ull * 1024ull,
+              "2049-square Recipe base stores binary payload outside the old hex JSON cap");
+        TerrainRecipe decoded_large;
+        Check(DeserializeTerrainRecipeSidecar(large_bytes, decoded_large, &error), "2049-square Recipe sidecar decodes under the baked payload limit");
+        TerrainData large_result;
+        TerrainEditResult large_changes;
+        Check(ReplayTerrainRecipe(decoded_large, large_result, large_changes, &error) && large_changes.Changed(),
+              "2049-square Recipe replays one legal bounded operation");
     }
 }
 
@@ -360,6 +474,7 @@ int main()
     NoiseStampChecks(base);
     WeightChecks(base);
     FailureAndRecipeChecks(base);
+    RecipeSidecarChecks();
     std::cout << "TerrainAuthoringSmoke " << s_checks << " checks, " << s_failures << " failures\n";
     return s_failures == 0u ? 0 : 1;
 }

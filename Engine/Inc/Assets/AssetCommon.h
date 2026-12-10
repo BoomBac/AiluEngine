@@ -182,6 +182,7 @@ namespace Ailu
         std::span<const SubAssetLoadResult> _sub_assets;
         const ImportSetting *_import_setting = nullptr;
         Path _system_path;
+        bool _metadata_only = false;
     };
 
     struct AssetSaveSidecar

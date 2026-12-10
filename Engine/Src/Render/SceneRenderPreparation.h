@@ -44,6 +44,11 @@ namespace Ailu::Render
         struct TerrainBounds
         {
             std::weak_ptr<const TerrainAsset> _asset;
+            Guid _guid;
+            u64 _revision = 0u;
+            u64 _content_hash = 0u;
+            Math::Vector2UInt _resolution = {0u, 0u};
+            Vector<std::pair<f32, f32>> _height_block_ranges;
             f32 _minimum = 0.0f;
             f32 _maximum = 0.0f;
         };

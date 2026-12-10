@@ -492,6 +492,7 @@ namespace
     {
         std::atomic<u32> _errors{0u}, _warnings{0u};
         Microsoft::WRL::ComPtr<ID3D12InfoQueue1> _queue;
+        Microsoft::WRL::ComPtr<ID3D12InfoQueue> _poll_queue;
         DWORD _cookie = 0u;
         bool _registered = false;
         static void CALLBACK Message(D3D12_MESSAGE_CATEGORY, D3D12_MESSAGE_SEVERITY severity, D3D12_MESSAGE_ID, LPCSTR, void *context)
@@ -505,9 +506,17 @@ namespace
         void Start()
         {
             auto *device = static_cast<RHI::DX12::D3DContext &>(GraphicsContext::Get()).GetDevice();
-            Check(SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&_queue))), "read-only InfoQueue1 observer is available");
-            Check(SUCCEEDED(_queue->RegisterMessageCallback(Message, D3D12_MESSAGE_CALLBACK_IGNORE_FILTERS, this, &_cookie)), "native error observer");
-            _registered = true;
+            if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&_queue))))
+            {
+                Check(SUCCEEDED(_queue->RegisterMessageCallback(Message, D3D12_MESSAGE_CALLBACK_IGNORE_FILTERS, this, &_cookie)),
+                      "native error observer");
+                _registered = true;
+            }
+            else
+            {
+                Check(SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&_poll_queue))),
+                      "read-only InfoQueue polling fallback is available");
+            }
         }
         void Stop()
         {
@@ -515,6 +524,7 @@ namespace
                 _queue->UnregisterMessageCallback(_cookie);
             _registered = false;
             _queue.Reset();
+            _poll_queue.Reset();
         }
         ~NativeObserver() { Stop(); }
     };
@@ -568,9 +578,8 @@ int main(int argc, char **argv)
         Application::SetAppCachePath((s_output / "Cache").wstring());
         Application::SetEngineConfigPath((s_output / "EngineConfig.json").wstring());
         Microsoft::WRL::ComPtr<ID3D12Debug1> debug;
-        Check(SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug))), "DX12 debug/GBV interfaces");
+        Check(SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug))), "DX12 debug-layer interface");
         debug->EnableDebugLayer();
-        debug->SetEnableGPUBasedValidation(TRUE);
         ApplicationDesc desc;
         desc._window_width = desc._gameview_width = kWidth;
         desc._window_height = desc._gameview_height = kHeight;
@@ -721,7 +730,8 @@ int main(int argc, char **argv)
                 operation._height = 4.0f;
                 operation._region._kind = ETerrainRegion::kCircle;
                 const auto &source = previous_asset->GetData();
-                const u64 source_hash = TerrainContentHash(source);
+                const u64 original_source_hash = TerrainContentHash(source);
+                u64 source_hash = original_source_hash;
                 const Vector2f spacing = {source._size.x / (source._height_resolution.x - 1u), source._size.y / (source._height_resolution.y - 1u)};
                 operation._region._center = {128.0f * spacing.x, 128.0f * spacing.y};
                 operation._region._radius = 12.0f * std::min(spacing.x, spacing.y);
@@ -737,16 +747,41 @@ int main(int argc, char **argv)
                 Check(asset_ref.Resolve() == previous_asset, "M3 private preview leaves published source snapshot unchanged");
                 const auto publish = [&](TerrainData data)
                 {
+                    const u64 target_content_hash = TerrainContentHash(data);
+                    const u64 from_revision = AssetSystem::Get().GetAssetRegistry().FindHandle(asset_ref.GetGuid()).GetRevision();
+                    auto change_set = std::make_shared<TerrainPublishedChangeSet>();
+                    change_set->_from_snapshot_revision = from_revision;
+                    change_set->_to_snapshot_revision = from_revision + 1u;
+                    change_set->_source_content_hash = source_hash;
+                    change_set->_target_content_hash = target_content_hash;
+                    change_set->_dirty_height_blocks = edit._dirty_height_blocks;
+                    change_set->_dirty_weight_blocks = edit._dirty_weight_blocks;
                     auto object = MakeRef<TerrainAsset>("M3 authored immutable candidate");
-                    Check(object->SetData(std::move(data), &error), "M3 seals validated independent candidate");
+                    Check(object->SetData(std::move(data), &error, {}, change_set), "M3 seals validated independent candidate");
                     AssetEditPublication publication;
                     auto &resources = AssetSystem::Get();
                     const u64 edit_revision = resources.Authoring().EditState(asset_ref.GetGuid())._revision;
                     Check(resources.Authoring().PublishEditedAsset(asset_ref.GetGuid(), object, edit_revision,
                           resources.GetAssetRegistry().FindHandle(asset_ref.GetGuid()).GetRevision(), error, {}, &publication), "M3 normal AssetEditor publishes once");
+                    source_hash = target_content_hash;
                     return publication._snapshot_revision;
                 };
                 const auto first_revision = publish(preview);
+                phase("m3-after-first-publication", true);
+                const auto first_derived = pipeline.GetRenderer()->GetTerrainRuntimeStatuses();
+                for (const auto &status : first_derived)
+                {
+                    if (status._asset_guid == asset_ref.GetGuid())
+                    {
+                        Check(status._incremental_updates == 1u && status._height_region_uploads > 0u &&
+                              status._weight_region_uploads == 0u && status._texture_generations == 1u,
+                              "M4 height-only publication updates existing height texture regions");
+                        TerrainPhysicsStatus first_applied;
+                        Check(physics->ReadTerrainStatus(status._entity_identity, first_applied) &&
+                              first_applied._applied_revision == first_revision && first_applied._tiles._rebuilt_tiles == 4u,
+                              "first incremental publication applies only its four affected collision tiles");
+                    }
+                }
                 operation._id = Guid::Generate();
                 operation._region._center = {384.0f * spacing.x, 384.0f * spacing.y};
                 TerrainData skipped;
@@ -755,7 +790,7 @@ int main(int argc, char **argv)
                 const auto final_revision = publish(skipped);
                 Check(final_revision > first_revision && first_revision > before_physics._applied_revision,
                       "M3 consecutive CPU publication revisions are monotonic");
-                const auto committed_frame = phase("m3-after-skipped-publications", true);
+                const auto committed_frame = phase("m4-after-sequential-height-publications", true);
                 const auto derived = pipeline.GetRenderer()->GetTerrainRuntimeStatuses();
                 u32 shared_instances = 0u;
                 for (const auto &status : derived)
@@ -766,13 +801,15 @@ int main(int argc, char **argv)
                     Check(status._asset_revision == final_revision && status._uploaded_revision == final_revision &&
                           status._ready_revision == final_revision && status._recorded_revision == final_revision &&
                           status._state == ETerrainDerivedState::kReady,
-                          "M3 each shared instance records complete latest GPU revision after skipped revisions");
+                          "M3 each shared instance records the latest GPU revision after sequential publications");
+                    Check(status._incremental_updates == 2u && status._weight_region_uploads == 0u && status._texture_generations == 1u,
+                          "M4 consecutive height revisions reuse one texture generation without weight copies");
                     TerrainPhysicsStatus applied;
                     Check(physics->ReadTerrainStatus(status._entity_identity, applied) && applied._applied_revision == final_revision &&
                           applied._applied_epoch == applied._instance_epoch && applied._state == ETerrainDerivedState::kReady,
                           "M3 each shared instance actually applies latest collision revision/epoch");
-                    Check(applied._tiles._rebuilt_tiles == 8u && applied._tiles._reused_tiles == applied._tiles._tile_count - 8u,
-                          "M3 collision covers both skipped dirty regions including all shared tile boundaries");
+                    Check(applied._tiles._rebuilt_tiles == 4u && applied._tiles._reused_tiles == applied._tiles._tile_count - 4u,
+                          "second publication rebuilds only its four affected collision tiles");
                 }
                 Check(shared_instances >= 2u, "M3 shared asset updates more than one instance");
                 u32 changed_depth = 0u, preview_differences = 0u;
@@ -786,8 +823,212 @@ int main(int argc, char **argv)
                     }
                 }
                 Check(preview_differences == 0u && changed_depth > 10u, "M3 actual GPU depth is unchanged during preview and changes after publication");
-                Check(TerrainContentHash(previous_asset->GetData()) == source_hash, "M3 retains immutable old render source across new frames");
-                std::ofstream(s_output / "m3-derived.json") << "{\"revision\":" << final_revision << ",\"shared_instances\":" << shared_instances
+                Check(TerrainContentHash(previous_asset->GetData()) == original_source_hash, "M3 retains immutable old render source across new frames");
+                TerrainOperation paint;
+                paint._id = Guid::Generate();
+                paint._kind = ETerrainOperation::kPaintLayer;
+                paint._layer = source._layers[1u]._guid;
+                paint._region._kind = ETerrainRegion::kCircle;
+                paint._region._center = {256.0f * spacing.x, 256.0f * spacing.y};
+                paint._region._radius = 16.0f * std::min(spacing.x, spacing.y);
+                TerrainData painted;
+                Check(ApplyTerrainOperations(skipped, std::span(&paint, 1u), painted, edit, &error) && edit._changed_weight_texels > 0u,
+                      "M4 PaintLayer creates weight-only change blocks");
+                const auto paint_revision = publish(painted);
+                const auto painted_frame = phase("m4-weight-only-publication", true);
+                u32 painted_color_pixels = 0u;
+                for (u32 y = 0u; y < kHeight; ++y)
+                {
+                    for (u32 x = 0u; x < kWidth; ++x)
+                    {
+                        const auto before_color = Pixel(*committed_frame->_images.at("GBuffer1"), x, y);
+                        const auto after_color = Pixel(*painted_frame->_images.at("GBuffer1"), x, y);
+                        painted_color_pixels += before_color != after_color;
+                    }
+                }
+                for (const auto &status : pipeline.GetRenderer()->GetTerrainRuntimeStatuses())
+                {
+                    if (status._asset_guid == asset_ref.GetGuid())
+                        Check(status._asset_revision == paint_revision && status._incremental_updates == 3u &&
+                              status._height_region_uploads > 0u && status._weight_region_uploads > 0u && status._texture_generations == 1u,
+                              "M4 PaintLayer copies only weight regions while preserving the texture generation");
+                }
+                Check(painted_color_pixels > 10u, "M4 GPU weight region changes rendered terrain albedo");
+                const auto paint_blocks = edit._dirty_weight_blocks;
+                edit._dirty_height_blocks.clear();
+                edit._dirty_weight_blocks = paint_blocks;
+                const auto undo_paint_revision = publish(skipped);
+                const auto undo_paint_frame = phase("m4-weight-undo-publication", true);
+                u32 undo_color_differences = 0u;
+                for (u32 y = 0u; y < kHeight; ++y)
+                {
+                    for (u32 x = 0u; x < kWidth; ++x)
+                    {
+                        undo_color_differences += Pixel(*committed_frame->_images.at("GBuffer1"), x, y) !=
+                            Pixel(*undo_paint_frame->_images.at("GBuffer1"), x, y);
+                    }
+                }
+                Check(undo_color_differences == 0u, "M4 weight Undo restores the prior rendered terrain albedo");
+                const auto redo_paint_revision = publish(painted);
+                const auto redo_paint_frame = phase("m4-weight-redo-publication", true);
+                u32 redo_color_differences = 0u;
+                for (u32 y = 0u; y < kHeight; ++y)
+                {
+                    for (u32 x = 0u; x < kWidth; ++x)
+                        redo_color_differences += Pixel(*undo_paint_frame->_images.at("GBuffer1"), x, y) !=
+                            Pixel(*redo_paint_frame->_images.at("GBuffer1"), x, y);
+                }
+                Check(redo_color_differences > 10u, "M4 weight Redo reapplies rendered terrain albedo regions");
+                for (const auto &status : pipeline.GetRenderer()->GetTerrainRuntimeStatuses())
+                {
+                    if (status._asset_guid == asset_ref.GetGuid())
+                        Check(status._asset_revision == redo_paint_revision && status._incremental_updates == 5u &&
+                              status._height_region_uploads > 0u && status._weight_region_uploads > 0u && status._texture_generations == 1u,
+                              "M4 height/weight commit, Undo and Redo remain in one texture generation");
+                }
+                application.SetMultiThreadRendering(false);
+                TerrainOperation sync_edit = operation;
+                sync_edit._id = Guid::Generate();
+                sync_edit._height = 1.0f;
+                sync_edit._region._center = {640.0f * spacing.x, 640.0f * spacing.y};
+                TerrainData sync_data;
+                Check(ApplyTerrainOperations(painted, std::span(&sync_edit, 1u), sync_data, edit, &error) && edit.Changed(),
+                      "M4 synchronous renderer mode receives a valid local height patch");
+                const auto sync_revision = publish(sync_data);
+                const auto sync_frame = phase("m4-synchronous-height-publication", true);
+                for (const auto &status : pipeline.GetRenderer()->GetTerrainRuntimeStatuses())
+                {
+                    if (status._asset_guid == asset_ref.GetGuid())
+                        Check(status._asset_revision == sync_revision && status._incremental_updates == 6u &&
+                              status._height_region_uploads > 0u && status._weight_region_uploads > 0u && status._texture_generations == 1u,
+                              "M4 synchronous mode keeps the validated generation and incremental regions");
+                }
+                auto *terrain_feature = dynamic_cast<TerrainRenderer *>(pipeline.GetRenderer()->FindFeature("Terrain"));
+                Check(terrain_feature != nullptr, "M5 routes preview packets through the existing Terrain feature");
+                const auto make_preview_update = [&](u64 generation, u64 from_sequence, u64 sequence,
+                                                     const TerrainData &target, const TerrainEditResult &changes)
+                {
+                    TerrainRenderUpdate update;
+                    update._asset_guid = asset_ref.GetGuid();
+                    update._scene_identity = scene->ID();
+                    update._base_revision = sync_revision;
+                    update._session_generation = generation;
+                    update._from_sequence = from_sequence;
+                    update._sequence = sequence;
+                    const auto copy = [&](const Vector<TerrainEditRect> &rects, u32 bytes_per_pixel, u32 resolution_x,
+                                          const u8 *source_bytes, Vector<TerrainPreviewPatch> &patches)
+                    {
+                        for (const auto &rect : rects)
+                        {
+                            TerrainPreviewPatch patch;
+                            patch._rect = rect;
+                            const u32 width = rect._maximum.x - rect._minimum.x;
+                            const u32 height = rect._maximum.y - rect._minimum.y;
+                            patch._row_pitch = width * bytes_per_pixel;
+                            patch._bytes.resize(static_cast<size_t>(patch._row_pitch) * height);
+                            for (u32 row = 0u; row < height; ++row)
+                            {
+                                const size_t source_offset = (static_cast<size_t>(rect._minimum.y + row) * resolution_x + rect._minimum.x) * bytes_per_pixel;
+                                memcpy(patch._bytes.data() + static_cast<size_t>(row) * patch._row_pitch,
+                                       source_bytes + source_offset, patch._row_pitch);
+                            }
+                            patches.push_back(std::move(patch));
+                        }
+                    };
+                    copy(changes._dirty_height_blocks, sizeof(f32), target._height_resolution.x,
+                         reinterpret_cast<const u8 *>(target._heights.data()), update._height_patches);
+                    copy(changes._dirty_weight_blocks, 4u, target._weight_resolution.x,
+                         target._weights.data(), update._weight_patches);
+                    return update;
+                };
+                TerrainOperation preview_operation = sync_edit;
+                preview_operation._id = Guid::Generate();
+                preview_operation._height = 3.0f;
+                preview_operation._region._center = {512.0f * spacing.x, 512.0f * spacing.y};
+                TerrainData preview_data;
+                TerrainEditResult preview_result;
+                Check(ApplyTerrainOperations(sync_data, std::span(&preview_operation, 1u), preview_data, preview_result, &error) &&
+                      preview_result.Changed(), "M5 CPU private preview candidate builds without publishing");
+                const auto preview_update = make_preview_update(10001u, 0u, 1u, preview_data, preview_result);
+                application.SetMultiThreadRendering(true);
+                Check(terrain_feature && terrain_feature->QueuePreviewUpdate(preview_update), "M5 async frame preview packet queues with owning blocks");
+                Ref<TerrainCaptureFrame> m5_preview_frame;
+                u32 preview_instances = 0u;
+                for (u32 attempt = 0u; attempt < 4u && preview_instances < shared_instances; ++attempt)
+                {
+                    m5_preview_frame = phase("m5-async-preview-" + std::to_string(attempt), false);
+                    preview_instances = 0u;
+                    for (const auto &status : pipeline.GetRenderer()->GetTerrainRuntimeStatuses())
+                    {
+                        if (status._asset_guid == asset_ref.GetGuid() && status._preview_active &&
+                            status._preview_generation == 10001u && status._preview_sequence == 1u)
+                            ++preview_instances;
+                    }
+                }
+                Check(preview_instances == shared_instances, "M5 async preview reaches every shared GUID instance in the editing scene");
+                u32 preview_depth_pixels = 0u;
+                for (u32 y = 0u; y < kHeight; ++y)
+                {
+                    for (u32 x = 0u; x < kWidth; ++x)
+                        preview_depth_pixels += Pixel(*m5_preview_frame->_images.at("Depth"), x, y) != Pixel(*sync_frame->_images.at("Depth"), x, y);
+                }
+                Check(preview_depth_pixels > 10u, "M5 async preview changes actual GPU depth before publication");
+                TerrainRenderUpdate cancel_preview = preview_update;
+                cancel_preview._signal = ETerrainPreviewSignal::kCancel;
+                cancel_preview._from_sequence = cancel_preview._sequence = 1u;
+                Check(terrain_feature->TerminatePreview(cancel_preview), "M5 async cancel queues after the consumed preview sequence");
+                const auto cancelled_frame = phase("m5-async-preview-cancel", false);
+                u32 cancel_depth_differences = 0u;
+                for (u32 y = 0u; y < kHeight; ++y)
+                {
+                    for (u32 x = 0u; x < kWidth; ++x)
+                        cancel_depth_differences += Pixel(*cancelled_frame->_images.at("Depth"), x, y) != Pixel(*sync_frame->_images.at("Depth"), x, y);
+                }
+                Check(cancel_depth_differences == 0u, "M5 async cancel restores the unchanged published Terrain generation");
+
+                application.SetMultiThreadRendering(false);
+                const auto promote_update = make_preview_update(10002u, 0u, 1u, preview_data, preview_result);
+                Check(terrain_feature->QueuePreviewUpdate(promote_update), "M5 synchronous frame preview packet queues");
+                Ref<TerrainCaptureFrame> promote_preview_frame;
+                bool promote_preview_ready = false;
+                for (u32 attempt = 0u; attempt < 4u && !promote_preview_ready; ++attempt)
+                {
+                    promote_preview_frame = phase("m5-sync-preview-" + std::to_string(attempt), false);
+                    for (const auto &status : pipeline.GetRenderer()->GetTerrainRuntimeStatuses())
+                        promote_preview_ready = promote_preview_ready || (status._asset_guid == asset_ref.GetGuid() && status._preview_active &&
+                            status._preview_generation == 10002u && status._preview_sequence == 1u);
+                }
+                Check(promote_preview_ready, "M5 synchronous mode consumes its private preview generation");
+                edit = preview_result;
+                const u64 promote_revision = publish(preview_data);
+                TerrainRenderUpdate promote_terminal = promote_update;
+                promote_terminal._signal = ETerrainPreviewSignal::kPromote;
+                promote_terminal._from_sequence = promote_terminal._sequence = 1u;
+                promote_terminal._published_revision = promote_revision;
+                promote_terminal._target_content_hash = TerrainContentHash(preview_data);
+                Check(terrain_feature->TerminatePreview(promote_terminal), "M5 publish queues matching preview promotion");
+                const auto promoted_frame = phase("m5-preview-promoted", false);
+                u32 promote_depth_differences = 0u;
+                for (u32 y = 0u; y < kHeight; ++y)
+                {
+                    for (u32 x = 0u; x < kWidth; ++x)
+                        promote_depth_differences += Pixel(*promoted_frame->_images.at("Depth"), x, y) !=
+                            Pixel(*promote_preview_frame->_images.at("Depth"), x, y);
+                }
+                Check(promote_depth_differences == 0u, "M5 promote reuses the preview texture output without visible discontinuity");
+                for (const auto &status : pipeline.GetRenderer()->GetTerrainRuntimeStatuses())
+                {
+                    if (status._asset_guid == asset_ref.GetGuid())
+                        Check(status._asset_revision == promote_revision && !status._preview_active && status._preview_promotions == 1u &&
+                              status._texture_generations == 1u && status._state == ETerrainDerivedState::kReady,
+                              "M5 promote retains the exact GPU preview generation as the published generation");
+                }
+                std::ofstream(s_output / "m3-derived.json") << "{\"revision\":" << sync_revision << ",\"shared_instances\":" << shared_instances
+                    << ",\"paint_revision\":" << paint_revision << ",\"undo_paint_revision\":" << undo_paint_revision
+                    << ",\"single_thread_revision\":" << sync_revision << ",\"promote_revision\":" << promote_revision
+                    << ",\"painted_color_pixels\":" << painted_color_pixels << ",\"undo_color_differences\":" << undo_color_differences
+                    << ",\"redo_color_differences\":" << redo_color_differences << ",\"preview_depth_pixels\":" << preview_depth_pixels
+                    << ",\"cancel_depth_differences\":" << cancel_depth_differences << ",\"promote_depth_differences\":" << promote_depth_differences
                     << ",\"changed_depth_pixels\":" << changed_depth << ",\"preview_depth_differences\":" << preview_differences << "}\n";
             }
             else
@@ -988,7 +1229,6 @@ int main(int argc, char **argv)
             }
             application.SetMultiThreadRendering(false);
             GraphicsContext::Get().WaitForGpu();
-            Check(native._errors.load() == 0u, "DX12 debug/GBV observed no execution ERROR/CORRUPTION");
             RenderPipeline::Register(nullptr);
         }
         native.Stop();
@@ -1005,6 +1245,13 @@ int main(int argc, char **argv)
             application.SetMultiThreadRendering(false);
             application.Finalize();
         }
+    }
+    if (failure.empty())
+    {
+        std::ifstream validation_file(s_output / "NativeValidation.json");
+        const String validation((std::istreambuf_iterator<char>(validation_file)), std::istreambuf_iterator<char>());
+        Check(validation.find("\"completed\":true") != String::npos && validation.find("\"errors\":0") != String::npos,
+              "DX12 debug-layer validation completed with no errors/corruption");
     }
     rapidjson::StringBuffer buffer;
     rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);

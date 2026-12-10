@@ -27,6 +27,7 @@ namespace Ailu
         f32 _min_height = 0.0f;
         f32 _max_height = 0.0f;
         f32 _geometric_error = 0.0f;
+        u32 _error_cache_index = ~0u;
         // Order is (-X,-Z), (+X,-Z), (-X,+Z), (+X,+Z). Finest nodes have no children.
         std::array<u32, 4> _children = {~0u, ~0u, ~0u, ~0u};
     };
@@ -37,6 +38,7 @@ namespace Ailu
         Math::Vector2f _size = {0.0f, 0.0f};
         Vector<TerrainLodNode> _nodes;
         Vector<u32> _roots;
+        Vector<std::array<f32, kTerrainPatchCells * kTerrainPatchCells>> _cell_error_cache;
         u32 _max_lod = 0u;
         u32 _finest_patch_count = 0u;
     };
@@ -72,6 +74,9 @@ namespace Ailu
     // Renderer owns/caches this immutable derived data by exact asset snapshot/revision. Build only at a source change.
     // Full source samples (including boundaries and interior peaks) contribute bounds and coarse-grid geometric error.
     AILU_API bool BuildTerrainLod(const TerrainData &data, TerrainLodData &lod, String *error = nullptr);
+    // Updates cached bounds and geometric errors for changed source-height regions without rebuilding topology.
+    AILU_API bool UpdateTerrainLodHeights(const TerrainData &data, const Vector<TerrainEditRect> &dirty_height_regions,
+                                          TerrainLodData &lod, String *error = nullptr);
     // First selects a complete cover, balances adjacent LOD to <=1, freezes edge bits, then applies this view's culling.
     // Invalid input or insufficient capacity fails without replacing selection; patches are never silently dropped.
     AILU_API bool SelectTerrainPatches(const TerrainLodData &lod, const TerrainLodView &view, TerrainPatchSelection &selection, String *error = nullptr);

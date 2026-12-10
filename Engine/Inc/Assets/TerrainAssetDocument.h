@@ -48,6 +48,12 @@ namespace Ailu
         APROPERTY()
         String _recipe_json;
         APROPERTY()
+        String _recipe_file;
+        APROPERTY()
+        u64 _recipe_hash = 0u;
+        APROPERTY()
+        u64 _recipe_bytes = 0u;
+        APROPERTY()
         String _import_source;
         APROPERTY()
         String _import_encoding;

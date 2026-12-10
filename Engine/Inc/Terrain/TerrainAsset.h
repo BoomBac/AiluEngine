@@ -5,10 +5,12 @@
 #include "Framework/Math/Vector.hpp"
 #include "Objects/Object.h"
 #include <span>
+#include <memory>
 #include "generated/TerrainAsset.gen.h"
 
 namespace Ailu
 {
+    struct TerrainRecipe;
     struct TerrainLayer
     {
         Guid _guid = Guid::EmptyGuid();
@@ -38,11 +40,61 @@ namespace Ailu
         Vector<TerrainLayer> _layers;
         Vector<u8> _weights;
         Vector<TerrainMask> _masks;
-        String _recipe_json; // Optional bounded authoring metadata. Runtime consumes only baked arrays; excluded from baked content hash.
         String _import_source;
         String _import_encoding;
         f32 _import_min_height = 0.0f;
         f32 _import_max_height = 1.0f;
+    };
+
+    struct TerrainEditRect
+    {
+        Math::Vector2UInt _minimum = {0u, 0u};
+        Math::Vector2UInt _maximum = {0u, 0u}; // Half-open; empty when either extent is zero.
+        bool Empty() const { return _minimum.x >= _maximum.x || _minimum.y >= _maximum.y; }
+    };
+
+    struct TerrainMaskEditBlock
+    {
+        Guid _mask_guid = Guid::EmptyGuid();
+        TerrainEditRect _rect;
+    };
+
+    enum class ETerrainPreviewSignal : u8 { kUpdate, kCancel, kPromote };
+
+    struct TerrainPreviewPatch
+    {
+        TerrainEditRect _rect;
+        u32 _row_pitch = 0u;
+        Vector<u8> _bytes;
+    };
+
+    struct TerrainRenderUpdate
+    {
+        Guid _asset_guid = Guid::EmptyGuid();
+        ObjectId _scene_identity = kInvalidObjectId;
+        u64 _base_revision = 0u;
+        u64 _session_generation = 0u;
+        u64 _from_sequence = 0u;
+        u64 _sequence = 0u;
+        u64 _published_revision = 0u;
+        u64 _target_content_hash = 0u;
+        ETerrainPreviewSignal _signal = ETerrainPreviewSignal::kUpdate;
+        Vector<TerrainPreviewPatch> _height_patches;
+        Vector<TerrainPreviewPatch> _weight_patches;
+    };
+
+    struct TerrainPublishedChangeSet
+    {
+        u64 _from_snapshot_revision = 0u;
+        u64 _to_snapshot_revision = 0u;
+        u64 _source_content_hash = 0u;
+        u64 _target_content_hash = 0u;
+        Vector<TerrainEditRect> _dirty_height_blocks;
+        Vector<TerrainEditRect> _dirty_weight_blocks;
+        Vector<TerrainMaskEditBlock> _dirty_mask_blocks;
+        bool _layout_changed = false;
+        bool _terrain_metadata_changed = false;
+        bool _mask_metadata_changed = false;
     };
 
     inline constexpr u32 kTerrainTileCells = 128u;
@@ -53,6 +105,7 @@ namespace Ailu
     // Layout validation is allocation-free and is also used before reading untrusted payload lengths.
     AILU_API bool IsCanonicalTerrainMaskGuid(const Guid &guid);
     AILU_API bool ValidateTerrainLayout(const TerrainData &data, u64 &height_count, u64 &weight_bytes, String *error = nullptr);
+    AILU_API bool ValidateTerrainMetadata(const TerrainData &data, String *error = nullptr);
     AILU_API bool ValidateTerrainData(const TerrainData &data, String *error = nullptr);
     AILU_API bool CreateFlatTerrain(Math::Vector2UInt resolution, Math::Vector2f size, f32 height, TerrainData &data, String *error = nullptr);
     AILU_API u64 TerrainPayloadHash(std::span<const u8> bytes);
@@ -87,13 +140,18 @@ namespace Ailu
         TerrainAsset &operator=(const TerrainAsset &) = delete;
         TerrainAsset &operator=(TerrainAsset &&) = delete;
         const TerrainData &GetData() const { return _data; }
+        const std::shared_ptr<const TerrainRecipe> &GetRecipe() const { return _recipe; }
+        const std::shared_ptr<const TerrainPublishedChangeSet> &GetPublishedChangeSet() const { return _change_set; }
         // One successful initialization seals the snapshot; editing always constructs a new Object.
-        bool SetData(TerrainData data, String *error = nullptr);
+        bool SetData(TerrainData data, String *error = nullptr, std::shared_ptr<const TerrainRecipe> recipe = {},
+                     std::shared_ptr<const TerrainPublishedChangeSet> change_set = {});
         CpuPayloadUsage GetCpuPayloadUsage() const final;
         u64 GetCpuPayloadBytes() const { return GetCpuPayloadUsage()._used_bytes; }
 
     private:
         TerrainData _data;
+        std::shared_ptr<const TerrainRecipe> _recipe;
+        std::shared_ptr<const TerrainPublishedChangeSet> _change_set;
         bool _initialized = false;
     };
 }

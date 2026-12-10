@@ -64,6 +64,11 @@ projected error is the production default.
 `SceneRenderPreparation` extracts full Entity plus Scene ObjectId, exact CPU snapshot, translated bounds, revision, previous translation and instance epoch.
 It retains the asset in the frame resource. `TerrainRenderer`, registered as a native RenderFeature, owns exact-version height/weight uploads, layer demands,
 static LOD data and per-view patch buffers/materials. R32_FLOAT heights and RGBA8_UNORM weights upload on source changes, not each view/frame.
+Published terrain change sets carry the exact old/new snapshot revisions, baked content hashes and changed channel blocks. The renderer reuses its current
+texture generation only when the source revision/hash and layout match, metadata is compatible, and all earlier admitted frame producers are sealed. Missing,
+discontinuous or unsupported changes create a separate full generation. Eligible height/weight blocks use the narrow `Texture2D::UpdateRegion` path;
+mask-only and recipe-only changes do not copy terrain textures. The DX12 upload uses aligned staging and retains it through the actual command-buffer fence.
+The API intentionally supports only single-mip uncompressed non-array 2D textures; other uploads continue through the existing full-resource path.
 The native Terrain shader is loaded only while preparing a valid required Terrain instance; constructing a Renderer for a non-terrain package does not demand it.
 A requested version is usable only after native texture readiness; an older complete version may remain visible with an explicit stale status
 while replacement is pending/failed.
@@ -73,6 +78,9 @@ The deferred lit camera/probe path adds Terrain GBuffer/depth, independent per-s
 overlay. Height and patch SRVs are declared even for vertex-only depth/shadow/pick consumers. Four layer inputs use existing material bindings; albedo uses
 texture color sampling, normal/mask channels require linear textures, weights are cell-centered linear clamp,
 and smooth shading normals remain distinct from queries.
+Each non-leaf `TerrainLodNode` retains a 16×16 coarse-cell residual cache. A compatible height change recomputes touched leaf extrema, affected coarse cells
+(including cells controlled by edited coarse-grid vertices), and ancestors while retaining topology. ScenePreparation keeps 64×64 sample-block extrema so bounds
+for a continuous change set can be updated without rescanning the complete height lattice; unsupported lineage falls back to a full scan/build.
 Directional shadows keep XY/far culling while allowing near-plane pancaking; point/spot views retain their complete frusta.
 Shadow visibility never reuses the main list. Shadow drawing also requires the instance Tag layer mask to intersect the configured ShadowCaster layer.
 LOD/source changes or a gap in a view's terrain draws reset its camera history; translation motion uses the previous extracted translation.
@@ -84,9 +92,11 @@ Path-traced, voxel-debug and pure-wireframe views report unsupported state; the 
 ## Static collision and observable versions
 
 `Physics3DSystem` recognizes TerrainComponent directly, without a second authored Collider/Rigidbody. Its existing full-Entity map owns one static body per
-instance. Each body uses a private Jolt StaticCompoundShape of 128-cell heightfield tiles; tiles copy their shared canonical source borders for SDK ownership.
-Unchanged tile source/spacing reuses the previous shape. A replacement compound is fully built before installation
-at the existing serialized structural boundary.
+instance. Each body uses a private Jolt StaticCompoundShape of 128-cell heightfield tiles; tiles own shared immutable canonical source borders for SDK ownership.
+An exact collision-applied revision/hash chain and compatible layout allow height dirty blocks to expand across shared sample borders and map to dirty tiles.
+Only those tiles copy samples and rebuild Jolt heightfields; unchanged source buffers and shapes are retained. Weight/mask/Recipe-only publications advance the
+applied logical revision without replacing collision geometry. A complete replacement compound is still assembled before installation at the existing serialized
+structural boundary. Missing/discontinuous change sets, incompatible metadata/layout and first builds use the full validation/build fallback.
 Quantization uses 16 bits and block size 2; construction checks decoded source vertices and rejects missing/nonfinite samples or error above 9.5 mm.
 That construction check does not replace actual SDK raycast/contact/seam acceptance or promise arbitrary-world simulation precision.
 
@@ -134,39 +144,65 @@ height/slope-degree masks in declaration order; later rules have priority throug
 reset-to-base is regional and strength weighted. Quantization floors normalized weights to 255 and distributes the remainder by descending fractional part,
 using stable layer-index ties. Active channels sum exactly to 255, inactive channels stay zero; zero-sum input is rejected.
 
-`TerrainRecipe` embeds the immutable base and Stamp inputs and their hashes, stable ordered enabled operations, schema/algorithm versions and baked content hash.
-Every replay starts from that base. Baked height/weights/layers/masks remain the sole runtime authority; loading never replays a recipe. The optional `_recipe_json`
-manifest field is authoring metadata (32 MiB bounded JSON, UTF8 and depth checked); legacy documents default empty. The surrounding Terrain manifest is bounded
-at 64 MiB including escaping. Maskless assets keep native payload v1; semantic masks use self-contained payload v2 (see below). Save commits baked sidecar identity and Recipe in the same manifest transaction;
-no cross-asset disk atomicity is claimed. A stale baked hash or malformed/missing embedded input fails explicitly; reset/rebase is an explicit Editor action.
-`TerrainContentHash` covers layout, layers, heights, weights and semantic mask identity/metadata/bytes, excluding authoring metadata and import provenance. CPU payload telemetry counts recipe characters.
+`TerrainRecipe` is an immutable V2 authoring value with a shared immutable baked base and ordered immutable records; a brush stroke is one record containing
+its ordered dabs. Replay starts from the stored base and applies enabled records in order. Baked height/weights/layers/masks remain the sole runtime authority;
+asset loading never replays authoring history. Schema 1/2 documents can carry bounded V1 inline JSON for migration. Schema 3 stores only an empty legacy
+`_recipe_json` compatibility field and a content-addressed `.alterrainrecipe` sidecar reference. The sidecar has a fixed little-endian header, bounded base
+metadata, the existing binary Terrain payload for the base, and bounded record metadata. Its file hash, section lengths, path containment, base hash and baked
+hash are checked before accepting it; malformed or missing authoring data fails closed. Saving commits the V3 manifest after its native sidecars are prepared;
+no cross-asset disk atomicity is claimed. Checkpoint/rebase remains an explicit Editor or authorized Automation operation. `TerrainContentHash` covers layout,
+layers, heights, weights and semantic mask identity/metadata/bytes, excluding authoring metadata and import provenance. CPU payload telemetry counts baked arrays,
+import payloads and recipe base/record memory conservatively.
 
 ## Editor ownership, publication and Undo
 
 `TerrainEditSession` is owned by the Editor editing context, on the asset owner/main thread. It retains the base GUID, handle/generation, edit revision, exact
-snapshot revision, immutable snapshot and private candidate. SceneView records bounded fixed-world-spacing stroke operations; mouse-up applies one batch and
-commits one command through the existing `EditorCommandManager`. Preview never publishes or rebuilds Jolt collision. Esc, capture loss, asset/entity/scene
-changes, close and entering Play cancel uncommitted input. SceneView uses TerrainQuery plus the existing depth-tested GPU picking result; an occlusion gap breaks
-the sampling path instead of connecting a stroke across hidden geometry. Noise, Stamp and rules use the parameter panel. Game/Play views never write terrain.
+snapshot revision, immutable snapshot and private candidate. SceneView starts this private session on pointer press and applies bounded distance-sampled batches
+to owner-thread Working data during the stroke. Brush parameters are frozen for that stroke. Mouse-up commits the accumulated result once through the existing
+`EditorCommandManager`; a stroke appends one Recipe record and at most one Undo command. Preview never publishes or rebuilds Jolt collision. Esc, capture loss,
+asset/entity/scene changes, close and entering Play cancel uncommitted input. SceneView uses TerrainQuery plus the existing depth-tested GPU picking result; an
+occlusion gap breaks the sampling path instead of connecting a stroke across hidden geometry. Noise, Stamp and rules use the parameter panel. Game/Play views never
+write terrain.
 
-`TerrainEditCommand` uses `AssetEditor::PublishEditedAsset` to publish a fresh sealed object. Undo/Redo restore exact before/after data and Recipe, then publish
-new monotonic revisions; they never invert AddHeight or reuse old revision values. Shared context lineage tracks the revisions emitted by its managed commands;
-external publication, including identical bytes, produces a conflict rather than overwriting. No-change batches and net-zero ordinary edits create no revision or
-history entry. An explicit history metadata change can be committed and undone even if baked bytes match. Replay/reset may not resize the current terrain.
+Each batch exports owning dirty-block packets tagged by scene, asset GUID, exact base revision, session generation and contiguous preview sequence. The native
+`TerrainRenderer` consumes them at scene preparation into a renderer-owned preview generation, separate from published textures. All matching GUID instances in
+the editing scene use that preview; other scenes and runtime consumers continue using the immutable published snapshot. Cancel discards the private generation.
+Promote succeeds only when the committed change set and final preview sequence match, then adopts that generation as the published GPU version. Preview changes
+update terrain LOD/bounds without publishing CPU data or resetting unrelated scene temporal history. Preview packet status exposes queued, consumed, recorded and
+completed sequence counters.
 
-The first implementation retains bounded complete before/after snapshots rather than introducing another patch storage subsystem. History leases are held by
-commands in the existing Undo/Redo stacks and released on removal. The default shared context budget is 64 MiB and is owner configurable; exceeding it rejects
-the candidate and preserves current history. Embedded base metadata makes large default-size assets reach this limit quickly; the UI reports used/limit bytes.
-No old Undo is silently discarded. Asset creation and Make Unique's asset copy retain the existing non-Undo asset-creation semantics; rebinding the component
-uses a normal managed command. Save is explicit, uses the M1 handler, keeps dirty state on failure and updates own-save lineage. A brush does not auto-save.
+SceneView keeps at most one GPU ID readback in flight and coalesces intervening pointer positions to the latest bounded sample. Each callback is tied to its
+captured request position, scene/entity, generation, camera pose and viewport/output size. Mouse-up freezes further input and waits for any accepted tail request
+before committing; a stale context or a 120-frame readback timeout cancels the session. Coalesced gaps break stroke interpolation so the brush does not bridge
+unverified occlusion. GPU ID testing remains the authority for ordinary mesh occlusion.
+
+`TerrainEditCommand` uses `AssetEditor::PublishEditedAsset` to publish a fresh sealed object. Same-layout local edits retain packed raw before/after bytes for
+changed 64×64 sample/texel blocks, plus immutable Recipe refs; ordinary brush commands do not retain full Terrain snapshots. Mask patches carry their stable
+mask GUID. Layout, mask/layer metadata, replay and rebase changes use the bounded full-snapshot fallback. Undo/Redo verify the current revision lineage, baked
+hash, Recipe identity and expected patch bytes, then apply the inverse/forward bytes to a private copy of the current immutable snapshot and publish a new sealed
+object. They never invert AddHeight or reuse old revision values. Shared context lineage tracks managed revisions; external publication, including identical
+bytes, conflicts rather than overwriting. No-change batches and net-zero ordinary edits create no revision or history entry. Replay/reset may not resize Terrain.
+
+The default shared history budget is 64 MiB. Delta commands account patch allocations and the Recipe version/ref-list retained for that command; the first
+command on a new replay base also accounts that base. The budget manager still performs global oldest-prefix eviction only after a successful command and
+releases retained costs when history entries are removed. Over-budget edits reject atomically by default. A user-confirmed Editor `Commit Without Undo` or
+Automation `allow_non_undo:true` with `destructive_write` publishes without a command and clears all Editor command history after publication succeeds. The UI
+reports the cleared-history consequence. Save is explicit, uses the native Terrain handler, keeps dirty state on failure and updates own-save lineage; a brush
+does not auto-save.
+
+Each Terrain authoring publication carries an optional runtime-only `TerrainPublishedChangeSet` in the immutable `TerrainAsset` snapshot. It contains exact
+source/target hashes and monotonically increasing from/to snapshot revisions, sparse dirty block rects by data channel, and metadata fallback flags. It is not
+reflected or persisted. The existing `AssetPublishedEvent` carries the same old/new revision pair; consumers must match both identities and use full fallback
+when a set is absent, metadata/layout changed or revisions are discontinuous. Asset creation and Make Unique retain
+the existing non-Undo asset-creation semantics; rebinding the component uses a normal managed command.
 Discard of already-published unsaved edits uses the existing authoring owner plus its explicit authorized loader path to publish saved baked data and Recipe anew,
 then mark clean. Ordinary reload still rejects dirty/edit-pinned data. A failed discard preserves the old CPU snapshot, dirty state and modal error for retry;
 private preview cancellation remains a separate operation that publishes nothing. Pre-discard Undo detects the new external lineage and refuses to overwrite it.
 
 Native `TerrainAssetEditor`, Terrain Inspector and AssetBrowser creation use existing B1 Light/Dark controls, asset pickers, Dock ownership and semantic styles.
-Terrain Inspector reports actual CPU revision and per-instance render/collision applied state. Publication only requests derivation and reports pending; M2
-Renderer/Physics owners independently report completion or failure. GPU updates remain full-version uploads; physics compares actual source tile bytes and
-reuses unchanged tiles. Skipping intermediate CPU revisions cannot omit a dirty region, because consumers build from the complete latest immutable source.
+Terrain Inspector reports actual CPU revision and per-instance render/collision applied state. Publication only requests derivation and reports pending; Renderer/Physics
+owners independently report completion or failure. The renderer consumes only a continuous published change set for region uploads and otherwise rebuilds from the
+complete latest immutable source; physics compares actual source tile bytes and reuses unchanged tiles. Skipping intermediate CPU revisions cannot omit a dirty region.
 Editor derived callbacks do not mutate CPU snapshots and no Editor types enter the Engine authoring API. Build, CPU smoke, transport, image analysis and native
 visual acceptance are recorded separately in the active Terrain ExecPlan; these source descriptions are not acceptance receipts.
 ## Structured Terrain Automation (v1)

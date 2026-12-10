@@ -96,6 +96,57 @@ namespace
 
 int main()
 {
+    {
+        TerrainData incremental_data;
+        TerrainLodData incremental_tree;
+        Check(CreateFlatTerrain({257u, 257u}, {256, 256}, 0, incremental_data) && BuildTerrainLod(incremental_data, incremental_tree),
+              "incremental LOD baseline builds");
+        incremental_data._heights[16u * 257u + 16u] = 80.0f;
+        Vector<TerrainEditRect> first_regions{{{15u, 15u}, {18u, 18u}}};
+        Check(UpdateTerrainLodHeights(incremental_data, first_regions, incremental_tree), "incremental coarse-grid control point update");
+        TerrainLodData rebuilt_tree;
+        Check(BuildTerrainLod(incremental_data, rebuilt_tree), "full LOD rebuild after sparse update");
+        const auto same_derived = [](const TerrainLodData &lhs, const TerrainLodData &rhs)
+        {
+            if (lhs._nodes.size() != rhs._nodes.size())
+            {
+                return false;
+            }
+            for (size_t index = 0u; index < lhs._nodes.size(); ++index)
+            {
+                const auto &a = lhs._nodes[index];
+                const auto &b = rhs._nodes[index];
+                if (a._cell_origin.x != b._cell_origin.x || a._cell_origin.y != b._cell_origin.y || a._lod != b._lod ||
+                    a._min_height != b._min_height || a._max_height != b._max_height || a._geometric_error != b._geometric_error)
+                {
+                    return false;
+                }
+            }
+            return true;
+        };
+        Check(same_derived(incremental_tree, rebuilt_tree), "incremental cached bounds and errors match full build");
+        incremental_data._heights[16u * 257u + 16u] = -12.0f;
+        incremental_data._heights[31u * 257u + 34u] = 41.0f;
+        Vector<TerrainEditRect> second_regions{{{16u, 16u}, {17u, 17u}}, {{33u, 30u}, {35u, 32u}}};
+        Check(UpdateTerrainLodHeights(incremental_data, second_regions, incremental_tree), "incremental extrema decrease and sparse second update");
+        Check(BuildTerrainLod(incremental_data, rebuilt_tree) && same_derived(incremental_tree, rebuilt_tree),
+              "repeated incremental shrink and growth exactly match full build");
+        TerrainLodView incremental_view;
+        incremental_view._camera_position = {80.0f, 90.0f, 110.0f};
+        TerrainPatchSelection incremental_selection, rebuilt_selection;
+        const bool incremental_selected = SelectTerrainPatches(incremental_tree, incremental_view, incremental_selection);
+        const bool rebuilt_selected = SelectTerrainPatches(rebuilt_tree, incremental_view, rebuilt_selection);
+        bool same_selection = incremental_selected && rebuilt_selected && incremental_selection._patches.size() == rebuilt_selection._patches.size();
+        for (size_t index = 0u; same_selection && index < incremental_selection._patches.size(); ++index)
+        {
+            const auto &a = incremental_selection._patches[index];
+            const auto &b = rebuilt_selection._patches[index];
+            same_selection = a._cell_origin.x == b._cell_origin.x && a._cell_origin.y == b._cell_origin.y &&
+                             a._lod == b._lod && a._edge_mask == b._edge_mask;
+        }
+        Check(same_selection, "incremental and rebuilt trees select identical camera patches");
+    }
+
     TerrainData data;
     Check(CreateFlatTerrain({129u, 257u}, {128, 512}, -3, data), "rectangular fixture");
     TerrainLodData tree;

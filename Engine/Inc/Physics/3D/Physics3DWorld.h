@@ -3,6 +3,7 @@
 #include "Physics/3D/Physics3DCharacterTypes.h"
 #include "Physics/3D/Physics3DRuntime.h"
 #include <memory>
+#include <span>
 
 namespace Ailu
 {
@@ -12,6 +13,8 @@ namespace Ailu
         u32 _tile_count = 0u;
         u32 _rebuilt_tiles = 0u;
         u32 _reused_tiles = 0u;
+        u64 _source_bytes_copied = 0u;
+        u32 _compound_rebuilds = 0u;
         f32 _max_height_error = 0.0f;
     };
 
@@ -34,7 +37,8 @@ namespace Ailu
         // Builds an immutable tile compound, then atomically installs it at this serialized world boundary.
         // A valid input handle is updated in place; failure preserves its prior shape/pose and the output statistics.
         Physics3DResult SynchronizeTerrain(const TerrainData &data, const Math::Vector3f &translation, u64 owner,
-                                          Physics3DBodyHandle &handle, Physics3DTerrainBuildStats &stats);
+                                          Physics3DBodyHandle &handle, Physics3DTerrainBuildStats &stats,
+                                          std::span<const Math::Vector2UInt> dirty_tiles = {}, bool incremental = false);
         Physics3DResult DestroyBody(Physics3DBodyHandle handle);
         Physics3DResult Step(float fixed_delta_time); // kCapacity/kSdk may follow an advanced step; never automatically retry the same dt.
         Physics3DResult ReadPose(Physics3DBodyHandle handle, Physics3DPose &pose) const;

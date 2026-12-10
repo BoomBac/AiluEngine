@@ -5,6 +5,8 @@
 #include "Physics/3D/Physics3DAuthoring.h"
 #include "Scene/Component.h"
 #include "Scene/Scene.h"
+#include "Terrain/TerrainAsset.h"
+#include "Terrain/TerrainAuthoring.h"
 #include "Terrain/TerrainInstanceQuery.h"
 #include <algorithm>
 #include <cmath>
@@ -25,6 +27,23 @@ namespace Ailu::ECS
             const double bb = double(b.x) * b.x + double(b.y) * b.y + double(b.z) * b.z + double(b.w) * b.w;
             const double dot = double(a.x) * b.x + double(a.y) * b.y + double(a.z) * b.z + double(a.w) * b.w;
             return aa > 0 && bb > 0 && std::isfinite(aa) && std::isfinite(bb) && std::abs(dot) / std::sqrt(aa * bb) > 1.0 - 1.0e-12;
+        }
+        bool CollectTerrainCollisionTiles(const TerrainData &data, const TerrainPublishedChangeSet &change_set,
+                                          Vector<Math::Vector2UInt> &tiles)
+        {
+            std::set<std::pair<u32, u32>> unique;
+            for (const auto &block : change_set._dirty_height_blocks)
+            {
+                if (block.Empty())
+                    continue;
+                const auto affected = TerrainDirtyTiles(data, block._minimum, {block._maximum.x - 1u, block._maximum.y - 1u}, true);
+                for (const auto &tile : affected)
+                    unique.emplace(tile.x, tile.y);
+            }
+            tiles.reserve(unique.size());
+            for (const auto &[x, z] : unique)
+                tiles.emplace_back(x, z);
+            return true;
         }
         bool SamePose(const Physics3DPose &a, const Physics3DPose &b)
         {
@@ -273,6 +292,7 @@ namespace Ailu::ECS
         {
             TerrainPhysicsStatus _status;
             Ref<const TerrainAsset> _requested_snapshot;
+            u64 _applied_content_hash = 0u;
             Vector3f _translation = Vector3f(0);
             String _input_error;
             u64 _attempted_epoch = 0u;
@@ -681,17 +701,10 @@ namespace Ailu::ECS
             const auto snapshot = component._terrain.Resolve();
             const u64 revision = component._terrain.Handle().GetRevision();
             const bool source_changed = state._requested_snapshot != snapshot;
+            const auto change_set = snapshot ? snapshot->GetPublishedChangeSet() : nullptr;
             Vector3f translation = Vector3f(0);
             String input_error;
-            if (snapshot && (source_changed || status._cpu_hash == 0u))
-            {
-                Vector<u8> bytes;
-                if (!SerializeTerrainPayload(snapshot->GetData(), bytes, &input_error))
-                    status._cpu_hash = 0u;
-                else
-                    status._cpu_hash = TerrainPayloadHash(bytes);
-            }
-            else if (!snapshot)
+            if (!snapshot)
                 status._cpu_hash = 0u;
             if (active)
             {
@@ -727,6 +740,33 @@ namespace Ailu::ECS
             state._input_error = input_error;
             state._requested_snapshot = snapshot;
             auto body = _impl->_bodies.find(entity);
+            const bool exact_collision_chain = snapshot && change_set && body != _impl->_bodies.end() && body->second._is_terrain &&
+                status._applied_revision != 0u && change_set->_from_snapshot_revision == status._applied_revision &&
+                change_set->_to_snapshot_revision == revision && change_set->_source_content_hash == state._applied_content_hash &&
+                change_set->_target_content_hash != 0u && !change_set->_layout_changed && !change_set->_terrain_metadata_changed;
+            Vector<Math::Vector2UInt> dirty_tiles;
+            bool incremental_collision = false;
+            bool no_geometry_change = false;
+            if (exact_collision_chain)
+            {
+                if (change_set->_dirty_height_blocks.empty())
+                    no_geometry_change = true;
+                else if (CollectTerrainCollisionTiles(snapshot->GetData(), *change_set, dirty_tiles) && !dirty_tiles.empty())
+                    incremental_collision = true;
+            }
+            if (snapshot && (source_changed || (status._cpu_hash == 0u && status._applied_revision == 0u)))
+            {
+                if (exact_collision_chain)
+                    status._cpu_hash = 0u; // Serialized payload diagnostics are unavailable without a full snapshot scan.
+                else
+                {
+                    Vector<u8> bytes;
+                    if (!SerializeTerrainPayload(snapshot->GetData(), bytes, &input_error))
+                        status._cpu_hash = 0u;
+                    else
+                        status._cpu_hash = TerrainPayloadHash(bytes);
+                }
+            }
             if (!active)
             {
                 if (body != _impl->_bodies.end() && body->second._is_terrain)
@@ -759,6 +799,20 @@ namespace Ailu::ECS
                 continue;
             state._attempted_epoch = status._instance_epoch;
             status._state = ETerrainDerivedState::kPending;
+            if (no_geometry_change && body != _impl->_bodies.end() && body->second._is_terrain)
+            {
+                state._applied_content_hash = change_set->_target_content_hash;
+                status._applied_revision = revision;
+                status._applied_epoch = status._instance_epoch;
+                status._tiles._reused_tiles = status._tiles._tile_count;
+                status._tiles._rebuilt_tiles = 0u;
+                status._tiles._source_bytes_copied = 0u;
+                status._tiles._compound_rebuilds = 0u;
+                status._state = ETerrainDerivedState::kReady;
+                status._error.clear();
+                _impl->_diagnostics.erase(entity);
+                continue;
+            }
             Physics3DResult result;
             if (!_impl->_world.IsInitialized())
                 result = _impl->_world.Initialize(*_runtime);
@@ -771,7 +825,9 @@ namespace Ailu::ECS
             }
             Physics3DTerrainBuildStats tiles;
             if (result)
-                result = _impl->_world.SynchronizeTerrain(snapshot->GetData(), translation, entity, body->second._handle, tiles);
+                result = _impl->_world.SynchronizeTerrain(snapshot->GetData(), translation, entity, body->second._handle, tiles,
+                                                          std::span<const Math::Vector2UInt>(dirty_tiles.data(), dirty_tiles.size()),
+                                                          incremental_collision);
             if (!result)
             {
                 if (inserted)
@@ -788,6 +844,8 @@ namespace Ailu::ECS
             body->second._config._pose._position = translation;
             body->second._config._user_data = entity;
             body->second._last_pose = body->second._config._pose;
+            state._applied_content_hash = change_set && change_set->_to_snapshot_revision == revision ?
+                                              change_set->_target_content_hash : TerrainContentHash(snapshot->GetData());
             status._applied_revision = revision;
             status._applied_epoch = status._instance_epoch;
             status._tiles = tiles;

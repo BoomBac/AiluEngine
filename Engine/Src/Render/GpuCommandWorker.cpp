@@ -2,6 +2,7 @@
 #include "Render/GpuCommandWorker.h"
 
 #include "Framework/Common/Allocator.hpp"
+#include "Framework/Common/Assert.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/Utils.h"
@@ -36,7 +37,10 @@ namespace Ailu::Render
             explicit OwnerPumpGuard(bool &active) : _active(active)
             {
                 if (_active)
+                {
+                    AL_ASSERT(!_active);
                     throw std::logic_error("Synchronous recording cannot re-enter its own command pump");
+                }
                 _active = true;
             }
             ~OwnerPumpGuard() { _active = false; }
@@ -192,7 +196,10 @@ namespace Ailu::Render
         LOG_INFO("Submit shader update for {}", obj->Name());
         auto owner = obj->SharedFromThis();
         if (!owner)
+        {
+            AL_ASSERT(owner);
             throw std::invalid_argument("Deferred shader update requires an owned object");
+        }
         std::lock_guard lock(_wake_state->_mutex);
         if (_pending_update_shaders.size() >= 64u)
             throw std::overflow_error("Pending shader update capacity exhausted");
@@ -1578,7 +1585,10 @@ namespace Ailu::Render
                     if (local_ingress.back()._params._frame_submission_index == 0u)
                     {
                         if (frame._submission_count == UINT32_MAX)
+                        {
+                            AL_ASSERT(frame._submission_count != UINT32_MAX);
                             throw std::overflow_error("Frame command-group capture index capacity exceeded");
+                        }
                         local_ingress.back()._params._frame_submission_index = static_cast<u32>(++frame._submission_count);
                     }
                     _wake_state->_ingress_queue.pop_front();
@@ -1858,8 +1868,11 @@ namespace Ailu::Render
 
     void GpuCommandWorker::ProcessPendingShaderUpdates()
     {
-        if (std::this_thread::get_id() != _owner_thread)
+        if (!IsOwnerThread())
+        {
+            AL_ASSERT(IsOwnerThread());
             throw std::logic_error("Shader/material publication requires the constructing thread");
+        }
         std::deque<Ref<Object>> pending;
         {
             std::lock_guard lock(_wake_state->_mutex);
@@ -2054,7 +2067,10 @@ namespace Ailu::Render
     void GpuCommandWorker::Stop()
     {
         if (IsOwnerThread() && _owner_pump_active)
+        {
+            AL_ASSERT(!_owner_pump_active);
             throw std::logic_error("Cannot Stop a command worker from inside its synchronous pump");
+        }
         _stop_epoch.fetch_add(1u, std::memory_order_acq_rel);
         _is_stop.store(true, std::memory_order_release);
         {
@@ -2093,7 +2109,12 @@ namespace Ailu::Render
     }
     void GpuCommandWorker::FlushPending()
     {
-        if (!IsOwnerThread() || _owner_pump_active)
+        if (!IsOwnerThread())
+        {
+            AL_ASSERT(IsOwnerThread());
+            throw std::logic_error("Command prefix drain requires the non-reentrant Main owner");
+        }
+        if (_owner_pump_active)
             throw std::logic_error("Command prefix drain requires the non-reentrant Main owner");
         const u64 epoch = _stop_epoch.load(std::memory_order_acquire);
         if (_is_stop.load(std::memory_order_acquire))
@@ -2118,7 +2139,12 @@ namespace Ailu::Render
     }
     void GpuCommandWorker::RunSync()
     {
-        if (!IsOwnerThread() || (IsRunning() && _pause_depth == 0u))
+        if (!IsOwnerThread())
+        {
+            AL_ASSERT(IsOwnerThread());
+            throw std::logic_error("Synchronous recording requires the exclusive Main consumer");
+        }
+        if (IsRunning() && _pause_depth == 0u)
             throw std::logic_error("Synchronous recording requires the exclusive Main consumer");
         const u64 epoch = _stop_epoch.load(std::memory_order_acquire);
         if (_is_stop.load(std::memory_order_acquire))

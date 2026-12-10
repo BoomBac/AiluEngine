@@ -6,9 +6,11 @@
 #include "Framework/Common/ThreadPool.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Common/Undo.h"
+#include <Ext/rapidjson/inc/document.h>
 #include <Ext/rapidjson/inc/stringbuffer.h>
 #include <Ext/rapidjson/inc/writer.h>
 #include <Windows.h>
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -89,10 +91,33 @@ namespace
         return operation;
     }
 
+    class HistoryMarkerCommand final : public IEditorCommand
+    {
+    public:
+        explicit HistoryMarkerCommand(bool &alive) : _alive(alive) { _alive = true; }
+        ~HistoryMarkerCommand() override { _alive = false; }
+        StringView Name() const override { return "HistoryMarker"; }
+        EditorCommandResult Validate(EditorCommandContext &) override { return {true, {}, {}}; }
+        EditorCommandResult Execute(EditorCommandContext &) override { return {true, {}, {}}; }
+        EditorCommandResult Undo(EditorCommandContext &) override { return {true, {}, {}}; }
+
+    private:
+        bool &_alive;
+    };
+
     bool ByteEqual(const TerrainData &a, const TerrainData &b)
     {
         return a._heights.size() == b._heights.size() && a._weights == b._weights &&
                std::memcmp(a._heights.data(), b._heights.data(), a._heights.size() * sizeof(f32)) == 0;
+    }
+
+    String RecipeJson(const TerrainAsset &asset)
+    {
+        if (!asset.GetRecipe())
+            return {};
+        TerrainRecipeV1 legacy;
+        String json;
+        return ExportTerrainRecipeV1(*asset.GetRecipe(), legacy) && SerializeTerrainRecipe(legacy, json) ? json : String{};
     }
 
     void CheckTransactions(const Path &root)
@@ -130,12 +155,23 @@ namespace
             if (changed == guid)
                 ++publications;
         });
+        AssetPublishedEvent commit_event;
+        u64 terrain_event_count = 0u;
+        const u64 terrain_listener = resources.AddPublishedListener([&](const AssetPublishedEvent &event)
+        {
+            if (event._guid == guid)
+            {
+                commit_event = event;
+                ++terrain_event_count;
+            }
+        });
         Require(session.Apply(batch, &error), "multi-operation height and paint preview succeeds: " + error);
         Require(handle.GetRevision() == initial_revision && handle.Resolve() == initial && publications == 0u,
                 "preview does not publish and old exact snapshot remains current");
         Require(manager.UndoCount() == 0u && session.HistoryBytes() == 0u, "preview allocates no Undo entry");
         const auto preview_hash = TerrainContentHash(session.Working());
-        Require(preview_hash != TerrainContentHash(flat) && session.Recipe()._operations.size() == 2u, "preview retains one ordered replayable batch");
+        Require(preview_hash != TerrainContentHash(flat) && FlattenTerrainRecipe(session.Recipe()).size() == 2u,
+                "preview retains one ordered replayable record");
         Require(session.LastResult()._affected_tiles.size() == 2u, "sample edit across shared x=128 boundary includes both tiles");
         Require(session.Commit()._success, "one managed command commits the entire batch");
         Require(publications == 1u && manager.UndoCount() == 1u && manager.RedoCount() == 0u,
@@ -145,17 +181,37 @@ namespace
         Require(session.LastCommit()._render == ETerrainDerivedState::kPending && session.LastCommit()._collision == ETerrainDerivedState::kPending,
                 "CPU publication reports derived pending rather than GPU/collision ready");
         const auto committed = handle.Resolve();
-        const auto committed_recipe = committed->GetData()._recipe_json;
-        Require(!committed_recipe.empty() && TerrainContentHash(committed->GetData()) == preview_hash, "published baked data and recipe match candidate");
-        Require(ByteEqual(initial->GetData(), flat), "held pre-edit immutable snapshot is byte-exact after commit");
         const u64 committed_revision = handle.GetRevision();
+        const auto committed_recipe = RecipeJson(*committed);
+        Require(!committed_recipe.empty() && committed->GetRecipe() && committed->GetRecipe()->_records.size() == 1u &&
+                committed->GetRecipe()->_records[0]->_operations.size() == 2u && TerrainContentHash(committed->GetData()) == preview_hash,
+                "one two-operation brush batch persists as one grouped record alongside baked data");
+        const auto commit_change = committed->GetPublishedChangeSet();
+        Require(commit_change && commit_change->_from_snapshot_revision == initial_revision &&
+                commit_change->_to_snapshot_revision == committed_revision && commit_change->_source_content_hash == TerrainContentHash(flat) &&
+                commit_change->_target_content_hash == preview_hash && !commit_change->_layout_changed &&
+                !commit_change->_terrain_metadata_changed && !commit_change->_mask_metadata_changed &&
+                !commit_change->_dirty_height_blocks.empty() && !commit_change->_dirty_weight_blocks.empty() && terrain_event_count == 1u &&
+                commit_event._old_revision == commit_change->_from_snapshot_revision &&
+                commit_event._new_revision == commit_change->_to_snapshot_revision,
+                "published Terrain change set carries exact revision/hash endpoints and sparse dirty channels");
+        Require(ByteEqual(initial->GetData(), flat), "held pre-edit immutable snapshot is byte-exact after commit");
         Require(manager.Undo()._success, "Undo uses existing EditorCommandManager");
-        Require(ByteEqual(handle.Resolve()->GetData(), flat) && handle.Resolve()->GetData()._recipe_json.empty(),
+        Require(ByteEqual(handle.Resolve()->GetData(), flat) && !handle.Resolve()->GetRecipe(),
                 "Undo byte-exactly restores heights, weights and prior recipe absence");
         Require(handle.GetRevision() > committed_revision, "Undo publishes a new monotonically increasing revision");
         const u64 undo_revision = handle.GetRevision();
+        const auto undo_change = handle.Resolve()->GetPublishedChangeSet();
+        Require(undo_change && undo_change->_from_snapshot_revision == committed_revision && undo_change->_to_snapshot_revision == undo_revision &&
+                undo_change->_source_content_hash == preview_hash && undo_change->_target_content_hash == TerrainContentHash(flat),
+                "Undo publishes the reverse change set with its actual source and target revision pair");
         Require(manager.Redo()._success && handle.GetRevision() > undo_revision && TerrainContentHash(handle.Resolve()->GetData()) == preview_hash &&
-                handle.Resolve()->GetData()._recipe_json == committed_recipe, "Redo restores baked hash and exact recipe bytes with a fresh revision");
+                RecipeJson(*handle.Resolve()) == committed_recipe, "Redo restores baked hash and exact recipe bytes with a fresh revision");
+        const auto redo_change = handle.Resolve()->GetPublishedChangeSet();
+        Require(redo_change && redo_change->_from_snapshot_revision == undo_revision && redo_change->_to_snapshot_revision == handle.GetRevision() &&
+                redo_change->_source_content_hash == TerrainContentHash(flat) && redo_change->_target_content_hash == preview_hash,
+                "Redo publishes the forward change set with an exact monotonic revision pair");
+        resources.RemovePublishedListener(terrain_listener);
 
         TerrainEditSession sibling(history);
         Require(sibling.Begin(guid, &error), "second panel shares the same Editor history context");
@@ -178,11 +234,11 @@ namespace
 
         Require(session.Begin(guid, &error), "begin no-change batch");
         const size_t history_count = manager.UndoCount();
-        const auto no_change_recipe = handle.Resolve()->GetData()._recipe_json;
+        const auto no_change_recipe = RecipeJson(*handle.Resolve());
         auto zero = Operation(ETerrainOperation::kAddHeight, 0.0f);
         Require(session.Apply(std::span(&zero, 1u), &error) && session.Commit()._success, "zero-delta batch returns successful no_change");
         Require(handle.GetRevision() == cancel_revision && manager.UndoCount() == history_count &&
-                handle.Resolve()->GetData()._recipe_json == no_change_recipe, "no_change creates no revision, recipe entry or Undo item");
+                RecipeJson(*handle.Resolve()) == no_change_recipe, "no_change creates no revision, recipe entry or Undo item");
 
         Require(session.Begin(guid, &error), "begin cancelling incremental batches");
         auto positive = Operation(ETerrainOperation::kAddHeight, 1.0f);
@@ -196,17 +252,19 @@ namespace
         const auto private_hash = TerrainContentHash(session.Working());
         Require(!session.Apply(std::span(&invalid, 1u), &error) && TerrainContentHash(session.Working()) == private_hash &&
                 handle.GetRevision() == cancel_revision, "invalid operation preserves private and published state");
-        auto duplicate = session.Recipe()._operations[0];
+        auto duplicate = FlattenTerrainRecipe(session.Recipe())[0];
         duplicate._enabled = true;
         duplicate._height = 7.0f;
         Require(!session.Apply(std::span(&duplicate, 1u), &error) && TerrainContentHash(session.Working()) == private_hash &&
                 handle.GetRevision() == cancel_revision, "duplicate operation ID against prior recipe fails without private or published mutation");
-        TerrainRecipe wrong_layout = session.Recipe();
+        TerrainRecipeV1 wrong_layout;
+        Require(session.ExportRecipeV1(wrong_layout, &error), "export grouped recipe for legacy replay checks");
         Require(CreateFlatTerrain({513u, 129u}, {512.0f, 128.0f}, 0.0f, wrong_layout._base, &error), "prepare valid larger recipe replay base");
         wrong_layout._base_hash = TerrainContentHash(wrong_layout._base);
         Require(!session.Replay(wrong_layout, &error) && TerrainContentHash(session.Working()) == private_hash &&
                 handle.GetRevision() == cancel_revision, "valid differently-sized recipe is rejected before dirty comparison without mutation");
-        TerrainRecipe missing = session.Recipe();
+        TerrainRecipeV1 missing;
+        Require(session.ExportRecipeV1(missing, &error), "export grouped recipe for missing-base validation");
         missing._base._heights.clear();
         Require(!session.Replay(missing, &error) && TerrainContentHash(session.Working()) == private_hash,
                 "missing immutable recipe base fails without candidate mutation");
@@ -234,7 +292,8 @@ namespace
         limited.Cancel();
 
         Require(session.Begin(guid, &error), "begin recipe modification from explicit origin");
-        auto changed_recipe = session.Recipe();
+        TerrainRecipeV1 changed_recipe;
+        Require(session.ExportRecipeV1(changed_recipe, &error), "export grouped recipe for compatibility edit");
         changed_recipe._operations[0]._enabled = false;
         Require(session.Replay(changed_recipe, &error), "disable early add and replay from immutable base");
         Require(session.Working()._heights[64u * 257u + 128u] == -2.5f, "recipe replay does not reapply to the previous baked height");
@@ -256,13 +315,13 @@ namespace
                 "own explicit Save does not invalidate managed Undo/Redo lineage");
         Require(session.Save(&error), "persist final replayed version after Undo/Redo");
         const auto saved_data = handle.Resolve()->GetData();
-        const auto saved_recipe = saved_data._recipe_json;
+        const auto saved_recipe = RecipeJson(*handle.Resolve());
         const auto saved_hash = TerrainContentHash(saved_data);
         const auto stale_revision = handle.GetRevision();
         extra._id = Guid::Generate();
         Require(session.Begin(guid, &error) && session.Apply(std::span(&extra, 1u), &error), "begin preview before external change");
         auto external = MakeRef<TerrainAsset>("External identical bytes");
-        Require(external->SetData(saved_data, &error), "prepare separate external snapshot with identical content");
+        Require(external->SetData(saved_data, &error, handle.Resolve()->GetRecipe()), "prepare separate external snapshot with identical content");
         Require(resources.Authoring().PublishEditedAsset(guid, external, resources.Authoring().EditState(guid)._revision,
                 handle.GetRevision(), error), "external publisher advances revision even for identical bytes");
         const auto external_revision = handle.GetRevision();
@@ -275,14 +334,17 @@ namespace
         auto stale_data = saved_data;
         stale_data._heights[0u] += 1.0f;
         auto stale = MakeRef<TerrainAsset>("Externally stale recipe");
-        Require(stale->SetData(stale_data, &error) && resources.Authoring().PublishEditedAsset(guid, stale,
+        Require(stale->SetData(stale_data, &error, handle.Resolve()->GetRecipe()) && resources.Authoring().PublishEditedAsset(guid, stale,
                 resources.Authoring().EditState(guid)._revision, handle.GetRevision(), error), "publish external baked change retaining old recipe");
         Require(!session.Begin(guid, &error) && error.find("stale") != String::npos, "stale recipe is explicit and never silently uses current baked as base");
         Require(session.Begin(guid, &error, true) && session.ResetBase(stale_data, &error), "explicit reset opts into a new immutable recipe origin");
-        Require(session.Recipe()._operations.empty() && session.Commit()._success, "explicit reset clears recipe operations through one Undoable commit");
-        Require(manager.Undo()._success && handle.Resolve()->GetData()._recipe_json == saved_recipe &&
-                handle.Resolve()->GetData()._heights[0u] == stale_data._heights[0u],
-                "Undo reset restores exact stale metadata and baked state without guessing");
+        Require(session.Recipe()._records.empty() && session.Commit()._success, "explicit reset clears recipe operations through one Undoable commit");
+        const auto undo_reset = manager.Undo();
+        Require(undo_reset._success, "Undo reset publishes the retained stale snapshot: " + undo_reset._error_code + " " + undo_reset._message);
+        Require(RecipeJson(*handle.Resolve()) == saved_recipe,
+                "Undo reset restores the prior immutable recipe metadata");
+        Require(handle.Resolve()->GetData()._heights[0u] == stale_data._heights[0u],
+                "Undo reset restores stale baked state without guessing");
         resources.RemoveAssetReloadedListener(listener);
         manager.Clear();
         Require(history->_used_bytes == 0u, "clearing existing Undo manager releases all Terrain history memory leases");
@@ -300,17 +362,131 @@ namespace
         StopResources();
         StartResources(root);
         const auto reopened = AssetSystem::Get().LoadSnapshot<TerrainAsset>(guid);
-        Require(reopened && TerrainContentHash(reopened->GetData()) == saved_hash && reopened->GetData()._recipe_json == saved_recipe &&
+        Require(reopened && TerrainContentHash(reopened->GetData()) == saved_hash && RecipeJson(*reopened) == saved_recipe &&
                 ByteEqual(reopened->GetData(), saved_data), "fresh AssetSystem reopen restores exact baked data plus history from one manifest");
-        TerrainRecipe restored;
         TerrainData replayed;
         TerrainEditResult replayed_result;
-        Require(DeserializeTerrainRecipe(reopened->GetData()._recipe_json, restored, &error) &&
-                ReplayTerrainRecipe(restored, replayed, replayed_result, &error) && TerrainContentHash(replayed) == saved_hash,
+        Require(reopened->GetRecipe() && ReplayTerrainRecipe(*reopened->GetRecipe(), replayed, replayed_result, &error) &&
+                TerrainContentHash(replayed) == saved_hash,
                 "reopened recipe independently replays to the saved baked hash");
+        const String v3_manifest = Read(manifest);
+        rapidjson::Document legacy_document;
+        legacy_document.Parse(v3_manifest.c_str());
+        Require(!legacy_document.HasParseError() && legacy_document.IsObject(), "read the saved V3 Terrain manifest for V1 migration coverage");
+        if (!legacy_document.HasParseError() && legacy_document.IsObject())
+        {
+            const String sidecar_name = legacy_document["_recipe_file"].GetString();
+            const Path recipe_sidecar = manifest.parent_path() / sidecar_name;
+            const String recipe_sidecar_bytes = Read(recipe_sidecar);
+            const auto held_v3 = AssetSystem::Get().GetHandle<TerrainAsset>(guid).Resolve();
+            const u64 held_v3_revision = AssetSystem::Get().GetHandle<TerrainAsset>(guid).GetRevision();
+            Write(recipe_sidecar, StringView(recipe_sidecar_bytes.data(), recipe_sidecar_bytes.size() - 1u));
+            Require(!AssetSystem::Get().ReloadAsset(guid) &&
+                    AssetSystem::Get().GetHandle<TerrainAsset>(guid).Resolve() == held_v3 &&
+                    AssetSystem::Get().GetHandle<TerrainAsset>(guid).GetRevision() == held_v3_revision,
+                    "truncated V3 Recipe sidecar fails closed and preserves the current immutable snapshot");
+            Write(recipe_sidecar, recipe_sidecar_bytes);
+            Require(AssetSystem::Get().ReloadAsset(guid), "restoring the exact content-addressed Recipe sidecar permits reload");
+            legacy_document["_schema_version"].SetUint(1u);
+            legacy_document["_recipe_json"].SetString(saved_recipe.data(), static_cast<rapidjson::SizeType>(saved_recipe.size()),
+                                                        legacy_document.GetAllocator());
+            rapidjson::StringBuffer legacy_buffer;
+            rapidjson::Writer<rapidjson::StringBuffer> legacy_writer(legacy_buffer);
+            legacy_document.Accept(legacy_writer);
+            Write(manifest, String(legacy_buffer.GetString(), legacy_buffer.GetSize()));
+            StopResources();
+            StartResources(root);
+            const auto migrated = AssetSystem::Get().LoadSnapshot<TerrainAsset>(guid);
+            TerrainData migrated_replay;
+            TerrainEditResult migrated_result;
+            Require(migrated && migrated->GetRecipe() && TerrainContentHash(migrated->GetData()) == saved_hash &&
+                    ReplayTerrainRecipe(*migrated->GetRecipe(), migrated_replay, migrated_result, &error) &&
+                    TerrainContentHash(migrated_replay) == saved_hash,
+                    "legacy schema 1 inline V1 Recipe migrates to grouped runtime records without changing baked content");
+            Write(manifest, v3_manifest);
+            StopResources();
+            StartResources(root);
+        }
         Write(root / "identity.txt", "asset_guid=" + guid.ToString() + "\nbaked_hash=" + std::to_string(saved_hash) +
               "\nrecipe_bytes=" + std::to_string(saved_recipe.size()) + "\nhistory_limit_bytes=" + std::to_string(history->_limit_bytes) + "\n");
     }
+
+    void CheckStrokeBatch(const Path &root)
+    {
+        auto &resources = AssetSystem::Get();
+        auto &manager = EditorCommandManager::Get();
+        TerrainData base;
+        String error;
+        Require(CreateFlatTerrain({129u, 129u}, {128.0f, 128.0f}, 0.0f, base, &error), "create isolated live-stroke fixture");
+        auto asset = MakeRef<TerrainAsset>("StrokeBatch");
+        Require(asset->SetData(base, &error), "seal live-stroke fixture");
+        const auto created = resources.Authoring().CreateAndSave("project://Terrain/StrokeBatch.alasset", asset);
+        Require(created._success, "save live-stroke fixture through the normal Terrain owner");
+
+        auto history = std::make_shared<TerrainHistoryBudget>();
+        TerrainEditSession stroke(history);
+        Require(stroke.Begin(created._guid, &error) && stroke.BeginStroke(&error), "begin a dedicated private stroke batch");
+        auto first = Operation(ETerrainOperation::kAddHeight, 2.0f);
+        first._region._kind = ETerrainRegion::kCircle;
+        first._region._center = {32.0f, 32.0f};
+        first._region._radius = 5.0f;
+        auto second = Operation(ETerrainOperation::kAddHeight, 3.0f);
+        second._region = first._region;
+        second._region._center = {96.0f, 96.0f};
+        Require(stroke.ApplyStrokeSamples(std::span(&first, 1u), &error) && TerrainContentHash(stroke.Working()) != TerrainContentHash(base) &&
+                stroke.Recipe()._records.empty(), "first sample batch updates Working immediately without appending a Recipe record");
+        TerrainRenderUpdate first_preview;
+        Require(stroke.CollectPreviewUpdate(77u, 3u, first_preview, &error) && first_preview._scene_identity == 77u &&
+                first_preview._session_generation == 3u && first_preview._from_sequence == 0u && first_preview._sequence == 1u &&
+                first_preview._height_patches.size() == 1u && first_preview._weight_patches.empty(),
+                "first sample batch exports an owning sequenced height-only preview block");
+        const auto &first_patch = first_preview._height_patches.front();
+        Require(first_patch._row_pitch == (first_patch._rect._maximum.x - first_patch._rect._minimum.x) * sizeof(f32) &&
+                first_patch._bytes.size() == static_cast<size_t>(first_patch._row_pitch) *
+                    (first_patch._rect._maximum.y - first_patch._rect._minimum.y),
+                "preview block bytes are tightly packed with an explicit row pitch");
+
+        Require(stroke.ApplyStrokeSamples(std::span(&second, 1u), &error) && stroke.Recipe()._records.empty(),
+                "second sample batch updates cumulative Working while retaining one pending Recipe group");
+        TerrainRenderUpdate second_preview;
+        Require(stroke.CollectPreviewUpdate(77u, 3u, second_preview, &error) && second_preview._from_sequence == 1u &&
+                second_preview._sequence == 2u && second_preview._height_patches.size() == 1u,
+                "successive sample batches preserve a contiguous preview sequence");
+        u64 preview_sequence = 2u;
+        for (u32 first_index = 0u; first_index < 198u; first_index += 10u)
+        {
+            Vector<TerrainOperation> batch;
+            const u32 batch_size = std::min<u32>(10u, 198u - first_index);
+            batch.reserve(batch_size);
+            for (u32 offset = 0u; offset < batch_size; ++offset)
+            {
+                auto dab = Operation(ETerrainOperation::kAddHeight, 0.01f);
+                const u32 index = first_index + offset;
+                dab._region._kind = ETerrainRegion::kCircle;
+                dab._region._center = {16.0f + static_cast<f32>(index % 10u) * 8.0f,
+                                       16.0f + static_cast<f32>((index / 10u) % 10u) * 8.0f};
+                dab._region._radius = 5.0f;
+                batch.push_back(std::move(dab));
+            }
+            Require(stroke.ApplyStrokeSamples(batch, &error), "live stroke batch applies the next ordered ten dabs");
+            TerrainRenderUpdate preview;
+            Require(stroke.CollectPreviewUpdate(77u, 3u, preview, &error) && preview._from_sequence == preview_sequence &&
+                    preview._sequence == ++preview_sequence,
+                    "two-hundred-dab stroke preview sequence remains contiguous across frame batches");
+        }
+        const u64 expected_hash = TerrainContentHash(stroke.Working());
+        Require(stroke.CommitStroke()._success, "commit the completed two-hundred-dab stroke batch once");
+        const auto committed = resources.LoadSnapshot<TerrainAsset>(created._guid);
+        Require(committed && committed->GetRecipe() && committed->GetRecipe()->_records.size() == 1u &&
+                committed->GetRecipe()->_records.front()->_operations.size() == 200u &&
+                TerrainContentHash(committed->GetData()) == expected_hash,
+                "two hundred dabs commit as exactly one Recipe record with the final baked bytes");
+        Require(manager.Undo()._success && TerrainContentHash(resources.LoadSnapshot<TerrainAsset>(created._guid)->GetData()) == TerrainContentHash(base) &&
+                manager.Redo()._success && TerrainContentHash(resources.LoadSnapshot<TerrainAsset>(created._guid)->GetData()) == expected_hash,
+                "the live stroke owns exactly one reversible managed command");
+        manager.Clear();
+    }
+
     void CheckDiscard(const Path &root)
     {
         auto &resources = AssetSystem::Get();
@@ -330,6 +506,7 @@ namespace
         Require(terrain.Begin(guid, &error) && terrain.Apply(std::span(&operation, 1u), &error) && terrain.Commit()._success && terrain.Save(&error),
                 "save a real baked edit and Recipe before later discard");
         const auto saved = handle.Resolve()->GetData();
+        const auto saved_recipe = RecipeJson(*handle.Resolve());
         const Path manifest = root / "project/Assets/Terrain/Discard.alasset";
         const String saved_file = Read(manifest);
         const auto stale = authoring.BeginEdit(guid);
@@ -362,7 +539,7 @@ namespace
         resources.RemoveAssetReloadedListener(listener);
         Require(discarded && handle.GetRevision() > edited_revision && !authoring.EditState(guid).IsDirty(),
                 "explicit authorized discard publishes a fresh disk version and only then marks it clean");
-        Require(ByteEqual(handle.Resolve()->GetData(), saved) && handle.Resolve()->GetData()._recipe_json == saved._recipe_json &&
+        Require(ByteEqual(handle.Resolve()->GetData(), saved) && RecipeJson(*handle.Resolve()) == saved_recipe &&
                     Read(manifest) == saved_file && TerrainContentHash(edited->GetData()) != TerrainContentHash(saved),
                 "discard restores durable baked bytes plus Recipe without disk write or mutation of held edited snapshot");
         Require(clean_in_notification && nested_rejected, "discard notification observes restored clean state and rejects reentrant discard without throwing");
@@ -375,10 +552,76 @@ namespace
         manager.Clear();
     }
 
+    void CheckLegacyMaskMigration(const Path &root)
+    {
+        auto &resources = AssetSystem::Get();
+        TerrainData base;
+        String error;
+        Require(CreateFlatTerrain({129u, 129u}, {128.0f, 128.0f}, 0.0f, base, &error), "create legacy Mask migration base");
+        TerrainOperation mask = Operation(ETerrainOperation::kGenerateMask);
+        mask._mask = Guid::Generate();
+        mask._mask_name = "legacy_mask";
+        mask._mask_value = 255u;
+        mask._region._kind = ETerrainRegion::kCircle;
+        mask._region._center = {64.0f, 64.0f};
+        mask._region._radius = 8.0f;
+        TerrainData base_with_mask;
+        TerrainEditResult edit_result;
+        Require(ApplyTerrainOperations(base, std::span(&mask, 1u), base_with_mask, edit_result, &error),
+                "prepare a Mask-bearing legacy Recipe base");
+        TerrainOperation height = Operation(ETerrainOperation::kAddHeight, 1.0f);
+        TerrainData baked;
+        Require(ApplyTerrainOperations(base_with_mask, std::span(&height, 1u), baked, edit_result, &error),
+                "prepare legacy Mask baked payload");
+        TerrainRecipeV1 legacy;
+        legacy._base = base_with_mask;
+        legacy._base_hash = TerrainContentHash(base_with_mask);
+        legacy._operations.push_back(height);
+        legacy._baked_content_hash = TerrainContentHash(baked);
+        String legacy_json;
+        Require(SerializeTerrainRecipe(legacy, legacy_json, &error), "encode V1 inline Mask Recipe fixture");
+        auto asset = MakeRef<TerrainAsset>("Legacy Mask migration");
+        Require(asset->SetData(baked, &error, std::make_shared<const TerrainRecipe>(UpgradeTerrainRecipe(legacy))),
+                "seal legacy Mask baked candidate with migrated in-memory Recipe");
+        const auto created = resources.Authoring().CreateAndSave("project://Terrain/LegacyMask.alasset", asset);
+        Require(created._success, "write initial V3 native payload for schema migration fixture");
+        const Path manifest = root / "project/Assets/Terrain/LegacyMask.alasset";
+        const String v3_document = Read(manifest);
+        rapidjson::Document document;
+        document.Parse(v3_document.c_str());
+        Require(!document.HasParseError() && document.IsObject(), "read V3 fixture manifest for schema 2 migration");
+        if (document.HasParseError() || !document.IsObject())
+            return;
+        document["_schema_version"].SetUint(2u);
+        document["_recipe_json"].SetString(legacy_json.data(), static_cast<rapidjson::SizeType>(legacy_json.size()), document.GetAllocator());
+        rapidjson::StringBuffer buffer;
+        rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+        document.Accept(writer);
+        Write(manifest, String(buffer.GetString(), buffer.GetSize()));
+        Require(resources.ReloadAsset(created._guid), "reload schema 2 document with masked native payload and V1 inline Recipe");
+        auto migrated = resources.LoadSnapshot<TerrainAsset>(created._guid);
+        TerrainData replayed;
+        TerrainEditResult replayed_result;
+        Require(migrated && migrated->GetRecipe() && migrated->GetData()._masks.size() == 1u &&
+                ReplayTerrainRecipe(*migrated->GetRecipe(), replayed, replayed_result, &error) &&
+                TerrainContentHash(replayed) == TerrainContentHash(migrated->GetData()),
+                "schema 2 Mask Recipe migrates to grouped records with exact baked hash");
+        Require(resources.Authoring().Save(created._guid), "first save after V1 migration writes schema 3 sidecar");
+        Require(resources.ReloadAsset(created._guid), "reload the migrated V3 sidecar document");
+        const auto migrated_v3 = resources.LoadSnapshot<TerrainAsset>(created._guid);
+        Require(migrated_v3 && migrated_v3->GetRecipe() && migrated_v3->GetData()._masks.size() == 1u &&
+                TerrainContentHash(migrated_v3->GetData()) == TerrainContentHash(baked),
+                "schema 3 sidecar preserves semantic Mask identity and baked payload after migration save");
+    }
+
     void CheckDefaultBudget(const Path &root)
     {
         auto &resources = AssetSystem::Get();
         auto &manager = EditorCommandManager::Get();
+        manager.Clear();
+        bool marker_alive = false;
+        Require(manager.ExecuteCommand(std::make_unique<HistoryMarkerCommand>(marker_alive))._success && marker_alive,
+                "older non-Terrain command enters the same ordered undo stack");
         TerrainData flat;
         String error;
         Require(CreateFlatTerrain({1025u, 1025u}, {1024.0f, 1024.0f}, 0.0f, flat, &error), "create documented default 1025-square budget fixture");
@@ -392,29 +635,108 @@ namespace
         auto add = Operation(ETerrainOperation::kAddHeight, 1.0f);
         add._region._kind = ETerrainRegion::kCircle;
         add._region._center = {512.0f, 512.0f};
-        add._region._radius = 2.0f;
+        add._region._radius = 112.0f;
         Require(session.Begin(created._guid, &error) && session.Apply(std::span(&add, 1u), &error) && session.Commit()._success,
                 "default 64 MiB history admits first default-size stroke with immutable embedded replay base");
         const u64 first_bytes = history->_used_bytes;
-        const u64 first_hash = TerrainContentHash(handle.Resolve()->GetData());
-        const u64 first_revision = handle.GetRevision();
-        const size_t count = manager.UndoCount();
+        u64 latest_hash = TerrainContentHash(handle.Resolve()->GetData());
+        bool eviction_reported = false;
+        String eviction_message;
+        for (u32 stroke = 1u; stroke < 200u; ++stroke)
+        {
+            add._id = Guid::Generate();
+            Require(session.Begin(created._guid, &error) && session.Apply(std::span(&add, 1u), &error),
+                    "prepare a further default-size stroke under the shared budget");
+            const auto commit = session.Commit();
+            Require(commit._success,
+                    "shared 64 MiB history budget admits another default-size stroke after prefix eviction");
+            if (commit._message.find("older undo command") != String::npos)
+            {
+                eviction_reported = true;
+                eviction_message = commit._message;
+            }
+            latest_hash = TerrainContentHash(handle.Resolve()->GetData());
+            Require(history->_used_bytes <= history->_limit_bytes, "retained terrain history remains within the configured byte limit");
+        }
+        const u64 twenty_bytes = history->_used_bytes;
+        Require(!marker_alive, "oldest mixed-command prefix includes the earlier non-Terrain command");
+        Require(eviction_reported, "history eviction report is visible to the caller: " + eviction_message);
+        Require(manager.UndoCount() > 1u && manager.UndoCount() < 200u && manager.Undo()._success && manager.Redo()._success &&
+                TerrainContentHash(handle.Resolve()->GetData()) == latest_hash,
+                "bounded oldest-prefix history preserves latest Undo/Redo after two hundred default-size strokes");
+        Require(manager.Undo()._success, "two-hundredth default-size stroke can be undone before a replacement edit");
         add._id = Guid::Generate();
-        Require(session.Begin(created._guid, &error) && session.Apply(std::span(&add, 1u), &error), "prepare second default-size stroke");
-        auto committed = session.Commit();
-        Require(!committed._success && committed._error_code == "terrain_history_budget" && session.IsActive() &&
-                history->_used_bytes == first_bytes && handle.GetRevision() == first_revision && manager.UndoCount() == count,
-                "default-size history budget rejects excess without evicting Undo or publishing a partial edit");
-        history->_limit_bytes = 128ull * 1024ull * 1024ull;
-        Require(session.Commit()._success && manager.UndoCount() == count + 1u,
-                "explicitly increased visible history budget allows exact same candidate retry");
-        const u64 two_bytes = history->_used_bytes;
-        Require(manager.Undo()._success && TerrainContentHash(handle.Resolve()->GetData()) == first_hash &&
-                manager.Undo()._success && ByteEqual(handle.Resolve()->GetData(), flat), "default-size two-stroke Undo restores exact original bytes");
+        Require(session.Begin(created._guid, &error) && session.Apply(std::span(&add, 1u), &error) && session.Commit()._success &&
+                !manager.CanRedo(), "new terrain commit clears Redo after bounded history eviction");
         manager.Clear();
-        Require(history->_used_bytes == 0u, "default-size history accounting returns to zero when existing manager releases entries");
+        Require(history->_used_bytes == 0u, "default-size history accounting returns to zero when the manager releases retained entries");
         Write(root / "default-budget.json", "{\"resolution\":1025,\"first_history_bytes\":" + std::to_string(first_bytes) +
-              ",\"two_history_bytes\":" + std::to_string(two_bytes) + ",\"default_limit_bytes\":67108864,\"configured_limit_bytes\":134217728}\n");
+              ",\"final_history_bytes\":" + std::to_string(twenty_bytes) + ",\"default_limit_bytes\":67108864,\"stroke_count\":200}\n");
+
+        TerrainData large_flat;
+        Require(CreateFlatTerrain({2049u, 2049u}, {2048.0f, 2048.0f}, 0.0f, large_flat, &error), "create 2049-square Delta fixture");
+        auto large_asset = MakeRef<TerrainAsset>("LargeDelta");
+        Require(large_asset->SetData(std::move(large_flat), &error), "seal 2049-square immutable Terrain");
+        const auto large_created = resources.Authoring().Create("project://Terrain/LargeDelta.alasset", large_asset, false);
+        Require(large_created._success, "register 2049-square Delta fixture");
+        const auto large_handle = resources.GetHandle<TerrainAsset>(large_created._guid);
+        auto large_history = std::make_shared<TerrainHistoryBudget>();
+        TerrainEditSession large_session(large_history);
+        auto large_add = Operation(ETerrainOperation::kAddHeight, 2.0f);
+        large_add._region._kind = ETerrainRegion::kCircle;
+        large_add._region._center = {1024.0f, 1024.0f};
+        large_add._region._radius = 2.0f;
+        const u64 large_before_hash = TerrainContentHash(large_handle.Resolve()->GetData());
+        Require(large_session.Begin(large_created._guid, &error) && large_session.Apply(std::span(&large_add, 1u), &error) &&
+                large_session.Commit()._success && large_history->_used_bytes < large_history->_limit_bytes,
+                "2049-square short local edit fits Delta history without a full before/after snapshot");
+        const u64 large_after_hash = TerrainContentHash(large_handle.Resolve()->GetData());
+        Require(large_after_hash != large_before_hash && manager.Undo()._success &&
+                TerrainContentHash(large_handle.Resolve()->GetData()) == large_before_hash,
+                "2049-square Delta Undo restores the exact baked hash");
+        Require(manager.Redo()._success && TerrainContentHash(large_handle.Resolve()->GetData()) == large_after_hash,
+                "2049-square Delta Redo restores the exact baked hash");
+        manager.Clear();
+        Require(large_history->_used_bytes == 0u, "2049-square Delta history releases its retained bytes on Clear");
+
+        TerrainData bulk_data;
+        Require(CreateFlatTerrain({129u, 129u}, {128.0f, 128.0f}, 0.0f, bulk_data, &error), "create explicit non-Undo bulk fixture");
+        auto bulk_asset = MakeRef<TerrainAsset>("BulkWithoutUndo");
+        Require(bulk_asset->SetData(std::move(bulk_data), &error), "seal explicit non-Undo fixture");
+        const auto bulk_created = resources.Authoring().Create("project://Terrain/BulkWithoutUndo.alasset", bulk_asset, false);
+        Require(bulk_created._success, "register explicit non-Undo fixture");
+        const auto bulk_handle = resources.GetHandle<TerrainAsset>(bulk_created._guid);
+        auto tiny_history = std::make_shared<TerrainHistoryBudget>();
+        tiny_history->_limit_bytes = 1u;
+        TerrainEditSession bulk_session(tiny_history);
+        auto bulk_add = Operation(ETerrainOperation::kAddHeight, 3.0f);
+        bulk_add._region._kind = ETerrainRegion::kCircle;
+        bulk_add._region._center = {64.0f, 64.0f};
+        bulk_add._region._radius = 4.0f;
+        const auto bulk_before = bulk_handle.Resolve();
+        const u64 bulk_before_revision = bulk_handle.GetRevision();
+        Require(bulk_session.Begin(bulk_created._guid, &error) && bulk_session.Apply(std::span(&bulk_add, 1u), &error),
+                "prepare candidate that exceeds the configured Undo budget");
+        Require(bulk_session.Commit()._error_code == "terrain_history_budget" && bulk_handle.Resolve() == bulk_before &&
+                bulk_handle.GetRevision() == bulk_before_revision && manager.UndoCount() == 0u,
+                "over-budget bulk edit defaults to atomic rejection with no history or publication");
+        bool non_undo_marker_alive = false;
+        Require(manager.ExecuteCommand(std::make_unique<HistoryMarkerCommand>(non_undo_marker_alive))._success,
+                "prepare older command for non-Undo clearing");
+        const auto non_undo = bulk_session.Commit(true);
+        Require(non_undo._success && non_undo._message.find("without Undo") != String::npos && bulk_handle.GetRevision() > bulk_before_revision &&
+                manager.UndoCount() == 0u && tiny_history->_used_bytes == 0u,
+                "explicit non-Undo publish succeeds and clears all command history after publication");
+
+        TerrainEditSession cancelled_bulk(tiny_history);
+        const auto cancelled_before = bulk_handle.Resolve();
+        const u64 cancelled_revision = bulk_handle.GetRevision();
+        bulk_add._id = Guid::Generate();
+        Require(cancelled_bulk.Begin(bulk_created._guid, &error) && cancelled_bulk.Apply(std::span(&bulk_add, 1u), &error) &&
+                cancelled_bulk.Commit()._error_code == "terrain_history_budget", "prepare a second over-budget candidate for explicit cancellation");
+        cancelled_bulk.Cancel();
+        Require(bulk_handle.Resolve() == cancelled_before && bulk_handle.GetRevision() == cancelled_revision && manager.UndoCount() == 0u,
+                "cancelling an over-budget candidate leaves the published asset and history untouched");
     }
 }
 
@@ -448,6 +770,8 @@ int main(int argc, char **argv)
         Write(root / "EngineRes/assetdb.alasset", "{\"assets\":[]}");
         StartResources(root);
         CheckTransactions(root);
+        CheckStrokeBatch(root);
+        CheckLegacyMaskMigration(root);
         CheckDefaultBudget(root);
         CheckDiscard(root);
     }
