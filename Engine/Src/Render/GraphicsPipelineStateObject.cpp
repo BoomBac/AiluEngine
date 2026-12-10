@@ -97,6 +97,7 @@ namespace Ailu::Render
 //------------------------------------------------------------------------------GraphicsPipelineStateMgr---------------------------------------------------------------------------------
 #pragma region GraphicsPipelineStateMgr
     static GraphicsPipelineStateMgr *g_pPSOMgr = nullptr;
+    GraphicsPipelineStateMgr *GraphicsPipelineStateMgr::TryGet() { return g_pPSOMgr; }
     GraphicsPipelineStateMgr::GraphicsPipelineStateMgr() {}
     GraphicsPipelineStateMgr::~GraphicsPipelineStateMgr()
     {
@@ -541,7 +542,10 @@ namespace Ailu::Render
         _prewarm_cursor = 0u;
         _prewarm_budget = budget;
         if (!g_engine_config.PrewarmRecipe || budget._max_records == 0u)
+        {
+            _prewarm_stats._complete = true;
             return;
+        }
         auto recipes = _recipe_cache.Snapshot()._records;
         std::sort(recipes.begin(), recipes.end(), [](const auto &left, const auto &right)
         {
@@ -553,6 +557,7 @@ namespace Ailu::Render
         });
         _prewarm_stats._seen_count = recipes.size();
         _prewarm_recipes = std::move(recipes);
+        _prewarm_stats._complete = _prewarm_recipes.empty();
     }
 
     PsoPrewarmStats GraphicsPipelineStateMgr::GetPrewarmStats() const
@@ -580,6 +585,7 @@ namespace Ailu::Render
         {
             _prewarm_recipes.clear();
             _prewarm_cursor = 0u;
+            stats._complete = _pending_prewarm.empty();
             std::lock_guard lock(_prewarm_lock);
             _prewarm_stats = stats;
             return;
@@ -683,6 +689,7 @@ namespace Ailu::Render
             _prewarm_recipes.clear();
             _prewarm_cursor = 0u;
         }
+        stats._complete = _prewarm_recipes.empty() && _pending_prewarm.empty();
         {
             std::lock_guard lock(_prewarm_lock);
             _prewarm_stats = stats;

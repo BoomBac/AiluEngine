@@ -1,4 +1,5 @@
 #include "Widgets/MemoryInsightsAssets.h"
+#include "EditorApp.h"
 
 #include "Assets/AssetDatabase.h"
 #include "Assets/AssetLoader.h"
@@ -489,6 +490,7 @@ namespace Ailu::Editor
                 return;
             }
             _load_tickets.push_back(ticket);
+            EditorApp::GetEditor()->GetProgressService().TrackAssetLoad(ticket, "Retry asset load");
             CaptureSnapshot();
             _status->SetText(std::format("Retry queued for {}.", retry_guid.ToString()));
         }

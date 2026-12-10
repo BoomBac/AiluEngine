@@ -38,9 +38,22 @@ namespace Ailu
             ECS::Register &Registry() const;
             void *ComponentInstance() const;
 
+            bool IsCurrent() const
+            {
+                return !_is_current || _is_current();
+            }
+
             template<typename TComponent>
             TComponent *GetComponent() const
             {
+                return Registry().GetComponent<TComponent>(_entity);
+            }
+
+            template<typename TComponent>
+            TComponent *ResolveComponent() const
+            {
+                if (!IsCurrent())
+                    return nullptr;
                 return Registry().GetComponent<TComponent>(_entity);
             }
 

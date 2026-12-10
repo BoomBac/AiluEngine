@@ -248,7 +248,7 @@ namespace Ailu
             auto *comp = context.GetComponent<TComponent>();
             if (comp == nullptr || context._content == nullptr)
                 return;
-            const auto request_rebuild = context._request_rebuild;
+            const ComponentEditorContext editor_context = context;
 
             {
                 const Guid mesh_guid = comp->_mesh_guid.IsEmpty()
@@ -262,14 +262,16 @@ namespace Ailu
                         ? std::format("Runtime: {}", tag->_name)
                         : std::format("Runtime: {}", comp->_p_mesh->Name()));
                 }
-                dropdown->_on_object_asset_selected += [comp, request_rebuild](const Guid &, const Ref<Object> &selected)
+                dropdown->_on_object_asset_selected += [editor_context](const Guid &, const Ref<Object> &selected)
                 {
-                    comp->_p_mesh = selected == nullptr ? nullptr :
+                    auto *mesh_comp = editor_context.ResolveComponent<TComponent>();
+                    if (mesh_comp == nullptr)
+                        return;
+                    mesh_comp->_p_mesh = selected == nullptr ? nullptr :
                         std::dynamic_pointer_cast<TMesh>(selected);
-                    comp->_mesh_guid = selected == nullptr ? Guid::EmptyGuid() : AssetSystem::Get().GetAssetGuid(selected.get());
-                    SceneMgr::Get().MarkCurSceneDirty();
-                    if (request_rebuild)
-                        request_rebuild();
+                    mesh_comp->_mesh_guid = selected == nullptr ? Guid::EmptyGuid() : AssetSystem::Get().GetAssetGuid(selected.get());
+                    editor_context.MarkSceneDirty();
+                    editor_context.RequestRebuild();
                 };
             }
 
@@ -281,20 +283,22 @@ namespace Ailu
             const u32 mesh_slot_count = comp->_p_mesh != nullptr ? comp->_p_mesh->SubmeshCount() : 0u;
             const u32 material_slot_count = std::max(mesh_slot_count,
                 static_cast<u32>(std::max(comp->_p_mats.size(), comp->_material_guids.size())));
-            const auto add_material_slot = [comp, request_rebuild](u32 slot_index)
+            const auto add_material_slot = [editor_context](u32 slot_index)
             {
+                auto *mesh_comp = editor_context.ResolveComponent<TComponent>();
+                if (mesh_comp == nullptr)
+                    return;
                 const Ref<Render::Material> default_material = Render::Material::s_standard_defered_lit.lock();
-                if (comp->_p_mats.size() <= slot_index)
-                    comp->_p_mats.resize(slot_index + 1u, default_material);
-                else if (comp->_p_mats[slot_index] == nullptr)
-                    comp->_p_mats[slot_index] = default_material;
-                if (comp->_material_guids.size() <= slot_index)
-                    comp->_material_guids.resize(slot_index + 1u, Guid::EmptyGuid());
-                if (comp->_material_guids[slot_index].IsEmpty() && default_material != nullptr)
-                    comp->_material_guids[slot_index] = AssetSystem::Get().GetAssetGuid(default_material.get());
-                SceneMgr::Get().MarkCurSceneDirty();
-                if (request_rebuild)
-                    request_rebuild();
+                if (mesh_comp->_p_mats.size() <= slot_index)
+                    mesh_comp->_p_mats.resize(slot_index + 1u, default_material);
+                else if (mesh_comp->_p_mats[slot_index] == nullptr)
+                    mesh_comp->_p_mats[slot_index] = default_material;
+                if (mesh_comp->_material_guids.size() <= slot_index)
+                    mesh_comp->_material_guids.resize(slot_index + 1u, Guid::EmptyGuid());
+                if (mesh_comp->_material_guids[slot_index].IsEmpty() && default_material != nullptr)
+                    mesh_comp->_material_guids[slot_index] = AssetSystem::Get().GetAssetGuid(default_material.get());
+                editor_context.MarkSceneDirty();
+                editor_context.RequestRebuild();
             };
 
             if (material_slot_count == 0u)
@@ -331,24 +335,26 @@ namespace Ailu
                     if (material != nullptr && selected_guid.IsEmpty())
                         material_dropdown->SetUnregisteredSelectionLabel(
                             std::format("Runtime: {}", material->Name()));
-                    material_dropdown->_on_object_asset_selected += [comp, slot_index, request_rebuild]
+                    material_dropdown->_on_object_asset_selected += [editor_context, slot_index]
                         (const Guid &, const Ref<Object> &selected)
                     {
-                        if (comp->_p_mats.size() <= slot_index)
-                            comp->_p_mats.resize(slot_index + 1u);
-                        comp->_p_mats[slot_index] = selected == nullptr ? nullptr :
+                        auto *mesh_comp = editor_context.ResolveComponent<TComponent>();
+                        if (mesh_comp == nullptr)
+                            return;
+                        if (mesh_comp->_p_mats.size() <= slot_index)
+                            mesh_comp->_p_mats.resize(slot_index + 1u);
+                        mesh_comp->_p_mats[slot_index] = selected == nullptr ? nullptr :
                             std::dynamic_pointer_cast<Render::Material>(selected);
-                        if (comp->_material_guids.size() <= slot_index)
-                            comp->_material_guids.resize(slot_index + 1u, Guid::EmptyGuid());
-                        comp->_material_guids[slot_index] = selected == nullptr ? Guid::EmptyGuid() :
+                        if (mesh_comp->_material_guids.size() <= slot_index)
+                            mesh_comp->_material_guids.resize(slot_index + 1u, Guid::EmptyGuid());
+                        mesh_comp->_material_guids[slot_index] = selected == nullptr ? Guid::EmptyGuid() :
                             AssetSystem::Get().GetAssetGuid(selected.get());
-                        SceneMgr::Get().MarkCurSceneDirty();
-                        if (request_rebuild)
-                            request_rebuild();
+                        editor_context.MarkSceneDirty();
+                        editor_context.RequestRebuild();
                     };
                     const auto edit_session = selected_guid.IsEmpty() ? nullptr : AssetSystem::Get().Authoring().BeginEdit(selected_guid);
                     auto editable = edit_session ? std::dynamic_pointer_cast<Render::Material>(edit_session->_working) : material;
-                    const auto on_changed = [edit_session, comp, slot_index, request_rebuild]()
+                    const auto on_changed = [edit_session, editor_context, slot_index]()
                     {
                         if (!edit_session)
                             return;
@@ -358,9 +364,12 @@ namespace Ailu
                             LOG_ERROR("Inspector material publication failed: {}", error);
                             return;
                         }
-                        comp->_p_mats[slot_index] = AssetSystem::Get().GetHandle<Render::Material>(edit_session->_guid).ResolveMutableSnapshot();
-                        if (request_rebuild)
-                            request_rebuild();
+                        if (auto *mesh_comp = editor_context.ResolveComponent<TComponent>();
+                            mesh_comp != nullptr && slot_index < mesh_comp->_p_mats.size())
+                        {
+                            mesh_comp->_p_mats[slot_index] = AssetSystem::Get().GetHandle<Render::Material>(edit_session->_guid).ResolveMutableSnapshot();
+                        }
+                        editor_context.RequestRebuild();
                     };
                     BuildMaterialSettings(materials_content, editable, bindings, on_changed);
                 }

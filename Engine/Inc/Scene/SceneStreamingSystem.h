@@ -11,12 +11,26 @@
 
 #include <memory>
 #include <thread>
+#include <unordered_set>
 
 namespace Ailu::SceneManagement
 {
+    enum class EStreamingPolicySource : u8
+    {
+        kScene,
+        kConfigurationGroup,
+        kEntityOverride,
+        kRequiredResident
+    };
+
     struct AILU_API SceneStreamingGroupDescriptor
     {
         Guid _root_guid = Guid::EmptyGuid();
+        String _name;
+        Guid _configuration_group_guid = Guid::EmptyGuid();
+        String _configuration_group_name;
+        EStreamingPolicySource _policy_source = EStreamingPolicySource::kScene;
+        String _policy_reason;
         Vector<u32> _document_indices;
         Vector<Guid> _entity_guids;
         EEntityStreamingPolicy _policy = EEntityStreamingPolicy::kAlwaysLoaded;
@@ -24,6 +38,8 @@ namespace Ailu::SceneManagement
         bool _bounds_valid = false;
         f32 _load_distance = 100.0f;
         f32 _unload_distance = 130.0f;
+        bool _use_scene_distances = false;
+        bool _has_entity_override = false;
         Vector<Guid> _required_dependencies;
         Vector<AssetReference> _required_references;
     };
@@ -46,15 +62,6 @@ namespace Ailu::SceneManagement
         explicit operator bool() const { return _id != 0u; }
     };
 
-    struct SceneStreamingBudget
-    {
-        u32 _max_concurrent_groups = 8u;
-        u32 _max_entity_creations_per_frame = 32u;
-        u32 _max_entity_destructions_per_frame = 64u;
-        f32 _integration_budget_ms = 1.0f;
-        f32 _scan_interval_seconds = 0.2f;
-    };
-
     struct StreamingGroupSnapshot
     {
         Guid _root_guid = Guid::EmptyGuid();
@@ -64,6 +71,20 @@ namespace Ailu::SceneManagement
         bool _desired = false;
         bool _distance_desired = false;
         String _error;
+        String _name;
+        Guid _configuration_group_guid = Guid::EmptyGuid();
+        String _configuration_group_name;
+        EStreamingPolicySource _policy_source = EStreamingPolicySource::kScene;
+        String _policy_reason;
+        EEntityStreamingPolicy _policy = EEntityStreamingPolicy::kAlwaysLoaded;
+        f32 _distance = -1.0f;
+        u64 _request_generation = 0u;
+        bool _bounds_valid = false;
+        AABB _world_bounds;
+        f32 _load_distance = 100.0f;
+        f32 _unload_distance = 130.0f;
+        Vector<Guid> _entity_guids;
+        Vector<Guid> _required_dependencies;
     };
 
     struct SceneStreamingStats
@@ -87,6 +108,10 @@ namespace Ailu::SceneManagement
         u64 _oversized_unload_groups = 0u;
         u64 _integration_overruns = 0u;
         u64 _generation = 0u;
+        u32 _document_entity_count = 0u;
+        u32 _active_entity_count = 0u;
+        u32 _unloading_count = 0u;
+        u32 _loaded_dependency_count = 0u;
     };
 
     struct StreamingReadyGroup
@@ -105,8 +130,18 @@ namespace Ailu::SceneManagement
                                     HashMap<Guid, Guid, GuidHasher> &out_entity_to_root, String *error = nullptr);
         static bool ValidateDocument(const SceneAssetDocument &document, const Vector<SceneStreamingGroupDescriptor> &groups,
                                      const HashMap<Guid, Guid, GuidHasher> &entity_to_root, String *error = nullptr);
+        struct BakeBoundsOptions
+        {
+            const std::unordered_set<Guid, GuidHasher> *_skip_roots = nullptr;
+            bool _stop_on_first_error = true;
+        };
         static bool BakeGroupBounds(const SceneAssetDocument &document, Vector<SceneStreamingGroupDescriptor> &groups,
                                     const HashMap<Guid, AABB, GuidHasher> &mesh_local_bounds, String *error = nullptr);
+        static bool BakeGroupBounds(const SceneAssetDocument &document, Vector<SceneStreamingGroupDescriptor> &groups,
+                                    const HashMap<Guid, AABB, GuidHasher> &mesh_local_bounds,
+                                    const BakeBoundsOptions &options, String *error = nullptr);
+        static bool ValidateBudget(const SceneStreamingBudget &budget, String *error = nullptr);
+        static bool ValidateConfigurationGroups(const SceneAssetDocument &document, String *error = nullptr);
 
         SceneStreamingSystem(AssetSystem &assets, std::weak_ptr<SceneLifetimeReference> scene_lifetime,
                              Vector<SceneStreamingGroupDescriptor> groups,
@@ -119,10 +154,19 @@ namespace Ailu::SceneManagement
         void ReleaseRequest(StreamingRequest request);
         bool Retry(const Guid &entity_guid);
         void SetSourcePosition(const Vector3f &position);
+        void SetMinimumUnloadDistance(f32 distance);
         void ClearSource();
+        void SetSourceOverride(const Vector3f &position);
+        void ClearSourceOverride();
+        bool HasSource() const { return _has_source_override || _has_source; }
+        Vector3f SourcePosition() const { return _has_source_override ? _source_override : _source_position; }
+        bool HasSourceOverride() const { return _has_source_override; }
+        u64 SourceOverrideRevision() const { return _source_override_revision; }
         void Tick(f32 delta_time);
         Vector<StreamingReadyGroup> ReadyGroups();
         Vector<Guid> UnloadGroups() const;
+        // Rebuild an owner coordinator around ECS roots that are already resident in its Scene.
+        bool AdoptLoaded(const Guid &root_guid);
         bool MarkLoaded(const Guid &root_guid);
         bool MarkFailed(const Guid &root_guid, String error);
         bool MarkUnloading(const Guid &root_guid);
@@ -133,6 +177,7 @@ namespace Ailu::SceneManagement
         StreamingGroupSnapshot Query(const Guid &entity_guid) const;
         Vector<StreamingGroupSnapshot> GetGroups() const;
         const SceneStreamingBudget &GetBudget() const { return _budget; }
+        bool SetBudget(const SceneStreamingBudget &budget);
         bool HasFailure() const;
         bool IsSettled() const;
         SceneStreamingStats GetStats() const;
@@ -181,7 +226,10 @@ namespace Ailu::SceneManagement
         HashMap<u64, RequestOwner> _requests;
         std::shared_ptr<const u8> _request_owner = std::make_shared<const u8>(0u);
         SceneStreamingBudget _budget;
+        f32 _minimum_unload_distance = 0.0f;
         Vector3f _source_position = Vector3f::kZero;
+        Vector3f _source_override = Vector3f::kZero;
+        u64 _source_override_revision = 0u;
         f32 _scan_elapsed = 0.0f;
         u64 _next_request_id = 1u;
         u64 _generation = 1u;
@@ -197,6 +245,7 @@ namespace Ailu::SceneManagement
         f64 _last_destruction_ms = 0.0;
         f64 _last_deferred_updates_ms = 0.0;
         bool _has_source = false;
+        bool _has_source_override = false;
         bool _stopped = false;
     };
 }

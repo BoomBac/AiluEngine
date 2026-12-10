@@ -3,6 +3,7 @@
 #include "Terrain/TerrainAsset.h"
 
 #include "Assets/AssetDatabase.h"
+#include "Assets/AssetDocument.h"
 #include "Assets/PrefabAsset.h"
 #include "Assets/ScriptAsset.h"
 #include "Assets/WidgetAsset.h"
@@ -69,7 +70,7 @@ namespace Ailu
             RegisterEditor<AudioClip, AudioClipEditor>();
             RegisterEditor<SkeletonAsset, SkeletonAssetEditor>();
 
-            RegisterOpenHandler(StaticClass<SceneManagement::Scene>(), [](const Guid &guid)
+            RegisterOpenHandler(SceneAssetDocument::StaticType(), [](const Guid &guid)
             {
                 // 切换场景前清理 Selection，避免另一 Scene 中相同运行时句柄被误认为原对象。
                 Selection::RemoveSlection();

@@ -2,19 +2,14 @@
 
 ## Current Milestone
 
-**2026-12-08 resume: M7 IN PROGRESS on current master; M6 USER RELEASED WITH GAPS.** 用户明确放行 M6 并要求实现 M7；集中编译，仅必要后台测试，禁止前台测试。
-Latest requested continuation: dependency origins and authoring Reimport are implemented; final native subset15/15 and Debug-layer cold/hot Editor workflows pass.
-Full-Editor GBV fails with device hung and remains unresolved. See [focused current-main report](m6-origin-gpu-regression.md); user release does not mean test PASS.
-The prior STOP AT M5/M6 below is historical. Foreground Editor/UI acceptance remains deferred; no M8 before M7 acceptance.
-M7 core implementation and necessary CPU regression are complete: four suites PASS (M7 261, M5 156, load pipeline 1235, residency 198).
-Current report: [M7 validation](m7-validation.md); final source/binary evidence: `F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M7_20261208_01/`.
-Latest requested module consolidation: pure group-index/validation/bounds functions now belong to SceneStreamingSystem; separate streaming-document files removed.
-Module consolidation verified by one batched Debug build (ALL_BUILD/Player/AiluBuild/M7 smoke) and the existing M7 smoke PASS 261 checks; no foreground test.
-Latest evidence: `F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M7_ModuleMerge_20261208_01/`; implementation move/reference-only checks and source/binary identity checks PASS.
-The preceding four-suite results retain their original identities; this module-only change does not release the remaining M7 GPU/visual/performance gates.
-M7 remains IN PROGRESS pending rendering/capture/GPU and fixed-distance-path performance acceptance; no M8, commit or push.
-Resume HEAD: `058eebf910375b46006eea4dd21e628df3580b13`; existing main WIP is preserved. M7 baseline source/status evidence:
-`F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M7_20261208_01/baseline/`. Older M6 evidence remains historical.
+**2026-12-09 continuation (Editor Streaming UI Opt): Step 1 (eliminate unrelated UI rebuilds & redundant queries) and Step 2 (TreeView viewport virtualization & incremental structural deltas) IMPLEMENTED / NECESSARY BACKGROUND CPU & DEBUG BUILD PASS on master; full M8 acceptance remains OPEN.**
+当前优化记录见 [m8-editor-streaming.md](m8-editor-streaming.md) 末尾两项工作包，验证证据目录：`F:/AiluEngine/TestArtifacts/EditorStreamingUiOpt_20261209_01/`；未启动前台 Editor/Player，不以 CPU 指标替代真实帧率或 M8 验收。
+用户本轮要求按“场景默认策略＋实体继承＋集中分组＋少量例外”调整 M8，支持批量配置和 Scene Settings 窗口；流送是该窗口第一批设置。
+禁止自动空间分区；集中修改后编译，只做必要后台测试，不启动前台应用/输入/图像验收。
+HEAD: `589402058fb40282d97507db31533059b11668f9`；已有 M8 与其他进度/Asset UI/PSO dirty 变化已保存基线，全部保留。
+Current evidence: `F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M8_Authoring_20261209_01/`；此前 `AssetSystemStreaming_M8_20261209_01/` 的337/42/BuildGraph结果保留原身份，不自动覆盖本轮新行为。
+当前入口：README、progress、m8-streaming-delivery；本轮设计与验证增量见 [m8-authoring-refinement.md](m8-authoring-refinement.md)。
+原 M6 GBV/视觉/完整交付、M7渲染/GPU/固定距离路径性能缺口与 M8完整验收缺口继续保留，不写成 PASS。
 
 ### Historical M5 acceptance baseline
 
@@ -51,9 +46,9 @@ Actual M4 binaries/configuration/suite were frozen/hash verified there before wo
 | M3 | PASS | m3-validation.md; M3 final-native-acceptance.json; local code31b5ffaa |
 | M4 | PASS | m4-validation.md; Debug06, sealed25/25, GPU20cycles, Editor cold/hot, strict package + actual Player; STOP |
 | M5 | PASS | code1b8c3c80; m5-validation.md; Debug08/sealed29/29/Scene156/native08/09/strict+actualPlayer08 |
-| M6 | IN PROGRESS | 2026-12-08 current master resume; necessary background tests only |
-| M7 | USER HOLD | Future work only; current stop boundary is M5 |
-| M8 | USER HOLD | — |
+| M6 | USER RELEASED WITH GAPS | 2026-12-08；原 GPU/视觉/完整交付缺口保留 |
+| M7 | USER RELEASED WITH GAPS | 2026-12-09；用户放行，原未测门槛保留 |
+| M8 | IN PROGRESS | 2026-12-09 实现/Debug/必要 CPU 子集 PASS；完整 UI/GPU/交付验收未完成 |
 
 ## Decision Log
 
@@ -543,3 +538,74 @@ Final default `cmake --build --preset build-debug` PASS / exit 0; post-build sou
 CPU source/build/background layer is verified; this is not M7 full acceptance. Outstanding gates: true render/capture equivalence, GPU debug-layer/retirement,
 fixed camera-distance path and actual frame costs. The 2048-entity fixture is Manual rather than a camera-driven performance benchmark.
 No foreground tests, commit, push or M8. Resume from README/progress/m7/m7-validation and the F-root identities; do not repeat unchanged passed gates.
+
+## M8 current-main implementation — 2026-12-09
+
+### Decision Log
+
+- D-M8-01 USER AUTHORIZED: 用户放行 M7，允许 M8；放行不改变历史 GPU/视觉/性能缺口结论。
+- D-M8-02: 共享 authoring service 使用既有 Undo/dirty/Scene document capture；持久预算与运行时 override 分离，不增加资产缓存或调度器。
+- D-M8-03: 距离 debug override 独立于实际 host source，解除后恢复实际 source；override revision 防止旧 owner 清除后来者配置。
+- D-M8-04: 集中编译，最小必要后台回归；不启动前台 Editor/Player，不运行 UI 输入/截图/全矩阵性能验收。
+- D-M8-05: 关闭 streaming 选择 eager 模式，保留 dormant 组配置；显式 validate 不将保留配置误报为非法，重新启用时仍检查完整静态安全规则。
+- D-M8-06: Automation 使用显式 session release + 有界五分钟 TTL；当前 pipe 的 caller 是 transport 标识，不把每次 RPC 连接关闭当作稳定逻辑 session 结束。缺少传输断连即时清理仍列为限制。
+
+### Baseline / Progress / Validation
+
+当前 master HEAD 和初始 dirty 已存入本轮 evidence baseline/。实现进行中；完成后更新测试身份、结果与限制。
+
+### Blockers / Known Follow-ups / Outcomes / Next Step
+
+M8 完整验收仍受前台测试禁令限制，不能以源码/Debug/CPU smoke 代替真实 GPU/视觉/完整 Player package 证据。先完成实现并集中验证。
+
+### Historical initial M8 implementation and necessary validation outcome
+
+- Authoring：optional persistent SceneStreamingBudget、默认距离继承、root policy/bounds、Edit-only 共享服务及既有 Undo/Redo；关闭 streaming 保留 dormant 配置，旧场景仍 eager。
+- Editor：Object Detail 配置/校验/单组及全场景 bounds 重建；子实体只读继承摘要；Scene Streaming 原生面板低频值快照、手动 token、Retry、依赖诊断和 revision-owned source freeze。
+- Agent：configure/set_policy/validate/rebuild_bounds/request_load/request_unload/set_source/query/stats/await_ready/retry，校验 runtime ObjectId/weak lifetime，caller/session 隔离、取消、超时和 TTL 清理。
+- Capture：共同 document capture 入口拒绝 partial runtime；runtime source override 与 host source 分离，解除后恢复实际 source。
+- Debug：集中产品/测试构建 exit 0；两项新夹具修复只补编对应 smoke，Player/AiluBuild 显式补建，最后仅增量 Editor 刷新修正。未更改生产 scheduler 来迁就测试。
+- Native CPU：核心337 checks、Automation42 checks、BuildGraph PASS；最终 aggregate3/3，复用两个哈希未变的已通过结果；source/binary drift0，当前 Engine DLL 四处一致。
+- 初始 FileAppender_log.txt patch 完全保留，Library 原有目录保留；master/HEAD 未改变，无 commit/push。证据 final-validation.json；详细范围与失败修复见 m8-validation.md。
+
+### M8 Outcomes / Next Step / Resume
+
+实现和必要后台验证已落地；M8 完整验收尚未完成，保持 active，不归档。禁止前台测试的本轮限制内不运行 B1 视觉/输入、真实 GPU/GBV/retirement、capture equivalence、固定路径 cold/hot DDC 性能及 strict package + actual Player 完整矩阵。
+20 轮是 CPU ECS 实例回收证据，不能冒称 GPU payload/fence 回收。Transport disconnect 即时清理仍受当前 pipe identity 协议限制，使用显式 session release + TTL。
+下次读 README/progress/m8/m8-validation 与 final-validation.json，核对实际源/二进制；不重复未改变且已通过的 CPU 子集，不把 M6/M7 user release 或 M8 后台子集写成完整 PASS。
+
+Historical UI follow-up: the initial Inspector settings form deferred external refresh until blur. The current refinement replaces it with a read-only summary and centralized Scene Settings; native history/focus input behavior remains untested.
+
+## M8 scene defaults and centralized authoring — 2026-12-09
+
+### Current Milestone / Decision Log
+
+- D-M8-07 USER AUTHORIZED：场景默认策略＋实体继承＋集中配置组＋批量配置＋少量根覆盖；新增 Scene Settings 窗口，Streaming 是首个业务 section。
+- D-M8-08：保留0/1/2已有策略编码，增加 Inherit；旧场景默认AlwaysLoaded。省略设置继承场景，已有显式策略不被新默认覆盖。
+- D-M8-09：命名配置组管理多个原子子树的共同策略/距离与成员；每个子树独立按自身 bounds 调度。配置组不是新的资产缓存，也不是合并后的巨型原子加载单元。
+- D-M8-10：effective precedence 为根显式例外→命名配置组→场景默认。继承场景的已知不安全动态子树保留常驻并显示原因；显式不安全流送仍校验失败；未序列化组件不降低安全约束。
+- D-M8-11：修改前保存当前全部 dirty 基线；本轮不碰无关 Progress/Asset UI/PSO 改动；源码完成与静态审查后统一 AHT + Debug 构建，只运行核心/Automation/BuildGraph 的必要隐藏 CPU 回归。
+
+### Progress / Validation / Outcomes / Next Step
+
+本轮实现与必要后台验证完成。Window → Scene Settings 提供Streaming场景默认策略/距离/预算、命名组与批量根例外；Inspector改为有效策略/来源/原因摘要与设置入口。配置组成员移动、字段补丁、恢复继承及两套既有history adapter共享业务验证。
+正常AHT生成后完成Debug产品/测试构建；最终 build-debug-09.log exit0。首次链接LNK1180磁盘空间问题通过仅本次关闭增量链接缓存处理，保留已有对象；其余重试均为实际编译错误或失败回归后的定点增量修复，无持久构建配置变更。
+最终 background-03 三项均PASS：SceneStreamingSmoke352 checks、SceneStreamingAutomationSmoke74 checks、BuildAssetGraphSmoke PASS。四处Engine DLL一致；source/binary drift0；git diff --check通过；9个无关dirty文件与baseline逐字节一致，Library原目录保留，master/HEAD/index未改，无commit/push。
+CPU回归发现并修复配置根保护误拦截prepared document restore与scheduler load/unload：在既有validated entity mutation边界允许内部操作，事务外仍拒绝不兼容的普通编辑。修正的测试前置状态和编译问题见 m8-authoring-refinement.md。
+最终证据 `F:/AiluEngine/TestArtifacts/AssetSystemStreaming_M8_Authoring_20261209_01/final-validation.json`。本轮未运行前台UI/输入、真实GPU、capture、性能或strict package/实际Player交付矩阵；M8继续active，完整验收保持OPEN。恢复先读README/progress/M8/refinement和本轮final-validation，再核对实际源/二进制，未变的已通过CPU检查不重复。
+
+## M8 LongRun fixture and Editor streaming follow-up — 2026-12-09
+
+### Decision Log / Current Milestone
+
+- D-M8-12 USER CORRECTION：AiluTestProj/Assets/SceneStreaming/SceneStreamingLongRun.almap 的100万卸载距离是刻意保活测试，不应作为错误调低；所有原始逐根加载距离也保留。
+- D-M8-13 USER AUTHORIZED：流式场景加载接入既有Editor通用进度面板，Editor编辑态支持流式并采用巨大卸载距离保活；允许一个子代理实现。仍不做前台测试/空间分区，集中构建。
+- Editor流送必须保留完整权威文档及已加载实体的编辑内容，不能保存partial覆盖完整文档；继续沿用SceneMgr/AssetSystem owner、owner帧tick及原有render/ECS安全边界。
+
+### Progress / Validation / Outcomes / Next Step
+
+LongRun场景数据调整与注册已完成。1000个Distance根集中到LongRunDistance配置组，实体继承组策略并保留原custom radii；纠正numeric policy与_world_bounds_min/max字段。1002实体的GUID、层级、组件和布局全部保留，1000根的load/unload逐项一致。注册URI为`project://SceneStreaming/SceneStreamingLongRun.almap`，GUID`217b0812-9343-456f-9f77-f1d5bbb274e9`；项目数据库562→563，已有记录不变。
+F:/AiluEngine/TestArtifacts/SceneStreamingLongRun_20261209_01/保存scene/database原件、候选、native collect与最终身份。现有AiluBuild在隔离候选上CPU typed document/streaming/closure校验exit0，回写字节一致；无编译、无前台、未添加相机、未修改项目startup/build profile。陈旧editor_session对应进程已结束，未尝试操作用户窗口。
+Editor流式编辑与通用进度接入已完成，详见`m8-editor-streaming.md`。显式Editor host opt-in后启用场景按需整合；完整doc+loaded subtree overlay保存未加载数据；临时场景/Play往返复用编辑实例；关闭流送异步drain，partial场景限制层级操作与Simulate，drain期间不允许提前Play。Editor-only实际卸载距离至少100万并给loaded optional roots保活token，不改变持久设置。普通Edit材质引用保留，只有Play克隆runtime material。
+最终Debug产品/五项测试构建`EditorSceneStreaming_20261209_01/build-debug-03.log` exit0；源与二进制身份以本轮`background-02/`为准。SceneStreamingSmoke352、Automation74、EditorSceneStreamingSmoke36 checks、BuildAssetGraphSmoke及EditorProgressSmoke全部PASS；source/binary drift0、Engine DLL四处一致。进度UI仅源码接入/编译与状态服务CPU验证，未做前台输入/绘制验收；GPU/视觉/完整交付门槛仍开放。
+最终AiluBuild也已对实际AiluTestProj资产/数据库做隐藏CPU collect：exit0，闭包4资产、diagnostics空；实际scene/database哈希仍与本轮回写一致，所有原距离与1002实体数据保留。证据`SceneStreamingLongRun_20261209_01/native-collect-final-report.json`。

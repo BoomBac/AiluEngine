@@ -1040,11 +1040,13 @@ add_custom_command(TARGET GameUIM4AcceptanceSmoke POST_BUILD
 
 # Editor progress state tests require no window, renderer or initialized runtime.
 add_executable(EditorProgressSmoke EditorProgressSmoke.cpp "${CMAKE_SOURCE_DIR}/Editor/Src/Common/EditorProgressService.cpp")
-target_include_directories(EditorProgressSmoke PRIVATE "${EDITOR_ROOT_PATH}/Inc" "${ENGINE_ROOT_PATH}/Inc")
-target_compile_features(EditorProgressSmoke PRIVATE cxx_std_20)
-if (MSVC)
-    target_compile_options(EditorProgressSmoke PRIVATE /utf-8)
-endif()
+ailu_configure_test_target(EditorProgressSmoke)
+set_target_properties(EditorProgressSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME EditorProgressSmoke COMMAND EditorProgressSmoke)
+add_custom_command(TARGET EditorProgressSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:EditorProgressSmoke>"
+    VERBATIM)
 
 add_executable(AssetImportQueueSmoke AssetImportQueueSmoke.cpp
     "${CMAKE_SOURCE_DIR}/Editor/Src/Widgets/AssetImportController.cpp"
@@ -2300,6 +2302,56 @@ add_custom_command(TARGET SceneStreamingSmoke POST_BUILD
     VERBATIM)
 add_dependencies(ailu_test_targets SceneStreamingSmoke)
 add_custom_target(asset_system_m7_acceptance_targets DEPENDS asset_system_m5_acceptance_targets SceneStreamingSmoke)
+
+# Editor-host CPU coverage for partial Edit Scenes, merged saves and Editor/Play lifecycle transitions.
+add_executable(EditorSceneStreamingSmoke EXCLUDE_FROM_ALL EditorSceneStreamingSmoke.cpp)
+ailu_configure_test_target(EditorSceneStreamingSmoke)
+add_custom_command(TARGET EditorSceneStreamingSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:EditorSceneStreamingSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets EditorSceneStreamingSmoke)
+
+# CPU-only native coverage for streaming authoring commands and caller/session runtime requests.
+add_executable(SceneStreamingAutomationSmoke EXCLUDE_FROM_ALL SceneStreamingAutomationSmoke.cpp
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationAdapter.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationCommand.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationReadModel.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationRegistry.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationSceneStreamingService.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationTypes.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Common/SceneStreamingAuthoring.cpp")
+ailu_configure_test_target(SceneStreamingAutomationSmoke)
+add_custom_command(TARGET SceneStreamingAutomationSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:SceneStreamingAutomationSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets SceneStreamingAutomationSmoke)
+
+# CPU-only regression and scale checks for M8 Editor streaming UI virtualization, delta updates, inspector handle safety, and batch bounds.
+add_executable(EditorStreamingUiSmoke EXCLUDE_FROM_ALL EditorStreamingUiSmoke.cpp
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Common/SceneStreamingAuthoring.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Common/Selection.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/TransformPropertyCommand.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditorRegistry.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/MultiComponentEditor.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentInspectorFields.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/Physics3DInspectorFields.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ReflectedInspectorFields.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ScriptInspectorFields.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/Collider2DInspectorFields.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/MeshInspectorFields.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ReflectedPropertyPanel.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditors/TransformComponentEditor.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditors/CameraComponentEditor.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditors/LightComponentEditor.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Scene/TransformSystem.cpp"
+    "${ENGINE_ROOT_PATH}/Src/Framework/Math/Transform.cpp")
+ailu_configure_test_target(EditorStreamingUiSmoke)
+add_custom_command(TARGET EditorStreamingUiSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:EditorStreamingUiSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets EditorStreamingUiSmoke)
+
+add_custom_target(asset_system_m8_acceptance_targets DEPENDS asset_system_m7_acceptance_targets SceneStreamingAutomationSmoke EditorStreamingUiSmoke)
 
 # Combined Asset/AI gameplay integration compilation. Native acceptance remains explicit in isolated task fixtures.
 add_custom_target(asset_gameplay_integration_targets DEPENDS Editor Player asset_system_m5_acceptance_targets AiluBuild PsoRecipeCacheSmoke

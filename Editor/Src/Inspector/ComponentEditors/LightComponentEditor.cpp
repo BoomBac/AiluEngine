@@ -24,24 +24,28 @@ namespace Ailu
             _cached_light_type = comp->_type;
             _cached_use_color_temperature = comp->_light._use_color_temperature;
 
+            const ComponentEditorContext editor_context = context;
             auto items = Vector<String>{"Directional", "Point", "Spot", "Area"};
             auto light_type_dropdown = Editor::AddDropdownRow(context._content, "Type", items);
             light_type_dropdown->SetSelectedIndex(static_cast<i32>(comp->_type));
-            light_type_dropdown->_on_selected_changed += [comp, context](i32 idx)
+            light_type_dropdown->_on_selected_changed += [editor_context](i32 idx)
             {
-                comp->_type = static_cast<ECS::ELightType>(idx);
-                const auto unit = comp->_light._intensity_unit;
-                if (comp->_type == ECS::ELightType::kDirectional)
+                auto *light = editor_context.ResolveComponent<ECS::LightComponent>();
+                if (light == nullptr)
+                    return;
+                light->_type = static_cast<ECS::ELightType>(idx);
+                const auto unit = light->_light._intensity_unit;
+                if (light->_type == ECS::ELightType::kDirectional)
                 {
                     if (unit != ECS::ELightIntensityUnit::kLux &&
                         unit != ECS::ELightIntensityUnit::kWattPerSquareMeter &&
                         unit != ECS::ELightIntensityUnit::kUnitlessLegacy)
-                        comp->_light._intensity_unit = ECS::ELightIntensityUnit::kLux;
+                        light->_light._intensity_unit = ECS::ELightIntensityUnit::kLux;
                 }
                 else if (unit == ECS::ELightIntensityUnit::kLux ||
                          unit == ECS::ELightIntensityUnit::kWattPerSquareMeter)
-                    comp->_light._intensity_unit = ECS::ELightIntensityUnit::kCandela;
-                context.MarkSceneDirty();
+                    light->_light._intensity_unit = ECS::ELightIntensityUnit::kCandela;
+                editor_context.MarkSceneDirty();
             };
 
             auto &light_data = comp->_light;
@@ -64,15 +68,18 @@ namespace Ailu
             else if (light_data._intensity_unit == ECS::ELightIntensityUnit::kUnitlessLegacy)
                 selected_unit = 3;
             intensity_unit->SetSelectedIndex(selected_unit);
-            intensity_unit->_on_selected_changed += [comp, context](i32 index)
+            intensity_unit->_on_selected_changed += [editor_context](i32 index)
             {
-                if (comp->_type == ECS::ELightType::kDirectional)
+                auto *light = editor_context.ResolveComponent<ECS::LightComponent>();
+                if (light == nullptr)
+                    return;
+                if (light->_type == ECS::ELightType::kDirectional)
                 {
                     constexpr ECS::ELightIntensityUnit kUnits[] = {
                         ECS::ELightIntensityUnit::kLux, ECS::ELightIntensityUnit::kWattPerSquareMeter,
                         ECS::ELightIntensityUnit::kUnitlessLegacy};
                     if (index >= 0 && index < static_cast<i32>(std::size(kUnits)))
-                        comp->_light._intensity_unit = kUnits[index];
+                        light->_light._intensity_unit = kUnits[index];
                 }
                 else
                 {
@@ -80,16 +87,19 @@ namespace Ailu
                         ECS::ELightIntensityUnit::kCandela, ECS::ELightIntensityUnit::kLumen,
                         ECS::ELightIntensityUnit::kWatt, ECS::ELightIntensityUnit::kUnitlessLegacy};
                     if (index >= 0 && index < static_cast<i32>(std::size(kUnits)))
-                        comp->_light._intensity_unit = kUnits[index];
+                        light->_light._intensity_unit = kUnits[index];
                 }
-                context.MarkSceneDirty();
+                editor_context.MarkSceneDirty();
             };
 
             Editor::AddFloatSliderRow(context._content, "Intensity", 0.0f, 100000.0f, light_data._intensity,
-                                      [comp, context](f32 value)
+                                      [editor_context](f32 value)
             {
-                comp->_light._intensity = value;
-                context.MarkSceneDirty();
+                if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
+                {
+                    light->_light._intensity = value;
+                    editor_context.MarkSceneDirty();
+                }
             });
 
             {
@@ -97,37 +107,53 @@ namespace Ailu
                                              comp->_light._light_color.b, 1.0f);
                 auto btn = Editor::AddButtonRow(context._content, "Color", FormatColorButtonText(initial_color));
                 UpdateEditorColorButton(btn, initial_color);
-                btn->OnMouseClick() += [comp, btn, context](UIEvent &e)
+                const Weak<Button> weak_btn = std::static_pointer_cast<Button>(btn->SharedFromThis());
+                btn->OnMouseClick() += [editor_context, weak_btn](UIEvent &e)
                 {
+                    auto *light = editor_context.ResolveComponent<ECS::LightComponent>();
+                    if (light == nullptr)
+                        return;
                     ShowEditorColorPicker(e._current_target,
-                        Color(comp->_light._light_color.r, comp->_light._light_color.g, comp->_light._light_color.b, 1.0f),
-                        "LightColor", [comp, btn, context](Color color)
+                        Color(light->_light._light_color.r, light->_light._light_color.g, light->_light._light_color.b, 1.0f),
+                        "LightColor", [editor_context, weak_btn](Color color)
                     {
-                        comp->_light._light_color.r = color.r;
-                        comp->_light._light_color.g = color.g;
-                        comp->_light._light_color.b = color.b;
+                        auto *light = editor_context.ResolveComponent<ECS::LightComponent>();
+                        if (light == nullptr)
+                            return;
+                        light->_light._light_color.r = color.r;
+                        light->_light._light_color.g = color.g;
+                        light->_light._light_color.b = color.b;
                         const Vector4f light_color(color.r, color.g, color.b, 1.0f);
-                        btn->SetText(FormatColorButtonText(light_color));
-                        UpdateEditorColorButton(btn, light_color);
-                        context.MarkSceneDirty();
+                        if (const auto btn_locked = weak_btn.lock())
+                        {
+                            btn_locked->SetText(FormatColorButtonText(light_color));
+                            UpdateEditorColorButton(btn_locked.get(), light_color);
+                        }
+                        editor_context.MarkSceneDirty();
                     });
                 };
             }
 
             auto *use_temperature = Editor::AddCheckBoxRow(context._content, "Use Color Temperature",
                                                             light_data._use_color_temperature);
-            use_temperature->_on_click += [comp, context](bool checked)
+            use_temperature->_on_click += [editor_context](bool checked)
             {
-                comp->_light._use_color_temperature = checked;
-                context.MarkSceneDirty();
+                if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
+                {
+                    light->_light._use_color_temperature = checked;
+                    editor_context.MarkSceneDirty();
+                }
             };
             if (light_data._use_color_temperature)
             {
                 Editor::AddFloatSliderRow(context._content, "Temperature (K)", 1000.0f, 40000.0f,
-                                          light_data._color_temperature_kelvin, [comp, context](f32 value)
+                                          light_data._color_temperature_kelvin, [editor_context](f32 value)
                 {
-                    comp->_light._color_temperature_kelvin = std::clamp(value, 1000.0f, 40000.0f);
-                    context.MarkSceneDirty();
+                    if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
+                    {
+                        light->_light._color_temperature_kelvin = std::clamp(value, 1000.0f, 40000.0f);
+                        editor_context.MarkSceneDirty();
+                    }
                 });
             }
 
@@ -138,33 +164,45 @@ namespace Ailu
             shadow_content->SetPadding(Padding(2.0f, 2.0f, 2.0f, 2.0f));
 
             auto *cast_shadow = Editor::AddCheckBoxRow(shadow_content, "Cast Shadow", comp->_shadow._is_cast_shadow);
-            cast_shadow->_on_click += [comp, context](bool checked)
+            cast_shadow->_on_click += [editor_context](bool checked)
             {
-                comp->_shadow._is_cast_shadow = checked;
-                context.MarkSceneDirty();
+                if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
+                {
+                    light->_shadow._is_cast_shadow = checked;
+                    editor_context.MarkSceneDirty();
+                }
             };
 
             auto &shadow_data = comp->_shadow;
             Editor::AddFloatSliderRow(shadow_content, "Constant Bias", 0.0f, 1.0f, shadow_data._constant_bias,
-                                      [&shadow_data, context](f32 value)
+                                      [editor_context](f32 value)
             {
-                shadow_data._constant_bias = value;
-                context.MarkSceneDirty();
+                if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
+                {
+                    light->_shadow._constant_bias = value;
+                    editor_context.MarkSceneDirty();
+                }
             });
             Editor::AddFloatSliderRow(shadow_content, "Slope Bias", 0.0f, 1.0f, shadow_data._slope_bias,
-                                      [&shadow_data, context](f32 value)
+                                      [editor_context](f32 value)
             {
-                shadow_data._slope_bias = value;
-                context.MarkSceneDirty();
+                if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
+                {
+                    light->_shadow._slope_bias = value;
+                    editor_context.MarkSceneDirty();
+                }
             });
 
             if (comp->_type == ECS::ELightType::kDirectional)
             {
                 Editor::AddFloatSliderRow(context._content, "Angular Radius", 0.0f, 5.0f, light_data._angular_radius,
-                                          [&light_data, context](f32 value)
+                                          [editor_context](f32 value)
                 {
-                    light_data._angular_radius = value;
-                    context.MarkSceneDirty();
+                    if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
+                    {
+                        light->_light._angular_radius = value;
+                        editor_context.MarkSceneDirty();
+                    }
                 })->Name("LightAngularRadius");
             }
             else if (comp->_type == ECS::ELightType::kArea)
@@ -172,85 +210,118 @@ namespace Ailu
                 static const Vector<String> kShapes = {"Rectangle", "Disc"};
                 auto dropdown = Editor::AddDropdownRow(context._content, "Shape", kShapes);
                 dropdown->SetSelectedIndex(static_cast<i32>(light_data._area_shape));
-                dropdown->_on_selected_changed += [&light_data, context](i32 idx)
+                dropdown->_on_selected_changed += [editor_context](i32 idx)
                 {
-                    light_data._area_shape = static_cast<ECS::EAreaLightShape>(std::clamp(idx, 0, 1));
-                    context.MarkSceneDirty();
+                    if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
+                    {
+                        light->_light._area_shape = static_cast<ECS::EAreaLightShape>(std::clamp(idx, 0, 1));
+                        editor_context.MarkSceneDirty();
+                    }
                 };
                 Editor::AddFloatSliderRow(context._content, "Range (0 = infinite)", 0.0f, 500.0f, light_data._range,
-                                          [&light_data, context](f32 value)
+                                          [editor_context](f32 value)
                 {
-                    light_data._range = value;
-                    context.MarkSceneDirty();
+                    if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
+                    {
+                        light->_light._range = value;
+                        editor_context.MarkSceneDirty();
+                    }
                 });
                 Editor::AddCheckBoxRow(context._content, "TwoSide", light_data._is_two_side)->_on_click +=
-                    [&light_data, context](bool checked)
+                    [editor_context](bool checked)
                 {
-                    light_data._is_two_side = checked;
-                    context.MarkSceneDirty();
+                    if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
+                    {
+                        light->_light._is_two_side = checked;
+                        editor_context.MarkSceneDirty();
+                    }
                 };
                 if (light_data._area_shape == ECS::EAreaLightShape::kRectangle)
                 {
                     Editor::AddFloatInputRow(context._content, "Width", std::to_string(light_data._area_width),
-                                             [&light_data, context](f32 value)
+                                             [editor_context](f32 value)
                     {
-                        light_data._area_width = value;
-                        context.MarkSceneDirty();
+                        if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
+                        {
+                            light->_light._area_width = value;
+                            editor_context.MarkSceneDirty();
+                        }
                     });
                     Editor::AddFloatInputRow(context._content, "Height", std::to_string(light_data._area_height),
-                                             [&light_data, context](f32 value)
+                                             [editor_context](f32 value)
                     {
-                        light_data._area_height = value;
-                        context.MarkSceneDirty();
+                        if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
+                        {
+                            light->_light._area_height = value;
+                            editor_context.MarkSceneDirty();
+                        }
                     });
                 }
                 else
                 {
                     Editor::AddFloatSliderRow(context._content, "Radius", 0.0f, 10.0f, light_data._area_disc_radius,
-                                              [&light_data, context](f32 value)
+                                              [editor_context](f32 value)
                     {
-                        light_data._area_disc_radius = value;
-                        context.MarkSceneDirty();
+                        if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
+                        {
+                            light->_light._area_disc_radius = value;
+                            editor_context.MarkSceneDirty();
+                        }
                     });
                 }
             }
             else if (comp->_type == ECS::ELightType::kSpot)
             {
                 Editor::AddFloatSliderRow(context._content, "Range (0 = infinite)", 0.0f, 500.0f, light_data._range,
-                                          [&light_data, context](f32 value)
+                                          [editor_context](f32 value)
                 {
-                    light_data._range = value;
-                    context.MarkSceneDirty();
+                    if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
+                    {
+                        light->_light._range = value;
+                        editor_context.MarkSceneDirty();
+                    }
                 });
                 Editor::AddFloatSliderRow(context._content, "Inner Angle", 0.0f, 180.0f, light_data._spot_inner_angle,
-                                          [&light_data, context](f32 value)
+                                          [editor_context](f32 value)
                 {
-                    light_data._spot_inner_angle = std::min(value, light_data._spot_outer_angle);
-                    context.MarkSceneDirty();
+                    if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
+                    {
+                        light->_light._spot_inner_angle = std::min(value, light->_light._spot_outer_angle);
+                        editor_context.MarkSceneDirty();
+                    }
                 });
                 Editor::AddFloatSliderRow(context._content, "Outer Angle", 0.0f, 180.0f, light_data._spot_outer_angle,
-                                          [&light_data, context](f32 value)
+                                          [editor_context](f32 value)
                 {
-                    light_data._spot_outer_angle = std::max(value, light_data._spot_inner_angle);
-                    context.MarkSceneDirty();
+                    if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
+                    {
+                        light->_light._spot_outer_angle = std::max(value, light->_light._spot_inner_angle);
+                        editor_context.MarkSceneDirty();
+                    }
                 });
             }
             else if (comp->_type == ECS::ELightType::kPoint)
             {
                 Editor::AddFloatSliderRow(context._content, "Range (0 = infinite)", 0.0f, 500.0f, light_data._range,
-                                          [&light_data, context](f32 value)
+                                          [editor_context](f32 value)
                 {
-                    light_data._range = value;
-                    context.MarkSceneDirty();
+                    if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
+                    {
+                        light->_light._range = value;
+                        editor_context.MarkSceneDirty();
+                    }
                 });
             }
             if (comp->_type == ECS::ELightType::kPoint || comp->_type == ECS::ELightType::kSpot)
             {
                 Editor::AddFloatSliderRow(context._content, "Source Radius", 0.0f, 10.0f, light_data._source_radius,
-                                          [&light_data, context](f32 value)
+                                          [editor_context](f32 value)
                 {
-                    light_data._source_radius = value;
-                    context.MarkSceneDirty();
+                    if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
+                    {
+                        light->_light._source_radius = value;
+                        editor_context.MarkSceneDirty();
+                    }
                 })->Name("LightSourceRadius");
             }
         }

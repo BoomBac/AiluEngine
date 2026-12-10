@@ -1,5 +1,7 @@
 # M7 — Entity Streaming Runtime
 
+> 2026-12-09：M7 USER RELEASED WITH GAPS。用户明确放行并授权 M8；原渲染/capture/GPU/固定距离路径性能门槛仍未测，不改写为 PASS。当前阶段见 progress.md / m8-streaming-delivery.md。
+
 > 前置：M6 于 2026-12-08 由用户明确放行（USER RELEASED WITH GAPS，非全部 PASS）。禁止在此阶段修补资产系统以外的缺陷而引入第二资源管理体系。
 
 ## Purpose / Scope / Non-goals

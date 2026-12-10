@@ -16,6 +16,7 @@
 #include "Render/Camera.h"
 #include "Scene/PrefabSystem.h"
 #include "Scene/Scene.h"
+#include "Scene/SceneStreamingSystem.h"
 #include "UI/TreeView.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"
@@ -129,16 +130,21 @@ namespace Ailu
                 if (root_hierarchy == nullptr)
                     return roots;
                 auto &reg = _scene->GetRegister();
+                std::unordered_set<ECS::Entity> visited;
+                const u32 max_count = _scene->EntityNum() + 1u;
                 ECS::Entity child = root_hierarchy->_first_child;
-                u32 count = 0u;
-                while (child != ECS::kInvalidEntity && count < 1000u)
+                for (u32 count = 0u; child != ECS::kInvalidEntity && count < max_count; ++count)
                 {
+                    if (!visited.insert(child).second)
+                    {
+                        LOG_WARNING("SceneTreeDataSource: root sibling cycle detected at entity {}", child);
+                        break;
+                    }
                     if (IsVisible(child) && reg.IsAlive(child) && !_scene->IsSceneRoot(child) &&
                         reg.HasComponent<ECS::CHierarchy>(child))
                         roots.push_back(ToTreeItem(child));
                     const auto *child_hierarchy = reg.GetComponent<ECS::CHierarchy>(child);
                     child = child_hierarchy != nullptr ? child_hierarchy->_next_sibling : ECS::kInvalidEntity;
-                    ++count;
                 }
                 return roots;
             }
@@ -154,9 +160,9 @@ namespace Ailu
                 if (!hier || hier->_children_num == 0) return children;
 
                 std::unordered_set<ECS::Entity> visited;
-                u32 count = 0;
+                const u32 max_count = _scene->EntityNum() + 1u;
                 ECS::Entity child = hier->_first_child;
-                while (child != ECS::kInvalidEntity && count < 1000)
+                for (u32 count = 0u; child != ECS::kInvalidEntity && count < max_count; ++count)
                 {
                     if (!visited.insert(child).second)
                     {
@@ -168,7 +174,6 @@ namespace Ailu
                     auto* child_hier = reg.GetComponent<ECS::CHierarchy>(child);
                     ECS::Entity next = (child_hier ? child_hier->_next_sibling : ECS::kInvalidEntity);
                     child = next;
-                    ++count;
                 }
                 return children;
             }
@@ -249,9 +254,10 @@ namespace Ailu
                 if (root_hierarchy == nullptr)
                     return;
 
+                const u32 max_entities = _scene->EntityNum() + 1u;
                 std::unordered_set<ECS::Entity> visited;
                 ECS::Entity child = root_hierarchy->_first_child;
-                for (u32 count = 0u; child != ECS::kInvalidEntity && count < 10000u; ++count)
+                for (u32 count = 0u; child != ECS::kInvalidEntity && count < max_entities; ++count)
                 {
                     if (!visited.insert(child).second)
                         break;
@@ -261,7 +267,7 @@ namespace Ailu
                 }
 
                 visited.clear();
-                while (!pending.empty() && visited.size() < 10000u)
+                while (!pending.empty() && visited.size() < max_entities)
                 {
                     const ECS::Entity entity = pending.back();
                     pending.pop_back();
@@ -276,9 +282,12 @@ namespace Ailu
                     const auto *hierarchy = reg.GetComponent<ECS::CHierarchy>(entity);
                     if (hierarchy == nullptr)
                         continue;
+                    std::unordered_set<ECS::Entity> sibling_visited;
                     child = hierarchy->_first_child;
-                    for (u32 count = 0u; child != ECS::kInvalidEntity && count < 1000u; ++count)
+                    for (u32 count = 0u; child != ECS::kInvalidEntity && count < max_entities; ++count)
                     {
+                        if (!sibling_visited.insert(child).second)
+                            break;
                         pending.push_back(child);
                         const auto *child_hierarchy = reg.GetComponent<ECS::CHierarchy>(child);
                         child = child_hierarchy != nullptr ? child_hierarchy->_next_sibling : ECS::kInvalidEntity;
@@ -322,9 +331,12 @@ namespace Ailu
             if (scene)
             {
                 _observed_scene = scene;
+                _observed_scene_id = scene->ID();
+                _observed_scene_lifetime = scene->LifetimeReference();
                 _data_source->SetScene(scene);
                 _tree_view->SetDataSource(_data_source.get());
                 _observed_structure_revision = scene->StructureRevision();
+                _observed_non_streaming_structure_revision = scene->NonStreamingStructureRevision();
                 _observed_edit_revision = scene->EditRevision();
                 UpdateSceneTitle(scene);
                 SyncGameUIAuthoring(scene);
@@ -434,7 +446,7 @@ namespace Ailu
                     {
                         Vector<TreeItemId> pending = _data_source->GetRootItems();
                         std::unordered_set<TreeItemId> visited;
-                        while (!pending.empty() && visited.size() < 10000u)
+                        while (!pending.empty())
                         {
                             const TreeItemId item = pending.back();
                             pending.pop_back();
@@ -569,14 +581,77 @@ namespace Ailu
             });
         }
 
+        void WorldOutline::FlushTreeChanges(Scene *scene, bool structure_changed, bool edited)
+        {
+            if (scene == nullptr)
+                return;
+
+            const u64 prev_structure_rev = _observed_structure_revision;
+            _observed_structure_revision = scene->StructureRevision();
+            _observed_non_streaming_structure_revision = scene->NonStreamingStructureRevision();
+            _observed_edit_revision = scene->EditRevision();
+
+            if (_data_source->HasSearch())
+            {
+                _data_source->SetSearch(_search_text);
+                _tree_view->SetExpandedItems(_data_source->GetSearchExpansionItems());
+                if (structure_changed || edited)
+                {
+                    ++_metrics._full_refresh_count;
+                    _tree_view->Refresh();
+                }
+                return;
+            }
+
+            if (structure_changed)
+            {
+                SceneManagement::SceneStructureDelta scene_delta;
+                if (scene->QueryStructureDelta(prev_structure_rev, scene_delta) && !scene_delta._requires_full_refresh)
+                {
+                    TreeIncrementalUpdate inc;
+                    inc._added_items.reserve(scene_delta._added_entities.size());
+                    for (ECS::Entity e : scene_delta._added_entities)
+                        inc._added_items.push_back(SceneTreeDataSource::ToTreeItem(e));
+                    inc._removed_items.reserve(scene_delta._removed_entities.size());
+                    for (ECS::Entity e : scene_delta._removed_entities)
+                        inc._removed_items.push_back(SceneTreeDataSource::ToTreeItem(e));
+                    inc._reparented_items.reserve(scene_delta._reparented_entities.size());
+                    for (ECS::Entity e : scene_delta._reparented_entities)
+                        inc._reparented_items.push_back(SceneTreeDataSource::ToTreeItem(e));
+                    ++_metrics._incremental_apply_count;
+                    _tree_view->ApplyIncrementalUpdate(inc);
+                    if (edited && !Application::Get()._is_playing_mode)
+                        _tree_view->RefreshVisibleRowPresentations();
+                }
+                else
+                {
+                    ++_metrics._full_refresh_count;
+                    _tree_view->Refresh();
+                }
+            }
+            else if (edited && !Application::Get()._is_playing_mode)
+            {
+                ++_metrics._presentation_refresh_count;
+                _tree_view->RefreshVisibleRowPresentations();
+            }
+        }
+
         void WorldOutline::Update(f32 dt)
         {
             DockWindow::Update(dt);
-            _content_widget->SetTextureCacheStaticImages(_icon_atlases);
+            if (_content_widget != nullptr && _content_widget->_visibility != EVisibility::kVisible)
+            {
+                _was_hidden = true;
+                ++_metrics._hidden_skip_count;
+                return;
+            }
+            if (_content_widget != nullptr)
+                _content_widget->SetTextureCacheStaticImages(_icon_atlases);
             if (auto *theme = UIManager::Get() != nullptr ? UIManager::Get()->GetTheme() : nullptr;
                 theme != nullptr && theme->Revision() != _observed_theme_revision)
             {
                 _observed_theme_revision = theme->Revision();
+                ++_metrics._full_refresh_count;
                 _tree_view->Refresh();
             }
             if (IsFocus() && Input::IsKeyJustPressed(EKey::kF2))
@@ -588,18 +663,27 @@ namespace Ailu
                     BeginEntityRename(entity);
             }
             auto* scene = SceneMgr::Get().ActiveScene();
+            const bool scene_changed = (scene != _observed_scene) ||
+                (scene != nullptr && (scene->ID() != _observed_scene_id ||
+                                      scene->LifetimeReference().lock() != _observed_scene_lifetime.lock()));
 
-            if (scene != _observed_scene)
+            if (scene_changed)
             {
                 _observed_scene = scene;
+                _observed_scene_id = scene ? scene->ID() : ObjectId{};
+                _observed_scene_lifetime = scene ? scene->LifetimeReference() : std::weak_ptr<SceneManagement::SceneLifetimeReference>{};
                 _search_text.clear();
                 _search_input->SetContent("");
                 _data_source->SetSearch({});
                 _expanded_items_before_search.clear();
                 _has_expansion_snapshot = false;
+                _pending_streaming_refresh = false;
+                _streaming_refresh_elapsed = 0.0f;
                 _data_source->SetScene(scene);
                 _tree_view->SetDataSource(scene ? _data_source.get() : nullptr);
+                ++_metrics._full_refresh_count;
                 _observed_structure_revision = scene ? scene->StructureRevision() : 0;
+                _observed_non_streaming_structure_revision = scene ? scene->NonStreamingStructureRevision() : 0;
                 _observed_edit_revision = scene ? scene->EditRevision() : 0;
                 if (scene)
                 {
@@ -613,34 +697,66 @@ namespace Ailu
             }
             else if (scene)
             {
+                static constexpr f32 kStreamingRefreshThrottleSeconds = 0.15f;
                 const u64 structure_rev = scene->StructureRevision();
+                const u64 non_streaming_rev = scene->NonStreamingStructureRevision();
                 const u64 edit_rev = scene->EditRevision();
-                const bool structure_changed = structure_rev != _observed_structure_revision;
+                const bool non_streaming_changed = non_streaming_rev != _observed_non_streaming_structure_revision;
+                const bool streaming_changed = (structure_rev != _observed_structure_revision) && !non_streaming_changed;
                 const bool edited = edit_rev != _observed_edit_revision;
-                if (structure_changed || edited)
+                // Play-mode scripts rewrite transforms every frame, and each write bumps the edit
+                // revision. Rebuilding all rows for those runtime mutations costs more than the frame
+                // they describe, so while playing the tree only follows structural changes.
+                const bool needs_immediate_edit = edited && !Application::Get()._is_playing_mode;
+                if (streaming_changed)
                 {
-                    _observed_structure_revision = structure_rev;
-                    _observed_edit_revision = edit_rev;
-                    // Play-mode scripts rewrite transforms every frame, and each write bumps the edit
-                    // revision. Rebuilding all rows for those runtime mutations costs more than the frame
-                    // they describe, so while playing the tree only follows structural changes.
-                    if (structure_changed || !Application::Get()._is_playing_mode)
+                    _pending_streaming_refresh = true;
+                    ++_metrics._streaming_batches_seen;
+                }
+                if (non_streaming_changed || needs_immediate_edit)
+                {
+                    FlushTreeChanges(scene, non_streaming_changed || _pending_streaming_refresh, needs_immediate_edit);
+                    _pending_streaming_refresh = false;
+                    _streaming_refresh_elapsed = 0.0f;
+                }
+                else if (_pending_streaming_refresh)
+                {
+                    _streaming_refresh_elapsed += dt;
+                    auto *streaming = SceneMgr::Get().Streaming();
+                    const bool settled = (streaming == nullptr || streaming->IsSettled());
+                    if (_was_hidden || settled || _streaming_refresh_elapsed >= kStreamingRefreshThrottleSeconds)
                     {
-                        if (_data_source->HasSearch())
-                        {
-                            _data_source->SetSearch(_search_text);
-                            _tree_view->SetExpandedItems(_data_source->GetSearchExpansionItems());
-                        }
-                        _tree_view->Refresh();
+                        FlushTreeChanges(scene, true, false);
+                        _pending_streaming_refresh = false;
+                        _streaming_refresh_elapsed = 0.0f;
+                        if (streaming != nullptr && !settled)
+                            ++_metrics._throttled_flush_count;
+                        else
+                            ++_metrics._settle_flush_count;
+                    }
+                    else
+                    {
+                        ++_metrics._coalesced_skip_count;
                     }
                 }
+                else if (edited)
+                {
+                    _observed_edit_revision = edit_rev;
+                }
             }
+            _was_hidden = false;
             UpdateSceneTitle(scene);
             SyncGameUIAuthoring(scene);
 
             u64 sel_rev = Selection::Revision();
             if (sel_rev != _observed_selection_revision)
             {
+                if (_pending_streaming_refresh && scene != nullptr)
+                {
+                    FlushTreeChanges(scene, true, false);
+                    _pending_streaming_refresh = false;
+                    _streaming_refresh_elapsed = 0.0f;
+                }
                 _observed_selection_revision = sel_rev;
                 SyncSelectionFromEngine();
             }
@@ -863,23 +979,37 @@ namespace Ailu
         void WorldOutline::UpdateSceneTitle(Scene *scene)
         {
             const bool is_temporary_prefab = SceneMgr::Get().IsTemporaryPrefabScene();
-            if (_back_button != nullptr)
+            if (_back_button != nullptr && is_temporary_prefab != _last_is_temporary_prefab)
                 _back_button->SetVisible(is_temporary_prefab);
+            _last_is_temporary_prefab = is_temporary_prefab;
             if (_scene_title == nullptr)
                 return;
 
             if (scene == nullptr)
             {
-                _scene_title->SetText("No Scene");
-                _scene_title->_color = UIManager::Get()->GetTheme()->_colors._text_disabled;
+                if (_last_scene_title_has_scene || _last_scene_title_text != "No Scene")
+                {
+                    _last_scene_title_has_scene = false;
+                    _last_scene_title_text = "No Scene";
+                    _scene_title->SetText(_last_scene_title_text);
+                    if (auto *theme = UIManager::Get() != nullptr ? UIManager::Get()->GetTheme() : nullptr)
+                        _scene_title->_color = theme->_colors._text_disabled;
+                }
                 return;
             }
 
             String title = scene->Name();
             if (is_temporary_prefab && SceneMgr::Get().HasTemporarySceneEdits())
                 title.push_back('*');
-            _scene_title->SetText(std::format("{}  {} objects", title, scene->EntityNum()));
-            _scene_title->_color = UIManager::Get()->GetTheme()->_colors._text_primary;
+            const String next_text = std::format("{}  {} objects", title, scene->EntityNum());
+            if (!_last_scene_title_has_scene || _last_scene_title_text != next_text)
+            {
+                _last_scene_title_has_scene = true;
+                _last_scene_title_text = next_text;
+                _scene_title->SetText(_last_scene_title_text);
+                if (auto *theme = UIManager::Get() != nullptr ? UIManager::Get()->GetTheme() : nullptr)
+                    _scene_title->_color = theme->_colors._text_primary;
+            }
         }
 
         void WorldOutline::SyncGameUIAuthoring(Scene *scene)
@@ -889,7 +1019,11 @@ namespace Ailu
             const auto &scene_mgr = SceneMgr::Get();
             const bool can_edit = scene != nullptr && !scene_mgr.IsPlaying() && !scene_mgr.IsSimulating() &&
                                   !scene_mgr.IsTemporaryScene();
-            _game_ui_asset_dropdown->SetInteractiveEnabled(can_edit);
+            if (can_edit != _last_can_edit_game_ui)
+            {
+                _last_can_edit_game_ui = can_edit;
+                _game_ui_asset_dropdown->SetInteractiveEnabled(can_edit);
+            }
             const Guid selected_guid = scene != nullptr ? scene->GameUIAssetGuid() : Guid::EmptyGuid();
             if (_game_ui_asset_dropdown->GetSelectedGuid() != selected_guid)
                 _game_ui_asset_dropdown->SetSelectedGuid(selected_guid, false);
@@ -930,7 +1064,9 @@ namespace Ailu
 
             auto *tag = scene->GetRegister().GetComponent<ECS::TagComponent>(entity);
             String initial = tag ? tag->_name : "";
-            auto *row = _tree_view->GetRowForItem(SceneTreeDataSource::ToTreeItem(entity));
+            const TreeItemId item = SceneTreeDataSource::ToTreeItem(entity);
+            _tree_view->ExpandParents(item);
+            auto *row = _tree_view->RealizeRowForItem(item);
             if (row == nullptr || row->ChildAt(0u) == nullptr)
                 return;
 
@@ -942,9 +1078,16 @@ namespace Ailu
             if (label == nullptr)
                 return;
 
+            const ObjectId scene_id = scene->ID();
+            const auto scene_lifetime = scene->LifetimeReference();
             EditorPopup::BeginInlineTextInput(row_layout, label, initial,
-                [scene, entity](const String& value) -> std::optional<String>
+                [scene, scene_id, scene_lifetime, entity](const String& value) -> std::optional<String>
                 {
+                    const auto locked_scene = scene_lifetime.lock();
+                    auto *active_scene = SceneMgr::Get().ActiveScene();
+                    if (locked_scene == nullptr || locked_scene->_scene != scene || active_scene != scene ||
+                        scene->ID() != scene_id || !scene->IsValidEntity(entity))
+                        return String("Target entity is no longer valid.");
                     String name = value;
                     size_t b = 0, e = name.size();
                     while (b < e && std::isspace(static_cast<unsigned char>(name[b]))) ++b;
@@ -1004,6 +1147,10 @@ namespace Ailu
                 MakeScope<SceneManagement::ReparentSceneCommand>(src_entity, new_parent, true)));
 
             _observed_structure_revision = scene->StructureRevision();
+            _observed_non_streaming_structure_revision = scene->NonStreamingStructureRevision();
+            _observed_edit_revision = scene->EditRevision();
+            _pending_streaming_refresh = false;
+            ++_metrics._full_refresh_count;
             _tree_view->Refresh();
             _tree_view->SetSelectedItem(source_item, false);
         }

@@ -30,12 +30,52 @@ namespace Ailu::SceneManagement
         }
     }
 
+    bool SceneStreamingSystem::ValidateBudget(const SceneStreamingBudget &budget, String *error)
+    {
+        const bool valid = budget._default_policy <= static_cast<u8>(EEntityStreamingPolicy::kManual) &&
+                           budget._max_concurrent_groups > 0u && budget._max_entity_creations_per_frame > 0u &&
+                           budget._max_entity_destructions_per_frame > 0u && std::isfinite(budget._integration_budget_ms) &&
+                           budget._integration_budget_ms >= 0.0f && std::isfinite(budget._scan_interval_seconds) &&
+                           budget._scan_interval_seconds >= 0.0f && std::isfinite(budget._default_load_distance) &&
+                           std::isfinite(budget._default_unload_distance) && budget._default_load_distance >= 0.0f &&
+                           budget._default_unload_distance > budget._default_load_distance;
+        if (!valid && error)
+            *error = "Streaming policy must be valid; counts must be positive; time/scan/load distance finite and nonnegative; unload distance must exceed load distance";
+        return valid;
+    }
+
+    bool SceneStreamingSystem::SetBudget(const SceneStreamingBudget &budget)
+    {
+        CheckOwner();
+        if (_stopped || !ValidateBudget(budget))
+            return false;
+        // Policy changes alter the resolved policy graph; only authoring/scene recreation may apply them.
+        if (budget._default_policy != _budget._default_policy)
+            return false;
+        _budget = budget;
+        for (auto &group : _groups)
+        {
+            if (group._descriptor._use_scene_distances)
+            {
+                group._descriptor._load_distance = budget._default_load_distance;
+                group._descriptor._unload_distance = std::max(budget._default_unload_distance, _minimum_unload_distance);
+                if (group._descriptor._unload_distance <= group._descriptor._load_distance)
+                    group._descriptor._unload_distance = std::nextafter(group._descriptor._load_distance,
+                                                                         std::numeric_limits<f32>::infinity());
+            }
+        }
+        _scan_elapsed = budget._scan_interval_seconds;
+        return true;
+    }
+
     SceneStreamingSystem::SceneStreamingSystem(AssetSystem &assets, std::weak_ptr<SceneLifetimeReference> scene_lifetime,
                                                Vector<SceneStreamingGroupDescriptor> groups,
                                                HashMap<Guid, Guid, GuidHasher> entity_to_root, SceneStreamingBudget budget)
         : _assets(assets), _scene_lifetime(std::move(scene_lifetime)), _owner_thread(std::this_thread::get_id()),
           _entity_to_root(std::move(entity_to_root)), _budget(budget)
     {
+        if (!ValidateBudget(_budget))
+            throw std::invalid_argument("Invalid Scene streaming budget");
         _groups.reserve(groups.size());
         for (auto &descriptor : groups)
         {
@@ -164,10 +204,29 @@ namespace Ailu::SceneManagement
             _scan_elapsed = _budget._scan_interval_seconds;
     }
 
+    void SceneStreamingSystem::SetMinimumUnloadDistance(f32 distance)
+    {
+        CheckOwner();
+        if (!std::isfinite(distance) || distance < 0.0f)
+            throw std::invalid_argument("Editor streaming unload distance must be finite and nonnegative");
+        _minimum_unload_distance = distance;
+        for (auto &group : _groups)
+        {
+            if (group._descriptor._policy != EEntityStreamingPolicy::kDistance)
+                continue;
+            group._descriptor._unload_distance = std::max(group._descriptor._unload_distance, distance);
+            if (group._descriptor._unload_distance <= group._descriptor._load_distance)
+                group._descriptor._unload_distance = std::nextafter(group._descriptor._load_distance,
+                                                                     std::numeric_limits<f32>::infinity());
+        }
+    }
+
     void SceneStreamingSystem::ClearSource()
     {
         CheckOwner();
         _has_source = false;
+        if (_has_source_override)
+            return;
         for (auto &group : _groups)
         {
             if (group._descriptor._policy == EEntityStreamingPolicy::kDistance)
@@ -176,6 +235,27 @@ namespace Ailu::SceneManagement
                 UpdateDesired(group);
             }
         }
+    }
+
+    void SceneStreamingSystem::SetSourceOverride(const Vector3f &position)
+    {
+        CheckOwner();
+        if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z))
+            return;
+        _source_override = position;
+        _has_source_override = true;
+        ++_source_override_revision;
+        _scan_elapsed = _budget._scan_interval_seconds;
+    }
+
+    void SceneStreamingSystem::ClearSourceOverride()
+    {
+        CheckOwner();
+        _has_source_override = false;
+        ++_source_override_revision;
+        _scan_elapsed = _budget._scan_interval_seconds;
+        if (!_has_source)
+            ClearSource();
     }
 
     void SceneStreamingSystem::UpdateDesired(GroupState &group)
@@ -493,11 +573,11 @@ namespace Ailu::SceneManagement
                 if (group._descriptor._policy != EEntityStreamingPolicy::kDistance)
                     continue;
                 const bool previous = group._distance_desired;
-                if (!_has_source)
+                if (!HasSource())
                     group._distance_desired = false;
                 else
                 {
-                    const f32 distance_squared = DistanceSquared(_source_position, group._descriptor._world_bounds);
+                    const f32 distance_squared = DistanceSquared(SourcePosition(), group._descriptor._world_bounds);
                     const f32 load_squared = group._descriptor._load_distance * group._descriptor._load_distance;
                     const f32 unload_squared = group._descriptor._unload_distance * group._descriptor._unload_distance;
                     if (distance_squared <= load_squared)
@@ -532,7 +612,7 @@ namespace Ailu::SceneManagement
                 queued_groups.push_back(&group);
         auto priority_distance = [&](const GroupState *group)
         {
-            return _has_source && group->_descriptor._bounds_valid ? DistanceSquared(_source_position, group->_descriptor._world_bounds) : 0.0f;
+            return HasSource() && group->_descriptor._bounds_valid ? DistanceSquared(SourcePosition(), group->_descriptor._world_bounds) : 0.0f;
         };
         std::sort(queued_groups.begin(), queued_groups.end(), [&](const GroupState *a, const GroupState *b)
         {
@@ -609,8 +689,8 @@ namespace Ailu::SceneManagement
         auto priority_distance = [&](const StreamingReadyGroup &ready)
         {
             const GroupState *group = FindGroup(ready._root_guid);
-            return _has_source && group != nullptr && group->_descriptor._bounds_valid
-                ? DistanceSquared(_source_position, group->_descriptor._world_bounds) : 0.0f;
+            return HasSource() && group != nullptr && group->_descriptor._bounds_valid
+                ? DistanceSquared(SourcePosition(), group->_descriptor._world_bounds) : 0.0f;
         };
         std::sort(result.begin(), result.end(), [&](const StreamingReadyGroup &a, const StreamingReadyGroup &b)
         {
@@ -641,6 +721,21 @@ namespace Ailu::SceneManagement
                 !(group._descriptor._policy == EEntityStreamingPolicy::kDistance && group._distance_desired))
                 result.push_back(group._descriptor._root_guid);
         return result;
+    }
+
+    bool SceneStreamingSystem::AdoptLoaded(const Guid &root_guid)
+    {
+        CheckOwner();
+        GroupState *group = FindGroup(root_guid);
+        if (group == nullptr || group->_descriptor._root_guid != root_guid || !IsSceneAlive())
+            return false;
+        CancelPending(*group);
+        group->_state = EEntityStreamingState::kLoaded;
+        group->_error.clear();
+        ++group->_request_generation;
+        ++_generation;
+        UpdateDesired(*group);
+        return true;
     }
 
     bool SceneStreamingSystem::MarkLoaded(const Guid &root_guid)
@@ -744,8 +839,30 @@ namespace Ailu::SceneManagement
             return {};
         const bool desired = group->_descriptor._policy == EEntityStreamingPolicy::kAlwaysLoaded || group->_manual_request_count > 0u ||
                              (group->_descriptor._policy == EEntityStreamingPolicy::kDistance && group->_distance_desired);
-        return {group->_descriptor._root_guid, group->_state, static_cast<u32>(group->_descriptor._document_indices.size()),
-                group->_manual_request_count, desired, group->_distance_desired, group->_error};
+        StreamingGroupSnapshot snapshot;
+        snapshot._root_guid = group->_descriptor._root_guid;
+        snapshot._state = group->_state;
+        snapshot._entity_count = static_cast<u32>(group->_descriptor._document_indices.size());
+        snapshot._manual_request_count = group->_manual_request_count;
+        snapshot._desired = desired;
+        snapshot._distance_desired = group->_distance_desired;
+        snapshot._error = group->_error;
+        snapshot._name = group->_descriptor._name;
+        snapshot._policy = group->_descriptor._policy;
+        snapshot._request_generation = group->_request_generation;
+        snapshot._bounds_valid = group->_descriptor._bounds_valid;
+        snapshot._world_bounds = group->_descriptor._world_bounds;
+        snapshot._load_distance = group->_descriptor._load_distance;
+        snapshot._unload_distance = group->_descriptor._unload_distance;
+        snapshot._entity_guids = group->_descriptor._entity_guids;
+        snapshot._required_dependencies = group->_descriptor._required_dependencies;
+        if (HasSource() && snapshot._bounds_valid)
+            snapshot._distance = std::sqrt(DistanceSquared(SourcePosition(), snapshot._world_bounds));
+        snapshot._configuration_group_guid = group->_descriptor._configuration_group_guid;
+        snapshot._configuration_group_name = group->_descriptor._configuration_group_name;
+        snapshot._policy_source = group->_descriptor._policy_source;
+        snapshot._policy_reason = group->_descriptor._policy_reason;
+        return snapshot;
     }
 
     Vector<StreamingGroupSnapshot> SceneStreamingSystem::GetGroups() const
@@ -798,18 +915,27 @@ namespace Ailu::SceneManagement
         stats._last_destruction_ms = _last_destruction_ms;
         stats._last_deferred_updates_ms = _last_deferred_updates_ms;
         stats._generation = _generation;
+        const auto lifetime = _scene_lifetime.lock();
+        if (lifetime && lifetime->_scene)
+            stats._active_entity_count = lifetime->_scene->EntityNum();
+        std::unordered_set<Guid, GuidHasher> loaded_dependencies;
         for (const auto &group : _groups)
         {
+            stats._document_entity_count += static_cast<u32>(group._descriptor._document_indices.size());
+            if (group._state == EEntityStreamingState::kLoaded || group._state == EEntityStreamingState::kUnloading)
+                loaded_dependencies.insert(group._descriptor._required_dependencies.begin(), group._descriptor._required_dependencies.end());
             switch (group._state)
             {
             case EEntityStreamingState::kQueued: ++stats._queued_count; break;
             case EEntityStreamingState::kLoading: ++stats._loading_count; break;
             case EEntityStreamingState::kReady: ++stats._ready_count; break;
             case EEntityStreamingState::kLoaded: ++stats._loaded_count; break;
+            case EEntityStreamingState::kUnloading: ++stats._unloading_count; break;
             case EEntityStreamingState::kFailed: ++stats._failed_count; break;
             default: break;
             }
         }
+        stats._loaded_dependency_count = static_cast<u32>(loaded_dependencies.size());
         return stats;
     }
 
@@ -855,7 +981,23 @@ namespace Ailu::SceneManagement
 
         bool IsDefaultSettings(const EntityStreamingSettings &settings)
         {
-            return settings.Policy() == EEntityStreamingPolicy::kAlwaysLoaded && !settings._bounds_valid;
+            return settings.Policy() == EEntityStreamingPolicy::kInherit && !settings._bounds_valid && settings._use_scene_distances;
+        }
+
+        const SceneStreamingConfigurationGroup *FindConfigurationGroup(
+            const SceneAssetDocument &document, const Guid &root_guid)
+        {
+            const auto found = std::find_if(document._streaming_groups.begin(), document._streaming_groups.end(),
+                [&](const SceneStreamingConfigurationGroup &group)
+                {
+                    return std::find(group._root_guids.begin(), group._root_guids.end(), root_guid) != group._root_guids.end();
+                });
+            return found != document._streaming_groups.end() ? &*found : nullptr;
+        }
+
+        bool HasStaticMeshGeometry(const SceneEntityDocument &entity)
+        {
+            return entity._has_static_mesh_component && !entity._static_mesh_component._mesh_guid.empty();
         }
 
         bool TryGetEntityIndex(StringView origin, u32 &out_index)
@@ -935,11 +1077,60 @@ namespace Ailu::SceneManagement
         }
     }
 
+    bool SceneStreamingSystem::ValidateConfigurationGroups(const SceneAssetDocument &document, String *error)
+    {
+        if (!ValidateBudget(document._streaming_budget, error))
+            return false;
+
+        HashMap<Guid, bool, GuidHasher> root_guids;
+        HashMap<Guid, bool, GuidHasher> config_guids;
+        HashMap<String, bool> config_names;
+        HashMap<Guid, Guid, GuidHasher> assigned_roots;
+        for (const auto &entity : document._entities)
+        {
+            if (!entity._has_hierarchy_component || entity._hierarchy_component._parent_guid.IsEmpty())
+                root_guids.emplace(entity._entity_guid, true);
+        }
+        for (const auto &config : document._streaming_groups)
+        {
+            if (config._guid.IsEmpty() || !config_guids.emplace(config._guid, true).second)
+                return SetError(error, "Streaming configuration groups require unique nonempty GUIDs");
+            if (config._name.empty() || !config_names.emplace(config._name, true).second)
+                return SetError(error, "Streaming configuration group names must be nonempty and unique");
+            if (config._settings.Policy() > EEntityStreamingPolicy::kInherit ||
+                !std::isfinite(config._settings._load_distance) || !std::isfinite(config._settings._unload_distance) ||
+                config._settings._load_distance < 0.0f || config._settings._unload_distance < 0.0f)
+                return SetError(error, std::format("Streaming configuration group {} has invalid policy or distances", config._name));
+            const bool distance_policy = config._settings.Policy() == EEntityStreamingPolicy::kDistance ||
+                (config._settings.Policy() == EEntityStreamingPolicy::kInherit &&
+                 document._streaming_budget._default_policy == static_cast<u8>(EEntityStreamingPolicy::kDistance));
+            const f32 load_distance = config._settings._use_scene_distances ? document._streaming_budget._default_load_distance :
+                config._settings._load_distance;
+            const f32 unload_distance = config._settings._use_scene_distances ? document._streaming_budget._default_unload_distance :
+                config._settings._unload_distance;
+            if (distance_policy && unload_distance <= load_distance)
+                return SetError(error, std::format("Streaming configuration group {} requires unload distance greater than load distance",
+                                                   config._name));
+            for (const Guid &root_guid : config._root_guids)
+            {
+                if (!root_guids.contains(root_guid))
+                    return SetError(error, std::format("Streaming configuration group {} references missing or non-root entity {}",
+                                                       config._name, root_guid.ToString()));
+                if (!assigned_roots.emplace(root_guid, config._guid).second)
+                    return SetError(error, std::format("Streaming root {} is assigned to more than one configuration group",
+                                                       root_guid.ToString()));
+            }
+        }
+        return true;
+    }
+
     bool SceneStreamingSystem::BuildGroupIndex(const SceneAssetDocument &document, Vector<SceneStreamingGroupDescriptor> &out_groups,
                                             HashMap<Guid, Guid, GuidHasher> &out_entity_to_root, String *error)
     {
         out_groups.clear();
         out_entity_to_root.clear();
+        if (!ValidateConfigurationGroups(document, error))
+            return false;
         const u32 entity_count = static_cast<u32>(document._entities.size());
         HashMap<Guid, u32, GuidHasher> entity_indices;
         HashMap<Guid, Vector<u32>, GuidHasher> children;
@@ -974,13 +1165,45 @@ namespace Ailu::SceneManagement
         {
             SceneStreamingGroupDescriptor group;
             group._root_guid = document._entities[root_index]._entity_guid;
+            group._name = document._entities[root_index]._tag_component._name;
             const auto &settings = document._entities[root_index]._streaming_settings;
-            if (settings._policy > static_cast<u8>(EEntityStreamingPolicy::kManual))
+            if (settings._policy > static_cast<u8>(EEntityStreamingPolicy::kInherit))
                 return SetError(error, std::format("Entity {} has invalid streaming policy {}", group._root_guid.ToString(),
                                                     settings._policy));
-            group._policy = settings.Policy();
-            group._load_distance = settings._load_distance;
-            group._unload_distance = settings._unload_distance;
+            const auto *configuration = FindConfigurationGroup(document, group._root_guid);
+            if (configuration != nullptr)
+            {
+                group._configuration_group_guid = configuration->_guid;
+                group._configuration_group_name = configuration->_name;
+            }
+            group._has_entity_override = settings.Policy() != EEntityStreamingPolicy::kInherit || !settings._use_scene_distances;
+            const EntityStreamingSettings *policy_settings = nullptr;
+            if (settings.Policy() != EEntityStreamingPolicy::kInherit)
+            {
+                policy_settings = &settings;
+                group._policy_source = EStreamingPolicySource::kEntityOverride;
+            }
+            else if (configuration != nullptr && configuration->_settings.Policy() != EEntityStreamingPolicy::kInherit)
+            {
+                policy_settings = &configuration->_settings;
+                group._policy_source = EStreamingPolicySource::kConfigurationGroup;
+            }
+            else
+                group._policy_source = EStreamingPolicySource::kScene;
+            const u8 effective_policy = policy_settings != nullptr ? static_cast<u8>(policy_settings->Policy()) :
+                document._streaming_budget._default_policy;
+            if (effective_policy > static_cast<u8>(EEntityStreamingPolicy::kManual))
+                return SetError(error, std::format("Entity {} resolves to an invalid scene streaming policy {}",
+                                                   group._root_guid.ToString(), effective_policy));
+            group._policy = static_cast<EEntityStreamingPolicy>(effective_policy);
+            const EntityStreamingSettings *distance_settings = &settings;
+            if (settings.Policy() == EEntityStreamingPolicy::kInherit && settings._use_scene_distances && configuration != nullptr)
+                distance_settings = &configuration->_settings;
+            group._use_scene_distances = distance_settings->_use_scene_distances;
+            group._load_distance = group._use_scene_distances ? document._streaming_budget._default_load_distance :
+                distance_settings->_load_distance;
+            group._unload_distance = group._use_scene_distances ? document._streaming_budget._default_unload_distance :
+                distance_settings->_unload_distance;
             group._bounds_valid = settings._bounds_valid;
             if (group._bounds_valid)
                 group._world_bounds = AABB(settings._world_bounds_min, settings._world_bounds_max);
@@ -1003,6 +1226,28 @@ namespace Ailu::SceneManagement
                 {
                     for (auto child = child_it->second.rbegin(); child != child_it->second.rend(); ++child)
                         stack.emplace_back(*child);
+                }
+            }
+            if (group._policy_source == EStreamingPolicySource::kScene && group._policy != EEntityStreamingPolicy::kAlwaysLoaded)
+            {
+                for (const u32 index : group._document_indices)
+                {
+                    String component_name;
+                    if (HasUnsupportedComponents(document._entities[index], component_name))
+                    {
+                        group._policy_reason = std::format("Inherited scene policy keeps this subtree resident because entity {} contains {}",
+                            document._entities[index]._entity_guid.ToString(), component_name);
+                        break;
+                    }
+                }
+                if (group._policy_reason.empty() && group._policy == EEntityStreamingPolicy::kDistance &&
+                    std::none_of(group._document_indices.begin(), group._document_indices.end(),
+                        [&](u32 index) { return HasStaticMeshGeometry(document._entities[index]); }))
+                    group._policy_reason = "Inherited scene Distance policy keeps this subtree resident because it has no static mesh bounds";
+                if (!group._policy_reason.empty())
+                {
+                    group._policy = EEntityStreamingPolicy::kAlwaysLoaded;
+                    group._policy_source = EStreamingPolicySource::kRequiredResident;
                 }
             }
             out_groups.emplace_back(std::move(group));
@@ -1052,14 +1297,11 @@ namespace Ailu::SceneManagement
     bool SceneStreamingSystem::ValidateDocument(const SceneAssetDocument &document, const Vector<SceneStreamingGroupDescriptor> &groups,
                                    const HashMap<Guid, Guid, GuidHasher> &entity_to_root, String *error)
     {
+        if (!ValidateConfigurationGroups(document, error))
+            return false;
         if (!document._streaming_enabled)
         {
-            for (const auto &entity : document._entities)
-            {
-                if (!IsDefaultSettings(entity._streaming_settings))
-                    return SetError(error, std::format("Streaming settings on entity {} require scene streaming to be enabled",
-                                                        entity._entity_guid.ToString()));
-            }
+            // Disabling streaming selects eager loading without discarding authored group settings.
             return true;
         }
 
@@ -1082,6 +1324,8 @@ namespace Ailu::SceneManagement
                 if (!group._bounds_valid || !IsFiniteBounds(group._world_bounds))
                     return SetError(error, std::format("Distance group {} has no valid baked bounds", group._root_guid.ToString()));
             }
+            if (group._policy_source == EStreamingPolicySource::kScene)
+                continue;
             for (const u32 index : group._document_indices)
             {
                 const auto &entity = document._entities[index];
@@ -1157,8 +1401,16 @@ namespace Ailu::SceneManagement
     bool SceneStreamingSystem::BakeGroupBounds(const SceneAssetDocument &document, Vector<SceneStreamingGroupDescriptor> &groups,
                                   const HashMap<Guid, AABB, GuidHasher> &mesh_local_bounds, String *error)
     {
+        return BakeGroupBounds(document, groups, mesh_local_bounds, BakeBoundsOptions{}, error);
+    }
+
+    bool SceneStreamingSystem::BakeGroupBounds(const SceneAssetDocument &document, Vector<SceneStreamingGroupDescriptor> &groups,
+                                  const HashMap<Guid, AABB, GuidHasher> &mesh_local_bounds,
+                                  const BakeBoundsOptions &options, String *error)
+    {
         HashMap<Guid, u32, GuidHasher> indices;
         HashMap<Guid, Vector<u32>, GuidHasher> children;
+        indices.reserve(document._entities.size());
         for (u32 index = 0u; index < document._entities.size(); ++index)
         {
             const auto &entity = document._entities[index];
@@ -1167,17 +1419,31 @@ namespace Ailu::SceneManagement
                 children[entity._hierarchy_component._parent_guid].emplace_back(index);
         }
 
+        if (error != nullptr)
+            error->clear();
+        String first_error;
         for (auto &group : groups)
         {
             if (group._policy != EEntityStreamingPolicy::kDistance)
                 continue;
+            if (options._skip_roots != nullptr && options._skip_roots->contains(group._root_guid))
+                continue;
+            String group_error;
             bool has_bounds = false;
             AABB bounds;
             Vector<std::pair<u32, Matrix4x4f>> stack;
             const auto root_it = indices.find(group._root_guid);
             if (root_it == indices.end())
-                return SetError(error, std::format("Streaming group root {} is missing", group._root_guid.ToString()));
+            {
+                group_error = std::format("Streaming group root {} is missing", group._root_guid.ToString());
+                if (options._stop_on_first_error)
+                    return SetError(error, std::move(group_error));
+                if (first_error.empty())
+                    first_error = std::move(group_error);
+                continue;
+            }
             stack.emplace_back(root_it->second, LocalTransformMatrix(document._entities[root_it->second]));
+            bool group_failed = false;
             while (!stack.empty())
             {
                 const auto [index, world_transform] = stack.back();
@@ -1188,14 +1454,30 @@ namespace Ailu::SceneManagement
                     const Guid mesh_guid(std::string(entity._static_mesh_component._mesh_guid));
                     const auto mesh_bounds = mesh_local_bounds.find(mesh_guid);
                     if (mesh_bounds == mesh_local_bounds.end() || !IsFiniteBounds(mesh_bounds->second))
-                        return SetError(error, std::format("Distance group {} cannot bake mesh bounds for entity {} (mesh {})",
-                                                            group._root_guid.ToString(), entity._entity_guid.ToString(),
-                                                            mesh_guid.ToString()));
+                    {
+                        group_error = std::format("Distance group {} cannot bake mesh bounds for entity {} (mesh {})",
+                                                  group._root_guid.ToString(), entity._entity_guid.ToString(),
+                                                  mesh_guid.ToString());
+                        if (options._stop_on_first_error)
+                            return SetError(error, std::move(group_error));
+                        if (first_error.empty())
+                            first_error = std::move(group_error);
+                        group_failed = true;
+                        break;
+                    }
                     // TransformSystem composes matrices as local * parent; keep the same exact matrix order here.
                     const AABB world_bounds = mesh_bounds->second * world_transform;
                     if (!IsFiniteBounds(world_bounds))
-                        return SetError(error, std::format("Mesh bounds produced invalid world bounds for entity {}",
-                                                            entity._entity_guid.ToString()));
+                    {
+                        group_error = std::format("Mesh bounds produced invalid world bounds for entity {}",
+                                                  entity._entity_guid.ToString());
+                        if (options._stop_on_first_error)
+                            return SetError(error, std::move(group_error));
+                        if (first_error.empty())
+                            first_error = std::move(group_error);
+                        group_failed = true;
+                        break;
+                    }
                     if (!has_bounds)
                     {
                         bounds = world_bounds;
@@ -1214,11 +1496,22 @@ namespace Ailu::SceneManagement
                     }
                 }
             }
+            if (group_failed)
+                continue;
             if (!has_bounds)
-                return SetError(error, std::format("Distance group {} has no mesh geometry to bound", group._root_guid.ToString()));
+            {
+                group_error = std::format("Distance group {} has no mesh geometry to bound", group._root_guid.ToString());
+                if (options._stop_on_first_error)
+                    return SetError(error, std::move(group_error));
+                if (first_error.empty())
+                    first_error = std::move(group_error);
+                continue;
+            }
             group._world_bounds = bounds;
             group._bounds_valid = true;
         }
-        return true;
+        if (!first_error.empty() && error != nullptr)
+            *error = std::move(first_error);
+        return first_error.empty();
     }
 }

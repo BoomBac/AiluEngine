@@ -39,6 +39,11 @@ using namespace Ailu::Render;
 
 namespace Ailu::SceneManagement
 {
+    namespace
+    {
+        inline constexpr f32 kEditorStreamingMinimumUnloadDistance = 1000000.0f;
+    }
+
     CpuPayloadUsage Scene::GetCpuPayloadUsage() const
     {
         auto usage = CpuPayloadUsage::Known("Owned ECS/component arrays, identity/BVH/prefab caches and known nested component storage; "
@@ -53,6 +58,12 @@ namespace Ailu::SceneManagement
         usage.AddEntries(_guid_to_entity);
         usage.AddVector(_prefab_instances);
         usage.AddVector(_prepared_assets);
+        usage.AddVector(_streaming_groups);
+        for (const auto &group : _streaming_groups)
+        {
+            usage.AddString(group._name);
+            usage.AddVector(group._root_guids);
+        }
         usage.AddEntries(_streaming_settings);
         usage.AddEntries(_streaming_entities);
         for (const auto &instance : _prefab_instances)
@@ -282,6 +293,10 @@ namespace Ailu::SceneManagement
         _last_tlas_renderable_count = 0u;
         _tlas_dirty = true;
         _tlas_over_capacity_warning_active = false;
+        _streaming_authoring_document.reset();
+        _streaming_editor = false;
+        _streaming_editor_deleted_entities.clear();
+        _streaming_entities.clear();
         _bvh_nodes_range.clear();
         _mesh_bvh_node_triangle_offset.clear();
         _triangle_count = 0u;
@@ -320,12 +335,82 @@ namespace Ailu::SceneManagement
             _mutation_dirty = true;
             return;
         }
+        const u64 previous_revision = _structure_revision;
         ++_structure_revision;
         ++_edit_revision;
+        SceneStructureDelta delta = std::move(_pending_structure_delta);
+        _pending_structure_delta = {};
+        delta._from_revision = previous_revision;
+        delta._to_revision = _structure_revision;
+        std::erase_if(delta._added_entities, [this](ECS::Entity entity) { return !_register.IsAlive(entity); });
+        std::erase_if(delta._reparented_entities, [this](ECS::Entity entity) { return !_register.IsAlive(entity); });
+        _structure_deltas.push_back(std::move(delta));
+        while (_structure_deltas.size() > 128u)
+            _structure_deltas.pop_front();
         MarkDirty();
     }
 
-    bool Scene::BeginEntityMutation()
+    bool Scene::QueryStructureDelta(u64 since_revision, SceneStructureDelta &out_delta) const
+    {
+        out_delta = {};
+        if (since_revision == _structure_revision)
+        {
+            out_delta._from_revision = since_revision;
+            out_delta._to_revision = _structure_revision;
+            return true;
+        }
+        if (since_revision > _structure_revision || _structure_deltas.empty() ||
+            since_revision < _structure_deltas.front()._from_revision)
+        {
+            out_delta._requires_full_refresh = true;
+            return false;
+        }
+
+        std::unordered_set<ECS::Entity> added_set;
+        std::unordered_set<ECS::Entity> removed_set;
+        std::unordered_set<ECS::Entity> reparented_set;
+        for (const auto &delta : _structure_deltas)
+        {
+            if (delta._to_revision <= since_revision)
+                continue;
+            if (delta._requires_full_refresh)
+            {
+                out_delta._requires_full_refresh = true;
+                return false;
+            }
+            for (const ECS::Entity entity : delta._added_entities)
+            {
+                removed_set.erase(entity);
+                added_set.insert(entity);
+            }
+            for (const ECS::Entity entity : delta._removed_entities)
+            {
+                if (added_set.erase(entity) == 0u)
+                    removed_set.insert(entity);
+                reparented_set.erase(entity);
+            }
+            for (const ECS::Entity entity : delta._reparented_entities)
+            {
+                if (!added_set.contains(entity) && !removed_set.contains(entity))
+                    reparented_set.insert(entity);
+            }
+        }
+
+        out_delta._from_revision = since_revision;
+        out_delta._to_revision = _structure_revision;
+        out_delta._added_entities.reserve(added_set.size());
+        for (const ECS::Entity entity : added_set)
+            if (_register.IsAlive(entity))
+                out_delta._added_entities.push_back(entity);
+        out_delta._removed_entities.assign(removed_set.begin(), removed_set.end());
+        out_delta._reparented_entities.reserve(reparented_set.size());
+        for (const ECS::Entity entity : reparented_set)
+            if (_register.IsAlive(entity))
+                out_delta._reparented_entities.push_back(entity);
+        return true;
+    }
+
+    bool Scene::BeginEntityMutation(bool streaming_integration)
     {
         if (_entity_mutation_active || _fixed_updating)
             return false;
@@ -337,6 +422,9 @@ namespace Ailu::SceneManagement
         _mutation_old_edit_revision = _edit_revision;
         _mutation_old_structure_revision = _structure_revision;
         _mutation_dirty = _mutation_structure = false;
+        _mutation_streaming_integration = streaming_integration;
+        _mutation_created_streaming_guids.clear();
+        _pending_structure_delta = {};
         _entity_mutation_active = true;
         return true;
     }
@@ -349,11 +437,165 @@ namespace Ailu::SceneManagement
 
     bool Scene::SetStreamingEnabled(bool enabled)
     {
+        return SetStreamingAuthoringSettings(enabled, _streaming_budget);
+    }
+
+    bool Scene::SetStreamingBudget(const SceneStreamingBudget &budget)
+    {
+        return SetStreamingAuthoringSettings(_streaming_enabled, budget);
+    }
+
+    bool Scene::SetStreamingAuthoringSettings(bool enabled, const SceneStreamingBudget &budget, String *error)
+    {
         if (_streaming_runtime)
+        {
+            if (error)
+                *error = "Streaming authoring settings cannot be changed on a runtime Scene";
             return false;
-        if (_streaming_enabled != enabled)
+        }
+        if (!SceneStreamingSystem::ValidateBudget(budget, error))
+            return false;
+        if (budget._default_policy > static_cast<u8>(EEntityStreamingPolicy::kManual))
+        {
+            if (error)
+                *error = "Scene default streaming policy must be AlwaysLoaded, Distance, or Manual";
+            return false;
+        }
+        if (budget._default_policy == static_cast<u8>(EEntityStreamingPolicy::kDistance))
+        {
+            for (const auto &group : _streaming_groups)
+            {
+                if (group._settings.Policy() != EEntityStreamingPolicy::kInherit || !group._settings._use_scene_distances)
+                    continue;
+                if (budget._default_unload_distance <= budget._default_load_distance)
+                {
+                    if (error)
+                        *error = std::format("Scene default distances are invalid for configuration group {}", group._name);
+                    return false;
+                }
+            }
+        }
+        if (_streaming_enabled != enabled || _streaming_budget._default_policy != budget._default_policy ||
+            _streaming_budget._max_concurrent_groups != budget._max_concurrent_groups ||
+            _streaming_budget._max_entity_creations_per_frame != budget._max_entity_creations_per_frame ||
+            _streaming_budget._max_entity_destructions_per_frame != budget._max_entity_destructions_per_frame ||
+            _streaming_budget._integration_budget_ms != budget._integration_budget_ms ||
+            _streaming_budget._scan_interval_seconds != budget._scan_interval_seconds ||
+            _streaming_budget._default_load_distance != budget._default_load_distance ||
+            _streaming_budget._default_unload_distance != budget._default_unload_distance)
         {
             _streaming_enabled = enabled;
+            _streaming_budget = budget;
+            ++_streaming_authoring_revision;
+            MarkEdited();
+        }
+        if (error)
+            error->clear();
+        return true;
+    }
+
+    bool Scene::SetStreamingGroups(const Vector<SceneStreamingConfigurationGroup> &groups, String *error)
+    {
+        if (_streaming_runtime)
+        {
+            if (error)
+                *error = "Streaming configuration groups cannot be changed on a runtime Scene";
+            return false;
+        }
+
+        HashMap<Guid, bool, GuidHasher> group_guids;
+        HashMap<Guid, bool, GuidHasher> assigned_roots;
+        HashMap<String, bool> names;
+        for (const auto &group : groups)
+        {
+            if (group._guid.IsEmpty() || !group_guids.emplace(group._guid, true).second)
+            {
+                if (error)
+                    *error = "Streaming configuration groups require unique nonempty GUIDs";
+                return false;
+            }
+            if (group._name.empty() || !names.emplace(group._name, true).second)
+            {
+                if (error)
+                    *error = "Streaming configuration group names must be nonempty and unique";
+                return false;
+            }
+            if (group._settings.Policy() > EEntityStreamingPolicy::kInherit ||
+                !std::isfinite(group._settings._load_distance) || !std::isfinite(group._settings._unload_distance) ||
+                group._settings._load_distance < 0.0f || group._settings._unload_distance < 0.0f)
+            {
+                if (error)
+                    *error = std::format("Streaming configuration group {} has invalid policy or distances", group._name);
+                return false;
+            }
+            const bool distance_policy = group._settings.Policy() == EEntityStreamingPolicy::kDistance ||
+                (group._settings.Policy() == EEntityStreamingPolicy::kInherit &&
+                 _streaming_budget._default_policy == static_cast<u8>(EEntityStreamingPolicy::kDistance));
+            const f32 load_distance = group._settings._use_scene_distances ? _streaming_budget._default_load_distance : group._settings._load_distance;
+            const f32 unload_distance = group._settings._use_scene_distances ? _streaming_budget._default_unload_distance : group._settings._unload_distance;
+            if (distance_policy && unload_distance <= load_distance)
+            {
+                if (error)
+                    *error = std::format("Streaming configuration group {} requires unload distance greater than load distance", group._name);
+                return false;
+            }
+            for (const Guid &root_guid : group._root_guids)
+            {
+                if (!assigned_roots.emplace(root_guid, true).second)
+                {
+                    if (error)
+                        *error = std::format("Streaming root {} is assigned to more than one configuration group", root_guid.ToString());
+                    return false;
+                }
+                const ECS::Entity entity = FindEntity(root_guid);
+                const auto *hierarchy = _register.GetComponent<ECS::CHierarchy>(entity);
+                bool is_root = IsValidEntity(entity) && !IsEntityPendingDelete(entity) && hierarchy != nullptr &&
+                    hierarchy->_parent == SceneRoot();
+                if (!is_root && _streaming_editor && _streaming_authoring_document != nullptr)
+                {
+                    const auto found = std::find_if(_streaming_authoring_document->_entities.begin(), _streaming_authoring_document->_entities.end(),
+                        [&](const SceneEntityDocument &row) { return row._entity_guid == root_guid; });
+                    is_root = found != _streaming_authoring_document->_entities.end() && found->_has_hierarchy_component &&
+                        found->_hierarchy_component._parent_guid.IsEmpty();
+                }
+                if (!is_root)
+                {
+                    if (error)
+                        *error = std::format("Streaming configuration group {} references a missing or non-root entity {}",
+                                             group._name, root_guid.ToString());
+                    return false;
+                }
+            }
+        }
+
+        if (groups.size() != _streaming_groups.size() ||
+            !std::equal(groups.begin(), groups.end(), _streaming_groups.begin(), _streaming_groups.end(),
+                [](const SceneStreamingConfigurationGroup &left, const SceneStreamingConfigurationGroup &right)
+                {
+                    return left._guid == right._guid && left._name == right._name &&
+                           left._settings._policy == right._settings._policy &&
+                           left._settings._use_scene_distances == right._settings._use_scene_distances &&
+                           left._settings._load_distance == right._settings._load_distance &&
+                           left._settings._unload_distance == right._settings._unload_distance &&
+                           left._root_guids == right._root_guids;
+                }))
+        {
+            _streaming_groups = groups;
+            ++_streaming_authoring_revision;
+            MarkEdited();
+        }
+        if (error)
+            error->clear();
+        return true;
+    }
+
+    bool Scene::ClearEntityStreamingSettings(const Guid &root_guid)
+    {
+        if (_streaming_runtime)
+            return false;
+        if (_streaming_settings.erase(root_guid) != 0u)
+        {
+            ++_streaming_authoring_revision;
             MarkEdited();
         }
         return true;
@@ -361,16 +603,51 @@ namespace Ailu::SceneManagement
 
     bool Scene::SetEntityStreamingSettings(const Guid &root_guid, const EntityStreamingSettings &settings)
     {
-        if (_streaming_runtime || root_guid.IsEmpty() || !HasEntityGuid(root_guid))
+        const bool known_to_streaming_document = _streaming_editor && _streaming_authoring_document != nullptr &&
+            std::any_of(_streaming_authoring_document->_entities.begin(), _streaming_authoring_document->_entities.end(),
+                [&](const SceneEntityDocument &row) { return row._entity_guid == root_guid; });
+        if (_streaming_runtime || root_guid.IsEmpty() || (!HasEntityGuid(root_guid) && !known_to_streaming_document) ||
+            settings.Policy() > EEntityStreamingPolicy::kInherit ||
+            !std::isfinite(settings._load_distance) || !std::isfinite(settings._unload_distance) ||
+            settings._load_distance < 0.0f || settings._unload_distance < 0.0f ||
+            (!settings._use_scene_distances && settings._unload_distance <= settings._load_distance))
+            return false;
+        const ECS::Entity entity = FindEntity(root_guid);
+        const auto *hierarchy = _register.GetComponent<ECS::CHierarchy>(entity);
+        bool is_root = IsValidEntity(entity) && hierarchy != nullptr && hierarchy->_parent == SceneRoot();
+        if (!is_root && _streaming_editor && _streaming_authoring_document != nullptr)
+        {
+            const auto found = std::find_if(_streaming_authoring_document->_entities.begin(), _streaming_authoring_document->_entities.end(),
+                [&](const SceneEntityDocument &row) { return row._entity_guid == root_guid; });
+            is_root = found != _streaming_authoring_document->_entities.end() && found->_has_hierarchy_component &&
+                found->_hierarchy_component._parent_guid.IsEmpty();
+        }
+        if (!is_root)
             return false;
         _streaming_settings[root_guid] = settings;
+        ++_streaming_authoring_revision;
         MarkEdited();
         return true;
     }
 
+    bool Scene::IsStreamingConfiguredRoot(ECS::Entity entity) const
+    {
+        const Guid *guid = FindEntityGuid(entity);
+        if (guid == nullptr)
+            return false;
+        const auto settings = _streaming_settings.find(*guid);
+        if (settings != _streaming_settings.end() &&
+            (settings->second.Policy() != EEntityStreamingPolicy::kInherit || !settings->second._use_scene_distances))
+            return true;
+        return std::any_of(_streaming_groups.begin(), _streaming_groups.end(), [&](const SceneStreamingConfigurationGroup &group)
+        {
+            return std::find(group._root_guids.begin(), group._root_guids.end(), *guid) != group._root_guids.end();
+        });
+    }
+
     bool Scene::RejectStreamingStructureChange(ECS::Entity entity) const
     {
-        if (!_streaming_runtime || _entity_mutation_active || !_register.IsAlive(entity))
+        if ((!_streaming_runtime && !_streaming_editor) || _entity_mutation_active || !_register.IsAlive(entity))
             return false;
         const bool rejected = _streaming_entities.contains(GetEntityGuid(entity));
         if (rejected)
@@ -384,19 +661,52 @@ namespace Ailu::SceneManagement
         _entity_mutation_active = false;
         _edit_revision = _mutation_old_edit_revision;
         _structure_revision = _mutation_old_structure_revision;
+        const bool streaming_integration = _mutation_streaming_integration;
+        _mutation_streaming_integration = false;
         if (!commit)
         {
             _dirty = _mutation_old_dirty;
             _tlas_dirty = _mutation_old_tlas_dirty;
+            _mutation_created_streaming_guids.clear();
+            _pending_structure_delta = {};
             return;
         }
+        if (_streaming_editor)
+            for (const Guid &guid : _mutation_created_streaming_guids)
+                _streaming_editor_deleted_entities.erase(guid);
+        _mutation_created_streaming_guids.clear();
         if (_mutation_structure)
         {
+            const u64 previous_revision = _structure_revision;
             ++_structure_revision;
-            ++_edit_revision;
+            if (streaming_integration)
+                ++_streaming_structure_revision;
+            else
+                ++_edit_revision;
+            SceneStructureDelta delta = std::move(_pending_structure_delta);
+            _pending_structure_delta = {};
+            delta._from_revision = previous_revision;
+            delta._to_revision = _structure_revision;
+            std::erase_if(delta._added_entities, [this](ECS::Entity entity) { return !_register.IsAlive(entity); });
+            std::erase_if(delta._reparented_entities, [this](ECS::Entity entity) { return !_register.IsAlive(entity); });
+            _structure_deltas.push_back(std::move(delta));
+            while (_structure_deltas.size() > 128u)
+                _structure_deltas.pop_front();
+        }
+        else
+        {
+            _pending_structure_delta = {};
         }
         if (_mutation_dirty)
-            MarkDirty();
+        {
+            if (streaming_integration)
+            {
+                _dirty = true;
+                _tlas_dirty = true;
+            }
+            else
+                MarkDirty();
+        }
     }
 
     void Scene::RollbackCreatedEntities(std::span<const ECS::Entity> entities)
@@ -418,6 +728,8 @@ namespace Ailu::SceneManagement
         }
         std::erase_if(_prepared_assets, [this](const PreparedAssetOwner &entry)
                       { return entry._entity != ECS::kInvalidEntity && !_register.IsAlive(entry._entity); });
+        std::erase_if(_pending_structure_delta._added_entities,
+                      [this](ECS::Entity entity) { return !_register.IsAlive(entity); });
     }
 
     void Scene::RetainAssets(Ref<const ResolvedAssetSet> assets, std::span<const ECS::Entity> owners)
@@ -860,6 +1172,13 @@ namespace Ailu::SceneManagement
         auto *child_hier = _register.GetComponent<ECS::CHierarchy>(child);
         if (child_hier->_parent == new_parent)
             return true;
+        // Prepared document restore and scheduler integration already own the validated entity mutation boundary.
+        if (!_entity_mutation_active && IsStreamingConfiguredRoot(child))
+        {
+            LOG_ERROR("Cannot reparent a configured streaming root; remove its streaming configuration first: {}",
+                      GetEntityGuid(child).ToString());
+            return false;
+        }
 
         // --- Save world transform ---
         auto *child_transf = _register.GetComponent<ECS::TransformComponent>(child);
@@ -899,6 +1218,21 @@ namespace Ailu::SceneManagement
 
         const bool parent_enabled = new_parent == ECS::kInvalidEntity || IsEntityEnabled(new_parent);
         RefreshEntityEnabledInHierarchy(child, parent_enabled);
+        if (new_parent != SceneRoot())
+        {
+            const Guid *guid = FindEntityGuid(child);
+            if (guid != nullptr)
+            {
+                const auto settings = _streaming_settings.find(*guid);
+                if (settings != _streaming_settings.end() && settings->second.Policy() == EEntityStreamingPolicy::kInherit &&
+                    settings->second._use_scene_distances)
+                {
+                    _streaming_settings.erase(settings);
+                    ++_streaming_authoring_revision;
+                }
+            }
+        }
+        _pending_structure_delta._reparented_entities.push_back(child);
         TouchStructure();
         return true;
     }
@@ -906,6 +1240,8 @@ namespace Ailu::SceneManagement
     bool Scene::RestoreHierarchy(ECS::Entity child, const ECS::CHierarchy &before, const Transform *local_transform)
     {
         if (RejectStreamingStructureChange(child) || RejectStreamingStructureChange(before._parent))
+            return false;
+        if (!_entity_mutation_active && IsStreamingConfiguredRoot(child) && before._parent != SceneRoot())
             return false;
         if (!_register.IsAlive(child) || child == _scene_root || before._prev_sibling == child || before._next_sibling == child)
             return false;
@@ -969,8 +1305,23 @@ namespace Ailu::SceneManagement
             transform->_local_dirty = true;
             transform->_world_dirty = true;
         }
+        if (before._parent != SceneRoot())
+        {
+            const Guid *guid = FindEntityGuid(child);
+            if (guid != nullptr)
+            {
+                const auto settings = _streaming_settings.find(*guid);
+                if (settings != _streaming_settings.end() && settings->second.Policy() == EEntityStreamingPolicy::kInherit &&
+                    settings->second._use_scene_distances)
+                {
+                    _streaming_settings.erase(settings);
+                    ++_streaming_authoring_revision;
+                }
+            }
+        }
         RefreshEntityEnabledInHierarchy(child, before._parent == ECS::kInvalidEntity || IsEntityEnabled(before._parent));
         _register.TouchHierarchy();
+        _pending_structure_delta._reparented_entities.push_back(child);
         TouchStructure();
         return true;
     }
@@ -1025,7 +1376,7 @@ namespace Ailu::SceneManagement
 
     ECS::Entity Scene::CreateEntityInternal(String name, const Guid &requested_guid, bool attach_to_scene_root)
     {
-        if (_streaming_runtime && !_entity_mutation_active && _streaming_entities.contains(requested_guid))
+        if ((_streaming_runtime || _streaming_editor) && !_entity_mutation_active && _streaming_entities.contains(requested_guid))
             throw std::logic_error("Cannot create a streaming entity outside its group integration");
         const ECS::Entity entity = _register.Create();
         try
@@ -1034,6 +1385,8 @@ namespace Ailu::SceneManagement
             _register.AddComponent<ECS::PersistentIdComponent>(entity, guid);
             if (!RegisterEntityGuid(entity, guid))
                 throw std::runtime_error("Scene entity GUID is already registered");
+            if (_streaming_editor && _entity_mutation_active)
+                _mutation_created_streaming_guids.push_back(guid);
             if (name.empty())
                 name = AcquireName();
             _register.AddComponent<ECS::TagComponent>(entity, name);
@@ -1041,6 +1394,7 @@ namespace Ailu::SceneManagement
             _register.AddComponent<ECS::CHierarchy>(entity);
             if (attach_to_scene_root && _scene_root != ECS::kInvalidEntity)
                 LinkAsLastChild(entity, _scene_root);
+            _pending_structure_delta._added_entities.push_back(entity);
             return entity;
         }
         catch (...)
@@ -1135,6 +1489,22 @@ namespace Ailu::SceneManagement
             return;
         if (entity == _scene_root)
             return;
+        if (!_entity_mutation_active && IsStreamingConfiguredRoot(entity))
+        {
+            LOG_ERROR("Cannot delete a configured streaming root; remove its streaming configuration first: {}",
+                      GetEntityGuid(entity).ToString());
+            return;
+        }
+        if (_streaming_editor && !_entity_mutation_active)
+        {
+            Vector<ECS::Entity> subtree;
+            CollectSubtreePostOrder(entity, subtree);
+            for (const ECS::Entity member : subtree)
+            {
+                if (const Guid *guid = FindEntityGuid(member))
+                    _streaming_editor_deleted_entities.insert(*guid);
+            }
+        }
         _pending_delete_entities.emplace(entity);
     }
     bool Scene::DiscardUnpublishedEntity(ECS::Entity entity)
@@ -1165,6 +1535,8 @@ namespace Ailu::SceneManagement
         }
         UnregisterEntityGuid(entity);
         _register.Destory(entity);
+        std::erase(_pending_structure_delta._added_entities, entity);
+        _pending_structure_delta._removed_entities.push_back(entity);
         TouchStructure();
         return true;
     }
@@ -1212,8 +1584,12 @@ namespace Ailu::SceneManagement
             {
                 ScriptSystem::Get().DestroyComponent(this, actor, *script_comp);
             }
+            const Guid *guid = FindEntityGuid(actor);
+            if (guid != nullptr)
+                _streaming_settings.erase(*guid);
             UnregisterEntityGuid(actor);
             _register.Destory(actor);
+            _pending_structure_delta._removed_entities.push_back(actor);
         }
 
         // Release demand only after the owning entity (including its script/component consumers) is actually destroyed.
@@ -1225,6 +1601,11 @@ namespace Ailu::SceneManagement
 
     void Scene::Clear()
     {
+        if (_streaming_editor)
+        {
+            LOG_ERROR("Cannot clear a partially streamed Edit Scene; disable streaming and wait for all groups to load first");
+            return;
+        }
         _register.WaitForSystems();
         if (auto *physics = _register.GetSystem<ECS::Physics3DSystem>()) physics->Clear(_register);
         Vector<ECS::Entity> entities;
@@ -1242,10 +1623,16 @@ namespace Ailu::SceneManagement
             _register.Destory(entity);
         }
         _guid_to_entity.clear();
+        const bool had_streaming_authoring = !_streaming_settings.empty() || !_streaming_groups.empty();
+        _streaming_settings.clear();
+        _streaming_groups.clear();
         // Release demand only after the owning entity (including its script/component consumers) is actually destroyed.
         std::erase_if(_prepared_assets, [this](const PreparedAssetOwner &entry)
                       { return entry._entity != ECS::kInvalidEntity && !_register.IsAlive(entry._entity); });
         _pending_delete_entities.clear();
+        if (had_streaming_authoring)
+            ++_streaming_authoring_revision;
+        _pending_structure_delta._requires_full_refresh = true;
         TouchStructure();
     }
 
@@ -1920,6 +2307,8 @@ namespace Ailu::SceneManagement
     void SceneMgr::StopStreaming()
     {
         if (_streaming)
+            ++_streaming_coordinator_generation;
+        if (_streaming)
             _streaming->Stop();
         _streaming.reset();
         _streaming_document.reset();
@@ -1927,6 +2316,8 @@ namespace Ailu::SceneManagement
         _streaming_lifetime.reset();
         _streaming_edit_source.reset();
         _streaming_source_edit_revision = _streaming_source_structure_revision = 0u;
+        _streaming_editor_keepalive_roots.clear();
+        _streaming_editor_disable_pending = false;
     }
 
     Ref<Scene> SceneMgr::CreateStreamingRuntime(Ref<const SceneAssetDocument> document, bool create_render_resources, String *error,
@@ -1969,6 +2360,8 @@ namespace Ailu::SceneManagement
         scene->SetGameUIAssetGuid(Guid(document->_game_ui_asset_guid));
         scene->MutablePrefabInstances() = document->_prefab_instances;
         scene->_streaming_enabled = scene->_streaming_runtime = true;
+        scene->_streaming_budget = document->_streaming_budget;
+        scene->_streaming_groups = document->_streaming_groups;
         for (const auto &group : groups)
         {
             if (group._policy == EEntityStreamingPolicy::kAlwaysLoaded)
@@ -1986,7 +2379,10 @@ namespace Ailu::SceneManagement
         _streaming_document = std::move(document);
         _streaming_document_pin = AssetSystem::Get().PinAsset(Guid(_streaming_document->_header._guid));
         _streaming_lifetime = scene->LifetimeReference();
-        _streaming = MakeScope<SceneStreamingSystem>(AssetSystem::Get(), _streaming_lifetime, std::move(groups), std::move(membership));
+        _streaming = MakeScope<SceneStreamingSystem>(AssetSystem::Get(), _streaming_lifetime, std::move(groups), std::move(membership),
+                                                   _streaming_document->_streaming_budget);
+        if (editing_source != nullptr && editing_source->IsEditorStreaming())
+            _streaming->SetMinimumUnloadDistance(kEditorStreamingMinimumUnloadDistance);
         if (!WaitForStreamingReady(30.0f, error))
         {
             StopStreaming();
@@ -1996,6 +2392,151 @@ namespace Ailu::SceneManagement
         return scene;
     }
 
+    Ref<Scene> SceneMgr::CreateStreamingEditScene(Ref<const SceneAssetDocument> document, bool create_render_resources, String *error)
+    {
+        Vector<SceneStreamingGroupDescriptor> groups;
+        HashMap<Guid, Guid, GuidHasher> membership;
+        if (!document || !document->_streaming_enabled ||
+            !SceneStreamingSystem::BuildGroupIndex(*document, groups, membership, error) ||
+            !SceneStreamingSystem::ValidateDocument(*document, groups, membership, error))
+            return nullptr;
+
+        auto scene = MakeRef<Scene>(document->_header._asset_name, create_render_resources);
+        Physics3DCollisionConfig collision;
+        const auto collision_result = document->_physics3d_collision.ApplyTo(collision);
+        String failure;
+        if (!collision_result || !ValidateScenePhysics3DHierarchy(*document) || !scene->SetPhysics3DCollisionConfig(collision, failure))
+        {
+            if (error)
+                *error = !collision_result ? collision_result._message : "Invalid streaming Edit Scene physics configuration: " + failure;
+            return nullptr;
+        }
+
+        SceneAssetDocument globals;
+        globals._header = document->_header;
+        std::unordered_set<Guid, GuidHasher> grouped_dependencies;
+        for (const auto &group : groups)
+            grouped_dependencies.insert(group._required_dependencies.begin(), group._required_dependencies.end());
+        std::erase_if(globals._header._dependencies, [&](const AssetDependency &dependency)
+        { return grouped_dependencies.contains(dependency._guid); });
+        globals._game_ui_asset_guid = document->_game_ui_asset_guid;
+        auto global_assets = MakeRef<ResolvedAssetSet>();
+        if (!PrepareAssets(globals, *global_assets, failure))
+        {
+            if (error)
+                *error = failure;
+            return nullptr;
+        }
+
+        scene->RetainAssets(global_assets);
+        scene->SetAssetGuid(Guid(document->_header._guid));
+        scene->SetGameUIAssetGuid(Guid(document->_game_ui_asset_guid));
+        scene->MutablePrefabInstances() = document->_prefab_instances;
+        scene->_streaming_enabled = true;
+        scene->_streaming_editor = true;
+        scene->_streaming_budget = document->_streaming_budget;
+        scene->_streaming_groups = document->_streaming_groups;
+        scene->_streaming_authoring_document = document;
+        for (const auto &entity : document->_entities)
+        {
+            if (entity._streaming_settings.Policy() != EEntityStreamingPolicy::kInherit ||
+                entity._streaming_settings._bounds_valid || !entity._streaming_settings._use_scene_distances)
+                scene->_streaming_settings.emplace(entity._entity_guid, entity._streaming_settings);
+        }
+        for (const auto &group : groups)
+            for (const Guid &entity_guid : group._entity_guids)
+                scene->_streaming_entities.insert(entity_guid);
+
+        Scope<SceneStreamingSystem> candidate_streaming;
+        AssetResidencyPin candidate_pin;
+        try
+        {
+            candidate_streaming = MakeScope<SceneStreamingSystem>(AssetSystem::Get(), scene->LifetimeReference(),
+                std::move(groups), std::move(membership), document->_streaming_budget);
+            candidate_streaming->SetMinimumUnloadDistance(kEditorStreamingMinimumUnloadDistance);
+            candidate_pin = AssetSystem::Get().PinAsset(Guid(document->_header._guid));
+        }
+        catch (const std::exception &exception)
+        {
+            if (error)
+                *error = std::format("Failed to start streaming Edit Scene: {}", exception.what());
+            return nullptr;
+        }
+
+        StopStreaming();
+        _streaming_document = std::move(document);
+        _streaming_document_pin = std::move(candidate_pin);
+        _streaming_lifetime = scene->LifetimeReference();
+        _streaming = std::move(candidate_streaming);
+        if (error)
+            error->clear();
+        return scene;
+    }
+
+    bool SceneMgr::ReconfigureEditorStreaming(Scene &scene, const SceneAssetDocument &document, String *error)
+    {
+        if (!scene.IsEditorStreaming() || ActiveScene() != &scene || scene.IsStreamingRuntime() || _is_playing || _is_simulating)
+        {
+            if (error)
+                *error = "Streaming authoring reconfiguration requires the active streaming Edit Scene";
+            return false;
+        }
+        Vector<SceneStreamingGroupDescriptor> groups;
+        HashMap<Guid, Guid, GuidHasher> membership;
+        if (!SceneStreamingSystem::BuildGroupIndex(document, groups, membership, error) ||
+            !SceneStreamingSystem::ValidateDocument(document, groups, membership, error) ||
+            (document._streaming_enabled && !EntitySerializer::ValidateStreamingComponents(scene, groups, error)))
+            return false;
+
+        const bool disable_streaming = !document._streaming_enabled;
+        Vector<Guid> loaded_roots;
+        for (const auto &group : groups)
+            if (scene.IsValidEntity(scene.FindEntity(group._root_guid)))
+                loaded_roots.push_back(group._root_guid);
+        if (disable_streaming)
+            for (auto &group : groups)
+                group._policy = EEntityStreamingPolicy::kAlwaysLoaded;
+        Scope<SceneStreamingSystem> candidate_streaming;
+        AssetResidencyPin candidate_pin;
+        Vector<Guid> keepalive_roots;
+        try
+        {
+            candidate_streaming = MakeScope<SceneStreamingSystem>(AssetSystem::Get(), scene.LifetimeReference(),
+                std::move(groups), std::move(membership), document._streaming_budget);
+            candidate_streaming->SetMinimumUnloadDistance(kEditorStreamingMinimumUnloadDistance);
+            for (const Guid &root_guid : loaded_roots)
+            {
+                if (!candidate_streaming->AdoptLoaded(root_guid))
+                    continue;
+                const auto group = candidate_streaming->Query(root_guid);
+                if (group._policy != EEntityStreamingPolicy::kAlwaysLoaded && candidate_streaming->RequestLoad(root_guid))
+                    keepalive_roots.push_back(root_guid);
+            }
+            candidate_pin = AssetSystem::Get().PinAsset(Guid(document._header._guid));
+        }
+        catch (const std::exception &exception)
+        {
+            if (error)
+                *error = std::format("Failed to rebuild streaming Edit Scene coordinator: {}", exception.what());
+            return false;
+        }
+
+        scene._streaming_authoring_document = MakeRef<SceneAssetDocument>(document);
+        scene._streaming_entities.clear();
+        for (const auto &group : candidate_streaming->GetGroups())
+            scene._streaming_entities.insert(group._entity_guids.begin(), group._entity_guids.end());
+        StopStreaming();
+        _streaming_document = scene._streaming_authoring_document;
+        _streaming_document_pin = std::move(candidate_pin);
+        _streaming_lifetime = scene.LifetimeReference();
+        _streaming = std::move(candidate_streaming);
+        _streaming_editor_keepalive_roots = std::move(keepalive_roots);
+        _streaming_editor_disable_pending = disable_streaming;
+        if (error)
+            error->clear();
+        return true;
+    }
+
     bool SceneMgr::WaitForStreamingReady(f32 timeout_seconds, String *error)
     {
         const auto start = std::chrono::steady_clock::now();
@@ -2003,6 +2544,8 @@ namespace Ailu::SceneManagement
         {
             AssetSystem::Get().Tick(0.0f);
             TickStreaming(0.0f);
+            if (!_streaming)
+                return true;
             const auto groups = _streaming->GetGroups();
             const auto failed = std::find_if(groups.begin(), groups.end(), [](const StreamingGroupSnapshot &group)
                                             { return group._desired && group._state == EEntityStreamingState::kFailed; });
@@ -2036,12 +2579,26 @@ namespace Ailu::SceneManagement
             return;
         }
         _streaming->Tick(delta_time);
+        Scene &scene = *lifetime->_scene;
+        const auto finish_editor_disable = [&]()
+        {
+            if (!scene.IsEditorStreaming() || !_streaming_editor_disable_pending || !_streaming->IsSettled())
+                return false;
+            scene._streaming_editor = false;
+            scene._streaming_editor_deleted_entities.clear();
+            scene._streaming_entities.clear();
+            scene._streaming_authoring_document.reset();
+            StopStreaming();
+            return true;
+        };
         const auto ready = _streaming->ReadyGroups();
         const auto unload = _streaming->UnloadGroups();
         if (ready.empty() && unload.empty())
+        {
+            finish_editor_disable();
             return;
-        Scene &scene = *lifetime->_scene;
-        if (!scene.BeginEntityMutation())
+        }
+        if (!scene.BeginEntityMutation(true))
             return;
         struct BatchGuard
         {
@@ -2111,6 +2668,8 @@ namespace Ailu::SceneManagement
                         for (const auto entity : entities)
                         {
                             const auto source_entity = source->FindEntity(scene.GetEntityGuid(entity));
+                            if (!source->IsValidEntity(source_entity))
+                                continue;
                             const auto copy_mesh_selection = [&]<typename T>()
                             {
                                 const auto *selected = source->GetRegister().GetComponent<T>(source_entity);
@@ -2139,7 +2698,8 @@ namespace Ailu::SceneManagement
                             }
                         }
                     }
-                    InstantiateRuntimeMaterials(scene, entities);
+                    if (!scene.IsEditorStreaming())
+                        InstantiateRuntimeMaterials(scene, entities);
                     // A group may arrive after its later authored siblings. Reinsert only its root among live roots.
                     const auto root = scene.FindEntity(group._root_guid);
                     const auto root_row = std::find_if(documents.begin(), documents.end(), [&](const SceneEntityDocument &row)
@@ -2183,6 +2743,13 @@ namespace Ailu::SceneManagement
                     continue;
                 }
                 _streaming->MarkLoaded(group._root_guid);
+                if (scene.IsEditorStreaming() && status._policy != EEntityStreamingPolicy::kAlwaysLoaded &&
+                    std::find(_streaming_editor_keepalive_roots.begin(), _streaming_editor_keepalive_roots.end(), group._root_guid) ==
+                        _streaming_editor_keepalive_roots.end())
+                {
+                    if (_streaming->RequestLoad(group._root_guid))
+                        _streaming_editor_keepalive_roots.push_back(group._root_guid);
+                }
                 created += count;
                 if (count > budget._max_entity_creations_per_frame)
                     _streaming->RecordGroupBudgetOverrun(true);
@@ -2193,6 +2760,7 @@ namespace Ailu::SceneManagement
             ++processed;
         }
         _streaming->RecordIntegration(created, destroyed, creation_ms, destruction_ms, elapsed() > budget._integration_budget_ms);
+        finish_editor_disable();
     }
 
     void SceneMgr::Tick(f32 delta_time)
@@ -2398,9 +2966,12 @@ namespace Ailu::SceneManagement
         scene->SetAssetGuid(Guid(document._header._guid));
         scene->SetGameUIAssetGuid(Guid(document._game_ui_asset_guid));
         scene->_streaming_enabled = document._streaming_enabled;
+        scene->_streaming_budget = document._streaming_budget;
+        scene->_streaming_groups = document._streaming_groups;
         for (const auto &entity : document._entities)
         {
-            if (entity._streaming_settings.Policy() != EEntityStreamingPolicy::kAlwaysLoaded)
+            if (entity._streaming_settings.Policy() != EEntityStreamingPolicy::kInherit || entity._streaming_settings._bounds_valid ||
+                !entity._streaming_settings._use_scene_distances)
                 scene->_streaming_settings.emplace(entity._entity_guid, entity._streaming_settings);
         }
         scene->MutablePrefabInstances() = document._prefab_instances;
@@ -2483,7 +3054,9 @@ namespace Ailu::SceneManagement
         if (!scene)
         {
             String error;
-            scene = InstantiateDocument(*document, !resources.IsCpuOnly(), &error);
+            scene = _editor_streaming_host_enabled && document->_streaming_enabled
+                ? CreateStreamingEditScene(document, !resources.IsCpuOnly(), &error)
+                : InstantiateDocument(*document, !resources.IsCpuOnly(), &error);
             if (!scene)
             {
                 LOG_ERROR("Scene open failed {}: {}", uri, error);
@@ -2514,6 +3087,18 @@ namespace Ailu::SceneManagement
             scene->MarkDirty(); // Preserve the legacy explicit Save-All upgrade workflow without rewriting at load.
         _p_current = scene.get();
         _p_current->_tlas_dirty = true;
+        const auto streaming_lifetime = _streaming_lifetime.lock();
+        if (_streaming && (!streaming_lifetime || streaming_lifetime->_scene != _p_current))
+            StopStreaming();
+        if (_p_current->IsEditorStreaming() && !_streaming)
+        {
+            String streaming_error;
+            if (!ReconfigureEditorStreaming(*_p_current, *_scene_documents.at(uri), &streaming_error))
+            {
+                LOG_ERROR("Failed to restart streaming Edit Scene {}: {}", uri, streaming_error);
+                return nullptr;
+            }
+        }
         MemoryDebugService::Get().RecordLifecycleMarker("scene_load", uri);
         return scene;
     }
@@ -2551,6 +3136,15 @@ namespace Ailu::SceneManagement
             return fail("Scene document save rejected: stale revision, invalid document or storage failure");
         _scene_document_revisions[found->first] = publication._snapshot_revision;
         _scene_documents[found->first] = resources.GetHandle<SceneAssetDocument>(scene.AssetGuid()).Resolve();
+        if (scene.IsEditorStreaming())
+        {
+            scene._streaming_authoring_document = _scene_documents[found->first];
+            if (ActiveScene() == &scene)
+            {
+                if (!ReconfigureEditorStreaming(scene, *scene._streaming_authoring_document, error))
+                    return fail("Scene saved, but its Editor streaming coordinator could not refresh");
+            }
+        }
         scene._saved_edit_revision = captured_edit_revision;
         scene._has_document_edits = resources.Authoring().EditState(scene.AssetGuid())._revision != publication._revision;
         return true;
@@ -2585,6 +3179,8 @@ namespace Ailu::SceneManagement
         if (_is_playing) ExitPlayMode();
         if (_is_simulating) ExitSimulateMode();
         CloseTemporaryScene();
+        if (_p_current != nullptr && _p_current->IsEditorStreaming())
+            StopStreaming();
         _scene_before_temporary = _p_current;
         _temporary_scene = std::move(scene);
         _p_current = _temporary_scene.get();
@@ -2621,12 +3217,30 @@ namespace Ailu::SceneManagement
         _temporary_scene_initial_edit_revision = 0u;
         Camera::sMain = _p_current != nullptr ? _p_current->FindMainCamera() : nullptr;
         Camera::sCurrent = Camera::sScene != nullptr ? Camera::sScene : Camera::sMain;
+        if (_p_current != nullptr && _p_current->IsEditorStreaming() && !_streaming)
+        {
+            SceneAssetDocument document;
+            String error;
+            if (!EntitySerializer::BuildSceneDocument(*_p_current, document, &error) ||
+                !ReconfigureEditorStreaming(*_p_current, document, &error))
+                LOG_ERROR("Could not resume Editor streaming after closing a temporary Scene: {}", error);
+        }
     }
     void SceneMgr::EnterPlayMode()
     {
         if (_is_playing || !_p_current)
             return;
-        if (_fixed_updating || (Render::g_pGfxContext != nullptr && !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Enter play mode")))
+        if (_fixed_updating)
+        {
+            _deferred_mode_commands.push_back([this] { EnterPlayMode(); });
+            return;
+        }
+        if (_p_current->IsEditorStreaming() && !_p_current->StreamingEnabled())
+        {
+            LOG_WARNING("Wait for the Scene to finish loading before entering Play");
+            return;
+        }
+        if (Render::g_pGfxContext != nullptr && !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Enter play mode"))
         {
             _deferred_mode_commands.push_back([this] { EnterPlayMode(); });
             return;
@@ -2728,6 +3342,18 @@ namespace Ailu::SceneManagement
             _deferred_mode_commands.push_back([this] { ExitPlayMode(); });
             return;
         }
+        Scene *editing_source = _runtime_scene_src;
+        Ref<SceneAssetDocument> editing_snapshot;
+        if (editing_source != nullptr && editing_source->IsEditorStreaming())
+        {
+            editing_snapshot = MakeRef<SceneAssetDocument>();
+            String capture_error;
+            if (!EntitySerializer::BuildSceneDocument(*editing_source, *editing_snapshot, &capture_error))
+            {
+                LOG_ERROR("Could not preserve the streaming Edit Scene overlay after Play: {}", capture_error);
+                editing_snapshot.reset();
+            }
+        }
         StopStreaming();
         // The runtime scene may be retired for render-thread safety, so stop its script callbacks
         // before deferring destruction.
@@ -2756,6 +3382,12 @@ namespace Ailu::SceneManagement
         Camera::sCurrent = Camera::sScene;
         if (Application::Instance()) Application::Get()._is_playing_mode = false;
         _is_playing = _physics3d_paused = _physics3d_single_step = false;
+        if (editing_source != nullptr && editing_source->IsEditorStreaming() && editing_snapshot != nullptr)
+        {
+            String streaming_error;
+            if (!ReconfigureEditorStreaming(*editing_source, *editing_snapshot, &streaming_error))
+                LOG_ERROR("Could not resume streaming Edit Scene after Play: {}", streaming_error);
+        }
         MemoryDebugService::Get().RecordLifecycleMarker("play_stop");
     }
 
@@ -2773,7 +3405,17 @@ namespace Ailu::SceneManagement
     {
         if (_is_simulating || !_p_current || _is_playing)
             return;
-        if (_fixed_updating || (Render::g_pGfxContext != nullptr && !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Enter simulate mode")))
+        if (_fixed_updating)
+        {
+            _deferred_mode_commands.push_back([this] { EnterSimulateMode(); });
+            return;
+        }
+        if (_p_current->IsEditorStreaming())
+        {
+            LOG_WARNING("Simulation requires a fully loaded Scene; disable streaming and wait for loading to finish");
+            return;
+        }
+        if (Render::g_pGfxContext != nullptr && !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Enter simulate mode"))
         {
             _deferred_mode_commands.push_back([this] { EnterSimulateMode(); });
             return;

@@ -27,6 +27,14 @@ namespace Ailu::UI
     {
     public:
         explicit Icon(EUIIcon icon, f32 size = 12.0f);
+        void SetIcon(EUIIcon icon)
+        {
+            if (_icon == icon)
+                return;
+            _icon = icon;
+            InvalidatePaint();
+        }
+        EUIIcon GetIcon() const { return _icon; }
         Vector2f MeasureDesiredSize() override;
 
     private:

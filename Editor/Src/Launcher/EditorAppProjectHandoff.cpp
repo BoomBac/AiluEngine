@@ -25,6 +25,7 @@
 #include "Automation/AutomationPipeServer.h"
 #include "Automation/AutomationReadModel.h"
 #include "Automation/AutomationSceneService.h"
+#include "Automation/AutomationSceneStreamingService.h"
 #include "Automation/AutomationService.h"
 #include "Automation/AutomationSession.h"
 #include "Automation/AutomationWriteService.h"
@@ -701,6 +702,7 @@ namespace Ailu
                     out_error_message = "Injected failure at LoadScene.";
                     return false;
                 }
+                SceneManagement::SceneMgr::Get().SetEditorStreamingHostEnabled(true);
                 const auto opened_scene = SceneManagement::SceneMgr::Get().OpenScene(_opened_scene_path);
                 if (opened_scene == nullptr)
                 {
@@ -820,6 +822,7 @@ namespace Ailu
                 if (_automation_service)
                     _automation_service->Tick();
                 AutomationAssetService::Tick();
+                AutomationSceneStreamingService::Tick();
             });
 
             _agent_dock_service = MakeScope<AgentDockService>();
@@ -840,6 +843,7 @@ namespace Ailu
             _gameplay_service->Register(_automation_service->Registry());
             {
                 AutomationSceneService::Register(_automation_service->Registry());
+                AutomationSceneStreamingService::Register(_automation_service->Registry());
                 AutomationAssetService::Register(_automation_service->Registry());
                 AutomationContentService::Register(_automation_service->Registry());
                 AutomationAnimationService::Register(_automation_service->Registry());
@@ -1043,6 +1047,7 @@ namespace Ailu
             {
                 _automation_service->Finalize();
                 AutomationAssetService::Shutdown();
+                AutomationSceneStreamingService::Shutdown();
                 // Owning Undo snapshots must release project resources before ResourceMgr/graphics teardown.
                 EditorCommandManager::Get().Clear();
                 _automation_service.reset();

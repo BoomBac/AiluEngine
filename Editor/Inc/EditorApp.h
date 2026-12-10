@@ -225,6 +225,7 @@ namespace Ailu
             void ConfigureResourceReloading();
             void WatchDirectory();
             void ShutdownLogService();
+            void TickSceneStreamingProgress();
             void ShutdownEditorServices();
             void RefreshLauncherRecentProjects();
             void SelectLauncherRecentItem(i32 index, bool focus_item);
@@ -327,6 +328,13 @@ namespace Ailu
             String _initialization_error_code;
             String _initialization_error_message;
             EditorProgressService _progress_service;
+            Delegate<>::Handle _scene_streaming_tick_handle = Delegate<>::kInvalidHandle;
+            EditorProgressHandle _scene_streaming_progress;
+            u64 _scene_streaming_progress_scene_id = 0u;
+            u64 _scene_streaming_progress_coordinator_generation = 0u;
+            u64 _scene_streaming_progress_total = 0u;
+            f32 _scene_streaming_progress_elapsed = 0.0f;
+            bool _scene_streaming_progress_failed = false;
             Ref<GraphicsAnalyzerPreviewState> _graphics_analyzer_preview_state;
             Scope<EditorLogService> _log_service;
             Ref<UI::Widget> _launcher_widget;

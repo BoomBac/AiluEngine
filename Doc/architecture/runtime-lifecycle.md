@@ -500,3 +500,16 @@ retains the appropriate document identity pin/snapshot for opened assets. Open p
 load failure preserves the previous scene and Play/Simulate state. Play clones its editing snapshot with independent runtime systems and GPU caches, and Ref
 retirement retains the previous instance through the existing render recording join. ShutdownScenes clears worlds/scripts and owned prepared resource bundles
 before Physics3DRuntime/resource/GPU teardown, including when external Scene references survive. Document reload never automatically replaces live ECS.
+
+### Streaming delivery owners
+
+SceneMgr transfers the authored streaming budget into its runtime coordinator at creation. An opted-in Editor host can open streaming-enabled documents as partial Edit Scenes while retaining the complete immutable SceneAssetDocument snapshot; Save overlays loaded entity edits and subtree tombstones onto the full document. A partial Play/runtime Scene remains rejected as EntitySerializer's complete Scene capture or SceneMgr Save input. Editor edit sessions owner-pin each loaded optional root and use a runtime-only minimum 1,000,000-unit unload radius. Disabling Edit streaming drains all roots through owner ticks before the Scene returns to eager mode. The native Scene Streaming panel owns manual demand tokens and debug source revision plus coordinator epoch, so an old panel cannot release requests or clear a replacement scheduler override. Automation owns bounded request/session records with weak Scene identities and coordinator epochs; owner Tick performs cleanup on the logic thread. These adapters do not extend Scene lifetime, create a resource cache, or mutate ECS from workers. Actual group deletion/resource release retain the existing Scene mutation/render join and independent GPU fence retirement boundaries.
+
+Scene Settings edits the complete active Edit Scene through shared authored-state validation and the existing native command history. It holds weak Scene identity and value-only group/root rows, refreshes on Scene/structure/streaming-authoring changes and releases focused drafts before history navigation. Named configuration groups own no runtime demand or entity lifetime; their atomic roots remain independent scheduler groups. Runtime budget edits cannot change default policy after the immutable policy graph has been resolved.
+
+EditorApp owns a before-update adapter for the active streaming instance. It updates the real SceneView source in Edit and MainCamera source in Play each
+frame, preserving independent debug overrides. It samples actual desired group states at 100 ms intervals through the existing EditorProgressService:
+only Loaded contributes completion; Queued/Loading and Ready awaiting ECS integration remain pending. Failures terminate the task; instance/coordinator
+changes cancel old tasks, while completing a disable-to-full-load transition completes its task. The adapter retains values and a progress handle, not
+Scene/resource ownership. Finalize unsubscribes before progress/project teardown. Temporary Scene entry suspends the editing coordinator and close rebuilds
+it over the retained full document/live overlay; disabled-but-still-partial Scenes cannot enter Play, and partial Edit simulation is explicitly rejected.

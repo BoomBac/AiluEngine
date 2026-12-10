@@ -13,19 +13,22 @@ namespace Ailu
 
         void *ComponentEditorContext::ComponentInstance() const
         {
-            if (_component_info == nullptr || _scene == nullptr)
+            if (!IsCurrent() || _component_info == nullptr || _scene == nullptr)
                 return nullptr;
             return _component_info->_get_component(_scene->GetRegister(), _entity);
         }
 
         void ComponentEditorContext::MarkSceneDirty() const
         {
-            if (_scene != nullptr)
-                _scene->MarkEdited();
+            if (!IsCurrent() || _scene == nullptr)
+                return;
+            _scene->MarkEdited();
         }
 
         void ComponentEditorContext::RequestRebuild() const
         {
+            if (!IsCurrent())
+                return;
             if (_request_rebuild)
                 _request_rebuild();
         }

@@ -13,6 +13,7 @@ namespace Ailu
             struct Params
             {
                 virtual ~Params() = default;
+                std::function<void *()> _resolve_instance;
                 std::function<void(PropertyInfo *)> _on_value_changing;
                 std::function<void(PropertyInfo *)> _on_value_changed;
             };
@@ -20,6 +21,12 @@ namespace Ailu
 
             static Ref<UIElement> BuildPropertyElement(const String &label, PropertyInfo *property, void *instance, Params *params = nullptr);
             static void RegisterBuilder(const Type *type, Builder builder);
+            static void *ResolveInstance(void *fallback_instance, const Params *params)
+            {
+                if (params != nullptr && params->_resolve_instance)
+                    return params->_resolve_instance();
+                return fallback_instance;
+            }
 
             template<typename TValue>
             static void RegisterBuilder(Builder builder)
@@ -30,9 +37,12 @@ namespace Ailu
             template<typename TValue>
             static void SetPropertyValue(PropertyInfo *property, void *instance, const TValue &value, Params *params)
             {
+                void *target = ResolveInstance(instance, params);
+                if (target == nullptr)
+                    return;
                 if (params != nullptr && params->_on_value_changing)
                     params->_on_value_changing(property);
-                property->Set<TValue>(instance, value, PropertyInfo::EPropertyChangeSource::kUI);
+                property->Set<TValue>(target, value, PropertyInfo::EPropertyChangeSource::kUI);
                 if (params != nullptr && params->_on_value_changed)
                     params->_on_value_changed(property);
             }

@@ -137,10 +137,11 @@ namespace Ailu
                     continue;
 
                 auto params = BuildParams(*property);
-                if (args._on_property_changing || args._on_property_changed)
+                if (args._resolve_instance || args._on_property_changing || args._on_property_changed)
                 {
                     if (params == nullptr)
                         params = MakeScope<UI::CompositeBuilder::Params>();
+                    params->_resolve_instance = args._resolve_instance;
                     params->_on_value_changing = [callback = args._on_property_changing](PropertyInfo *p)
                     {
                         if (callback)

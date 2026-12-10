@@ -24,7 +24,8 @@ class PngEncoder:
         python = self.PythonPath()
         if not python.is_file():
             raise RuntimeError("Diagnostic PNG worker requires Blender's bundled Python executable")
-        self._log = open(os.path.join(directory, "png_worker.log"), "wb")
+        self._log_path = os.path.join(directory, "png_worker.log")
+        self._log = open(self._log_path, "wb")
         try:
             self._process = subprocess.Popen([str(python), str(Path(__file__).with_name("png_worker.py"))],
                                              stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=self._log,
@@ -37,18 +38,35 @@ class PngEncoder:
         self._submit_ms = 0.0
         self._wait_ms = 0.0
 
+    def _WorkerError(self, message):
+        try:
+            with open(self._log_path, "rb") as source:
+                source.seek(0, os.SEEK_END)
+                source.seek(max(0, source.tell() - 4096))
+                detail = source.read().decode("utf-8", errors="replace").strip()
+        except OSError as error:
+            detail = str(error)
+        return RuntimeError(f"{message} (exit_code={self._process.poll()}, log={self._log_path})\n{detail}")
+
     def SendPixels(self, path, pixels):
         started = time.perf_counter()
         if self._process.poll() is not None:
-            raise RuntimeError("PNG encoder exited; see png_worker.log")
+            raise self._WorkerError("PNG encoder exited")
         Path(path + ".done").unlink(missing_ok=True)
         name = path.encode("utf-8")
         height, width = pixels.shape[:2]
         rgba = np.floor(np.clip(pixels[::-1], 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
-        self._process.stdin.write(struct.pack("<III", width, height, len(name)))
-        self._process.stdin.write(name)
-        self._process.stdin.write(rgba.tobytes())
-        self._process.stdin.flush()
+        try:
+            self._process.stdin.write(struct.pack("<III", width, height, len(name)))
+            self._process.stdin.write(name)
+            self._process.stdin.write(rgba.tobytes())
+            self._process.stdin.flush()
+        except OSError as error:
+            try:
+                self._process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
+            raise self._WorkerError(f"PNG submission failed for {path}: {error}") from error
         self._paths.add(path)
         self._submit_ms += (time.perf_counter() - started) * 1000
         return path
@@ -67,7 +85,7 @@ class PngEncoder:
                 link.send_json(protocol.MATERIAL_UPSERT, value)
                 self._pending.pop(0)
             elif self._process.poll() is not None or time.monotonic() >= deadline:
-                raise RuntimeError("PNG worker failed or timed out; see png_worker.log")
+                raise self._WorkerError("PNG worker failed or timed out")
             elif wait:
                 time.sleep(0.001)
             else:

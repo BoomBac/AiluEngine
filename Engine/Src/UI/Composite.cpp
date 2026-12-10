@@ -196,6 +196,41 @@ namespace Ailu
         };
 
 
+        struct BoundParams
+        {
+            std::function<void *()> _resolve_instance;
+            std::function<void(PropertyInfo *)> _on_value_changing;
+            std::function<void(PropertyInfo *)> _on_value_changed;
+
+            explicit BoundParams(const CompositeBuilder::Params *params)
+            {
+                if (params != nullptr)
+                {
+                    _resolve_instance = params->_resolve_instance;
+                    _on_value_changing = params->_on_value_changing;
+                    _on_value_changed = params->_on_value_changed;
+                }
+            }
+
+            void *Resolve(void *fallback) const
+            {
+                return _resolve_instance ? _resolve_instance() : fallback;
+            }
+
+            template<typename TValue>
+            void Set(PropertyInfo *property, void *fallback, const TValue &value) const
+            {
+                void *target = Resolve(fallback);
+                if (target == nullptr)
+                    return;
+                if (_on_value_changing)
+                    _on_value_changing(property);
+                property->Set<TValue>(target, value, PropertyInfo::EPropertyChangeSource::kUI);
+                if (_on_value_changed)
+                    _on_value_changed(property);
+            }
+        };
+
         static const UI::Padding kDefaultLabelMargin = {2.0f, 2.0f, 2.0f, 2.0f};
 
         template<typename TValue, typename GetComponent, typename SetComponent>
@@ -203,6 +238,7 @@ namespace Ailu
                                                CompositeBuilder::Params *params, GetComponent get_component,
                                                SetComponent set_component)
         {
+            const BoundParams bound(params);
             auto hb = MakeRef<UI::HorizontalBox>();
             hb->AddChild<UI::Text>(label)->GetSlotAs<UI::LinearSlot>()
                 .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto).FillRate(GetLabelFillRate(4)).Margin(kDefaultLabelMargin);
@@ -212,21 +248,27 @@ namespace Ailu
                 auto *input = hb->AddChild<UI::InputBlock>(std::format("{:.2f}", get_component(value, index)));
                 input->GetSlotAs<UI::LinearSlot>().Margin({2.0f, 2.0f, 2.0f, 4.0f})
                     .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto).FillRate(GetInputFillRate(4));
-                input->_on_content_changed += [property, instance, index, params, set_component](String content)
+                input->_on_content_changed += [property, instance, index, bound, set_component](String content)
                 {
+                    void *target = bound.Resolve(instance);
+                    if (target == nullptr)
+                        return;
                     if (auto value = StringUtils::ParseFloat(content); value.has_value())
                     {
-                        TValue data = property->Get<TValue>(instance);
+                        TValue data = property->Get<TValue>(target);
                         set_component(data, index, *value);
-                        CompositeBuilder::SetPropertyValue(property, instance, data, params);
+                        bound.Set(property, instance, data);
                     }
                 };
             }
             auto *field = hb.get();
             hb->AddPropertyObserver(std::move(property->AddObserver(instance,
-                [field, property, instance, get_component](void *)
+                [field, property, instance, bound, get_component](void *)
                 {
-                    const TValue value = property->Get<TValue>(instance);
+                    void *target = bound.Resolve(instance);
+                    if (target == nullptr)
+                        return;
+                    const TValue value = property->Get<TValue>(target);
                     for (i32 index = 0; index < 4; ++index)
                     {
                         if (auto *input = field->ChildAt(index + 1)->As<UI::InputBlock>(); input != nullptr)
@@ -278,6 +320,7 @@ namespace Ailu
                 button->InvalidateStyle(EStyleInvalidation::kPaintOnly);
             };
 
+            const BoundParams bound(params);
             auto hb = MakeRef<UI::HorizontalBox>();
             hb->AddChild<UI::Text>(label)->GetSlotAs<UI::LinearSlot>()
                 .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto).FillRate(GetLabelFillRate(1)).Margin(kDefaultLabelMargin);
@@ -286,25 +329,32 @@ namespace Ailu
             button->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto)
                 .FillRate(GetInputFillRate(1));
             update_button(button, property->Get<Color>(instance));
-            button->OnMouseClick() += [property, instance, params, button, update_button](UIEvent &event)
+            Weak<UI::Button> weak_button = std::dynamic_pointer_cast<UI::Button>(button->SharedFromThis());
+            button->OnMouseClick() += [property, instance, bound, weak_button, update_button](UIEvent &event)
             {
-                const Color current_color = property->Get<Color>(instance);
+                void *target = bound.Resolve(instance);
+                if (target == nullptr)
+                    return;
+                const Color current_color = property->Get<Color>(target);
                 auto color_picker = MakeRef<ColorPicker>(current_color);
                 color_picker->Name(std::format("ColorPicker_{}", property->Name()));
                 color_picker->GetSlot()->Size({320.0f, 240.0f});
-                color_picker->OnValueChanged() += [property, instance, params, button, update_button](Color color)
+                color_picker->OnValueChanged() += [property, instance, bound, weak_button, update_button](Color color)
                 {
-                    CompositeBuilder::SetPropertyValue(property, instance, color, params);
-                    update_button(button, color);
+                    bound.Set(property, instance, color);
+                    if (auto locked_button = weak_button.lock())
+                        update_button(locked_button.get(), color);
                 };
                 const Vector4f rect = event._current_target->GetArrangeRect();
                 UIManager::Get()->ShowPopupAt(rect.x, rect.y + rect.w, color_picker);
                 event._is_handled = true;
             };
             auto *field = hb.get();
-            hb->AddPropertyObserver(std::move(property->AddObserver(instance, [field, property, instance, update_button](void *)
+            hb->AddPropertyObserver(std::move(property->AddObserver(instance, [field, property, instance, bound, update_button](void *)
             {
-                update_button(field->ChildAt(1)->As<UI::Button>(), property->Get<Color>(instance));
+                void *target = bound.Resolve(instance);
+                if (target != nullptr)
+                    update_button(field->ChildAt(1)->As<UI::Button>(), property->Get<Color>(target));
             })));
             return hb;
         }
@@ -312,6 +362,7 @@ namespace Ailu
         Ref<UIElement> BuildObjectAssetField(const String &label, PropertyInfo *property, void *instance,
                                              CompositeBuilder::Params *params, const Type *object_type, bool allow_none)
         {
+            const BoundParams bound(params);
             auto hb = MakeRef<UI::HorizontalBox>();
             hb->AddChild<UI::Text>(label)->GetSlotAs<UI::LinearSlot>()
                 .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto).FillRate(GetLabelFillRate(1)).Margin(kDefaultLabelMargin);
@@ -320,15 +371,18 @@ namespace Ailu
                 .FillRate(GetInputFillRate(1));
             dropdown->SetAllowNone(allow_none);
             dropdown->SetSelectedGuid(Guid(property->Get<String>(instance)));
-            dropdown->_on_object_asset_selected += [property, instance, params](const Guid &guid, const Ref<Object> &)
+            dropdown->_on_object_asset_selected += [property, instance, bound](const Guid &guid, const Ref<Object> &)
             {
-                CompositeBuilder::SetPropertyValue(property, instance, guid.IsEmpty() ? String{} : guid.ToString(), params);
+                bound.Set(property, instance, guid.IsEmpty() ? String{} : guid.ToString());
             };
             auto *field = hb.get();
-            hb->AddPropertyObserver(std::move(property->AddObserver(instance, [field, property, instance](void *)
+            hb->AddPropertyObserver(std::move(property->AddObserver(instance, [field, property, instance, bound](void *)
             {
+                void *target = bound.Resolve(instance);
+                if (target == nullptr)
+                    return;
                 if (auto *asset_dropdown = field->ChildAt(1)->As<UI::ObjectAssetDropdown>(); asset_dropdown != nullptr)
-                    asset_dropdown->SetSelectedGuid(Guid(property->Get<String>(instance)));
+                    asset_dropdown->SetSelectedGuid(Guid(property->Get<String>(target)));
             })));
             return hb;
         }
@@ -336,6 +390,7 @@ namespace Ailu
         Ref<UIElement> BuildGuidObjectAssetField(const String &label, PropertyInfo *property, void *instance,
                                                  CompositeBuilder::Params *params, const Type *object_type, bool allow_none)
         {
+            const BoundParams bound(params);
             auto hb = MakeRef<UI::HorizontalBox>();
             hb->AddChild<UI::Text>(label)->GetSlotAs<UI::LinearSlot>()
                 .SizePolicy(ESizePolicy::kFill, ESizePolicy::kAuto).FillRate(GetLabelFillRate(1)).Margin(kDefaultLabelMargin);
@@ -344,15 +399,18 @@ namespace Ailu
                 .FillRate(GetInputFillRate(1));
             dropdown->SetAllowNone(allow_none);
             dropdown->SetSelectedGuid(property->Get<Guid>(instance));
-            dropdown->_on_object_asset_selected += [property, instance, params](const Guid &guid, const Ref<Object> &)
+            dropdown->_on_object_asset_selected += [property, instance, bound](const Guid &guid, const Ref<Object> &)
             {
-                CompositeBuilder::SetPropertyValue(property, instance, guid, params);
+                bound.Set(property, instance, guid);
             };
             auto *field = hb.get();
-            hb->AddPropertyObserver(std::move(property->AddObserver(instance, [field, property, instance](void *)
+            hb->AddPropertyObserver(std::move(property->AddObserver(instance, [field, property, instance, bound](void *)
             {
+                void *target = bound.Resolve(instance);
+                if (target == nullptr)
+                    return;
                 if (auto *asset_dropdown = field->ChildAt(1)->As<UI::ObjectAssetDropdown>(); asset_dropdown != nullptr)
-                    asset_dropdown->SetSelectedGuid(property->Get<Guid>(instance));
+                    asset_dropdown->SetSelectedGuid(property->Get<Guid>(target));
             })));
             return hb;
         }
@@ -363,6 +421,7 @@ namespace Ailu
             using Traits = VectorTraits<VecT>;
             using Scalar = typename Traits::Scalar;
             constexpr int N = Traits::kDimension;
+            const BoundParams bound(params);
 
             auto hb = MakeRef<UI::HorizontalBox>();
             auto label_text = hb->AddChild<UI::Text>(label);
@@ -380,24 +439,27 @@ namespace Ailu
                     input->SetIntegerMode();
 
                 input->_on_content_changed +=
-                        [property, instance, i, params](String content)
+                        [property, instance, i, bound](String content)
                 {
+                    void *target = bound.Resolve(instance);
+                    if (target == nullptr)
+                        return;
                     if constexpr (std::is_same_v<Scalar, float>)
                     {
                         if (auto v = StringUtils::ParseFloat(content))
                         {
-                            auto vec = property->Get<VecT>(instance);
+                            auto vec = property->Get<VecT>(target);
                             Traits::Set(vec, i, *v);
-                            CompositeBuilder::SetPropertyValue(property, instance, vec, params);
+                            bound.Set(property, instance, vec);
                         }
                     }
                     else
                     {
                         if (auto v = StringUtils::ParseInt32(content))
                         {
-                            auto vec = property->Get<VecT>(instance);
+                            auto vec = property->Get<VecT>(target);
                             Traits::Set(vec, i, *v);
-                            CompositeBuilder::SetPropertyValue(property, instance, vec, params);
+                            bound.Set(property, instance, vec);
                         }
                     }
                 };
@@ -406,9 +468,12 @@ namespace Ailu
             auto *field = hb.get();
             hb->AddPropertyObserver(
                     property->AddObserver(instance,
-                                          [field, property, instance](void *)
+                                          [field, property, instance, bound](void *)
                                           {
-                                              auto vec = property->Get<VecT>(instance);
+                                              void *target = bound.Resolve(instance);
+                                              if (target == nullptr)
+                                                  return;
+                                              auto vec = property->Get<VecT>(target);
                                               for (int i = 0; i < Traits::kDimension; ++i)
                                               {
                                                   auto value = Traits::Get(vec, i);
@@ -433,6 +498,7 @@ namespace Ailu
         template<typename T>
         Ref<UIElement> BuildScaleFieldImpl(const String &label, PropertyInfo *property, void *instance, CompositeBuilder::Params *params)
         {
+            const BoundParams bound(params);
             auto hb = MakeRef<UI::HorizontalBox>();
             hb->AddChild<UI::Text>(label)->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto).Margin(kDefaultLabelMargin);
             auto data = property->Get<T>(instance);
@@ -450,29 +516,32 @@ namespace Ailu
                 input_block->SetDragStep(float_params->_step);
             if constexpr (std::is_floating_point_v<T>)
             {
-                input_block->_on_content_changed += [property, instance, params](String content)
+                input_block->_on_content_changed += [property, instance, bound](String content)
                 {
                     if (auto opt = StringUtils::ParseFloat(content); opt.has_value())
                     {
-                        CompositeBuilder::SetPropertyValue(property, instance, static_cast<T>(opt.value()), params);
+                        bound.Set(property, instance, static_cast<T>(opt.value()));
                     }
                 };
             }
             else
             {
-                input_block->_on_content_changed += [property, instance, params](String content)
+                input_block->_on_content_changed += [property, instance, bound](String content)
                 {
                     if (auto opt = StringUtils::ParseInt32(content); opt.has_value())
                     {
-                        CompositeBuilder::SetPropertyValue(property, instance, static_cast<T>(opt.value()), params);
+                        bound.Set(property, instance, static_cast<T>(opt.value()));
                     }
                 };
             }
 
             auto *field = hb.get();
-            hb->AddPropertyObserver(std::move(property->AddObserver(instance, [field, property, instance](void *)
-            { 
-                auto data = property->Get<T>(instance);
+            hb->AddPropertyObserver(std::move(property->AddObserver(instance, [field, property, instance, bound](void *)
+            {
+                void *target = bound.Resolve(instance);
+                if (target == nullptr)
+                    return;
+                auto data = property->Get<T>(target);
                 auto input_x = field->ChildAt(1)->As<UI::InputBlock>();
                 String text;
                 if constexpr (std::is_floating_point_v<T>)
@@ -486,6 +555,7 @@ namespace Ailu
         template<typename T>
         Ref<UIElement> BuildRangeFieldImpl(const String &label, PropertyInfo *property, void *instance, Vector2f range, CompositeBuilder::Params *params)
         {
+            const BoundParams bound(params);
             auto hb = MakeRef<UI::HorizontalBox>();
             hb->AddChild<UI::Text>(label)->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto).Margin(kDefaultLabelMargin);
             auto data = property->Get<T>(instance);
@@ -501,21 +571,24 @@ namespace Ailu
                 input_block->SetIntegerMode();
             else if (auto *float_params = dynamic_cast<FloatFieldParams *>(params); float_params != nullptr)
                 input_block->SetDragStep(float_params->_step);
-            slider->_on_value_change += [property, instance, params](f32 v)
+            slider->_on_value_change += [property, instance, bound](f32 v)
             {
-                CompositeBuilder::SetPropertyValue(property, instance, static_cast<T>(v), params);
+                bound.Set(property, instance, static_cast<T>(v));
             };
-            input_block->_on_content_changed += [property, instance, params](String content)
+            input_block->_on_content_changed += [property, instance, bound](String content)
             {
                 if (auto value = ParseNumericFieldValue<T>(content); value.has_value())
                 {
-                    CompositeBuilder::SetPropertyValue(property, instance, value.value(), params);
+                    bound.Set(property, instance, value.value());
                 }
             };
             auto *field = hb.get();
-            hb->AddPropertyObserver(std::move(property->AddObserver(instance, [field, property, instance](void *)
-            { 
-                auto data = property->Get<T>(instance);
+            hb->AddPropertyObserver(std::move(property->AddObserver(instance, [field, property, instance, bound](void *)
+            {
+                void *target = bound.Resolve(instance);
+                if (target == nullptr)
+                    return;
+                auto data = property->Get<T>(target);
                 auto slider = field->ChildAt(1)->As<UI::Slider>();
                 auto input = field->ChildAt(2)->As<UI::InputBlock>();
                 slider->SetValue(static_cast<f32>(data), false);
@@ -533,21 +606,21 @@ namespace Ailu
             return value;
         }
 
-        static void SetEnumValue(PropertyInfo *property, void *instance, u64 value, CompositeBuilder::Params *params)
+        static void SetEnumValue(PropertyInfo *property, void *instance, u64 value, const BoundParams &bound)
         {
             switch (property->GetType()->Size())
             {
                 case sizeof(u8):
-                    CompositeBuilder::SetPropertyValue(property, instance, static_cast<u8>(value), params);
+                    bound.Set(property, instance, static_cast<u8>(value));
                     break;
                 case sizeof(u16):
-                    CompositeBuilder::SetPropertyValue(property, instance, static_cast<u16>(value), params);
+                    bound.Set(property, instance, static_cast<u16>(value));
                     break;
                 case sizeof(u32):
-                    CompositeBuilder::SetPropertyValue(property, instance, static_cast<u32>(value), params);
+                    bound.Set(property, instance, static_cast<u32>(value));
                     break;
                 case sizeof(u64):
-                    CompositeBuilder::SetPropertyValue(property, instance, value, params);
+                    bound.Set(property, instance, value);
                     break;
                 default:
                     LOG_WARNING("Unsupported enum size: {}", property->GetType()->Size());
@@ -561,6 +634,7 @@ namespace Ailu
             if (enum_type == nullptr)
                 return nullptr;
 
+            const BoundParams bound(params);
             auto hb = MakeRef<UI::HorizontalBox>();
             hb->AddChild<UI::Text>(label)->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto).Margin(kDefaultLabelMargin);
 
@@ -587,20 +661,23 @@ namespace Ailu
             }
             dropdown->SetSelectedIndex(selected_index);
 
-            dropdown->_on_selected_changed += [property, instance, params, enum_type](i32 idx)
+            dropdown->_on_selected_changed += [property, instance, bound, enum_type](i32 idx)
             {
                 const auto &names = enum_type->GetEnumNames();
                 if (idx < 0 || idx >= static_cast<i32>(names.size()))
                     return;
                 const i32 value = enum_type->GetIndexByName(*names[idx]);
                 if (value >= 0)
-                    SetEnumValue(property, instance, static_cast<u32>(value), params);
+                    SetEnumValue(property, instance, static_cast<u32>(value), bound);
             };
 
             auto *field = hb.get();
-            hb->AddPropertyObserver(std::move(property->AddObserver(instance, [field, property, instance](void *)
+            hb->AddPropertyObserver(std::move(property->AddObserver(instance, [field, property, instance, bound](void *)
             {
-                const u64 data = GetEnumValue(property, instance);
+                void *target = bound.Resolve(instance);
+                if (target == nullptr)
+                    return;
+                const u64 data = GetEnumValue(property, target);
                 const auto *et = dynamic_cast<const Enum *>(property->GetType());
                 if (et == nullptr)
                     return;
@@ -687,6 +764,7 @@ namespace Ailu
             };
             s_builders[StaticClass<bool>()] = [](const String &label, PropertyInfo *property, void *instance, Params *params) -> Ref<UIElement>
             {
+                const BoundParams bound(params);
                 auto hb = MakeRef<UI::HorizontalBox>();
                 hb->AddChild<UI::Text>(label)->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto).Margin(kDefaultLabelMargin);
                 auto data = property->Get<bool>(instance);
@@ -694,14 +772,17 @@ namespace Ailu
                 checkbox->GetSlotAs<UI::LinearSlot>().Margin({10.0f, 0.0f, 2.0f, 2.0f}).CrossAlignment(UI::EAlignment::kRight)
                         .SizePolicy(UI::ESizePolicy::kAuto, UI::ESizePolicy::kAuto);
                 checkbox->SetChecked(data);
-                checkbox->_on_click += [property, instance, params](bool v)
+                checkbox->_on_click += [property, instance, bound](bool v)
                 {
-                    SetPropertyValue(property, instance, v, params);
+                    bound.Set(property, instance, v);
                 };
                 auto *field = hb.get();
-                hb->AddPropertyObserver(std::move(property->AddObserver(instance, [field, property, instance](void *)
-                { 
-                    auto data = property->Get<bool>(instance);
+                hb->AddPropertyObserver(std::move(property->AddObserver(instance, [field, property, instance, bound](void *)
+                {
+                    void *target = bound.Resolve(instance);
+                    if (target == nullptr)
+                        return;
+                    auto data = property->Get<bool>(target);
                     auto checkbox = field->ChildAt(1)->As<UI::CheckBox>();
                     checkbox->SetChecked(data);
                 })));
@@ -713,20 +794,24 @@ namespace Ailu
                     return BuildObjectAssetField(label, property, instance, params, asset_params->_object_type, asset_params->_allow_none);
                 if (property->Name() == "_texture_guid")
                     return BuildObjectAssetField(label, property, instance, params, Render::Texture2D::StaticType(), true);
+                const BoundParams bound(params);
                 auto hb = MakeRef<UI::HorizontalBox>();
                 hb->AddChild<UI::Text>(label)->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto).Margin(kDefaultLabelMargin);
                 auto data = property->Get<String>(instance);
                 auto input_block = hb->AddChild<UI::InputBlock>(data);
                 input_block->GetSlotAs<UI::LinearSlot>().Margin({2.0f, 0.0f, 2.0f, 2.0f}).SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto)
                         .FillRate(GetInputFillRate(3));
-                input_block->_on_content_changed += [property, instance, params](String content)
+                input_block->_on_content_changed += [property, instance, bound](String content)
                 {
-                    SetPropertyValue(property, instance, content, params);
+                    bound.Set(property, instance, content);
                 };
                 auto *field = hb.get();
-                hb->AddPropertyObserver(std::move(property->AddObserver(instance, [field, property, instance](void *)
+                hb->AddPropertyObserver(std::move(property->AddObserver(instance, [field, property, instance, bound](void *)
                 {
-                    auto data = property->Get<String>(instance);
+                    void *target = bound.Resolve(instance);
+                    if (target == nullptr)
+                        return;
+                    auto data = property->Get<String>(target);
                     auto input_x = field->ChildAt(1)->As<UI::InputBlock>();
                     input_x->SetContent(data, false);
                 })));

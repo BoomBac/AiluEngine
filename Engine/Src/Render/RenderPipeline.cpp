@@ -177,6 +177,8 @@ namespace Ailu::Render
         GraphicsContext::Get().ProcessPendingShaderUpdates();
         GraphicsContext::Get().CollectDeferredGpuResources();
         auto &context = GraphicsContext::Get();
+        // Apply window extents before reserving a frame; an active producer defers destructive resize boundaries.
+        context.ApplyPendingSwapChainResizes();
         const u64 frame_index = context.ReserveSubmissionFrame();
         struct FrameReservationGuard
         {

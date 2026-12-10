@@ -20,50 +20,67 @@ namespace Ailu
     {
         namespace
         {
-            void MarkPropertyDirty(ECS::ScriptPropertyData &property)
+            void MarkPropertyDirty(const ComponentEditorContext &context, ECS::ScriptPropertyData &property)
             {
                 property._is_override = true;
-                SceneMgr::Get().MarkCurSceneDirty();
+                context.MarkSceneDirty();
             }
 
-            void AddVectorPropertyRows(UIElement *parent, ECS::ScriptPropertyData &property, int dimension)
+            ECS::ScriptPropertyData *ResolveScriptProperty(const ComponentEditorContext &context, u32 property_index)
+            {
+                auto *script_comp = context.ResolveComponent<ECS::ScriptComponent>();
+                if (script_comp == nullptr || property_index >= script_comp->_properties.size())
+                    return nullptr;
+                return &script_comp->_properties[property_index];
+            }
+
+            void AddVectorPropertyRows(UIElement *parent, const ComponentEditorContext &context, u32 property_index,
+                                       const ECS::ScriptPropertyData &property, int dimension)
             {
                 static constexpr Array<const char *, 4> kAxisNames = {"X", "Y", "Z", "W"};
                 for (int axis = 0; axis < dimension; ++axis)
                 {
                     AddFloatInputRow(parent, std::format("{} {}", property._name, kAxisNames[axis]),
-                                     std::format("{:.3f}", property._vector_value[axis]), [&property, axis](f32 value)
+                                     std::format("{:.3f}", property._vector_value[axis]),
+                                     [context, property_index, axis](f32 value)
                     {
-                        if (property._vector_value[axis] == value) return;
-                        property._vector_value[axis] = value;
-                        MarkPropertyDirty(property);
+                        auto *target = ResolveScriptProperty(context, property_index);
+                        if (target == nullptr || target->_vector_value[axis] == value)
+                            return;
+                        target->_vector_value[axis] = value;
+                        MarkPropertyDirty(context, *target);
                     });
                 }
             }
 
-            void AddAssetPropertyRow(UIElement *parent, ECS::ScriptPropertyData &property)
+            void AddAssetPropertyRow(UIElement *parent, const ComponentEditorContext &context, u32 property_index,
+                                     const ECS::ScriptPropertyData &property)
             {
                 const Type *type = ScriptAssetValue::ResolveType(property._asset_type);
                 if (type == nullptr)
                 {
                     const String guid = property._guid_value == Guid::EmptyGuid() ? String{} : property._guid_value.ToString();
-                    AddTextInputRow(parent, property._name, guid, [&property](const String &value)
+                    AddTextInputRow(parent, property._name, guid, [context, property_index](const String &value)
                     {
                         const Guid guid(value);
-                        if (property._guid_value == guid) return;
-                        property._guid_value = guid;
-                        MarkPropertyDirty(property);
+                        auto *target = ResolveScriptProperty(context, property_index);
+                        if (target == nullptr || target->_guid_value == guid)
+                            return;
+                        target->_guid_value = guid;
+                        MarkPropertyDirty(context, *target);
                     });
                     return;
                 }
 
                 auto *dropdown = AddObjectAssetDropdownRow(parent, property._name, type, property._guid_value);
                 dropdown->Name("ScriptProperty:" + property._name);
-                dropdown->_on_object_asset_selected += [&property](const Guid &guid, const Ref<Object> &)
+                dropdown->_on_object_asset_selected += [context, property_index](const Guid &guid, const Ref<Object> &)
                 {
-                    if (property._guid_value == guid) return;
-                    property._guid_value = guid;
-                    MarkPropertyDirty(property);
+                    auto *target = ResolveScriptProperty(context, property_index);
+                    if (target == nullptr || target->_guid_value == guid)
+                        return;
+                    target->_guid_value = guid;
+                    MarkPropertyDirty(context, *target);
                 };
             }
         }// namespace
@@ -74,23 +91,19 @@ namespace Ailu
             if (comp == nullptr || context._content == nullptr)
                 return;
 
-            auto entity = context._entity;
+            const ComponentEditorContext editor_context = context;
+            const auto entity = context._entity;
 
-            auto assign_script_asset = [entity, request_rebuild = context._request_rebuild](const Guid &script_asset)
+            auto assign_script_asset = [editor_context, entity](const Guid &script_asset)
             {
-                auto *scene = SceneMgr::Get().ActiveScene();
-                if (scene == nullptr)
+                auto *script_comp = editor_context.ResolveComponent<ECS::ScriptComponent>();
+                if (script_comp == nullptr || editor_context._scene == nullptr || script_comp->_script_asset == script_asset)
                     return;
-                auto &r = scene->GetRegister();
-                auto *script_comp = r.GetComponent<ECS::ScriptComponent>(entity);
-                if (script_comp == nullptr || script_comp->_script_asset == script_asset)
-                    return;
-                ScriptSystem::Get().DestroyComponent(scene, entity, *script_comp);
+                ScriptSystem::Get().DestroyComponent(editor_context._scene, entity, *script_comp);
                 script_comp->_script_asset = script_asset;
                 script_comp->_properties.clear();
-                SceneMgr::Get().MarkCurSceneDirty();
-                if (request_rebuild)
-                    request_rebuild();
+                editor_context.MarkSceneDirty();
+                editor_context.RequestRebuild();
             };
 
             auto *script_dropdown = Editor::AddObjectAssetDropdownRow(context._content, "Script Asset", ScriptAsset::StaticType(),
@@ -117,66 +130,77 @@ namespace Ailu
             //hint->GetSlotAs<LinearSlot>().Margin({2.0f, 0.0f, 2.0f, 2.0f});
 
             ScriptSystem::Get().SynchronizeComponentProperties(*comp);
-            for (ECS::ScriptPropertyData &property : comp->_properties)
+            for (u32 property_index = 0u; property_index < comp->_properties.size(); ++property_index)
             {
+                ECS::ScriptPropertyData &property = comp->_properties[property_index];
                 if (property._is_orphan)
                     continue;
 
                 switch (property._type)
                 {
                 case ECS::EScriptPropertyType::kBool:
-                    AddCheckBoxRow(context._content, property._name, property._bool_value)->_on_click += [&property](bool value)
+                    AddCheckBoxRow(context._content, property._name, property._bool_value)->_on_click += [editor_context, property_index](bool value)
                     {
-                        if (property._bool_value == value) return;
-                        property._bool_value = value;
-                        MarkPropertyDirty(property);
+                        auto *target = ResolveScriptProperty(editor_context, property_index);
+                        if (target == nullptr || target->_bool_value == value)
+                            return;
+                        target->_bool_value = value;
+                        MarkPropertyDirty(editor_context, *target);
                     };
                     break;
                 case ECS::EScriptPropertyType::kInt:
-                    AddTextInputRow(context._content, property._name, std::to_string(property._int_value), [&property](const String &content)
+                    AddTextInputRow(context._content, property._name, std::to_string(property._int_value), [editor_context, property_index](const String &content)
                     {
                         if (const auto value = StringUtils::ParseInt32(content); value.has_value())
                         {
-                            if (property._int_value == value.value()) return;
-                            property._int_value = value.value();
-                            MarkPropertyDirty(property);
+                            auto *target = ResolveScriptProperty(editor_context, property_index);
+                            if (target == nullptr || target->_int_value == value.value())
+                                return;
+                            target->_int_value = value.value();
+                            MarkPropertyDirty(editor_context, *target);
                         }
                     });
                     break;
                 case ECS::EScriptPropertyType::kFloat:
-                    AddFloatInputRow(context._content, property._name, std::format("{:.3f}", property._float_value), [&property](f32 value)
+                    AddFloatInputRow(context._content, property._name, std::format("{:.3f}", property._float_value), [editor_context, property_index](f32 value)
                     {
-                        if (property._float_value == value) return;
-                        property._float_value = value;
-                        MarkPropertyDirty(property);
+                        auto *target = ResolveScriptProperty(editor_context, property_index);
+                        if (target == nullptr || target->_float_value == value)
+                            return;
+                        target->_float_value = value;
+                        MarkPropertyDirty(editor_context, *target);
                     });
                     break;
                 case ECS::EScriptPropertyType::kString:
-                    AddTextInputRow(context._content, property._name, property._string_value, [&property](const String &value)
+                    AddTextInputRow(context._content, property._name, property._string_value, [editor_context, property_index](const String &value)
                     {
-                        if (property._string_value == value) return;
-                        property._string_value = value;
-                        MarkPropertyDirty(property);
+                        auto *target = ResolveScriptProperty(editor_context, property_index);
+                        if (target == nullptr || target->_string_value == value)
+                            return;
+                        target->_string_value = value;
+                        MarkPropertyDirty(editor_context, *target);
                     });
                     break;
-                case ECS::EScriptPropertyType::kVector2: AddVectorPropertyRows(context._content, property, 2); break;
-                case ECS::EScriptPropertyType::kVector3: AddVectorPropertyRows(context._content, property, 3); break;
+                case ECS::EScriptPropertyType::kVector2: AddVectorPropertyRows(context._content, editor_context, property_index, property, 2); break;
+                case ECS::EScriptPropertyType::kVector3: AddVectorPropertyRows(context._content, editor_context, property_index, property, 3); break;
                 case ECS::EScriptPropertyType::kVector4:
-                case ECS::EScriptPropertyType::kColor: AddVectorPropertyRows(context._content, property, 4); break;
+                case ECS::EScriptPropertyType::kColor: AddVectorPropertyRows(context._content, editor_context, property_index, property, 4); break;
                 case ECS::EScriptPropertyType::kEntity:
                 case ECS::EScriptPropertyType::kAsset:
                 {
                     if (property._type == ECS::EScriptPropertyType::kAsset)
-                        AddAssetPropertyRow(context._content, property);
+                        AddAssetPropertyRow(context._content, editor_context, property_index, property);
                     else
                     {
                         const String guid = property._guid_value == Guid::EmptyGuid() ? String{} : property._guid_value.ToString();
-                        AddTextInputRow(context._content, property._name, guid, [&property](const String &value)
+                        AddTextInputRow(context._content, property._name, guid, [editor_context, property_index](const String &value)
                         {
                             const Guid guid(value);
-                            if (property._guid_value == guid) return;
-                            property._guid_value = guid;
-                            MarkPropertyDirty(property);
+                            auto *target = ResolveScriptProperty(editor_context, property_index);
+                            if (target == nullptr || target->_guid_value == guid)
+                                return;
+                            target->_guid_value = guid;
+                            MarkPropertyDirty(editor_context, *target);
                         });
                     }
                     break;

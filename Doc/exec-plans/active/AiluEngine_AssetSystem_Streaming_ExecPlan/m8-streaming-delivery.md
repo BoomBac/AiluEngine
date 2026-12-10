@@ -1,6 +1,6 @@
 # M8 — Streaming Editor, Automation & End-to-End Delivery
 
-> 前置：M7 PASS。不得增加超出 M7 scope 的策略；此阶段只完善易用性、可观测性和验收。
+> 前置：M7 USER RELEASED WITH GAPS（2026-12-09 用户明确放行）；原渲染/GPU/性能缺口保留，不记作 PASS。本轮用户明确授权增加场景默认/继承/集中配置组的 authoring 语义；继续复用 M7 调度与安全子树，不做空间分区。
 
 ## Purpose / Scope / Non-goals
 
@@ -14,9 +14,16 @@ M7 已实现 Streaming API、SceneAssetDocument/SceneMgr、Editor Inspector/Scen
 
 ### 1. Editor authoring
 
-在现有场景设置加入 `Enable Streaming`（默认关闭）、默认距离及预算参数；Inspector 选定 scene root 的一级实体，显示其 group root、成员数量、Policy（AlwaysLoaded/Distance/Manual）、Load Distance、Unload Distance、Baked World Bounds / Validity。子实体显示继承的组配置，不允许在子实体设置冲突策略。对非法动态组件、Prefab 跨组、缺失 bounds 提供具体 GUID/组件/修复提示。Bounds 可通过现有 gizmo 设施绘制，不造新 renderer。修改走已有 Undo/Redo、dirty/structure revision、document capture；禁止直接改 runtime scheduler 代替 authoring 持久化。旧场景不开 streaming 仍正常显示/保存。
+**2026-12-09 用户授权调整**：以 Scene Settings 窗口作为场景级设置入口，Streaming 为第一批业务设置，统一启用、默认策略、默认距离及预算。
+普通实体默认继承，不在每个实体 Inspector 复制场景设置。Inspector 显示 effective policy/归属配置组/来源/安全常驻原因，提供少量显式例外和恢复继承入口；子实体继承其原子子树根。
+命名配置组集中维护多个原子子树根的策略与成员；按选择创建/加入/移出组，支持多个实体/子树的批量策略/距离/恢复继承。多选显示 mixed，不把未编辑字段统一覆盖。
+批量操作先解析并去重根、检查全部输入后提交，失败不留下部分变化或脏/Undo记录；一次操作为一次 Undo/Redo。
+旧场景缺少新字段时保持常驻/eager兼容；已有显式策略优先于新默认。集中配置组不合并调度单元，每个子树仍按独立 baked bounds 调度。
 
-提供 `Rebuild Streaming Bounds`（单组/全场景，复用已有 bounds 计算与 editor 进度）及 `Validate Streaming`（CPU-only 文档校验/Build 校验共享，输出错误列表）。若已有编辑保存时可靠自动烘焙，按钮仍仅用于显式重算/诊断，不重复实现算法。必须保留原 scene/Prefab Save/Apply 语义，不把 runtime 部分场景覆盖编辑全量文件；streaming runtime 不允许作为完整场景 Save 的数据源。
+配置解析与校验由 SceneStreamingSystem 的纯文档入口共享，Editor/Agent 使用同一 authoring 操作。继承场景默认的已知动态不安全子树保持常驻并显示具体原因；显式配置不绕过静态安全、Prefab及实体引用约束。
+提供共享的 Rebuild Streaming Bounds（单组/全场景）和 Validate Streaming；修改走现有 Undo/Redo、dirty/revision、document capture。
+保留 Scene/Prefab Save/Apply，partial runtime 不能作为完整 authoring Scene 保存源。Light/Dark 共用原生控件几何与语义主题；本轮不运行前台视觉/输入验收。
+具体本轮契约及必要测试见 [m8-authoring-refinement.md](m8-authoring-refinement.md)。
 
 ### 2. Scene Streaming 面板（最小可用）
 
@@ -36,8 +43,9 @@ Group GUID/Name      Policy       State       Distance    Count    Error
 
 | Command (建议 canonical 名称，若既有同义命令则扩展) | 输入 / 输出 / 约束 |
 |---|---|
-| `scene.streaming.configure` | 场景启用、预算/scan interval；校验非负范围；编辑持久配置与 runtime override 明确区分 |
-| `scene.streaming.set_policy` | scene GUID + entity GUID + policy/距离；解析 group，返回 effective policy / error；仅 authoring，Undo/Dirty |
+| `scene.streaming.configure` | 场景启用、默认策略/距离、预算/scan interval；持久配置与 runtime override 明确区分，runtime拒绝改默认策略 |
+| `scene.streaming.set_policy` | scene GUID + 单个或批量entity GUID + policy/可选距离；子实体归一到根并去重，支持inherit，返回effective policy/source |
+| `scene.streaming.groups` | 命名配置组list/create/update/remove/assign/unassign；成员为原子根，批量全或无提交，一次Undo |
 | `scene.streaming.validate` | 返回非法 group GUID、成员/组件/Bounds，CPU-only，无实例化 |
 | `scene.streaming.request_load` | runtime scene instance id + entity GUID → request id + group GUID/state |
 | `scene.streaming.request_unload` | 释放调用方 request id；不强制破坏其他需求，返回 remaining demand |
@@ -87,3 +95,18 @@ Group GUID/Name      Policy       State       Distance    Count    Error
 ## Outcomes / Next
 
 B PHASE PASSED 后交付完整系统。未来空间分区只改变 group selection/index，磁盘 scene chunk 只改变 document storage；均复用当前实例化和驻留机制。未做动态状态恢复必须在长期文档中明确，不能把静态 streaming 宣称为完整大世界系统。
+
+## Current Milestone / Progress / Decision Log / Resume Protocol
+
+2026-12-09：M8 IN PROGRESS，当前 master 实现。用户要求集中编译、必要后台测试、禁止前台测试；当前身份/证据及实际结果以 progress.md 为准。
+恢复只读 README.md、progress.md、本文件与相关源码。未测视觉/GPU/交付门槛保持未完成；不因实现完成归档计划，不提交或推送。
+
+## Implementation / necessary background outcome — 2026-12-09
+
+配置持久化、Inspector authoring/Undo、bounds/validation、原生诊断面板与 Automation API 已实现。共同 capture 拒绝部分 streaming runtime 保存源。
+Debug 产品和必要 smoke 构建 PASS；CPU 核心337 checks、Automation42 checks、BuildGraph PASS。详细修复/身份/未测门槛见 [m8-validation.md](m8-validation.md)。
+本轮不运行前台测试；上列完整 Acceptance Criteria 保持未勾选，不能以后台子集替代。M8 IN PROGRESS，不归档、不提交、不推送。
+
+## Authoring refinement current state
+
+本轮当前状态与基线以 progress.md 和 m8-authoring-refinement.md 为准。旧337/42/BuildGraph结果保留历史身份，不覆盖新增继承/分组/批量行为。

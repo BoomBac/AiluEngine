@@ -21,6 +21,7 @@ namespace Ailu::Render
 	private:
         AssetRef<ComputeShader> _ssao_computer;
 		Ref<Material> _ssao_gen;
+		Ref<Material> _debug_blit_material;
         ComputeShaderKernelId _ssao_gen_kernel = kInvalidComputeShaderKernelId;
         ComputeShaderKernelId _ssao_blur_x_kernel = kInvalidComputeShaderKernelId;
         ComputeShaderKernelId _ssao_blur_y_kernel = kInvalidComputeShaderKernelId;
@@ -40,6 +41,8 @@ namespace Ailu::Render
 		bool _is_cbr = false;
 		APROPERTY()
 		bool _is_half_res = true;
+		APROPERTY()
+		bool _is_debug_mode = false;
 	private:
 		SSAOPass _pass;
 	};

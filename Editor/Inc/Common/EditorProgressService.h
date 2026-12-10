@@ -4,6 +4,12 @@
 #include "Framework/Core/Containers/Vector.h"
 #include <memory>
 #include <mutex>
+#include <functional>
+
+namespace Ailu
+{
+    struct AssetLoadTicket;
+}
 
 namespace Ailu::Editor
 {
@@ -44,6 +50,7 @@ namespace Ailu::Editor
     public:
         ~EditorProgressService();
         EditorProgressHandle BeginTask(StringView title, u64 total = 0, bool can_cancel = false);
+        void TrackAssetLoad(const AssetLoadTicket &ticket, StringView title);
         void RequestCancel(u64 task_id);
         void DismissTask(u64 task_id);
         void GetSnapshots(Vector<ProgressSnapshot> &out_snapshots) const;
@@ -52,6 +59,9 @@ namespace Ailu::Editor
     private:
         mutable std::mutex _mutex;
         Vector<std::shared_ptr<ProgressTask>> _tasks;
+        Vector<std::function<bool()>> _asset_load_pollers;
+        EditorProgressHandle _pso_prewarm_progress;
+        bool _pso_prewarm_active = false;
         u64 _next_id = 1;
         bool _accepting = true;
     };

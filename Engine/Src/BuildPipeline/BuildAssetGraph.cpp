@@ -594,14 +594,16 @@ namespace Ailu::Build
                 {
                     return false;
                 }
-                if (document._streaming_enabled)
+                if (document._streaming_enabled || !document._streaming_groups.empty() ||
+                    document._streaming_budget._default_policy != static_cast<u8>(EEntityStreamingPolicy::kAlwaysLoaded))
                 {
                     Vector<SceneManagement::SceneStreamingGroupDescriptor> groups;
                     HashMap<Guid, Guid, GuidHasher> entity_to_root;
                     String validation_error;
                     if (!SceneManagement::SceneStreamingSystem::BuildGroupIndex(document, groups, entity_to_root, &validation_error) ||
                         !SceneManagement::SceneStreamingSystem::ValidateDocument(document, groups, entity_to_root, &validation_error) ||
-                        !ValidateStreamingSceneJsonComponents(system_path, document, groups, validation_error))
+                        (document._streaming_enabled &&
+                         !ValidateStreamingSceneJsonComponents(system_path, document, groups, validation_error)))
                     {
                         AddDiagnostic(result, "SCENE_STREAMING_INVALID", EBuildDiagnosticSeverity::kError, node._guid,
                                       system_path, {}, validation_error);

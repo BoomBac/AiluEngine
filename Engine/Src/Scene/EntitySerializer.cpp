@@ -1218,14 +1218,55 @@ namespace Ailu::SceneManagement
         return entity_doc;
     }
 
-    bool EntitySerializer::BuildSceneDocument(const Scene &scene, SceneAssetDocument &document, String *error)
+    bool EntitySerializer::ValidateStreamingComponents(const Scene &scene,
+        const Vector<SceneStreamingGroupDescriptor> &groups, String *error)
     {
+        const ECS::ComponentTypeId safe_component_types[] = {
+            ECS::TagComponent::StaticComponentTypeId(), ECS::TransformComponent::StaticComponentTypeId(),
+            ECS::CHierarchy::StaticComponentTypeId(), ECS::PersistentIdComponent::StaticComponentTypeId(),
+            ECS::StaticMeshComponent::StaticComponentTypeId()};
+        const ECS::Register &reg = scene.GetRegister();
+        for (const auto &group : groups)
+        {
+            if (group._policy == EEntityStreamingPolicy::kAlwaysLoaded)
+                continue;
+            for (size_t index = 0u; index < group._entity_guids.size(); ++index)
+            {
+                const Guid &entity_guid = group._entity_guids[index];
+                const ECS::Entity entity = scene.FindEntity(entity_guid);
+                if (!scene.IsValidEntity(entity))
+                {
+                    if (scene.IsEditorStreaming())
+                        continue;
+                    return SetEntityLoadError(error, std::format("Streaming group {} references missing runtime entity {}",
+                        group._root_guid.ToString(), entity_guid.ToString()));
+                }
+                for (const auto type : reg.GetEntityComponentTypes(entity))
+                {
+                    if (std::find(std::begin(safe_component_types), std::end(safe_component_types), type) == std::end(safe_component_types))
+                        return SetEntityLoadError(error, std::format("Streaming group {} contains unsupported runtime component {} on entity {}",
+                            group._root_guid.ToString(), ECS::GetComponentStableName(type), entity_guid.ToString()));
+                }
+            }
+        }
+        if (error)
+            error->clear();
+        return true;
+    }
+
+    bool EntitySerializer::BuildSceneDocument(const Scene &scene, SceneAssetDocument &document, String *error, bool validate_streaming)
+    {
+        if (scene.IsStreamingRuntime())
+            return SetEntityLoadError(error, "A partial streaming runtime cannot be captured as a complete authoring Scene");
+        if (scene.IsEditorStreaming() && scene.StreamingAuthoringDocument() == nullptr)
+            return SetEntityLoadError(error, "A streaming Edit Scene has no complete authoring document snapshot");
         if (error != nullptr)
             error->clear();
         try
         {
-            SceneAssetDocument doc;
-            doc._header = document._header;
+            const SceneAssetDocument *streaming_base = scene.IsEditorStreaming() ? scene.StreamingAuthoringDocument() : nullptr;
+            SceneAssetDocument doc = streaming_base != nullptr ? *streaming_base : SceneAssetDocument{};
+            doc._header = streaming_base != nullptr ? streaming_base->_header : document._header;
             if (!scene.AssetGuid().IsEmpty())
                 doc._header._guid = scene.AssetGuid().ToString();
             doc._header._asset_name = scene.Name();
@@ -1233,6 +1274,8 @@ namespace Ailu::SceneManagement
                 doc._header._asset_type = AssetTypeName(SceneAssetDocument::StaticType());
             doc._scene_format_version = SceneAssetDocument::kCurrentSceneFormatVersion;
             doc._streaming_enabled = scene.StreamingEnabled();
+            doc._streaming_budget = scene.GetStreamingBudget();
+            doc._streaming_groups = scene.StreamingGroups();
             doc._prefab_instances = scene.PrefabInstances();
             doc._game_ui_asset_guid = scene.GameUIAssetGuid().ToString();
             doc._physics3d_collision.CaptureFrom(scene.GetPhysics3DCollisionConfig());
@@ -1244,7 +1287,54 @@ namespace Ailu::SceneManagement
 
             const ECS::Register &reg = scene.GetRegister();
             const auto &tag_view = reg.View<ECS::TagComponent>();
-            doc._entities.reserve(tag_view.size() > 0u ? tag_view.size() - 1u : 0u);
+            if (streaming_base == nullptr)
+                doc._entities.reserve(tag_view.size() > 0u ? tag_view.size() - 1u : 0u);
+            HashMap<Guid, size_t, GuidHasher> document_indices;
+            document_indices.reserve(doc._entities.size() + static_cast<size_t>(scene.EntityNum()));
+            for (size_t index = 0u; index < doc._entities.size(); ++index)
+                document_indices.emplace(doc._entities[index]._entity_guid, index);
+
+            // A loaded streaming root is an atomic authoring overlay. Rows below it must match the live ECS
+            // subtree, including removals performed by transactional operations such as Prefab refresh.
+            if (streaming_base != nullptr)
+            {
+                std::unordered_set<Guid, GuidHasher> loaded_roots;
+                for (const auto &row : doc._entities)
+                {
+                    if ((!row._has_hierarchy_component || row._hierarchy_component._parent_guid.IsEmpty()) &&
+                        scene.IsValidEntity(scene.FindEntity(row._entity_guid)))
+                        loaded_roots.insert(row._entity_guid);
+                }
+
+                if (!loaded_roots.empty())
+                {
+                    HashMap<Guid, Guid, GuidHasher> parents;
+                    parents.reserve(doc._entities.size());
+                    for (const auto &row : doc._entities)
+                        if (row._has_hierarchy_component)
+                            parents.emplace(row._entity_guid, Guid(row._hierarchy_component._parent_guid));
+
+                    std::erase_if(doc._entities, [&](const SceneEntityDocument &row)
+                    {
+                        Guid cursor = row._entity_guid;
+                        size_t guard = 0u;
+                        while (!cursor.IsEmpty() && guard++ <= parents.size())
+                        {
+                            if (loaded_roots.contains(cursor))
+                                return !scene.IsValidEntity(scene.FindEntity(row._entity_guid));
+                            const auto parent = parents.find(cursor);
+                            if (parent == parents.end())
+                                break;
+                            cursor = parent->second;
+                        }
+                        return false;
+                    });
+
+                    document_indices.clear();
+                    for (size_t index = 0u; index < doc._entities.size(); ++index)
+                        document_indices.emplace(doc._entities[index]._entity_guid, index);
+                }
+            }
 
             // 预先按当前兄弟链顺序计算每个实体的 sibling index。
             HashMap<ECS::Entity, u32> entity_sibling_index;
@@ -1273,18 +1363,53 @@ namespace Ailu::SceneManagement
                 ECS::Entity entity = reg.GetEntity<ECS::TagComponent>(index);
                 if (scene.IsSceneRoot(entity))
                     continue;
+                if (scene.IsEntityPendingDelete(entity))
+                    continue;
                 const auto *tag = reg.GetComponent<ECS::TagComponent>(entity);
                 if (tag != nullptr && tag->_is_transient)
                     continue;
 
                 const auto sibling_it = entity_sibling_index.find(entity);
-                const u32 sibling_index = sibling_it != entity_sibling_index.end() ? sibling_it->second : 0u;
+                u32 sibling_index = sibling_it != entity_sibling_index.end() ? sibling_it->second : 0u;
                 SceneEntityDocument entity_doc = EntitySerializer::BuildEntityDocument(scene, entity, sibling_index);
                 if (!ValidateScenePhysics3DDocument(entity_doc, true, scene.IsEntityEnabled(entity)))
                 {
                     return SetEntityLoadError(error, "Scene document capture contains invalid physics data");
                 }
-                doc._entities.emplace_back(std::move(entity_doc));
+                if (streaming_base != nullptr)
+                {
+                    const auto existing = document_indices.find(entity_doc._entity_guid);
+                    if (existing != document_indices.end())
+                    {
+                        const auto &original = doc._entities[existing->second];
+                        if (original._has_hierarchy_component && entity_doc._has_hierarchy_component &&
+                            original._hierarchy_component._parent_guid == entity_doc._hierarchy_component._parent_guid)
+                            entity_doc._hierarchy_component._sibling_index = original._hierarchy_component._sibling_index;
+                        doc._entities[existing->second] = std::move(entity_doc);
+                    }
+                    else
+                    {
+                        // New entities append within their current parent so unloaded authored siblings keep their indices.
+                        u32 next_sibling = 0u;
+                        for (const auto &row : doc._entities)
+                        {
+                            if (row._has_hierarchy_component && entity_doc._has_hierarchy_component &&
+                                row._hierarchy_component._parent_guid == entity_doc._hierarchy_component._parent_guid)
+                                next_sibling = std::max(next_sibling, row._hierarchy_component._sibling_index + 1u);
+                        }
+                        entity_doc._hierarchy_component._sibling_index = next_sibling;
+                        document_indices.emplace(entity_doc._entity_guid, doc._entities.size());
+                        doc._entities.emplace_back(std::move(entity_doc));
+                    }
+                }
+                else
+                    doc._entities.emplace_back(std::move(entity_doc));
+            }
+
+            if (streaming_base != nullptr && !scene.StreamingEditorDeletedEntities().empty())
+            {
+                std::erase_if(doc._entities, [&](const SceneEntityDocument &row)
+                { return scene.StreamingEditorDeletedEntities().contains(row._entity_guid); });
             }
 
             for (const auto &entity_doc : doc._entities)
@@ -1342,32 +1467,24 @@ namespace Ailu::SceneManagement
 
             if (!ValidateScenePhysics3DHierarchy(doc))
                 return SetEntityLoadError(error, "Scene capture contains invalid Character hierarchy");
-            if (doc._streaming_enabled)
+            if (!doc._streaming_enabled && validate_streaming &&
+                (!doc._streaming_groups.empty() || doc._streaming_budget._default_policy !=
+                    static_cast<u8>(EEntityStreamingPolicy::kAlwaysLoaded)))
+            {
+                Vector<SceneStreamingGroupDescriptor> groups;
+                HashMap<Guid, Guid, GuidHasher> membership;
+                if (!SceneStreamingSystem::BuildGroupIndex(doc, groups, membership, error) ||
+                    !SceneStreamingSystem::ValidateDocument(doc, groups, membership, error))
+                    return false;
+            }
+            if (doc._streaming_enabled && validate_streaming)
             {
                 Vector<SceneStreamingGroupDescriptor> groups;
                 HashMap<Guid, Guid, GuidHasher> membership;
                 if (!SceneStreamingSystem::BuildGroupIndex(doc, groups, membership, error))
                     return false;
-                const ECS::ComponentTypeId safe_component_types[] = {
-                    ECS::TagComponent::StaticComponentTypeId(), ECS::TransformComponent::StaticComponentTypeId(),
-                    ECS::CHierarchy::StaticComponentTypeId(), ECS::PersistentIdComponent::StaticComponentTypeId(),
-                    ECS::StaticMeshComponent::StaticComponentTypeId()};
-                for (const auto &group : groups)
-                {
-                    if (group._policy == EEntityStreamingPolicy::kAlwaysLoaded)
-                        continue;
-                    for (const auto index : group._document_indices)
-                    {
-                        const auto &row = doc._entities[index];
-                        for (const auto type : reg.GetEntityComponentTypes(scene.FindEntity(row._entity_guid)))
-                        {
-                            if (std::find(std::begin(safe_component_types), std::end(safe_component_types), type) == std::end(safe_component_types))
-                                return SetEntityLoadError(error, std::format("Streaming group {} contains unsupported runtime component {} on entity {}",
-                                                                           group._root_guid.ToString(), ECS::GetComponentStableName(type),
-                                                                           row._entity_guid.ToString()));
-                        }
-                    }
-                }
+                if (!ValidateStreamingComponents(scene, groups, error))
+                    return false;
                 HashMap<Guid, AABB, GuidHasher> mesh_bounds;
                 for (const auto &row : doc._entities)
                 {
@@ -1382,8 +1499,22 @@ namespace Ailu::SceneManagement
                         AABB::Encapsulate(bounds, submesh_bounds);
                     mesh_bounds.emplace(mesh_guid, bounds);
                 }
-                if (!SceneStreamingSystem::BakeGroupBounds(doc, groups, mesh_bounds, error))
-                    return false;
+                std::unordered_set<Guid, GuidHasher> skip_roots;
+                if (scene.IsEditorStreaming())
+                {
+                    for (const auto &group : groups)
+                    {
+                        if (group._policy == EEntityStreamingPolicy::kDistance &&
+                            !scene.IsValidEntity(scene.FindEntity(group._root_guid)))
+                            skip_roots.insert(group._root_guid);
+                    }
+                }
+                String bounds_error;
+                SceneStreamingSystem::BakeBoundsOptions options;
+                options._skip_roots = skip_roots.empty() ? nullptr : &skip_roots;
+                options._stop_on_first_error = true;
+                if (!SceneStreamingSystem::BakeGroupBounds(doc, groups, mesh_bounds, options, &bounds_error))
+                    return SetEntityLoadError(error, bounds_error);
                 for (const auto &group : groups)
                 {
                     if (group._policy != EEntityStreamingPolicy::kDistance)

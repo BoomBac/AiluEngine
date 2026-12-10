@@ -104,13 +104,15 @@ after scene load; it is not part of the persistent scene format.
 
 ```text
 _structure_revision
+_streaming_structure_revision
 _edit_revision
 _dirty
 ```
 
 用途不同：
 
-- structure revision：实体/组件/hierarchy 等结构级变化；
+- structure revision：实体/组件/hierarchy 等结构级变化（包括 streaming 集成）；
+- streaming structure revision & `NonStreamingStructureRevision()`：将流送驻留集成与真实用户结构编辑拆分开，`QueryStructureDelta` 在 `BeginEntityMutation`/`EndEntityMutation`/`TouchStructure` 边界记录增量变更队列供 UI 等读取方合并与局部更新；
 - edit revision：用户可观察编辑变化；
 - dirty：需要保存或重新处理的状态。
 
@@ -321,9 +323,10 @@ Simulate and temporary Prefab workflows keep their original owners and explicit 
 
 SceneAssetDocument has an optional `_streaming_enabled` flag, default false, and optional root EntityStreamingSettings. Existing scenes remain eager.
 SceneAssetDocument remains the sole persistent Scene document. Transient group descriptors and the pure BuildGroupIndex/ValidateDocument/BakeGroupBounds
-operations live in SceneStreamingSystem.h/.cpp; saving and CPU-only build validation use these static functions without constructing a scheduler.
-SceneMgr owns one SceneStreamingSystem for its streaming runtime Scene, the immutable document snapshot/identity pin and a weak Scene lifetime.
-Editing instances remain complete. Enabled Play captures the current editing document and restores only demanded groups into an empty runtime Scene;
+operations live in SceneStreamingSystem.h/.cpp (with batch `BakeBoundsOptions` sharing one document entity/children index across groups); saving and CPU-only build validation use these static functions without constructing a scheduler.
+SceneMgr owns one SceneStreamingSystem for its active streamed Edit/Play instance, the immutable full-document snapshot/identity pin and a weak Scene lifetime.
+Engine hosts keep Edit Scenes eager by default. An opted-in Editor host opens streaming-enabled documents as partial Edit Scenes while retaining the complete document snapshot;
+Save overlays loaded entity state and subtree tombstones onto that complete document. Enabled Play captures this merged editing snapshot and restores only demanded groups into an empty runtime Scene;
 Player's OpenPlayerScene loads the document directly, avoiding an eager editing instance. Startup explicitly waits for initial demanded groups or fails.
 Streaming Play borrows its still-owned editing source as a read-only snapshot, validates edit/structure revisions before each integration, and copies the
 source's selected Mesh/Material/Sprite bindings only into actually created consumers before instancing runtime materials. This preserves exact retired
@@ -331,8 +334,9 @@ mesh selections and anonymous procedural bindings without cloning unloaded ECS o
 Player chooses the authored MainCamera as its source; other hosts explicitly set/clear one source through Streaming(). An absent source creates no distance demand.
 
 Each top-level entity and its complete subtree is one atomic group keyed by the root's persistent GUID. A pure document index resolves unloaded members
-without allocating ECS placeholders. Only explicitly configured Tag/Transform/Hierarchy/PersistentId/StaticMesh groups can unload. Unsupported or unknown
-components, conflicting child configuration, invalid baked distance bounds and Prefab membership crossing groups are rejected. Capture additionally checks
+without allocating ECS placeholders. Only safe Tag/Transform/Hierarchy/PersistentId/StaticMesh subtrees can unload. Scene defaults apply to these subtrees;
+known serialized dynamic content or a meshless inherited Distance subtree stays AlwaysLoaded with a required-resident reason. Explicit unsafe streaming,
+unknown components, conflicting child configuration, invalid required baked distance bounds and Prefab membership crossing groups are rejected. Capture additionally checks
 actual ECS component type IDs, so a runtime-only component omitted by document serialization cannot accidentally become streamable. Save capture bakes bounds
 from actual instance mesh bounds and authored hierarchy matrices; runtime uses the baked bounds without loading a mesh for distance queries.
 
@@ -345,8 +349,14 @@ No streaming unload forces AssetSystem eviction or GPU idle. CPU joins and exist
 
 Entity count and integration time limits are soft group budgets: a first oversized group may proceed, with recorded overrun counts. Diagnostics expose
 request/group state, scheduler time, actual creation/destruction time and the total subsequent Scene LateUpdate cost (not isolated per-subsystem timings).
-Runtime Scene hierarchy APIs reject reparenting/deleting configured streaming members outside integration. Direct ECS/component mutation remains an
-owner API responsibility and must not bypass this static-group contract. M7 runtime/visual acceptance is tracked in its active ExecPlan.
+Runtime and streamed Edit Scene hierarchy APIs reject reparenting/deleting streamed atomic members outside integration. Edit mode protects each streamed subtree so hierarchy edits cannot cross into unloaded roots; field edits remain available. Direct ECS/component mutation remains an
+owner API responsibility and must not bypass this static-group contract. Editor mode retains loaded optional roots with owner request tokens and uses a runtime-only minimum one-million-unit unload radius. M7 runtime/visual acceptance is tracked in its active ExecPlan.
+
+Streamed Edit capture merges its complete snapshot with loaded atomic subtrees and deletion tombstones. Missing live rows inside an already loaded
+subtree are removed, including transactional child replacement; unloaded subtrees retain their original rows. Streaming integration advances structure/render
+invalidation without creating authoring edits or acknowledging real unsaved changes. Asset-backed Edit materials retain ordinary Editor references; only
+Play integration creates private runtime materials. Temporary Scene editing suspends/resumes the coordinator. Simulation requires a complete Edit Scene,
+and Play cannot clone a partial instance while disabling streaming is still draining the remaining roots.
 
 Prefab restoration bundles are associated with actual live entity handles in the existing Scene ownership collection. Refresh replaces these consumer entries;
 shared group ownership survives Unpack or reparenting until every relevant actual consumer is destroyed. Temporary restore probes borrow the prepared union
@@ -355,3 +365,19 @@ without becoming Scene-lifetime demand. Failed partial Refresh may conservativel
 Asset preparation uses the single EngineRuntime-owned AssetSystem. Noncreating typed handles resolve exact retained versions; synchronous Load returns explicit residency demand.
 Scene/Prefab bundles keep their existing owner-group pins and exact versions independently of the diagnostics UI/Agent. Metadata diagnostics and unloaded inspection never
 instantiate a Scene or acquire entity dependencies. These API/diagnostic changes do not add an entity-streaming scheduler or change scene persistence.
+
+### Streaming authoring and diagnostics
+
+SceneAssetDocument optionally persists SceneStreamingBudget (default policy, concurrency, creation/destruction counts, integration time, scan interval and default load/unload distances), named configuration groups and root exceptions. The default policy is AlwaysLoaded and streaming remains disabled for old scenes. EntityStreamingSettings defaults to Inherit. Legacy explicit policies 0/1/2 and their explicit distances retain their meaning; Inherit uses value 3. Pure inherited settings are omitted, while explicit AlwaysLoaded and custom-distance exceptions survive serialization. Disabling streaming selects eager loading while retaining dormant settings. Root identities, membership and settings remain validated while disabled; enabling additionally validates actual streamable components and required bounds. SceneMgr transfers the captured budget to the runtime coordinator. Runtime budget overrides do not mutate the authored document and cannot change its resolved default policy.
+
+Policy precedence is a root's explicit exception, its named configuration group, then the Scene default. A configuration group contains values and root GUIDs, without merging their atomic lifecycle or bounds; each subtree schedules independently. Children inherit their top-level root. Effective snapshots report the source, configuration group and required-resident reason. Required Mesh assets with missing/unusable bounds remain actionable validation errors; the safety fallback does not hide capture failures or actual runtime-only components omitted by serialization. No automatic spatial partition is performed.
+
+SceneStreamingAuthoring is the shared Editor service for complete authored-state validation, settings, named groups, batch field patches and explicit bounds rebuild. Selection normalizes descendants to top-level roots and deduplicates them. Empty mutation selections are rejected. Candidate state is fully validated before mutation; a failed or unchanged operation does not dirty the Scene or add history. Batch patches preserve unspecified per-root fields. Restore Inherit clears policy and custom-distance exceptions while retaining derived bounds. Derived bounds-only rows are not genuine exceptions and do not prevent ordinary root deletion/reparenting; explicit exceptions and configured membership must be removed before incompatible hierarchy edits. Prepared document restore and scheduler integration use the existing validated entity-mutation transaction, which permits attaching/removing configured roots internally; callers of that owner API remain responsible for its validation contract.
+
+Scene Settings is a native Dock window whose first settings section is streaming. It provides Scene defaults/budgets, centralized group membership and batch root exceptions. ObjectDetail shows a compact effective/mixed summary and opens Scene Settings. Native edits use the existing g_pCommandMgr history; Automation uses its existing command adapter over the same business functions. One operation stores one whole authored-state command, whose expected-state comparison supports consecutive Undo/Redo. A dedicated streaming authoring revision invalidates value-only views without rebuilding them for unrelated runtime updates. Capture and CPU-only Build validation reuse SceneStreamingSystem's pure group/bounds/validation functions; authoring inspection never creates an unloaded ECS placeholder. EntitySerializer rejects capturing a partial streaming runtime as a complete authoring document, in addition to SceneMgr's editing-instance Save checks.
+
+Scene Streaming is a native Dock panel with low-frequency value-only group snapshots, manual demand tokens, retry, dependency diagnostics and a distance-source freeze. It releases its own demand on close/instance change. Group/member/dependency GUIDs, effective policy/distances, request generation and failure messages come from the coordinator; document entity count, actual ECS count and loaded dependency count remain scene-local. Asset resident/pin/retirement data comes from the existing AssetSystem diagnostics and remains global.
+
+Actual host source and debug source override are separate. Host updates continue during freeze. Clearing the override resumes the current actual source; with neither source present, distance demand is absent. Override revision guards prevent an old panel/session from clearing a newer override. No source operation pauses AssetSystem or creates another scheduler.
+
+The active streaming coordinator remains SceneMgr-owned. Automation runtime operations check the Scene instance ObjectId and weak lifetime, not only its persistent asset GUID. Manual load requests remain independent demand; request unload releases only the caller's token. Await-ready is a nonblocking poll and reports ready only after actual group integration. Source/build/CPU evidence and native visual/GPU acceptance remain distinct in the active ExecPlan.

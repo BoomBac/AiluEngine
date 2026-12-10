@@ -1,7 +1,10 @@
 #include "Common/EditorProgressService.h"
+#include "Framework/Common/AssetSystem.h"
+#include "Render/GraphicsPipelineStateObject.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <format>
 #include <limits>
 
 namespace Ailu::Editor
@@ -85,6 +88,49 @@ namespace Ailu::Editor
         _tasks.push_back(task);
         return EditorProgressHandle(std::move(task));
     }
+    void EditorProgressService::TrackAssetLoad(const AssetLoadTicket &ticket, StringView title)
+    {
+        if (!ticket)
+            return;
+        auto progress = BeginTask(title);
+        if (!progress.Id())
+            return;
+        progress.SetMessage("Queued");
+        std::lock_guard lock(_mutex);
+        _asset_load_pollers.emplace_back([ticket, progress]() mutable
+        {
+            const String asset_id = ticket._guid.ToString();
+            try
+            {
+                const auto status = AssetSystem::Get().QueryLoad(ticket);
+                switch (status._state)
+                {
+                case EAssetRequestState::kQueued:
+                    progress.SetMessage(std::format("Queued {}", asset_id));
+                    return false;
+                case EAssetRequestState::kLoading:
+                    progress.SetMessage(std::format("Loading {}", asset_id));
+                    return false;
+                case EAssetRequestState::kReady:
+                    progress.Complete();
+                    return true;
+                case EAssetRequestState::kFailed:
+                    progress.Fail(status._error.empty() ? "Asset load failed" : status._error);
+                    return true;
+                case EAssetRequestState::kCancelled:
+                    progress.Cancel();
+                    return true;
+                }
+            }
+            catch (const std::exception &error)
+            {
+                progress.Fail(error.what());
+                return true;
+            }
+            progress.Fail("Unknown asset load state");
+            return true;
+        });
+    }
     void EditorProgressService::RequestCancel(u64 task_id)
     {
         std::shared_ptr<ProgressTask> task;
@@ -119,6 +165,57 @@ namespace Ailu::Editor
     void EditorProgressService::Tick(f32 delta_time)
     {
         (void)delta_time;
+        {
+            std::lock_guard lock(_mutex);
+            std::erase_if(_asset_load_pollers, [](auto &poll) { return poll(); });
+        }
+        Render::PsoPrewarmStats prewarm_stats;
+        if (auto *pso_manager = Render::GraphicsPipelineStateMgr::TryGet(); pso_manager != nullptr)
+            prewarm_stats = pso_manager->GetPrewarmStats();
+        bool start_prewarm_task = false;
+        {
+            std::lock_guard lock(_mutex);
+            start_prewarm_task = prewarm_stats._seen_count != 0u && !_pso_prewarm_active && !prewarm_stats._complete;
+        }
+        if (start_prewarm_task)
+        {
+            auto progress = BeginTask("PSO recipe prewarm", prewarm_stats._seen_count);
+            if (progress.Id())
+            {
+                std::lock_guard lock(_mutex);
+                if (!_pso_prewarm_active)
+                {
+                    _pso_prewarm_progress = progress;
+                    _pso_prewarm_active = true;
+                }
+            }
+        }
+        EditorProgressHandle prewarm_progress;
+        bool prewarm_active = false;
+        {
+            std::lock_guard lock(_mutex);
+            prewarm_progress = _pso_prewarm_progress;
+            prewarm_active = _pso_prewarm_active;
+        }
+        if (prewarm_active)
+        {
+            const u64 completed = std::min(prewarm_stats._seen_count,
+                prewarm_stats._ready_count + prewarm_stats._stale_count + prewarm_stats._failed_count);
+            prewarm_progress.SetTotal(prewarm_stats._seen_count);
+            prewarm_progress.SetCompleted(completed);
+            prewarm_progress.SetMessage(std::format("Ready {} / {} | queued {}", completed, prewarm_stats._seen_count,
+                                                     prewarm_stats._queued_count));
+            if (prewarm_stats._complete)
+            {
+                prewarm_progress.SetCompleted(prewarm_stats._seen_count);
+                const String summary = std::format("{} ready, {} stale, {} failed", prewarm_stats._ready_count,
+                                                   prewarm_stats._stale_count, prewarm_stats._failed_count);
+                prewarm_progress.SetMessage(summary);
+                prewarm_stats._failed_count == 0u ? prewarm_progress.Complete() : prewarm_progress.Fail(summary);
+                std::lock_guard lock(_mutex);
+                _pso_prewarm_active = false;
+            }
+        }
         const auto now = ProgressClock::now();
         std::lock_guard lock(_mutex);
         std::erase_if(_tasks, [now](const auto &task)
@@ -145,6 +242,8 @@ namespace Ailu::Editor
             std::lock_guard lock(_mutex);
             _accepting = false;
             tasks.swap(_tasks);
+            _asset_load_pollers.clear();
+            _pso_prewarm_active = false;
         }
         for (const auto &task : tasks) RequestCancellation(*task);
     }

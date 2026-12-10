@@ -24,6 +24,7 @@
 #include "Render/Material.h"
 #include "Render/Texture.h"
 #include "Scene/Scene.h"
+#include "Scene/SceneStreamingSystem.h"
 
 #include "Objects/JsonArchive.h"
 
@@ -38,7 +39,9 @@
 #include "UI/Basic.h"
 #include "Project/ProjectManager.h"
 
+#include <algorithm>
 #include <cstdlib>
+#include <cmath>
 #include <format>
 #include <stdexcept>
 
@@ -148,6 +151,7 @@ namespace Ailu
                 Finalize();
                 return ret;
             }
+            _scene_streaming_tick_handle = _before_update.Subscribe([this] { TickSceneStreamingProgress(); });
             if (init_ctx._ui_only)
                 return InitializeLauncherShell(desc, init_ctx);
 
@@ -182,6 +186,15 @@ namespace Ailu
         void EditorApp::Finalize()
         {
             _launcher_state = EEditorLauncherState::kShuttingDown;
+            _before_update.Unsubscribe(_scene_streaming_tick_handle);
+            _scene_streaming_tick_handle = Delegate<>::kInvalidHandle;
+            _scene_streaming_progress.Cancel();
+            _scene_streaming_progress = {};
+            _scene_streaming_progress_scene_id = 0u;
+            _scene_streaming_progress_coordinator_generation = 0u;
+            _scene_streaming_progress_total = 0u;
+            _scene_streaming_progress_elapsed = 0.0f;
+            _scene_streaming_progress_failed = false;
             if (_launcher_create_in_progress || _launcher_template_close_smoke_mode)
                 _launcher_create_cancel_requested.store(true, std::memory_order_relaxed);
             if (_launcher_create_thread.joinable())
@@ -309,6 +322,112 @@ namespace Ailu
             }
 #endif
         }
+        void EditorApp::TickSceneStreamingProgress()
+        {
+            using namespace SceneManagement;
+            SceneMgr *scenes = _stage_runtime_services && !IsUIOnlyMode() ? &SceneMgr::Get() : nullptr;
+            Scene *scene = scenes != nullptr ? scenes->ActiveScene() : nullptr;
+            SceneStreamingSystem *streaming = scene != nullptr ? scenes->Streaming() : nullptr;
+            if (streaming == nullptr || (!scene->IsEditorStreaming() && !scene->IsStreamingRuntime()))
+            {
+                if (scene != nullptr && scene->ID() == _scene_streaming_progress_scene_id && !scene->StreamingEnabled() &&
+                    !scene->IsEditorStreaming() && !scene->IsStreamingRuntime())
+                {
+                    // Disabling Edit streaming drains all roots before the coordinator is retired.
+                    _scene_streaming_progress.SetCompleted(_scene_streaming_progress_total);
+                    _scene_streaming_progress.Complete();
+                }
+                else
+                    _scene_streaming_progress.Cancel();
+                _scene_streaming_progress = {};
+                _scene_streaming_progress_scene_id = 0u;
+                _scene_streaming_progress_coordinator_generation = 0u;
+                _scene_streaming_progress_total = 0u;
+                _scene_streaming_progress_elapsed = 0.0f;
+                _scene_streaming_progress_failed = false;
+                return;
+            }
+
+            Camera *source = scenes->IsPlaying() ? scene->FindMainCamera() : _p_scene_camera;
+            if (source != nullptr && std::isfinite(source->Position().x) && std::isfinite(source->Position().y) &&
+                std::isfinite(source->Position().z))
+                streaming->SetSourcePosition(source->Position());
+            else
+                streaming->ClearSource();
+
+            const u64 coordinator_generation = scenes->StreamingCoordinatorGeneration();
+            const bool changed_owner = _scene_streaming_progress_scene_id != scene->ID() ||
+                _scene_streaming_progress_coordinator_generation != coordinator_generation;
+            if (changed_owner)
+            {
+                _scene_streaming_progress.Cancel();
+                _scene_streaming_progress = {};
+                _scene_streaming_progress_scene_id = scene->ID();
+                _scene_streaming_progress_coordinator_generation = coordinator_generation;
+                _scene_streaming_progress_total = 0u;
+                _scene_streaming_progress_failed = false;
+            }
+            _scene_streaming_progress_elapsed += std::max(0.0f, TimeMgr::s_delta_time);
+            if (!changed_owner && _scene_streaming_progress_elapsed < 0.1f)
+                return;
+            _scene_streaming_progress_elapsed = 0.0f;
+
+            u64 desired = 0u;
+            u64 loaded = 0u;
+            u64 preparing = 0u;
+            u64 ready = 0u;
+            String failure;
+            for (const auto &group : streaming->GetGroups())
+            {
+                if (!group._desired)
+                    continue;
+                ++desired;
+                if (group._state == EEntityStreamingState::kLoaded)
+                    ++loaded;
+                else if (group._state == EEntityStreamingState::kReady)
+                    ++ready;
+                else if (group._state == EEntityStreamingState::kQueued || group._state == EEntityStreamingState::kLoading)
+                    ++preparing;
+                else if (group._state == EEntityStreamingState::kFailed && failure.empty())
+                    failure = std::format("{}: {}", group._name, group._error);
+            }
+            _scene_streaming_progress_total = desired;
+            if (!failure.empty())
+            {
+                if (!_scene_streaming_progress_failed)
+                {
+                    if (_scene_streaming_progress.Id() == 0u)
+                        _scene_streaming_progress = _progress_service.BeginTask("Scene streaming", desired);
+                    _scene_streaming_progress.SetTotal(desired);
+                    _scene_streaming_progress.SetCompleted(loaded);
+                    _scene_streaming_progress.Fail(failure);
+                    _scene_streaming_progress_failed = true;
+                }
+                return;
+            }
+            if (_scene_streaming_progress_failed)
+            {
+                _scene_streaming_progress = {};
+                _scene_streaming_progress_failed = false;
+            }
+            if (loaded == desired)
+            {
+                if (_scene_streaming_progress.Id() != 0u)
+                {
+                    _scene_streaming_progress.SetTotal(desired);
+                    _scene_streaming_progress.SetCompleted(loaded);
+                    _scene_streaming_progress.Complete();
+                    _scene_streaming_progress = {};
+                }
+                return;
+            }
+            if (_scene_streaming_progress.Id() == 0u)
+                _scene_streaming_progress = _progress_service.BeginTask("Scene streaming", desired);
+            _scene_streaming_progress.SetTotal(desired);
+            _scene_streaming_progress.SetCompleted(loaded);
+            _scene_streaming_progress.SetMessage(std::format("Loaded {}/{} groups; preparing {}, awaiting integration {}", loaded, desired, preparing, ready));
+        }
+
         void EditorApp::Tick(f32 delta_time)
         {
             // Application::Tick enters the main loop and does not return, so the

@@ -174,28 +174,38 @@ namespace Ailu::Editor
                 if (!_pending_before_switch || result._scene_id != _destination->ID() || result._entity != ECS::kInvalidEntity)
                     error = "pending source readback was not rejected after switching to the destination scene";
             }
-            else if (_stage == 3u)
+            else if (_stage == 2u && (result._entity != _destination_entity || result._scene_id != _destination->ID()))
+                error = "destination positive control failed after the scene switch";
+            else if (_terrain_fixture && _stage == 3u)
             {
                 if (!_pending_before_delete || !_generation_reused || result._entity != ECS::kInvalidEntity)
                     error = "pending Terrain pick was not rejected after full entity generation reuse";
             }
-            else if (_stage == 4u)
+            else if (_terrain_fixture && _stage == 4u)
             {
                 if (result._entity != _occluder || result._scene_id != _destination->ID())
                     error = "ordinary Mesh did not occlude the Terrain in the GPU pick buffer";
             }
-            else if (result._entity != _destination_entity || result._scene_id != _destination->ID())
-                error = "destination positive control failed after the scene switch";
+            else if (!_terrain_fixture && _stage == 3u && (result._entity != ECS::kInvalidEntity || result._scene_id != _destination->ID() ||
+                                                           _destination->IsValidEntity(_destination_entity)))
+                error = "picking retained the last geometry after its deletion";
             if (!error.empty())
                 return true;
-            if (_terrain_fixture && _stage == 2u)
-                Selection::SetSelection(_destination_entity);
-            if (++_stage == (_terrain_fixture ? 5u : 3u))
+            if (_stage == 2u)
+            {
+                if (_terrain_fixture)
+                    Selection::SetSelection(_destination_entity);
+                else
+                    _destination->RemoveObject(_destination_entity);
+            }
+            if (++_stage == (_terrain_fixture ? 5u : 4u))
             {
                 details = std::format("source_pick=PASS pending_before_switch={} aliased_entity={} stale_pick=REJECTED destination_pick=PASS main_thread=PASS",
                                       _pending_before_switch, _source_entity);
                 if (_terrain_fixture)
                     details += " terrain_gpu_pick=PASS generation_reuse=REJECTED mesh_occlusion=PASS";
+                else
+                    details += " delete_last_geometry=PASS empty_pick=PASS";
                 return true;
             }
             _wait_until_frame = frame + 10u;

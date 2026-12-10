@@ -556,7 +556,8 @@ namespace Ailu::Render
             if (!resource_only || admitted._params._snapshot_allocator || admitted._params._backend_payload ||
                 admitted._params._frame_completion || !admitted._params._released_temp_rts.empty() ||
                 (admitted._params._frame_id != kInvalidRenderingFrameId && !matching_setup))
-                throw std::logic_error("Only unbound resource uploads or exact reserved setup uploads may form a Prelude");
+                throw std::logic_error(std::format("Only unbound resource uploads or exact reserved setup uploads may form a Prelude: group='{}'",
+                                                   admitted._params._name));
             admitted._params._frame_id = kInvalidRenderingFrameId;
             admitted._credit = EGroupCredit::kPrelude;
             owner = nullptr;

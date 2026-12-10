@@ -1120,7 +1120,7 @@ namespace Ailu
                 desc._permission = EAutomationPermission::kExternalEffect;
                 desc._input_schema.AddParam("name", "Render feature name.", EAutomationValueType::kString, true);
                 desc._input_schema.AddParam("property_path", "Reflected property name.", EAutomationValueType::kString, true);
-                desc._input_schema.AddParam("value", "Optional value; omit to read.", EAutomationValueType::kObject);
+                desc._input_schema.AddParam("value", "Optional value; omit to read.", EAutomationValueType::kAny);
                 registry.Register("render.feature_property", std::move(desc),
                     [](EditorAutomationContext &, const AutomationObject &arguments)
                     {

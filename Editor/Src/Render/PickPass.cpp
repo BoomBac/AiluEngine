@@ -733,7 +733,12 @@ namespace Ailu
                                             on_value_get(entity, submesh_index);
                                         });
                                     });
-                GraphicsContext::Get().ExecuteCommandBuffer(cmd);
+                auto &context = GraphicsContext::Get();
+                // Input can request a pick between submission frames. Dispatch/readback cannot enter a resource-only Prelude.
+                if (context.HasProducingFrame())
+                    context.ExecuteCommandBuffer(cmd);
+                else
+                    context.ExecuteCommandBufferSync(cmd);
                 CommandBufferPool::Release(cmd);
             }
             else

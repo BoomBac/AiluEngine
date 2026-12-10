@@ -801,10 +801,12 @@ namespace Ailu
                     UpdateEntryVisual(item_root, false);
                 }
             };
-            icon->OnMouseDoubleClick() += [this, guid](UI::UIEvent &e)
+            const auto open_asset_on_double_click = [this, guid](UI::UIEvent &)
             {
                 OpenAsset(guid);
             };
+            icon->OnMouseDoubleClick() += open_asset_on_double_click;
+            text->OnMouseDoubleClick() += open_asset_on_double_click;
             _icon_content->AddChild(vb);
             {
                 icon->OnMouseDown() += [this, guid](UI::UIEvent &e)

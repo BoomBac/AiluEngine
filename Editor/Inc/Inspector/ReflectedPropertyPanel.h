@@ -31,6 +31,7 @@ namespace Ailu
                 PropertyFilter _filter;
                 PropertyChanging _on_property_changing;
                 PropertyChanged _on_property_changed;
+                std::function<void *()> _resolve_instance = {};
             };
 
             void Build(const BuildArgs &args);

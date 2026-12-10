@@ -22,6 +22,7 @@ UI 设计语言文档保存当前采纳的设计约束；其中明确区分规�
 | Memory allocation | [memory-allocation.md](memory-allocation.md) | HeapAllocator, Linear/Frame PMR resources, tagged shared ownership |
 | Scene / ECS | `scene-ecs.md` | `Engine/Inc/Scene`, ECS components/register |
 | Assets | `asset-system.md` | `AssetSystem`, `AssetRegistry`, asset documents/artifacts |
+| Scene streaming Automation | `scene-streaming-automation.md` | `scene.streaming.*` authoring and runtime commands |
 | Terrain | [terrain.md](terrain.md) | TerrainAsset, TerrainQuery, TerrainAuthoring, TerrainComponent, Editor sessions and native payload |
 | Content authoring | `content-authoring.md` | `AutomationContentService`, GameRecipe, script/sprite/prefab creation |
 | End-to-end game acceptance | `e2e-game-acceptance.md` | `E2EGameAcceptance`, `GameplayRunSession`, external fixtures (`AILU_E2E_FIXTURES`) |

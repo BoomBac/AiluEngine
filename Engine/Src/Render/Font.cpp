@@ -380,7 +380,7 @@ namespace Ailu::Render
     /*
     Vector<GlyphRenderInfo> LayoutText(const String &text, Vector2f pos, u16 font_size, Vector2f scale, Vector2f padding, Font *font)
     {
-        if (text.empty())
+        if (text.empty() || font == nullptr)
             return {};
         Vector<GlyphRenderInfo> result;
         result.reserve(text.size());
@@ -449,7 +449,7 @@ namespace Ailu::Render
         if (font && font->_raster_face)
             return LayoutRasterText(text, pos, font_size, scale, font->_raster_face,
                                     font->_raster_hinting, pixel_ratio);
-        if (text.empty())
+        if (text.empty() || font == nullptr)
             return {};
 
         TextLayoutResult result;

@@ -12,9 +12,11 @@
 #include "Scene/SceneStreamingSystem.h"
 
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 namespace
@@ -47,6 +49,172 @@ namespace
         document._header._guid = Guid::Generate().ToString();
         document._scene_format_version = SceneAssetDocument::kCurrentSceneFormatVersion;
         return document;
+    }
+
+    String RemoveJsonObjectField(String json, StringView field)
+    {
+        const String key = "\"" + String(field) + "\":";
+        const size_t key_position = json.find(key);
+        if (key_position == String::npos)
+            throw std::runtime_error("missing JSON field to remove: " + String(field));
+        size_t value_begin = key_position + key.size();
+        while (value_begin < json.size() && std::isspace(static_cast<unsigned char>(json[value_begin])))
+            ++value_begin;
+        size_t value_end = value_begin;
+        const char first = json[value_begin];
+        if (first == '{' || first == '[')
+        {
+            const char open = first;
+            const char close = open == '{' ? '}' : ']';
+            u32 depth = 0u;
+            bool in_string = false;
+            bool escaped = false;
+            for (; value_end < json.size(); ++value_end)
+            {
+                const char current = json[value_end];
+                if (in_string)
+                {
+                    if (escaped)
+                        escaped = false;
+                    else if (current == '\\')
+                        escaped = true;
+                    else if (current == '"')
+                        in_string = false;
+                    continue;
+                }
+                if (current == '"')
+                    in_string = true;
+                else if (current == open)
+                    ++depth;
+                else if (current == close && --depth == 0u)
+                {
+                    ++value_end;
+                    break;
+                }
+            }
+        }
+        else
+        {
+            while (value_end < json.size() && json[value_end] != ',' && json[value_end] != '}')
+                ++value_end;
+        }
+
+        size_t erase_begin = key_position;
+        while (erase_begin > 0u && std::isspace(static_cast<unsigned char>(json[erase_begin - 1u])))
+            --erase_begin;
+        size_t erase_end = value_end;
+        while (erase_end < json.size() && std::isspace(static_cast<unsigned char>(json[erase_end])))
+            ++erase_end;
+        if (erase_end < json.size() && json[erase_end] == ',')
+            ++erase_end;
+        else if (erase_begin > 0u && json[erase_begin - 1u] == ',')
+            --erase_begin;
+        json.erase(erase_begin, erase_end - erase_begin);
+        return json;
+    }
+
+    void CheckStreamingDocumentSerialization()
+    {
+        auto document = MakeDocument();
+        document._streaming_enabled = true;
+        document._streaming_budget._max_concurrent_groups = 3u;
+        document._streaming_budget._max_entity_creations_per_frame = 17u;
+        document._streaming_budget._max_entity_destructions_per_frame = 19u;
+        document._streaming_budget._default_policy = static_cast<u8>(EEntityStreamingPolicy::kDistance);
+        document._streaming_budget._integration_budget_ms = 2.5f;
+        document._streaming_budget._scan_interval_seconds = 0.35f;
+        document._streaming_budget._default_load_distance = 70.0f;
+        document._streaming_budget._default_unload_distance = 90.0f;
+        auto root = MakeEntity(Guid::Generate());
+        root._streaming_settings._policy = static_cast<u8>(EEntityStreamingPolicy::kDistance);
+        root._streaming_settings._use_scene_distances = true;
+        root._streaming_settings._load_distance = 22.0f;
+        root._streaming_settings._unload_distance = 44.0f;
+        document._entities.push_back(root);
+        auto always_root = MakeEntity(Guid::Generate());
+        always_root._streaming_settings._policy = static_cast<u8>(EEntityStreamingPolicy::kAlwaysLoaded);
+        document._entities.push_back(always_root);
+        auto inherited_root = MakeEntity(Guid::Generate());
+        inherited_root._streaming_settings._use_scene_distances = false;
+        inherited_root._streaming_settings._load_distance = 33.0f;
+        inherited_root._streaming_settings._unload_distance = 66.0f;
+        document._entities.push_back(inherited_root);
+        auto default_root = MakeEntity(Guid::Generate());
+        document._entities.push_back(default_root);
+        SceneStreamingConfigurationGroup configuration_group;
+        configuration_group._guid = Guid::Generate();
+        configuration_group._name = "North District";
+        configuration_group._settings._policy = static_cast<u8>(EEntityStreamingPolicy::kManual);
+        configuration_group._root_guids = {root._entity_guid, always_root._entity_guid, inherited_root._entity_guid};
+        document._streaming_groups.push_back(configuration_group);
+
+        JsonArchive writer;
+        document.Serialize(writer);
+        const String saved = writer.SaveToString();
+        JsonArchive reader;
+        Require(reader.LoadFromString(saved), "streaming Scene configuration serializes as valid JSON");
+        SceneAssetDocument restored;
+        restored.Deserialize(reader);
+        Require(restored._streaming_enabled && restored._streaming_budget._max_concurrent_groups == 3u &&
+                    restored._streaming_budget._default_policy == static_cast<u8>(EEntityStreamingPolicy::kDistance) &&
+                    restored._streaming_budget._max_entity_creations_per_frame == 17u &&
+                    restored._streaming_budget._max_entity_destructions_per_frame == 19u &&
+                    restored._streaming_budget._integration_budget_ms == 2.5f &&
+                    restored._streaming_budget._scan_interval_seconds == 0.35f &&
+                    restored._streaming_budget._default_load_distance == 70.0f &&
+                    restored._streaming_budget._default_unload_distance == 90.0f,
+                "streaming budgets persist through Scene document save and reopen");
+        Require(restored._entities.size() == 4u && restored._entities.front()._streaming_settings._policy ==
+                    static_cast<u8>(EEntityStreamingPolicy::kDistance) && restored._entities.front()._streaming_settings._use_scene_distances &&
+                    restored._entities.front()._streaming_settings._load_distance == 22.0f &&
+                    restored._entities.front()._streaming_settings._unload_distance == 44.0f,
+                "explicit Distance radii persist alongside its inheritance marker and scene defaults");
+        Require(restored._entities[1]._streaming_settings.Policy() == EEntityStreamingPolicy::kAlwaysLoaded,
+                "explicit legacy AlwaysLoaded remains distinguishable from the inherited default");
+        Require(restored._entities[2]._streaming_settings.Policy() == EEntityStreamingPolicy::kInherit &&
+                    !restored._entities[2]._streaming_settings._use_scene_distances &&
+                    restored._entities[2]._streaming_settings._load_distance == 33.0f &&
+                    restored._entities[2]._streaming_settings._unload_distance == 66.0f &&
+                    restored._entities[3]._streaming_settings.Policy() == EEntityStreamingPolicy::kInherit &&
+                    restored._entities[3]._streaming_settings._use_scene_distances,
+                "default-inherit rows stay compact while an inherited custom-radius exception is persisted");
+        Require(restored._entities.back()._streaming_settings._policy == static_cast<u8>(EEntityStreamingPolicy::kInherit) &&
+                    restored._streaming_groups.size() == 1u && restored._streaming_groups.front()._guid == configuration_group._guid &&
+                    restored._streaming_groups.front()._name == "North District" &&
+                    restored._streaming_groups.front()._settings.Policy() == EEntityStreamingPolicy::kManual &&
+                    restored._streaming_groups.front()._root_guids.size() == 3u,
+                "named configuration groups persist identity, shared settings, and multiple atomic roots");
+
+        String legacy_json = RemoveJsonObjectField(saved, SceneAssetDocument::kStreamingBudget);
+        legacy_json = RemoveJsonObjectField(std::move(legacy_json), SceneAssetDocument::kStreamingGroups);
+        const String marker_key = "\"" + EntityStreamingSettings::kUseSceneDistances + "\":";
+        while (legacy_json.find(marker_key) != String::npos)
+            legacy_json = RemoveJsonObjectField(std::move(legacy_json), EntityStreamingSettings::kUseSceneDistances);
+        JsonArchive legacy_reader;
+        Require(legacy_reader.LoadFromString(legacy_json), "legacy Scene without streaming budget remains valid JSON");
+        SceneAssetDocument legacy;
+        legacy.Deserialize(legacy_reader);
+        Require(legacy._streaming_enabled && legacy._streaming_budget._max_concurrent_groups == 8u &&
+                    legacy._streaming_budget._default_policy == static_cast<u8>(EEntityStreamingPolicy::kAlwaysLoaded) &&
+                    legacy._streaming_budget._max_entity_creations_per_frame == 32u &&
+                    legacy._streaming_budget._default_load_distance == 100.0f &&
+                    legacy._streaming_budget._default_unload_distance == 130.0f &&
+                    legacy._streaming_groups.empty() && !legacy._entities.front()._streaming_settings._use_scene_distances &&
+                    legacy._entities.front()._streaming_settings._load_distance == 22.0f &&
+                    legacy._entities.front()._streaming_settings._unload_distance == 44.0f &&
+                    legacy._entities[2]._streaming_settings._use_scene_distances &&
+                    legacy._entities[2]._streaming_settings._load_distance == 33.0f &&
+                    legacy._entities[2]._streaming_settings._unload_distance == 66.0f &&
+                    legacy._entities.back()._streaming_settings.Policy() == EEntityStreamingPolicy::kInherit,
+                "legacy explicit Distance radii survive an absent marker while old rows inherit safe Scene defaults");
+        String error;
+        SceneStreamingBudget invalid = restored._streaming_budget;
+        invalid._default_unload_distance = invalid._default_load_distance;
+        Require(!SceneStreamingSystem::ValidateBudget(invalid, &error) && !error.empty(),
+                "invalid authored scene budget is rejected with a diagnostic");
+        invalid = restored._streaming_budget;
+        invalid._integration_budget_ms = std::numeric_limits<f32>::quiet_NaN();
+        Require(!SceneStreamingSystem::ValidateBudget(invalid, &error), "non-finite scene integration budget is rejected");
     }
 
     void CheckGroupIndexAndPolicy()
@@ -108,6 +276,7 @@ namespace
 
         document._entities[0]._streaming_settings._load_distance = 130.0f;
         document._entities[0]._streaming_settings._unload_distance = 130.0f;
+        document._entities[0]._streaming_settings._use_scene_distances = false;
         groups.clear();
         entity_to_root.clear();
         Require(SceneStreamingSystem::BuildGroupIndex(document, groups, entity_to_root, &error), "invalid distance values remain diagnosable");
@@ -123,6 +292,128 @@ namespace
                 "streaming-disabled legacy documents keep the eager default policy");
     }
 
+    void CheckInheritedPolicyAndConfigurationGroups()
+    {
+        Scene authoring_scene("Inherited streaming authoring structure", false);
+        const ECS::Entity inherited_bounds_root = authoring_scene.AddObject("Inherited bounds root");
+        const ECS::Entity parent = authoring_scene.AddObject("Ordinary parent");
+        EntityStreamingSettings inherited_bounds;
+        inherited_bounds._policy = static_cast<u8>(EEntityStreamingPolicy::kInherit);
+        inherited_bounds._bounds_valid = true;
+        inherited_bounds._world_bounds_min = Vector3f(-1.0f);
+        inherited_bounds._world_bounds_max = Vector3f(1.0f);
+        Require(authoring_scene.SetEntityStreamingSettings(authoring_scene.GetEntityGuid(inherited_bounds_root), inherited_bounds) &&
+                    authoring_scene.Reparent(inherited_bounds_root, parent),
+                "an inherited baked-bounds row follows ordinary authoring reparenting without becoming a streaming exception");
+        authoring_scene.RemoveObject(inherited_bounds_root);
+        Require(authoring_scene.IsEntityPendingDelete(inherited_bounds_root),
+                "an inherited baked-bounds row does not block ordinary entity deletion");
+
+        Scene explicit_scene("Explicit streaming authoring structure", false);
+        const ECS::Entity explicit_root = explicit_scene.AddObject("Explicit root");
+        const ECS::Entity explicit_parent = explicit_scene.AddObject("Explicit parent");
+        EntityStreamingSettings explicit_manual;
+        explicit_manual._policy = static_cast<u8>(EEntityStreamingPolicy::kManual);
+        Require(explicit_scene.SetEntityStreamingSettings(explicit_scene.GetEntityGuid(explicit_root), explicit_manual) &&
+                    !explicit_scene.Reparent(explicit_root, explicit_parent),
+                "an explicit policy root remains structurally protected until its exception is cleared");
+        explicit_scene.RemoveObject(explicit_root);
+        Require(!explicit_scene.IsEntityPendingDelete(explicit_root),
+                "an explicit policy root remains protected from deletion");
+
+        SceneAssetDocument document = MakeDocument();
+        document._streaming_enabled = true;
+        document._streaming_budget._default_policy = static_cast<u8>(EEntityStreamingPolicy::kManual);
+        const Guid configuration_root = Guid::Generate();
+        const Guid entity_override_root = Guid::Generate();
+        const Guid distance_override_root = Guid::Generate();
+        const Guid scene_default_root = Guid::Generate();
+        auto configured = MakeEntity(configuration_root);
+        auto overridden = MakeEntity(entity_override_root);
+        overridden._streaming_settings._policy = static_cast<u8>(EEntityStreamingPolicy::kAlwaysLoaded);
+        auto distance_overridden = MakeEntity(distance_override_root);
+        distance_overridden._streaming_settings._policy = static_cast<u8>(EEntityStreamingPolicy::kDistance);
+        distance_overridden._streaming_settings._use_scene_distances = false;
+        distance_overridden._streaming_settings._load_distance = 10.0f;
+        distance_overridden._streaming_settings._unload_distance = 20.0f;
+        auto inherited = MakeEntity(scene_default_root);
+        inherited._has_script_component = true;
+        document._entities = {configured, overridden, distance_overridden, inherited};
+
+        SceneStreamingConfigurationGroup group;
+        group._guid = Guid::Generate();
+        group._name = "Shared Manual Policy";
+        group._settings._policy = static_cast<u8>(EEntityStreamingPolicy::kManual);
+        group._root_guids = {configuration_root, entity_override_root};
+        document._streaming_groups.push_back(group);
+
+        Vector<SceneStreamingGroupDescriptor> groups;
+        HashMap<Guid, Guid, GuidHasher> membership;
+        String error;
+        Require(SceneStreamingSystem::BuildGroupIndex(document, groups, membership, &error),
+                "configuration groups resolve over inherited atomic root subtrees: " + error);
+        Require(groups.size() == 4u && groups[0]._root_guid == configuration_root &&
+                    groups[0]._policy == EEntityStreamingPolicy::kManual &&
+                    groups[0]._configuration_group_guid == group._guid &&
+                    groups[0]._policy_source == EStreamingPolicySource::kConfigurationGroup &&
+                    groups[1]._policy == EEntityStreamingPolicy::kAlwaysLoaded &&
+                    groups[1]._policy_source == EStreamingPolicySource::kEntityOverride &&
+                    groups[1]._configuration_group_guid == group._guid &&
+                    groups[2]._policy == EEntityStreamingPolicy::kDistance &&
+                    groups[2]._policy_source == EStreamingPolicySource::kEntityOverride &&
+                    groups[2]._load_distance == 10.0f && groups[2]._unload_distance == 20.0f,
+                "legacy AlwaysLoaded/Distance overrides beat a multi-root configuration group without merging roots");
+        Require(groups[3]._policy == EEntityStreamingPolicy::kAlwaysLoaded &&
+                    groups[3]._policy_source == EStreamingPolicySource::kRequiredResident && !groups[3]._policy_reason.empty(),
+                "unsafe subtrees inherited from the Scene default stay resident with a concrete reason");
+
+        auto duplicate_assignment = document;
+        auto duplicate_group = group;
+        duplicate_group._guid = Guid::Generate();
+        duplicate_group._name = "Duplicate Root Assignment";
+        duplicate_assignment._streaming_groups.push_back(duplicate_group);
+        Require(!SceneStreamingSystem::BuildGroupIndex(duplicate_assignment, groups, membership, &error) &&
+                    error.find("assigned to more than one") != String::npos,
+                "one atomic root cannot be assigned to two policy groups");
+
+        document._entities[2]._has_script_component = false;
+        document._streaming_budget._default_policy = static_cast<u8>(EEntityStreamingPolicy::kAlwaysLoaded);
+        Require(SceneStreamingSystem::BuildGroupIndex(document, groups, membership, &error) &&
+                    groups[0]._policy == EEntityStreamingPolicy::kManual &&
+                    groups[0]._policy_source == EStreamingPolicySource::kConfigurationGroup &&
+                    groups[3]._policy == EEntityStreamingPolicy::kAlwaysLoaded &&
+                    groups[3]._policy_source == EStreamingPolicySource::kScene && groups[3]._policy_reason.empty(),
+                "changing Scene defaults leaves named group overrides intact and inherited roots follow the new default");
+
+        document._streaming_budget._default_policy = static_cast<u8>(EEntityStreamingPolicy::kDistance);
+        const Guid meshless_root = Guid::Generate();
+        document._entities.push_back(MakeEntity(meshless_root));
+        error.clear();
+        Require(SceneStreamingSystem::BuildGroupIndex(document, groups, membership, &error) &&
+                    groups.back()._root_guid == meshless_root && groups.back()._policy == EEntityStreamingPolicy::kAlwaysLoaded &&
+                    groups.back()._policy_source == EStreamingPolicySource::kRequiredResident &&
+                    error.empty() && !groups.back()._policy_reason.empty(),
+                "inherited Scene Distance keeps a meshless root resident with a repair reason");
+
+        auto explicit_unsafe = MakeDocument();
+        explicit_unsafe._streaming_enabled = true;
+        auto scripted = MakeEntity(Guid::Generate());
+        scripted._streaming_settings._policy = static_cast<u8>(EEntityStreamingPolicy::kManual);
+        scripted._has_script_component = true;
+        explicit_unsafe._entities.push_back(scripted);
+        Require(SceneStreamingSystem::BuildGroupIndex(explicit_unsafe, groups, membership, &error) &&
+                    groups.front()._policy == EEntityStreamingPolicy::kManual &&
+                    groups.front()._policy_source == EStreamingPolicySource::kEntityOverride &&
+                    !SceneStreamingSystem::ValidateDocument(explicit_unsafe, groups, membership, &error) &&
+                    error.find("ScriptComponent") != String::npos,
+                "explicitly streaming an unsafe component remains rejected rather than silently downgraded");
+        explicit_unsafe._streaming_enabled = false;
+        Require(SceneStreamingSystem::BuildGroupIndex(explicit_unsafe, groups, membership, &error) &&
+                    SceneStreamingSystem::ValidateDocument(explicit_unsafe, groups, membership, &error) &&
+                    groups.front()._policy == EEntityStreamingPolicy::kManual,
+                "disabled eager Scenes preserve explicit dynamic-policy metadata without applying streaming safety rules");
+    }
+
     void CheckRequestAndDistanceState(AssetSystem &assets)
     {
         Scene scene("Streaming CPU fixture", false);
@@ -132,7 +423,9 @@ namespace
         const Guid always_root = Guid::Generate();
         SceneStreamingGroupDescriptor manual_group;
         manual_group._root_guid = manual_root;
+        manual_group._name = "Manual Root";
         manual_group._document_indices = {0u, 1u};
+        manual_group._entity_guids = {manual_root, manual_child};
         manual_group._policy = EEntityStreamingPolicy::kManual;
         SceneStreamingGroupDescriptor distance_group;
         distance_group._root_guid = distance_root;
@@ -166,6 +459,19 @@ namespace
         streaming.ReleaseRequest(first_owner_request);
         Require(other_streaming.Query(manual_root)._manual_request_count == 0u,
                 "request releases only through its owning Scene coordinator");
+        const auto initial_group = streaming.Query(manual_child);
+        Require(initial_group._root_guid == manual_root && initial_group._name == "Manual Root" &&
+                    initial_group._policy == EEntityStreamingPolicy::kManual && initial_group._entity_guids.size() == 2u &&
+                    initial_group._required_dependencies.empty() && initial_group._distance == -1.0f,
+                "group query returns value-only identity and dependency metadata without requiring a source");
+        const auto initial_stats = streaming.GetStats();
+        Require(initial_stats._document_entity_count == 4u && initial_stats._active_entity_count == scene.EntityNum() &&
+                    initial_stats._active_requests == 0u,
+                "streaming stats distinguish document entities from currently active ECS entities");
+        SceneStreamingBudget invalid_budget = streaming.GetBudget();
+        invalid_budget._max_concurrent_groups = 0u;
+        Require(!streaming.SetBudget(invalid_budget) && streaming.GetBudget()._max_concurrent_groups == 8u,
+                "invalid runtime budget updates leave the active configuration unchanged");
         streaming.Tick(0.0f);
         streaming.Tick(0.0f);
         Require(streaming.Query(always_root)._state == EEntityStreamingState::kReady && streaming.MarkLoaded(always_root),
@@ -228,8 +534,19 @@ namespace
         Require(streaming.MarkUnloaded(manual_root), "group reaches unloaded after actual empty-scene deletion check");
 
         streaming.SetSourcePosition(Vector3f(6.0f, 0.0f, 0.0f));
+        streaming.SetSourceOverride(Vector3f::kZero);
+        Require(streaming.HasSourceOverride() && streaming.SourcePosition().x == 0.0f,
+                "distance source can be frozen at an explicit debug position");
+        streaming.SetSourcePosition(Vector3f(100.0f, 0.0f, 0.0f));
+        streaming.ClearSourceOverride();
+        Require(!streaming.HasSourceOverride() && streaming.SourcePosition().x == 100.0f,
+                "clearing the source override restores the latest actual host position");
         streaming.Tick(0.0f);
-        Require(streaming.Query(distance_root)._distance_desired, "exact load-distance boundary enters the load radius");
+        Require(!streaming.Query(distance_root)._distance_desired, "restored host position is applied after clearing source override");
+        streaming.SetSourcePosition(Vector3f(6.0f, 0.0f, 0.0f));
+        streaming.Tick(streaming.GetBudget()._scan_interval_seconds);
+        Require(streaming.Query(distance_root)._distance_desired && streaming.Query(distance_root)._distance == 5.0f,
+                "exact load-distance boundary enters the load radius and is reported in the group snapshot");
         streaming.Tick(0.0f);
         Require(streaming.Query(distance_root)._state == EEntityStreamingState::kReady,
                 "distance group progresses to ready through normal owner ticks");
@@ -464,6 +781,23 @@ namespace
         auto *scene = manager.ActiveScene();
         Require(scene != nullptr && scene->EntityNum() == 1u && scene->FindEntity(always_guid) != ECS::kInvalidEntity,
                 "Player startup instantiates AlwaysLoaded entities only");
+        error.clear();
+        Require(!manager.SaveScene(*scene, &error) && !error.empty(),
+                "a partial streaming runtime Scene cannot overwrite the complete authored document");
+        auto capture_sentinel = MakeDocument();
+        capture_sentinel._header._asset_name = "Untouched Capture Sentinel";
+        capture_sentinel._streaming_budget._max_concurrent_groups = 5u;
+        JsonArchive sentinel_before_archive;
+        capture_sentinel.Serialize(sentinel_before_archive);
+        const String sentinel_before = sentinel_before_archive.SaveToString();
+        error.clear();
+        Require(!EntitySerializer::BuildSceneDocument(*scene, capture_sentinel, &error) &&
+                    error.find("partial streaming runtime") != String::npos,
+                "direct capture rejects a partial streaming runtime Scene");
+        JsonArchive sentinel_after_archive;
+        capture_sentinel.Serialize(sentinel_after_archive);
+        Require(sentinel_after_archive.SaveToString() == sentinel_before,
+                "rejected runtime capture leaves the caller's complete Scene document unchanged");
         Require(scene->FindEntity(manual_root_guid) == ECS::kInvalidEntity && scene->FindEntity(distance_guid) == ECS::kInvalidEntity,
                 "non-Always groups have no eager ECS placeholders");
 
@@ -654,6 +988,23 @@ namespace
         Require(scene->EntityNum() == 0u && scene->StructureRevision() >= budget_revision + 97u &&
                     scene->StructureRevision() <= budget_revision + 128u && unloaded_stats._last_destroyed_entities <= 64u,
                 "actual ECS destruction releases all 2048 entities in 32 to 64 budgeted mutation batches");
+        ECS::Entity previous_cycle_entity = ECS::kInvalidEntity;
+        for (u32 index = 0u; index < 20u; ++index)
+        {
+            const Guid &group_root = budget_group_roots[2u];
+            const auto cycle_request = manager.Streaming()->RequestLoad(group_root);
+            Require(cycle_request && manager.WaitForStreamingReady(10.0f, &error),
+                    "repeated SceneMgr load cycle integrates its entity group: " + error);
+            const ECS::Entity loaded_entity = scene->FindEntity(group_root);
+            Require(loaded_entity != ECS::kInvalidEntity && scene->EntityNum() == 32u &&
+                        (previous_cycle_entity == ECS::kInvalidEntity || loaded_entity != previous_cycle_entity),
+                    "each reload restores the persistent GUID with a fresh ECS handle generation");
+            manager.Streaming()->ReleaseRequest(cycle_request);
+            Require(manager.WaitForStreamingReady(10.0f, &error) && scene->FindEntity(group_root) == ECS::kInvalidEntity &&
+                        scene->EntityNum() == 0u && manager.Streaming()->GetStats()._active_requests == 0u,
+                    "repeated SceneMgr unload removes active identity and releases its demand token");
+            previous_cycle_entity = loaded_entity;
+        }
         manager.ExitPlayMode();
         SceneShutdownContext shutdown_context;
         manager.ShutdownScenes(shutdown_context);
@@ -685,6 +1036,8 @@ int main(int argc, char **argv)
     try
     {
         CheckGroupIndexAndPolicy();
+        CheckInheritedPolicyAndConfigurationGroups();
+        CheckStreamingDocumentSerialization();
         AssetSystem resources;
         const auto config = MakeCpuConfig(root);
         Require(resources.Initialize(config) == 0, "CPU-only asset system initializes for streaming coordinator tests");

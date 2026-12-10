@@ -499,6 +499,15 @@ the retired ImGui StyleThemeEditor window is not part of that API.
 EditorLayer 保留原生 Toolbar、业务更新和任务状态编排；`EditorDebugImGuiPanels.cpp` 的静态 facade 负责活跃 ImGui 调试面板、UI Reflector 和 Profile 绘制。
 面板沿用原 static 状态存储期，ProfileWindow 仍在 Layer 原有构造/析构位置创建和销毁；绘制入口借用 Layer，不新增面板实例 owner。
 
+## Virtualized TreeView and Editor panel invalidation
+
+`UI::TreeView` retains its full logical `_visible_items` hierarchy and 64-bit `TreeItemId` selection/expansion state while virtualizing row widgets inside `ScrollView`: only viewport rows plus a small overscan range are realized between top and bottom spacers, while inactive `TreeViewRow` widgets remain pooled (`EVisibility::kCollapsed`) inside `_content_box` (skipping inline-editing rows and rebuilding only on real model resets). `TreeView::ApplyIncrementalUpdate` splices/removes/refreshes affected subtrees and rebinds visible row presentations without recreating rows, and `RealizeRowForItem` / immediate `ScrollItemIntoView` realize offscreen items on demand (such as inline rename).
+
+Editor panels separate streaming residency churn from user edits and scene identity:
+- `WorldOutline` coalesces pure streaming structure batches (excluding cycle caps cleanly via live entity-count guards instead of fixed `1000` caps), applies `Scene::QueryStructureDelta` incrementally, pauses while hidden, and flushes immediately on settle, selection sync, search, or user mutations.
+- `ObjectDetail` keys rebuilds on `Scene` lifetime/ID, selection, component-type set, and component-editor `NeedsRebuild`, not global streaming `StructureRevision`; `CompositeBuilder`, `ReflectedPropertyPanel`, and `ComponentEditorContext` re-resolve component instances dynamically via entity handles and `_is_current` predicates rather than storing raw component or widget pointers across dense ECS vector reallocations.
+- `SceneStreamingWindow` reuses group rows keyed by root `Guid` and updates only changed text/visibility while skipping hidden frames and redundant `GetAssetDiagnostics(false)` scans; `SceneSettingsWindow` keys root capture on scene lifetime/authoring/non-streaming structure/asset-reload revisions and uses batch `SceneStreamingSystem::BakeGroupBounds`.
+
 These implementation facts do not constitute Light/Dark visual or native-input acceptance; those require current runtime evidence.
 
 ## Frontend automation subscribers

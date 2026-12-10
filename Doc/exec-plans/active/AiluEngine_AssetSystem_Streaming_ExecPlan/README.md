@@ -6,11 +6,13 @@
 > Delivery: Windows x64 / 现有 RHI；Editor、Player、CPU-only Build Tool。
 > 本文是设计契约。示例 API 与结构是目标，不代表仓库已实现。
 
-当前状态：**M7 IN PROGRESS（2026-12-08）**。用户明确授权放行 M6，在当前 master 实现 M7；集中编译，仅执行必要后台测试，不启动前台测试。
-M6 为 **USER RELEASED WITH GAPS**，不等同全部 PASS。原 GBV device hung、B1 Light/Dark 交互及完整交付缺口保留；详见 m6-origin-gpu-regression.md / m6-validation.md。
-当前恢复入口为 progress.md 和 [M7](m7-entity-streaming.md)。旧 STOP AT M5/M6 由用户本次继续指令解除。
+当前状态：**M8 IN PROGRESS（2026-12-09）**。用户明确授权在当前 master 放行 M7 并实现 M8；集中编译，仅执行必要后台测试，禁止前台测试。
+M6/M7 为 **USER RELEASED WITH GAPS**，不等同全部 PASS。M6 原 GBV device hung、B1 Light/Dark 交互及完整交付缺口，M7 渲染/capture/GPU/固定距离路径性能缺口均保留。
+本轮 M8 authoring 调整：场景默认策略、实体继承、集中命名配置组、批量编辑与 Scene Settings 窗口；用户明确授权，仍不做自动空间分区。
+当前恢复入口为 progress.md 和 [M8](m8-streaming-delivery.md)。历史 STOP AT M5/M6/M7 已由本次用户指令解除；不擅自提交、推送或将未测项记为 PASS。
+本轮实现与必要后台验证已完成：Debug产品/测试构建、核心352 checks、Automation74 checks、BuildGraph PASS。源/binary drift为0，四处Engine DLL一致；完整M8验收仍开放，详见 [authoring refinement](m8-authoring-refinement.md)。
+后续Editor流送与通用进度接入也已实现并通过必要后台验证（编辑态36 checks、共五项CPU smoke PASS）；LongRun测试场景已保留原距离并注册。当前身份与限制见 [Editor streaming](m8-editor-streaming.md) 和progress末节。
 M5 本地代码 checkpoint：`1b8c3c80a37fbc34e10b980b7fb0ddcc714fb7c8`；合入主干的身份与限制见 main-merge-20261206.md。
-M7 未独立通过前不进入 M8；前台 B1 Light/Dark 交互验收待后续，不将源码或后台测试结果写成视觉 PASS。
 
 ## Purpose
 
@@ -116,7 +118,7 @@ Runtime systems -> AssetRef (pin) / Ref (exact object snapshot)
 | M7 | `m7-entity-streaming.md` | B 阶段核心：确定性手动/距离/取消/预算/层级加载与卸载 |
 | M8 | `m8-streaming-delivery.md` | 场景流式配置、Editor/Agent/Player/自动化性能与生命周期交付 |
 
-M6 是独立的 asset system 交付点；若产品决定暂缓 streaming，可在 M6 停止，不把临时代码带入长期架构。M7 未通过时禁止提前做 M8 UI。禁止并行执行相互依赖的里程碑。
+M6 是独立的 asset system 交付点；若产品决定暂缓 streaming，可在 M6 停止，不把临时代码带入长期架构。M7 未通过且未经用户明确放行时禁止提前做 M8 UI。禁止并行执行相互依赖的里程碑。
 
 ## 全局实施与 Validation 规则
 
@@ -138,5 +140,5 @@ M6 是独立的 asset system 交付点；若产品决定暂缓 streaming，可�
 
 每次启动/compaction/更换 Agent：读本 README、progress.md、唯一当前 `mX-*.md`、对应源码及相关 architecture 文档；检查 git status/HEAD/上次证据。仅在显式依赖时查上一个里程碑文件。不读取全目录其他阶段细节；不得根据聊天记忆猜测已实现内容。若上阶段未 PASS，返回上阶段。当前阶段完成→验证→写 progress→git diff review→标 PASS→更新 Current Milestone/Next Step。最终用户验收前保持可回溯提交与证据。
 
-当前恢复到用户已授权的 M7 current-master 实现；以 progress.md 和 m7-entity-streaming.md 核对实现、构建与后台验收身份。
-本轮禁止前台测试；未运行的 UI 视觉/输入、完整交付及其他独立门槛不能由后台子集代替。M6 缺口由用户放行，不写作 PASS；不进入 M8，不擅自提交或推送。
+当前恢复到用户已授权的 M8 current-master 实现；以 progress.md 和 m8-streaming-delivery.md 核对实现、构建与后台验收身份。
+本轮禁止前台测试；未运行的 UI 视觉/输入、完整交付及其他独立门槛不能由后台子集代替。M6/M7 缺口由用户放行，不写作 PASS；不擅自提交或推送。

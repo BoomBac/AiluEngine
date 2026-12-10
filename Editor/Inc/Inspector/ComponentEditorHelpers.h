@@ -190,7 +190,8 @@ namespace Ailu
             }
             else if (auto *dropdown = dynamic_cast<UI::Dropdown *>(element))
             {
-                const auto *theme = UI::UIManager::Get()->GetTheme();
+                const auto *ui_manager = UI::UIManager::Get();
+                const auto *theme = ui_manager != nullptr ? ui_manager->GetTheme() : nullptr;
                 dropdown->SetStyleId(theme && theme->FindButtonStyle("Editor.PropertyDropdown") ?
                     "Editor.PropertyDropdown" : "Editor.ToolbarButton");
                 return;

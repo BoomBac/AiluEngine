@@ -48,6 +48,8 @@
 #include "Widgets/TerminalWindow.h"
 #include "Widgets/EditorPreferencesWindow.h"
 #include "Widgets/BuildWindow.h"
+#include "Widgets/SceneStreamingWindow.h"
+#include "Widgets/SceneSettingsWindow.h"
 #include "Widgets/PlaceActor.h"
 #include "Editors/ProjectSettingsEditor.h"
 
@@ -755,6 +757,18 @@ namespace Ailu
                 }});
                 window_entries.push_back({"Build Profiles", []() { OpenBuildWindow(); }});
                 window_entries.push_back({"Memory Insights", []() { DockManager::Get().EnsureDockVisible("Ailu::Editor::MemoryInsightsWindow"); }});
+                window_entries.push_back({"Scene Settings", []()
+                {
+                    if (!DockManager::Get().ActivateDock("Ailu::Editor::SceneSettingsWindow") &&
+                        !DockManager::Get().HasDock("Ailu.SceneSettingsWindow"))
+                        DockManager::Get().AddDock(MakeRef<SceneSettingsWindow>());
+                }});
+                window_entries.push_back({"Scene Streaming", []()
+                {
+                    if (!DockManager::Get().ActivateDock("Ailu::Editor::SceneStreamingWindow") &&
+                        !DockManager::Get().HasDock("Ailu.SceneStreamingWindow"))
+                        DockManager::Get().AddDock(MakeRef<SceneStreamingWindow>());
+                }});
                 window_entries.push_back({"Asset Doctor", []() { DockManager::Get().EnsureDockVisible("Ailu::Editor::AssetDoctorWindow"); }});
                 window_entries.push_back({"Graphics Analyzer", []()
                 {

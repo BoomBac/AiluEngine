@@ -16,17 +16,22 @@ namespace Ailu
             if (comp == nullptr || context._content == nullptr)
                 return;
 
+            const ComponentEditorContext editor_context = context;
             auto btn = context._content->AddChild<Button>();
             btn->SetText("Update Probe");
-            btn->OnMouseClick() += [comp](UIEvent &e)
+            btn->OnMouseClick() += [editor_context](UIEvent &e)
             {
-                comp->_is_dirty = true;
+                if (auto *probe = editor_context.ResolveComponent<ECS::CLightProbe>(); probe != nullptr)
+                    probe->_is_dirty = true;
             };
 
-            Editor::AddCheckBoxRow(context._content, "UpdateTick", comp->_is_update_every_tick)->_on_click += [comp, context](bool is_on)
+            Editor::AddCheckBoxRow(context._content, "UpdateTick", comp->_is_update_every_tick)->_on_click += [editor_context](bool is_on)
             {
-                comp->_is_update_every_tick = is_on;
-                context.MarkSceneDirty();
+                if (auto *probe = editor_context.ResolveComponent<ECS::CLightProbe>(); probe != nullptr)
+                {
+                    probe->_is_update_every_tick = is_on;
+                    editor_context.MarkSceneDirty();
+                }
             };
         }
     }// namespace Editor

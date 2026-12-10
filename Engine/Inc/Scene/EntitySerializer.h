@@ -19,6 +19,7 @@ namespace Ailu
 namespace Ailu::SceneManagement
 {
     class Scene;
+    struct SceneStreamingGroupDescriptor;
 
     // Transaction-owned prepared resources. This is neither a current-version cache nor a second pin-count authority.
     struct ResolvedAssetSet
@@ -82,7 +83,10 @@ namespace Ailu::SceneManagement
                                         Vector<ECS::Entity> &out_entities, String *error = nullptr);
         // Clears only runtime handles/state after a deep ECS clone; authored and exact resource bindings remain intact.
         static void ResetRuntimeState(Scene &scene);
-        static bool BuildSceneDocument(const Scene &scene, SceneAssetDocument &document, String *error = nullptr);
+        static bool BuildSceneDocument(const Scene &scene, SceneAssetDocument &document, String *error = nullptr,
+                                       bool validate_streaming = true);
+        static bool ValidateStreamingComponents(const Scene &scene, const Vector<SceneStreamingGroupDescriptor> &groups,
+                                                String *error = nullptr);
         // Serializes a Scene subtree into a Prefab document using Prefab-local entity GUIDs.
         static bool SerializeSubtree(const Scene &scene, ECS::Entity source_root, PrefabAssetDocument &prefab);
 

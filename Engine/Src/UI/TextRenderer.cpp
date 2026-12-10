@@ -309,10 +309,9 @@ namespace Ailu
         Render::TextLayoutResult TextRenderer::BuildLayout(const String &text, Vector2f pos, f32 font_size, Font *font,
                                                            Vector2f scale, f32 pixel_ratio)
         {
-            if (text.empty())
-                return {};
-
             font = font ? font : GetDefaultFont();
+            if (text.empty() || font == nullptr)
+                return {};
             if (pixel_ratio <= 0.0f)
                 pixel_ratio = s_current_pixel_ratio;
             if (auto renderer = UIRenderer::Get(); renderer != nullptr)

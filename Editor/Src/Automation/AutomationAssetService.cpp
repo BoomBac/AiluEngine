@@ -1,4 +1,5 @@
 #include "Automation/AutomationAssetService.h"
+#include "EditorApp.h"
 #include "Automation/AutomationVfxService.h"
 #include "Automation/AutomationTerrainService.h"
 #include "Terrain/TerrainAsset.h"
@@ -401,6 +402,7 @@ namespace Ailu
                         request_id = Guid::Generate().ToString();
                     } while (s_asset_requests.contains(request_id));
                     s_asset_requests.emplace(request_id, OwnedAssetRequest{ticket, std::move(pin), caller, session_id});
+                    EditorApp::GetEditor()->GetProgressService().TrackAssetLoad(ticket, "Automation asset load");
                     const AssetLoadStatus status = resources.QueryLoad(ticket);
                     return AutomationResult::Ok(AutomationValue(AutomationObject{
                         {"request_id", AutomationValue(request_id)}, {"session_id", AutomationValue(session_id)},

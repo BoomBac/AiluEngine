@@ -174,6 +174,7 @@ namespace Ailu::Render
         u64 _queued_count = 0u;
         u64 _ready_count = 0u;
         u64 _failed_count = 0u;
+        bool _complete = false;
     };
 
     class CommandBuffer;
@@ -224,6 +225,7 @@ namespace Ailu::Render
         static void Init(const Path &project_library_root, bool writable);
         static void Shutdown();
         static GraphicsPipelineStateMgr &Get();
+        static GraphicsPipelineStateMgr *TryGet();
         static void BuildPSOCache();
         static GraphicsPipelineStateObject *AddPSO(Ref<GraphicsPipelineStateObject> p_gpso);
         GraphicsPipelineStateMgr();

@@ -622,7 +622,72 @@ namespace Ailu
     {
         kAlwaysLoaded = 0u,
         kDistance = 1u,
-        kManual = 2u
+        kManual = 2u,
+        kInherit = 3u
+    };
+
+    ASTRUCT()
+    struct AILU_API SceneStreamingBudget
+    {
+        GENERATED_BODY()
+
+        void Serialize(FArchive &ar)
+        {
+            SerializerWrapper<u8>::Serialize(&_default_policy, ar, &kDefaultPolicy);
+            SerializerWrapper<u32>::Serialize(&_max_concurrent_groups, ar, &kMaxConcurrentGroups);
+            SerializerWrapper<u32>::Serialize(&_max_entity_creations_per_frame, ar, &kMaxEntityCreations);
+            SerializerWrapper<u32>::Serialize(&_max_entity_destructions_per_frame, ar, &kMaxEntityDestructions);
+            SerializerWrapper<f32>::Serialize(&_integration_budget_ms, ar, &kIntegrationBudget);
+            SerializerWrapper<f32>::Serialize(&_scan_interval_seconds, ar, &kScanInterval);
+            SerializerWrapper<f32>::Serialize(&_default_load_distance, ar, &kDefaultLoadDistance);
+            SerializerWrapper<f32>::Serialize(&_default_unload_distance, ar, &kDefaultUnloadDistance);
+        }
+
+        void Deserialize(FArchive &ar)
+        {
+            auto *json_ar = dynamic_cast<JsonArchive *>(&ar);
+            if (json_ar == nullptr || json_ar->HasField(kDefaultPolicy))
+                SerializerWrapper<u8>::Deserialize(&_default_policy, ar, &kDefaultPolicy);
+            if (json_ar == nullptr || json_ar->HasField(kMaxConcurrentGroups))
+                SerializerWrapper<u32>::Deserialize(&_max_concurrent_groups, ar, &kMaxConcurrentGroups);
+            if (json_ar == nullptr || json_ar->HasField(kMaxEntityCreations))
+                SerializerWrapper<u32>::Deserialize(&_max_entity_creations_per_frame, ar, &kMaxEntityCreations);
+            if (json_ar == nullptr || json_ar->HasField(kMaxEntityDestructions))
+                SerializerWrapper<u32>::Deserialize(&_max_entity_destructions_per_frame, ar, &kMaxEntityDestructions);
+            if (json_ar == nullptr || json_ar->HasField(kIntegrationBudget))
+                SerializerWrapper<f32>::Deserialize(&_integration_budget_ms, ar, &kIntegrationBudget);
+            if (json_ar == nullptr || json_ar->HasField(kScanInterval))
+                SerializerWrapper<f32>::Deserialize(&_scan_interval_seconds, ar, &kScanInterval);
+            if (json_ar == nullptr || json_ar->HasField(kDefaultLoadDistance))
+                SerializerWrapper<f32>::Deserialize(&_default_load_distance, ar, &kDefaultLoadDistance);
+            if (json_ar == nullptr || json_ar->HasField(kDefaultUnloadDistance))
+                SerializerWrapper<f32>::Deserialize(&_default_unload_distance, ar, &kDefaultUnloadDistance);
+        }
+
+        inline static const String kDefaultPolicy = "_default_policy";
+        inline static const String kMaxConcurrentGroups = "_max_concurrent_groups";
+        inline static const String kMaxEntityCreations = "_max_entity_creations_per_frame";
+        inline static const String kMaxEntityDestructions = "_max_entity_destructions_per_frame";
+        inline static const String kIntegrationBudget = "_integration_budget_ms";
+        inline static const String kScanInterval = "_scan_interval_seconds";
+        inline static const String kDefaultLoadDistance = "_default_load_distance";
+        inline static const String kDefaultUnloadDistance = "_default_unload_distance";
+        APROPERTY()
+        u8 _default_policy = static_cast<u8>(EEntityStreamingPolicy::kAlwaysLoaded);
+        APROPERTY()
+        u32 _max_concurrent_groups = 8u;
+        APROPERTY()
+        u32 _max_entity_creations_per_frame = 32u;
+        APROPERTY()
+        u32 _max_entity_destructions_per_frame = 64u;
+        APROPERTY()
+        f32 _integration_budget_ms = 1.0f;
+        APROPERTY()
+        f32 _scan_interval_seconds = 0.2f;
+        APROPERTY()
+        f32 _default_load_distance = 100.0f;
+        APROPERTY()
+        f32 _default_unload_distance = 130.0f;
     };
 
     ASTRUCT()
@@ -636,6 +701,7 @@ namespace Ailu
         inline static const String kBoundsValid = "_bounds_valid";
         inline static const String kLoadDistance = "_load_distance";
         inline static const String kUnloadDistance = "_unload_distance";
+        inline static const String kUseSceneDistances = "_use_scene_distances";
 
         void Serialize(FArchive &ar)
         {
@@ -645,6 +711,8 @@ namespace Ailu
             SerializerWrapper<bool>::Serialize(&_bounds_valid, ar, &kBoundsValid);
             SerializerWrapper<f32>::Serialize(&_load_distance, ar, &kLoadDistance);
             SerializerWrapper<f32>::Serialize(&_unload_distance, ar, &kUnloadDistance);
+            if (_use_scene_distances != (Policy() == EEntityStreamingPolicy::kInherit))
+                SerializerWrapper<bool>::Serialize(&_use_scene_distances, ar, &kUseSceneDistances);
         }
 
         void Deserialize(FArchive &ar)
@@ -667,10 +735,14 @@ namespace Ailu
                 SerializerWrapper<f32>::Deserialize(&_load_distance, ar, &kLoadDistance);
             if (json_ar == nullptr || json_ar->HasField(kUnloadDistance))
                 SerializerWrapper<f32>::Deserialize(&_unload_distance, ar, &kUnloadDistance);
+            if (json_ar == nullptr || json_ar->HasField(kUseSceneDistances))
+                SerializerWrapper<bool>::Deserialize(&_use_scene_distances, ar, &kUseSceneDistances);
+            else
+                _use_scene_distances = _policy == static_cast<u8>(EEntityStreamingPolicy::kInherit);
         }
 
         APROPERTY()
-        u8 _policy = static_cast<u8>(EEntityStreamingPolicy::kAlwaysLoaded);
+        u8 _policy = static_cast<u8>(EEntityStreamingPolicy::kInherit);
         APROPERTY()
         Vector3f _world_bounds_min = Vector3f::kZero;
         APROPERTY()
@@ -681,8 +753,46 @@ namespace Ailu
         f32 _load_distance = 100.0f;
         APROPERTY()
         f32 _unload_distance = 130.0f;
+        APROPERTY()
+        bool _use_scene_distances = true;
 
         EEntityStreamingPolicy Policy() const { return static_cast<EEntityStreamingPolicy>(_policy); }
+    };
+
+    ASTRUCT()
+    struct AILU_API SceneStreamingConfigurationGroup
+    {
+        GENERATED_BODY()
+
+        inline static const String kGuid = "_guid";
+        inline static const String kName = "_name";
+        inline static const String kSettings = "_settings";
+        inline static const String kRootGuids = "_root_guids";
+
+        void Serialize(FArchive &ar)
+        {
+            SerializerWrapper<Guid>::Serialize(&_guid, ar, &kGuid);
+            SerializerWrapper<String>::Serialize(&_name, ar, &kName);
+            SerializerWrapper<EntityStreamingSettings>::Serialize(&_settings, ar, &kSettings);
+            SerializerWrapper<Vector<Guid>>::Serialize(&_root_guids, ar, &kRootGuids);
+        }
+
+        void Deserialize(FArchive &ar)
+        {
+            SerializerWrapper<Guid>::Deserialize(&_guid, ar, &kGuid);
+            SerializerWrapper<String>::Deserialize(&_name, ar, &kName);
+            SerializerWrapper<EntityStreamingSettings>::Deserialize(&_settings, ar, &kSettings);
+            SerializerWrapper<Vector<Guid>>::Deserialize(&_root_guids, ar, &kRootGuids);
+        }
+
+        APROPERTY()
+        Guid _guid = Guid::EmptyGuid();
+        APROPERTY()
+        String _name;
+        APROPERTY()
+        EntityStreamingSettings _settings;
+        APROPERTY()
+        Vector<Guid> _root_guids;
     };
 
     ASTRUCT()
@@ -1463,7 +1573,8 @@ namespace Ailu
             SerializerWrapper<Guid>::Serialize(&_entity_guid, ar, &kEntityGuid);
             SerializerWrapper<SceneTagComponentDocument>::Serialize(&_tag_component, ar, &kTagComponent);
             SerializerWrapper<Vector<String>>::Serialize(&_disabled_components, ar, &kDisabledComponents);
-            if (_streaming_settings.Policy() != EEntityStreamingPolicy::kAlwaysLoaded || _streaming_settings._bounds_valid)
+            if (_streaming_settings.Policy() != EEntityStreamingPolicy::kInherit || _streaming_settings._bounds_valid ||
+                !_streaming_settings._use_scene_distances)
                 SerializerWrapper<EntityStreamingSettings>::Serialize(&_streaming_settings, ar, &kStreamingSettings);
 
             if (_has_transform_component)
@@ -1848,6 +1959,8 @@ namespace Ailu
         inline static const String kPrefabInstances = "_prefab_instances";
         inline static const String kPhysics3DCollision = "_physics3d_collision";
         inline static const String kStreamingEnabled = "_streaming_enabled";
+        inline static const String kStreamingBudget = "_streaming_budget";
+        inline static const String kStreamingGroups = "_streaming_groups";
 
         void Serialize(FArchive &ar)
         {
@@ -1856,6 +1969,9 @@ namespace Ailu
             SerializerWrapper<Vector<SceneEntityDocument>>::Serialize(&_entities, ar, &kEntities);
             if (_streaming_enabled)
                 SerializerWrapper<bool>::Serialize(&_streaming_enabled, ar, &kStreamingEnabled);
+            SerializerWrapper<SceneStreamingBudget>::Serialize(&_streaming_budget, ar, &kStreamingBudget);
+            if (!_streaming_groups.empty())
+                SerializerWrapper<Vector<SceneStreamingConfigurationGroup>>::Serialize(&_streaming_groups, ar, &kStreamingGroups);
             SerializerWrapper<ScenePhysics3DCollisionDocument>::Serialize(&_physics3d_collision, ar, &kPhysics3DCollision);
             SerializerWrapper<String>::Serialize(&_game_ui_asset_guid, ar, &kGameUIAssetGuid);
             SerializerWrapper<Vector<SceneManagement::PrefabInstance>>::Serialize(&_prefab_instances, ar, &kPrefabInstances);
@@ -1872,6 +1988,10 @@ namespace Ailu
             SerializerWrapper<Vector<SceneEntityDocument>>::Deserialize(&_entities, ar, &kEntities);
             if (json_ar == nullptr || json_ar->HasField(kStreamingEnabled))
                 SerializerWrapper<bool>::Deserialize(&_streaming_enabled, ar, &kStreamingEnabled);
+            if (json_ar == nullptr || json_ar->HasField(kStreamingBudget))
+                SerializerWrapper<SceneStreamingBudget>::Deserialize(&_streaming_budget, ar, &kStreamingBudget);
+            if (json_ar == nullptr || json_ar->HasField(kStreamingGroups))
+                SerializerWrapper<Vector<SceneStreamingConfigurationGroup>>::Deserialize(&_streaming_groups, ar, &kStreamingGroups);
             // Optional local schema; old scenes retain default names/all collision bits.
             if (json_ar == nullptr || json_ar->HasField(kPhysics3DCollision))
             {
@@ -1891,6 +2011,10 @@ namespace Ailu
         Vector<SceneEntityDocument> _entities;
         APROPERTY()
         bool _streaming_enabled = false;
+        APROPERTY()
+        SceneStreamingBudget _streaming_budget;
+        APROPERTY()
+        Vector<SceneStreamingConfigurationGroup> _streaming_groups;
         APROPERTY()
         ScenePhysics3DCollisionDocument _physics3d_collision;
         APROPERTY()

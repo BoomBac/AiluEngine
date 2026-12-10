@@ -58,13 +58,16 @@ namespace Ailu::Editor
             }
         }
         tag_selector->SetSelectedIndex(selected_tag);
-        auto *scene = context._scene;
-        tag_selector->_on_selected_changed += [component, scene, tags](i32 index)
+        const ComponentEditorContext editor_context = context;
+        tag_selector->_on_selected_changed += [editor_context, tags](i32 index)
         {
             if (index < 0 || static_cast<u32>(index) >= tags.size())
                 return;
-            component->_tag = tags[index];
-            scene->MarkEdited();
+            if (auto *tag_component = editor_context.ResolveComponent<ECS::TagComponent>(); tag_component != nullptr)
+            {
+                tag_component->_tag = tags[index];
+                editor_context.MarkSceneDirty();
+            }
         };
 
         const Vector<String> layers = settings._layers;
@@ -81,12 +84,15 @@ namespace Ailu::Editor
             }
         }
         layer_selector->SetSelectedIndex(selected_layer);
-        layer_selector->_on_selected_changed += [component, scene](i32 index)
+        layer_selector->_on_selected_changed += [editor_context](i32 index)
         {
             if (index < 0 || index >= static_cast<i32>(ProjectSettings::kLayerCount))
                 return;
-            component->_layer_mask = 1u << static_cast<u32>(index);
-            scene->MarkEdited();
+            if (auto *tag_component = editor_context.ResolveComponent<ECS::TagComponent>(); tag_component != nullptr)
+            {
+                tag_component->_layer_mask = 1u << static_cast<u32>(index);
+                editor_context.MarkSceneDirty();
+            }
         };
     }
 }

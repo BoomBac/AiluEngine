@@ -29,6 +29,8 @@ namespace Ailu::Render
     {
         _pass._is_half_res = _is_half_res;
         _pass._is_cbr = _is_cbr;
+        _pass._is_debug_mode = _is_debug_mode;
+        _pass._event = _is_debug_mode ? ERenderPassEvent::kAfterPostprocess : ERenderPassEvent::kBeforeDeferedLighting;
         renderer.EnqueuePass(&_pass);
     }
 #pragma endregion
@@ -42,6 +44,9 @@ namespace Ailu::Render
         _ssao_blur_x_kernel = ssao_computer_snapshot->FindKernel("SSAOBlurX");
         _ssao_blur_y_kernel = ssao_computer_snapshot->FindKernel("SSAOBlurY");
         _ssao_gen = MakeRef<Material>(AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/ssao.alasset").ResolveMutableSnapshot().get(), "Runtime/SSAOGen");
+        const auto blit_shader = AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/blit.alasset").ResolveMutableSnapshot();
+        _debug_blit_material = MakeRef<Material>(blit_shader.get(), "Runtime/SSAO Debug");
+        _debug_blit_material->SetVector("_DebugSourceParams", Vector4f(1.0f, 0.0f, 0.0f, 0.0f));
         _event = ERenderPassEvent::kBeforeDeferedLighting;
     }
     SSAOPass::~SSAOPass()
@@ -156,10 +161,11 @@ namespace Ailu::Render
             graph.AddPass("SSAO Debug", RDG::PassDesc(), [&, this](RDG::RenderGraphBuilder &builder)
                 {
                     builder.Read(rendering_data._rg_handles._ao_tex);
-                    rendering_data._rg_handles._color_target = builder.Write(rendering_data._rg_handles._color_target);
+                    rendering_data.FinalColorHandle() = builder.Write(rendering_data.FinalColorHandle(), EResourceUsage::kWriteRTV);
                 }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
                 { 
-                        cmd->Blit(graph.Resolve<Texture>(data._rg_handles._ao_tex), graph.Resolve<RenderTexture>(data._rg_handles._color_target));
+                        cmd->Blit(graph.Resolve<Texture>(data._rg_handles._ao_tex), graph.Resolve<RenderTexture>(data.FinalColorHandle()),
+                                  _debug_blit_material.get(), 2u);
                 });
         }
     }

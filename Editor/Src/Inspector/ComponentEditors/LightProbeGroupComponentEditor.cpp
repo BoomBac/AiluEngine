@@ -19,18 +19,24 @@ namespace Ailu::Editor
 
         AddVec3InputRow(context._content, "Probe Count", std::to_string(component->_probe_count.x),
                         std::to_string(component->_probe_count.y), std::to_string(component->_probe_count.z),
-                        [component, editor_context](int axis, f32 value)
+                        [editor_context](int axis, f32 value)
                         {
-                            const i32 count = std::max(1, static_cast<i32>(std::round(value)));
-                            component->_probe_count[axis] = count;
-                            editor_context.MarkSceneDirty();
+                            if (auto *group = editor_context.ResolveComponent<ECS::CLightProbeGroup>(); group != nullptr)
+                            {
+                                const i32 count = std::max(1, static_cast<i32>(std::round(value)));
+                                group->_probe_count[axis] = count;
+                                editor_context.MarkSceneDirty();
+                            }
                         });
         AddVec3InputRow(context._content, "Size", std::format("{:.2f}", component->_size.x),
                         std::format("{:.2f}", component->_size.y), std::format("{:.2f}", component->_size.z),
-                        [component, editor_context](int axis, f32 value)
+                        [editor_context](int axis, f32 value)
                         {
-                            component->_size[axis] = std::max(0.01f, value);
-                            editor_context.MarkSceneDirty();
+                            if (auto *group = editor_context.ResolveComponent<ECS::CLightProbeGroup>(); group != nullptr)
+                            {
+                                group->_size[axis] = std::max(0.01f, value);
+                                editor_context.MarkSceneDirty();
+                            }
                         });
         const u32 probe_count = static_cast<u32>(std::max(1, component->_probe_count.x)) *
                                 static_cast<u32>(std::max(1, component->_probe_count.y)) *
@@ -46,29 +52,36 @@ namespace Ailu::Editor
         _bake_status = status_value_box->AddChild<UI::Text>(component->_baked_data.IsEmpty() ? "Not Baked" : "Baked");
         auto *asset = AddObjectAssetDropdownRow(context._content, "Baked SH",
                                                 Render::StaticDiffuseProbeData::StaticType(), component->_baked_data);
-        asset->_on_object_asset_selected += [component, editor_context](const Guid &guid, const Ref<Object> &)
+        asset->_on_object_asset_selected += [editor_context](const Guid &guid, const Ref<Object> &)
         {
-            component->_baked_data = guid;
-            editor_context.MarkSceneDirty();
+            if (auto *group = editor_context.ResolveComponent<ECS::CLightProbeGroup>(); group != nullptr)
+            {
+                group->_baked_data = guid;
+                editor_context.MarkSceneDirty();
+            }
         };
         auto *draw = AddCheckBoxRow(context._content, "Draw Probes", component->_draw_probes);
-        draw->_on_click += [component, editor_context](bool enabled)
+        draw->_on_click += [editor_context](bool enabled)
         {
-            component->_draw_probes = enabled;
-            editor_context.MarkSceneDirty();
+            if (auto *group = editor_context.ResolveComponent<ECS::CLightProbeGroup>(); group != nullptr)
+            {
+                group->_draw_probes = enabled;
+                editor_context.MarkSceneDirty();
+            }
         };
         auto *preview_mode = AddDropdownRow(context._content, "Preview", {"Spherical Harmonics", "Captured Cubemap"});
         preview_mode->SetSelectedIndex(component->_preview_cubemap ? 1 : 0, false);
-        preview_mode->_on_selected_changed += [component](i32 index)
+        preview_mode->_on_selected_changed += [editor_context](i32 index)
         {
-            component->_preview_cubemap = index == 1;
+            if (auto *group = editor_context.ResolveComponent<ECS::CLightProbeGroup>(); group != nullptr)
+                group->_preview_cubemap = index == 1;
         };
         auto *bake = AddButtonRow(context._content, "Bake", "Bake Static SH");
         bake->OnMouseClick() += [editor_context](UIEvent &)
         {
-            if (auto *component = editor_context.GetComponent<ECS::CLightProbeGroup>(); component != nullptr)
+            if (auto *group = editor_context.ResolveComponent<ECS::CLightProbeGroup>(); group != nullptr)
             {
-                component->_bake_requested = true;
+                group->_bake_requested = true;
                 editor_context.MarkSceneDirty();
             }
             editor_context.RequestRebuild();
@@ -76,10 +89,10 @@ namespace Ailu::Editor
         auto *bake_capture = AddButtonRow(context._content, "Bake + PIX Capture", "Bake and Capture Cubemap Frame with PIX");
         bake_capture->OnMouseClick() += [editor_context](UIEvent &)
         {
-            if (auto *component = editor_context.GetComponent<ECS::CLightProbeGroup>(); component != nullptr)
+            if (auto *group = editor_context.ResolveComponent<ECS::CLightProbeGroup>(); group != nullptr)
             {
-                component->_bake_requested = true;
-                component->_capture_bake_requested = true;
+                group->_bake_requested = true;
+                group->_capture_bake_requested = true;
                 editor_context.MarkSceneDirty();
             }
             editor_context.RequestRebuild();

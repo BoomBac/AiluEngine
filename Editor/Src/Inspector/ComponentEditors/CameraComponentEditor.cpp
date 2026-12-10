@@ -23,33 +23,43 @@ namespace Ailu
             UI::InputBlock *size_input = nullptr;
             UI::InputBlock *fov_input = nullptr;
 
+            const ComponentEditorContext editor_context = context;
             Editor::AddFloatInputRow(context._content, "Render Scale",
-                std::format("{:.2f}", comp->_camera.RenderScale()), [comp, context](f32 value)
+                std::format("{:.2f}", comp->_camera.RenderScale()), [editor_context](f32 value)
             {
-                comp->_camera.RenderScale(value);
-                context.MarkSceneDirty();
+                if (auto *camera = editor_context.ResolveComponent<ECS::CCamera>(); camera != nullptr)
+                {
+                    camera->_camera.RenderScale(value);
+                    editor_context.MarkSceneDirty();
+                }
             });
 
             auto upsampling_dropdown = Editor::AddDropdownRow(
                 context._content, "Upsampling", Vector<String>{"Bilinear", "Point"});
             upsampling_dropdown->SetSelectedIndex(static_cast<i32>(comp->_camera.UpsamplingFilter()));
-            upsampling_dropdown->_on_selected_changed += [comp, context](i32 index)
+            upsampling_dropdown->_on_selected_changed += [editor_context](i32 index)
             {
                 if (index < 0 || index > 1) return;
-                comp->_camera.UpsamplingFilter(static_cast<Render::EUpsamplingFilter>(index));
-                context.MarkSceneDirty();
+                if (auto *camera = editor_context.ResolveComponent<ECS::CCamera>(); camera != nullptr)
+                {
+                    camera->_camera.UpsamplingFilter(static_cast<Render::EUpsamplingFilter>(index));
+                    editor_context.MarkSceneDirty();
+                }
             };
 
             if (comp->_camera.Type() == Render::ECameraType::kOrthographic)
                 size_input = Editor::AddFloatInputRow(context._content, "Size", {}, {});
 
-            const auto update_physical_settings = [comp, context](
+            const auto update_physical_settings = [editor_context](
                 const std::function<void(Render::PhysicalCameraSettings &)> &update)
             {
-                Render::PhysicalCameraSettings settings = comp->_camera.PhysicalSettings();
+                auto *camera = editor_context.ResolveComponent<ECS::CCamera>();
+                if (camera == nullptr)
+                    return;
+                Render::PhysicalCameraSettings settings = camera->_camera.PhysicalSettings();
                 update(settings);
-                comp->_camera.PhysicalSettings(settings);
-                context.MarkSceneDirty();
+                camera->_camera.PhysicalSettings(settings);
+                editor_context.MarkSceneDirty();
             };
 
             if (comp->_camera.Type() == Render::ECameraType::kPerspective)

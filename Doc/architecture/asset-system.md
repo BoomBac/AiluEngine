@@ -903,3 +903,9 @@ sidecar representation. It preserves GUID and Lua bytes. Build declaration analy
 canonical paths remain inside the same asset domain; traversal and junction/symlink escape reject. Only the local build input becomes relative.
 The legacy document is not rewritten by graph collection: use the normal authoring Save to migrate its sidecar reference before source-free packaging.
 This does not relax general package path checks or the strict dynamic dependency policy.
+
+### Streaming delivery diagnostics
+
+Streaming Editor and Automation consume the existing SceneMgr coordinator and AssetSystem diagnostics. Scene group snapshots contain values and GUIDs, with no persistent asset Ref/pin acquired for inspection. Scene-local loaded dependency counts do not represent asset-global resident bytes or native retirement. Manual scene demand does not force Evict or bypass another consumer's residency; releasing a panel or Automation request simply releases that owner's scheduler token. Build closure still scans the complete SceneAssetDocument, including unloaded groups, independent of runtime demand.
+
+Scene default policy, named configuration groups and root exceptions are persisted in that same SceneAssetDocument. Configuration-group GUIDs identify authored policy collections, not AssetRefs or new resource owners. Multiple roots sharing a configuration group retain independent atomic bounds and demand. Metadata views report effective policy provenance without resolving assets. Enabling or rebaking Distance authoring may require existing mesh bounds through the shared capture path; invalid required bounds remain validation failures.

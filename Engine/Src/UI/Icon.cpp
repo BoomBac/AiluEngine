@@ -8,9 +8,12 @@ namespace Ailu::UI
 {
     Ref<Render::Texture2D> LoadUIIconAtlas()
     {
+        auto *assets = AssetSystem::TryGet();
+        if (assets == nullptr)
+            return nullptr;
         constexpr const char *kAtlasPath = "Icons/UIControls.alasset";
-        auto atlas = AssetSystem::Get().GetHandle<Render::Texture2D>(kAtlasPath).ResolveMutableSnapshot();
-        return atlas ? atlas : AssetSystem::Get().LoadSnapshot<Render::Texture2D>(kAtlasPath);
+        auto atlas = assets->GetHandle<Render::Texture2D>(kAtlasPath).ResolveMutableSnapshot();
+        return atlas ? atlas : assets->LoadSnapshot<Render::Texture2D>(kAtlasPath);
     }
 
     void DrawUIIcon(UIRenderer &renderer, Render::Texture2D *atlas, EUIIcon icon, Vector4f rect, const Matrix4x4f &matrix, Color color)

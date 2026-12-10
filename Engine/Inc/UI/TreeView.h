@@ -45,6 +45,28 @@ namespace Ailu
             bool _has_children = false;
         };
 
+        struct TreeIncrementalUpdate
+        {
+            Vector<TreeItemId> _added_items;
+            Vector<TreeItemId> _removed_items;
+            Vector<TreeItemId> _reparented_items;
+            bool _requires_full_refresh = false;
+        };
+
+        struct TreeViewMetrics
+        {
+            u64 _model_rebuild_count = 0u;
+            u64 _incremental_update_count = 0u;
+            u64 _row_create_count = 0u;
+            u64 _row_reuse_count = 0u;
+            u64 _row_destroy_count = 0u;
+            f64 _last_model_update_ms = 0.0;
+            f64 _last_row_sync_ms = 0.0;
+            u32 _visible_item_count = 0u;
+            u32 _realized_row_count = 0u;
+            u32 _pooled_row_count = 0u;
+        };
+
         struct TreeViewDragPayload
         {
             TreeView* _source_tree = nullptr;
@@ -82,8 +104,14 @@ namespace Ailu
             void SetDataSource(ITreeViewDataSource* data_source);
             ITreeViewDataSource* GetDataSource() const { return _data_source; }
             UIElement* GetRowForItem(TreeItemId item) const;
+            UIElement* RealizeRowForItem(TreeItemId item);
 
             void Refresh();
+            void ApplyIncrementalUpdate(const TreeIncrementalUpdate &update);
+            void RefreshVisibleRowPresentations();
+            const TreeViewMetrics &GetMetrics() const { return _metrics; }
+            void ResetMetrics() { _metrics = {}; }
+            const Vector<VisibleTreeItem> &GetVisibleItems() const { return _visible_items; }
             void SetShowRowNumbers(bool enabled)
             {
                 if (_show_row_numbers == enabled) return;
@@ -111,7 +139,7 @@ namespace Ailu
             void ClearExpansionState();
 
             void ExpandParents(TreeItemId item);
-            void ScrollItemIntoView(TreeItemId item);
+            void ScrollItemIntoView(TreeItemId item, bool immediate = false);
 
             void SetCanDragCallback(TreeCanDragCallback callback) { _can_drag_callback = std::move(callback); }
             void SetCanDropCallback(TreeCanDropCallback callback) { _can_drop_callback = std::move(callback); }
@@ -143,6 +171,10 @@ namespace Ailu
             Color _selected_color = Color(0.3f, 0.3f, 0.6f, 1.0f);
             Color _selected_unfocused_color = Color(0.2f, 0.2f, 0.35f, 1.0f);
 
+        public:
+            void PreUpdate(f32 dt) override;
+            void MeasureAndArrange(f32 dt) override;
+
         protected:
             void RenderImpl(UIRenderer& r) override;
             void PostDeserialize() override;
@@ -150,8 +182,13 @@ namespace Ailu
         private:
             void ResolveStyle(const UIStyleContext &context) override;
             void RebuildRows();
+            void SyncVisibleRowsToViewport(bool force_rebind);
+            void RebuildVisibleItemIndex();
+            i32 FindVisibleItemIndex(TreeItemId item) const;
+            void RestoreScrollAnchor(TreeItemId anchor_item, i32 old_index, f32 sub_row_offset);
             void CollectVisibleItems(TreeItemId parent_id, u32 depth, u32& count,
-                                     std::unordered_set<TreeItemId>& visited);
+                                     std::unordered_set<TreeItemId>& visited,
+                                     Vector<VisibleTreeItem>& out_items) const;
             UIElement* FindRowForItem(TreeItemId item) const;
             void OnRowClicked(TreeItemId item);
             void OnRowDoubleClicked(TreeItemId item);
@@ -165,12 +202,23 @@ namespace Ailu
 
             ITreeViewDataSource* _data_source = nullptr;
             Vector<VisibleTreeItem> _visible_items;
+            HashMap<TreeItemId, u32> _visible_item_index;
             std::unordered_set<TreeItemId> _expanded_items;
             HashMap<TreeItemId, UIElement*> _item_rows;
             Vector<TreeItemId> _selected_items;
             TreeItemId _selected_item = kInvalidTreeItemId;
             TreeItemId _selection_anchor = kInvalidTreeItemId;
             VerticalBox* _content_box = nullptr;
+            Border* _top_spacer = nullptr;
+            Border* _bottom_spacer = nullptr;
+            Ref<Border> _top_spacer_ref;
+            Ref<Border> _bottom_spacer_ref;
+            Vector<Ref<UIElement>> _realized_rows;
+            Vector<Ref<UIElement>> _row_pool;
+            u32 _realized_begin = 0u;
+            u32 _realized_end = 0u;
+            bool _rows_dirty = false;
+            TreeViewMetrics _metrics;
             UIElement* _hovered_row = nullptr;
             Border* _empty_drop_handler = nullptr;
             Ref<Border> _empty_drop_handler_ref;

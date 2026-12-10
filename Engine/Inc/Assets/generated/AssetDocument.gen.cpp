@@ -2319,6 +2319,48 @@ builder_streaming_enabled._meta = meta_streaming_enabled;
 builder_streaming_enabled._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<bool>);
 builder_streaming_enabled._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<bool>);
 initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_streaming_enabled));
+Meta meta_streaming_budget;
+meta_streaming_budget.Set("Category","");
+meta_streaming_budget.Set("IsColor",false);
+meta_streaming_budget.Set("IsRange",false);
+meta_streaming_budget.Set("IsFloatRange",true);
+meta_streaming_budget.Set("RangeMin",(f32)0);
+meta_streaming_budget.Set("RangeMax",(f32)1);
+MemberBuilder builder_streaming_budget;
+builder_streaming_budget._name = "_streaming_budget";
+builder_streaming_budget._type_name = "Ailu::SceneStreamingBudget";
+builder_streaming_budget._offset = offsetof(SceneAssetDocument,_streaming_budget);
+builder_streaming_budget._is_const = false;
+builder_streaming_budget._is_static = false;
+builder_streaming_budget._is_public = true;
+builder_streaming_budget._is_pointer = false;
+builder_streaming_budget._is_ref = false;
+builder_streaming_budget._is_template = false;
+builder_streaming_budget._meta = meta_streaming_budget;
+builder_streaming_budget._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<SceneStreamingBudget>);
+builder_streaming_budget._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<SceneStreamingBudget>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_streaming_budget));
+Meta meta_streaming_groups;
+meta_streaming_groups.Set("Category","");
+meta_streaming_groups.Set("IsColor",false);
+meta_streaming_groups.Set("IsRange",false);
+meta_streaming_groups.Set("IsFloatRange",true);
+meta_streaming_groups.Set("RangeMin",(f32)0);
+meta_streaming_groups.Set("RangeMax",(f32)1);
+MemberBuilder builder_streaming_groups;
+builder_streaming_groups._name = "_streaming_groups";
+builder_streaming_groups._type_name = "Vector<SceneStreamingConfigurationGroup>";
+builder_streaming_groups._offset = offsetof(SceneAssetDocument,_streaming_groups);
+builder_streaming_groups._is_const = false;
+builder_streaming_groups._is_static = false;
+builder_streaming_groups._is_public = true;
+builder_streaming_groups._is_pointer = false;
+builder_streaming_groups._is_ref = false;
+builder_streaming_groups._is_template = true;
+builder_streaming_groups._meta = meta_streaming_groups;
+builder_streaming_groups._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<Vector<SceneStreamingConfigurationGroup>>);
+builder_streaming_groups._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<Vector<SceneStreamingConfigurationGroup>>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_streaming_groups));
 Meta meta_physics3d_collision;
 meta_physics3d_collision.Set("Category","");
 meta_physics3d_collision.Set("IsColor",false);
@@ -5042,6 +5084,209 @@ return Ailu::SceneTransformComponentDocument::StaticType();
 return Ailu::SceneTransformComponentDocument::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_SceneTransformComponentDocument(&Ailu::SceneTransformComponentDocument::StaticType, "Ailu::SceneTransformComponentDocument");
+const Ailu::Type* Ailu::Z_Construct_SceneStreamingBudget_Type()
+{
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
+if(cur_type == nullptr)
+{
+TypeInitializer initializer;
+initializer._name = "SceneStreamingBudget";
+initializer._size = sizeof(Ailu::SceneStreamingBudget);
+initializer._full_name = "Ailu::SceneStreamingBudget";
+initializer._is_class = true;
+initializer._is_abstract = false;
+initializer._namespace = "Ailu";
+initializer._base_name = "";
+initializer._constructor = []()->Ailu::SceneStreamingBudget* {return new Ailu::SceneStreamingBudget;};
+Meta meta_default_policy;
+meta_default_policy.Set("Category","");
+meta_default_policy.Set("IsColor",false);
+meta_default_policy.Set("IsRange",false);
+meta_default_policy.Set("IsFloatRange",true);
+meta_default_policy.Set("RangeMin",(f32)0);
+meta_default_policy.Set("RangeMax",(f32)1);
+MemberBuilder builder_default_policy;
+builder_default_policy._name = "_default_policy";
+builder_default_policy._type_name = "u8";
+builder_default_policy._offset = offsetof(SceneStreamingBudget,_default_policy);
+builder_default_policy._is_const = false;
+builder_default_policy._is_static = false;
+builder_default_policy._is_public = true;
+builder_default_policy._is_pointer = false;
+builder_default_policy._is_ref = false;
+builder_default_policy._is_template = false;
+builder_default_policy._meta = meta_default_policy;
+builder_default_policy._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<u8>);
+builder_default_policy._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<u8>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_default_policy));
+Meta meta_max_concurrent_groups;
+meta_max_concurrent_groups.Set("Category","");
+meta_max_concurrent_groups.Set("IsColor",false);
+meta_max_concurrent_groups.Set("IsRange",false);
+meta_max_concurrent_groups.Set("IsFloatRange",true);
+meta_max_concurrent_groups.Set("RangeMin",(f32)0);
+meta_max_concurrent_groups.Set("RangeMax",(f32)1);
+MemberBuilder builder_max_concurrent_groups;
+builder_max_concurrent_groups._name = "_max_concurrent_groups";
+builder_max_concurrent_groups._type_name = "u32";
+builder_max_concurrent_groups._offset = offsetof(SceneStreamingBudget,_max_concurrent_groups);
+builder_max_concurrent_groups._is_const = false;
+builder_max_concurrent_groups._is_static = false;
+builder_max_concurrent_groups._is_public = true;
+builder_max_concurrent_groups._is_pointer = false;
+builder_max_concurrent_groups._is_ref = false;
+builder_max_concurrent_groups._is_template = false;
+builder_max_concurrent_groups._meta = meta_max_concurrent_groups;
+builder_max_concurrent_groups._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<u32>);
+builder_max_concurrent_groups._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<u32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_max_concurrent_groups));
+Meta meta_max_entity_creations_per_frame;
+meta_max_entity_creations_per_frame.Set("Category","");
+meta_max_entity_creations_per_frame.Set("IsColor",false);
+meta_max_entity_creations_per_frame.Set("IsRange",false);
+meta_max_entity_creations_per_frame.Set("IsFloatRange",true);
+meta_max_entity_creations_per_frame.Set("RangeMin",(f32)0);
+meta_max_entity_creations_per_frame.Set("RangeMax",(f32)1);
+MemberBuilder builder_max_entity_creations_per_frame;
+builder_max_entity_creations_per_frame._name = "_max_entity_creations_per_frame";
+builder_max_entity_creations_per_frame._type_name = "u32";
+builder_max_entity_creations_per_frame._offset = offsetof(SceneStreamingBudget,_max_entity_creations_per_frame);
+builder_max_entity_creations_per_frame._is_const = false;
+builder_max_entity_creations_per_frame._is_static = false;
+builder_max_entity_creations_per_frame._is_public = true;
+builder_max_entity_creations_per_frame._is_pointer = false;
+builder_max_entity_creations_per_frame._is_ref = false;
+builder_max_entity_creations_per_frame._is_template = false;
+builder_max_entity_creations_per_frame._meta = meta_max_entity_creations_per_frame;
+builder_max_entity_creations_per_frame._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<u32>);
+builder_max_entity_creations_per_frame._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<u32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_max_entity_creations_per_frame));
+Meta meta_max_entity_destructions_per_frame;
+meta_max_entity_destructions_per_frame.Set("Category","");
+meta_max_entity_destructions_per_frame.Set("IsColor",false);
+meta_max_entity_destructions_per_frame.Set("IsRange",false);
+meta_max_entity_destructions_per_frame.Set("IsFloatRange",true);
+meta_max_entity_destructions_per_frame.Set("RangeMin",(f32)0);
+meta_max_entity_destructions_per_frame.Set("RangeMax",(f32)1);
+MemberBuilder builder_max_entity_destructions_per_frame;
+builder_max_entity_destructions_per_frame._name = "_max_entity_destructions_per_frame";
+builder_max_entity_destructions_per_frame._type_name = "u32";
+builder_max_entity_destructions_per_frame._offset = offsetof(SceneStreamingBudget,_max_entity_destructions_per_frame);
+builder_max_entity_destructions_per_frame._is_const = false;
+builder_max_entity_destructions_per_frame._is_static = false;
+builder_max_entity_destructions_per_frame._is_public = true;
+builder_max_entity_destructions_per_frame._is_pointer = false;
+builder_max_entity_destructions_per_frame._is_ref = false;
+builder_max_entity_destructions_per_frame._is_template = false;
+builder_max_entity_destructions_per_frame._meta = meta_max_entity_destructions_per_frame;
+builder_max_entity_destructions_per_frame._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<u32>);
+builder_max_entity_destructions_per_frame._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<u32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_max_entity_destructions_per_frame));
+Meta meta_integration_budget_ms;
+meta_integration_budget_ms.Set("Category","");
+meta_integration_budget_ms.Set("IsColor",false);
+meta_integration_budget_ms.Set("IsRange",false);
+meta_integration_budget_ms.Set("IsFloatRange",true);
+meta_integration_budget_ms.Set("RangeMin",(f32)0);
+meta_integration_budget_ms.Set("RangeMax",(f32)1);
+MemberBuilder builder_integration_budget_ms;
+builder_integration_budget_ms._name = "_integration_budget_ms";
+builder_integration_budget_ms._type_name = "f32";
+builder_integration_budget_ms._offset = offsetof(SceneStreamingBudget,_integration_budget_ms);
+builder_integration_budget_ms._is_const = false;
+builder_integration_budget_ms._is_static = false;
+builder_integration_budget_ms._is_public = true;
+builder_integration_budget_ms._is_pointer = false;
+builder_integration_budget_ms._is_ref = false;
+builder_integration_budget_ms._is_template = false;
+builder_integration_budget_ms._meta = meta_integration_budget_ms;
+builder_integration_budget_ms._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_integration_budget_ms._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_integration_budget_ms));
+Meta meta_scan_interval_seconds;
+meta_scan_interval_seconds.Set("Category","");
+meta_scan_interval_seconds.Set("IsColor",false);
+meta_scan_interval_seconds.Set("IsRange",false);
+meta_scan_interval_seconds.Set("IsFloatRange",true);
+meta_scan_interval_seconds.Set("RangeMin",(f32)0);
+meta_scan_interval_seconds.Set("RangeMax",(f32)1);
+MemberBuilder builder_scan_interval_seconds;
+builder_scan_interval_seconds._name = "_scan_interval_seconds";
+builder_scan_interval_seconds._type_name = "f32";
+builder_scan_interval_seconds._offset = offsetof(SceneStreamingBudget,_scan_interval_seconds);
+builder_scan_interval_seconds._is_const = false;
+builder_scan_interval_seconds._is_static = false;
+builder_scan_interval_seconds._is_public = true;
+builder_scan_interval_seconds._is_pointer = false;
+builder_scan_interval_seconds._is_ref = false;
+builder_scan_interval_seconds._is_template = false;
+builder_scan_interval_seconds._meta = meta_scan_interval_seconds;
+builder_scan_interval_seconds._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_scan_interval_seconds._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_scan_interval_seconds));
+Meta meta_default_load_distance;
+meta_default_load_distance.Set("Category","");
+meta_default_load_distance.Set("IsColor",false);
+meta_default_load_distance.Set("IsRange",false);
+meta_default_load_distance.Set("IsFloatRange",true);
+meta_default_load_distance.Set("RangeMin",(f32)0);
+meta_default_load_distance.Set("RangeMax",(f32)1);
+MemberBuilder builder_default_load_distance;
+builder_default_load_distance._name = "_default_load_distance";
+builder_default_load_distance._type_name = "f32";
+builder_default_load_distance._offset = offsetof(SceneStreamingBudget,_default_load_distance);
+builder_default_load_distance._is_const = false;
+builder_default_load_distance._is_static = false;
+builder_default_load_distance._is_public = true;
+builder_default_load_distance._is_pointer = false;
+builder_default_load_distance._is_ref = false;
+builder_default_load_distance._is_template = false;
+builder_default_load_distance._meta = meta_default_load_distance;
+builder_default_load_distance._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_default_load_distance._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_default_load_distance));
+Meta meta_default_unload_distance;
+meta_default_unload_distance.Set("Category","");
+meta_default_unload_distance.Set("IsColor",false);
+meta_default_unload_distance.Set("IsRange",false);
+meta_default_unload_distance.Set("IsFloatRange",true);
+meta_default_unload_distance.Set("RangeMin",(f32)0);
+meta_default_unload_distance.Set("RangeMax",(f32)1);
+MemberBuilder builder_default_unload_distance;
+builder_default_unload_distance._name = "_default_unload_distance";
+builder_default_unload_distance._type_name = "f32";
+builder_default_unload_distance._offset = offsetof(SceneStreamingBudget,_default_unload_distance);
+builder_default_unload_distance._is_const = false;
+builder_default_unload_distance._is_static = false;
+builder_default_unload_distance._is_public = true;
+builder_default_unload_distance._is_pointer = false;
+builder_default_unload_distance._is_ref = false;
+builder_default_unload_distance._is_template = false;
+builder_default_unload_distance._meta = meta_default_unload_distance;
+builder_default_unload_distance._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_default_unload_distance._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_default_unload_distance));
+cur_type = std::make_unique<Ailu::Type>(initializer);
+Ailu::Type::RegisterType(cur_type.get());
+}
+return cur_type.get();
+}
+
+const Ailu::Type* Ailu::SceneStreamingBudget::GetPrivateStaticClass()
+{
+	static const Ailu::Type* type = Z_Construct_SceneStreamingBudget_Type();
+	return type;
+}
+
+template<> const Ailu::Type* Ailu::StaticClass<Ailu::SceneStreamingBudget>()
+{
+return Ailu::SceneStreamingBudget::StaticType();
+}
+    const Type *Ailu::SceneStreamingBudget::GetType()
+{
+return Ailu::SceneStreamingBudget::GetPrivateStaticClass();
+}
+ClassTypeRegister s_register_SceneStreamingBudget(&Ailu::SceneStreamingBudget::StaticType, "Ailu::SceneStreamingBudget");
 const Ailu::Type* Ailu::Z_Construct_EntityStreamingSettings_Type()
 {
 static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
@@ -5182,6 +5427,27 @@ builder_unload_distance._meta = meta_unload_distance;
 builder_unload_distance._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
 builder_unload_distance._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
 initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_unload_distance));
+Meta meta_use_scene_distances;
+meta_use_scene_distances.Set("Category","");
+meta_use_scene_distances.Set("IsColor",false);
+meta_use_scene_distances.Set("IsRange",false);
+meta_use_scene_distances.Set("IsFloatRange",true);
+meta_use_scene_distances.Set("RangeMin",(f32)0);
+meta_use_scene_distances.Set("RangeMax",(f32)1);
+MemberBuilder builder_use_scene_distances;
+builder_use_scene_distances._name = "_use_scene_distances";
+builder_use_scene_distances._type_name = "bool";
+builder_use_scene_distances._offset = offsetof(EntityStreamingSettings,_use_scene_distances);
+builder_use_scene_distances._is_const = false;
+builder_use_scene_distances._is_static = false;
+builder_use_scene_distances._is_public = true;
+builder_use_scene_distances._is_pointer = false;
+builder_use_scene_distances._is_ref = false;
+builder_use_scene_distances._is_template = false;
+builder_use_scene_distances._meta = meta_use_scene_distances;
+builder_use_scene_distances._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<bool>);
+builder_use_scene_distances._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<bool>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_use_scene_distances));
 cur_type = std::make_unique<Ailu::Type>(initializer);
 Ailu::Type::RegisterType(cur_type.get());
 }
@@ -5203,6 +5469,125 @@ return Ailu::EntityStreamingSettings::StaticType();
 return Ailu::EntityStreamingSettings::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_EntityStreamingSettings(&Ailu::EntityStreamingSettings::StaticType, "Ailu::EntityStreamingSettings");
+const Ailu::Type* Ailu::Z_Construct_SceneStreamingConfigurationGroup_Type()
+{
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
+if(cur_type == nullptr)
+{
+TypeInitializer initializer;
+initializer._name = "SceneStreamingConfigurationGroup";
+initializer._size = sizeof(Ailu::SceneStreamingConfigurationGroup);
+initializer._full_name = "Ailu::SceneStreamingConfigurationGroup";
+initializer._is_class = true;
+initializer._is_abstract = false;
+initializer._namespace = "Ailu";
+initializer._base_name = "";
+initializer._constructor = []()->Ailu::SceneStreamingConfigurationGroup* {return new Ailu::SceneStreamingConfigurationGroup;};
+Meta meta_guid;
+meta_guid.Set("Category","");
+meta_guid.Set("IsColor",false);
+meta_guid.Set("IsRange",false);
+meta_guid.Set("IsFloatRange",true);
+meta_guid.Set("RangeMin",(f32)0);
+meta_guid.Set("RangeMax",(f32)1);
+MemberBuilder builder_guid;
+builder_guid._name = "_guid";
+builder_guid._type_name = "Ailu::Guid";
+builder_guid._offset = offsetof(SceneStreamingConfigurationGroup,_guid);
+builder_guid._is_const = false;
+builder_guid._is_static = false;
+builder_guid._is_public = true;
+builder_guid._is_pointer = false;
+builder_guid._is_ref = false;
+builder_guid._is_template = false;
+builder_guid._meta = meta_guid;
+builder_guid._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<Guid>);
+builder_guid._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<Guid>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_guid));
+Meta meta_name;
+meta_name.Set("Category","");
+meta_name.Set("IsColor",false);
+meta_name.Set("IsRange",false);
+meta_name.Set("IsFloatRange",true);
+meta_name.Set("RangeMin",(f32)0);
+meta_name.Set("RangeMax",(f32)1);
+MemberBuilder builder_name;
+builder_name._name = "_name";
+builder_name._type_name = "String";
+builder_name._offset = offsetof(SceneStreamingConfigurationGroup,_name);
+builder_name._is_const = false;
+builder_name._is_static = false;
+builder_name._is_public = true;
+builder_name._is_pointer = false;
+builder_name._is_ref = false;
+builder_name._is_template = false;
+builder_name._meta = meta_name;
+builder_name._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<String>);
+builder_name._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<String>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_name));
+Meta meta_settings;
+meta_settings.Set("Category","");
+meta_settings.Set("IsColor",false);
+meta_settings.Set("IsRange",false);
+meta_settings.Set("IsFloatRange",true);
+meta_settings.Set("RangeMin",(f32)0);
+meta_settings.Set("RangeMax",(f32)1);
+MemberBuilder builder_settings;
+builder_settings._name = "_settings";
+builder_settings._type_name = "Ailu::EntityStreamingSettings";
+builder_settings._offset = offsetof(SceneStreamingConfigurationGroup,_settings);
+builder_settings._is_const = false;
+builder_settings._is_static = false;
+builder_settings._is_public = true;
+builder_settings._is_pointer = false;
+builder_settings._is_ref = false;
+builder_settings._is_template = false;
+builder_settings._meta = meta_settings;
+builder_settings._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<EntityStreamingSettings>);
+builder_settings._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<EntityStreamingSettings>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_settings));
+Meta meta_root_guids;
+meta_root_guids.Set("Category","");
+meta_root_guids.Set("IsColor",false);
+meta_root_guids.Set("IsRange",false);
+meta_root_guids.Set("IsFloatRange",true);
+meta_root_guids.Set("RangeMin",(f32)0);
+meta_root_guids.Set("RangeMax",(f32)1);
+MemberBuilder builder_root_guids;
+builder_root_guids._name = "_root_guids";
+builder_root_guids._type_name = "Vector<Guid>";
+builder_root_guids._offset = offsetof(SceneStreamingConfigurationGroup,_root_guids);
+builder_root_guids._is_const = false;
+builder_root_guids._is_static = false;
+builder_root_guids._is_public = true;
+builder_root_guids._is_pointer = false;
+builder_root_guids._is_ref = false;
+builder_root_guids._is_template = true;
+builder_root_guids._meta = meta_root_guids;
+builder_root_guids._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<Vector<Guid>>);
+builder_root_guids._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<Vector<Guid>>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_root_guids));
+cur_type = std::make_unique<Ailu::Type>(initializer);
+Ailu::Type::RegisterType(cur_type.get());
+}
+return cur_type.get();
+}
+
+const Ailu::Type* Ailu::SceneStreamingConfigurationGroup::GetPrivateStaticClass()
+{
+	static const Ailu::Type* type = Z_Construct_SceneStreamingConfigurationGroup_Type();
+	return type;
+}
+
+template<> const Ailu::Type* Ailu::StaticClass<Ailu::SceneStreamingConfigurationGroup>()
+{
+return Ailu::SceneStreamingConfigurationGroup::StaticType();
+}
+    const Type *Ailu::SceneStreamingConfigurationGroup::GetType()
+{
+return Ailu::SceneStreamingConfigurationGroup::GetPrivateStaticClass();
+}
+ClassTypeRegister s_register_SceneStreamingConfigurationGroup(&Ailu::SceneStreamingConfigurationGroup::StaticType, "Ailu::SceneStreamingConfigurationGroup");
 const Ailu::Type* Ailu::Z_Construct_SceneScriptComponentDocument_Type()
 {
 static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
