@@ -474,10 +474,15 @@ namespace Ailu::RHI::DX12
         if (!Render::IsValidResourceState(state))
             throw std::invalid_argument("Invalid public resource state mask");
         _state_tracker.RequireState(resource, state, sub_res);
-        BeginResourceBarrierBatch();
+        if (_state_tracker.Transitions().empty())
+            return;
+        const bool was_batching = _is_batching_barriers;
+        if (!was_batching)
+            BeginResourceBarrierBatch();
         for (const auto &transition: _state_tracker.Transitions())
             RecordQueueTransition(resource, transition._before, transition._after, transition._subresource);
-        EndResourceBarrierBatch();
+        if (!was_batching)
+            EndResourceBarrierBatch();
     }
 
     void D3DCommandBuffer::RequireAccess(GpuResource *resource, const ResourceAccessDesc &access)

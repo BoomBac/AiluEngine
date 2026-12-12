@@ -175,6 +175,15 @@ namespace Ailu
                 iter->second(guid);
                 return true;
             }
+            if (auto *existing = DockManager::Get().FindDockWindow([&guid](DockWindow *window)
+                {
+                    const auto *asset_editor = dynamic_cast<AssetEditor *>(window);
+                    return asset_editor != nullptr && asset_editor->GetAssetGuid() == guid;
+                }))
+            {
+                existing->SetFocus(true);
+                return true;
+            }
             if (auto editor = CreateEditor(guid); editor != nullptr)
             {
                 DockManager::Get().AddDock(editor);

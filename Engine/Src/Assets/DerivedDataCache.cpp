@@ -194,6 +194,18 @@ namespace Ailu
                 fs::remove(temporary, ignored);
                 return false;
             }
+            if (asset_guid.IsValid())
+            {
+                const WString guid = ToWChar(asset_guid.ToString());
+                std::lock_guard lock(_index_mutex);
+                ++_store_epoch;
+                if (_index_built)
+                {
+                    auto &paths = _artifacts_by_guid[guid];
+                    if (std::find(paths.begin(), paths.end(), target) == paths.end())
+                        paths.push_back(target);
+                }
+            }
             return true;
         }
         catch (const fs::filesystem_error &error)
@@ -205,31 +217,113 @@ namespace Ailu
         }
     }
 
+    bool DerivedDataCache::EnsureIndexBuiltLocked() const
+    {
+        if (_index_built)
+            return true;
+
+        HashMap<WString, Vector<fs::path>> indexed;
+        const bool enum_success = VisitArtifactFiles(_artifact_root, [&](const fs::path &path)
+        {
+            WString artifact_guid;
+            if (GetArtifactGuid(path, artifact_guid))
+                indexed[artifact_guid].push_back(path);
+            return true;
+        });
+        if (!enum_success)
+            return false;
+        _artifacts_by_guid = std::move(indexed);
+        _index_built = true;
+        return true;
+    }
 
     bool DerivedDataCache::RemoveArtifacts(const Guid &asset_guid) const
     {
-        if (!asset_guid.IsValid())
-            return true;
+        return RemoveArtifacts(std::span(&asset_guid, 1u));
+    }
 
-        const WString guid = ToWChar(asset_guid.ToString());
-        u32 removed_count = 0u;
-        const bool success = VisitArtifactFiles(_artifact_root, [&](const fs::path &path)
+    bool DerivedDataCache::RemoveArtifacts(std::span<const Guid> asset_guids) const
+    {
+        struct TargetGuid
         {
-            WString artifact_guid;
-            if (!GetArtifactGuid(path, artifact_guid) || artifact_guid != guid)
-                return true;
+            String _utf8;
+            WString _wide;
+            Vector<fs::path> _paths;
+        };
 
-            std::error_code remove_error;
-            if (!fs::remove(path, remove_error) || remove_error)
-            {
-                LOG_WARNING("DerivedDataCache: remove artifact failed: {}", remove_error.message());
-                return false;
-            }
-            ++removed_count;
+        Vector<TargetGuid> targets;
+        targets.reserve(asset_guids.size());
+        std::unordered_set<WString> seen;
+        seen.reserve(asset_guids.size());
+        for (const Guid &asset_guid : asset_guids)
+        {
+            if (!asset_guid.IsValid())
+                continue;
+            WString wide = ToWChar(asset_guid.ToString());
+            if (!seen.insert(wide).second)
+                continue;
+            targets.push_back({asset_guid.ToString(), std::move(wide), {}});
+        }
+        if (targets.empty())
             return true;
-        });
-        if (removed_count > 0u)
-            LOG_INFO("DerivedDataCache: removed {} artifact(s) for asset {}", removed_count, asset_guid.ToString());
+
+        {
+            std::lock_guard lock(_index_mutex);
+            if (!EnsureIndexBuiltLocked())
+                return false;
+            for (auto &target : targets)
+            {
+                const auto found = _artifacts_by_guid.find(target._wide);
+                if (found != _artifacts_by_guid.end())
+                {
+                    target._paths = std::move(found->second);
+                    _artifacts_by_guid.erase(found);
+                }
+            }
+        }
+
+        bool success = true;
+        Vector<std::pair<WString, Vector<fs::path>>> failed_targets;
+        for (const auto &target : targets)
+        {
+            u32 removed_count = 0u;
+            Vector<fs::path> failed_paths;
+            for (const fs::path &path : target._paths)
+            {
+                std::error_code remove_error;
+                const bool removed = fs::remove(path, remove_error);
+                if (remove_error)
+                {
+                    LOG_WARNING("DerivedDataCache: remove artifact failed: {}", remove_error.message());
+                    failed_paths.push_back(path);
+                    success = false;
+                }
+                else if (removed)
+                {
+                    ++removed_count;
+                }
+            }
+            if (!failed_paths.empty())
+                failed_targets.emplace_back(target._wide, std::move(failed_paths));
+            if (removed_count > 0u)
+                LOG_INFO("DerivedDataCache: removed {} artifact(s) for asset {}", removed_count, target._utf8);
+        }
+        if (!failed_targets.empty())
+        {
+            std::lock_guard lock(_index_mutex);
+            if (_index_built)
+            {
+                for (auto &[wide, paths] : failed_targets)
+                {
+                    auto &stored = _artifacts_by_guid[wide];
+                    for (auto &path : paths)
+                    {
+                        if (std::find(stored.begin(), stored.end(), path) == stored.end())
+                            stored.push_back(std::move(path));
+                    }
+                }
+            }
+        }
         return success;
     }
 
@@ -243,24 +337,48 @@ namespace Ailu
                 live_guids.emplace(ToWChar(asset_guid.ToString()));
         }
 
+        u64 epoch_before = 0u;
+        {
+            std::lock_guard lock(_index_mutex);
+            epoch_before = _store_epoch;
+        }
+
+        HashMap<WString, Vector<fs::path>> indexed;
         u32 removed_count = 0u;
+        bool enum_success = true;
         const bool success = VisitArtifactFiles(_artifact_root, [&](const fs::path &path)
         {
             WString artifact_guid;
-            if (!GetArtifactGuid(path, artifact_guid) || live_guids.contains(artifact_guid))
+            if (!GetArtifactGuid(path, artifact_guid))
                 return true;
+            if (live_guids.contains(artifact_guid))
+            {
+                indexed[artifact_guid].push_back(path);
+                return true;
+            }
 
             std::error_code remove_error;
-            if (!fs::remove(path, remove_error) || remove_error)
+            const bool removed = fs::remove(path, remove_error);
+            if (remove_error)
             {
                 LOG_WARNING("DerivedDataCache: remove orphan artifact failed: {}", remove_error.message());
+                indexed[artifact_guid].push_back(path);
                 return false;
             }
-            ++removed_count;
+            if (removed)
+                ++removed_count;
             return true;
         });
         if (removed_count > 0u)
             LOG_INFO("DerivedDataCache: removed {} orphan artifact(s)", removed_count);
+        {
+            std::lock_guard lock(_index_mutex);
+            if (success && _store_epoch == epoch_before)
+            {
+                _artifacts_by_guid = std::move(indexed);
+                _index_built = true;
+            }
+        }
         return success;
     }
 }

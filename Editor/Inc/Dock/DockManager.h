@@ -2,6 +2,7 @@
 #define __DOCK_MGR_H__
 #include "DockWindow.h"
 #include "Framework/Core/Delegate.h"
+#include <functional>
 #include "generated/DockManager.gen.h"
 
 namespace Ailu
@@ -164,6 +165,7 @@ namespace Ailu
             // Activate an existing dock, or create and add it when it does not exist yet.
             bool EnsureDockVisible(StringView type_name);
             DockWindow *FindDockWindow(StringView type_name) const;
+            DockWindow *FindDockWindow(const std::function<bool(DockWindow *)> &predicate) const;
 
             // Workspace (top-level tab) behavior. The main Workspace tab keeps the existing
             // DockManager tree; these calls only move a DockWindow between its dock slot and that tab.

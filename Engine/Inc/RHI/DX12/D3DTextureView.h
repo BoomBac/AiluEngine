@@ -6,7 +6,9 @@
 #include "Render/GpuResource.h"
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
 #include <unordered_map>
+#include <vector>
 
 namespace Ailu::RHI::DX12
 {
@@ -55,9 +57,20 @@ namespace Ailu::RHI::DX12
         void Clear();
         std::size_t Size() const;
     private:
-        mutable std::mutex _mutex;
+        struct ViewIndexSlot
+        {
+            std::uint32_t _view_index = 0u;
+            D3DTextureViewInfo *_view = nullptr;
+            bool _occupied = false;
+        };
+
+        D3DTextureViewInfo *FindEntry(ViewHandle handle, const D3DResource &resource) const;
+        void EnsureViewIndexCapacity(std::size_t entry_count);
+        void InsertViewIndex(std::uint32_t view_index, D3DTextureViewInfo *view);
+        mutable std::shared_mutex _mutex;
         std::unordered_multimap<std::size_t, std::unique_ptr<D3DTextureViewInfo>> _entries;
-        std::unordered_map<std::uint32_t, D3DTextureViewInfo *> _views_by_index;
+        std::vector<ViewIndexSlot> _views_by_index;
+        std::size_t _indexed_view_count = 0u;
         bool _force_hash_collisions = false;
     };
 }

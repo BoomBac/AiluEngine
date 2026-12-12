@@ -57,6 +57,7 @@ namespace Ailu
                                u64 expected_snapshot_revision, AssetEditPublication *publication = nullptr);
         bool SaveDatabase(EAssetDomain domain, const AssetRecord *pending = nullptr, std::span<const Guid> excluded = {});
         bool Delete(const Guid &guid);
+        bool Delete(std::span<const Guid> guids);
         bool DeleteDirectory(StringView uri);
         bool Rename(const Guid &guid, const String &name);
         bool Move(const Guid &guid, const String &uri);

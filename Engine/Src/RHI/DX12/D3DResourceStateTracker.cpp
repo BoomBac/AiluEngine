@@ -12,7 +12,16 @@ namespace Ailu::RHI::DX12
 
     void D3DResourceStateTracker::Clear()
     {
-        _states.clear();
+        for (const u32 slot_idx : _active_slot_indices)
+            _slots[slot_idx]._value._resource._resource.Reset();
+        _active_slot_indices.clear();
+        ++_current_epoch;
+        if (_current_epoch == 0u)
+        {
+            for (auto &slot : _slots)
+                slot._epoch = 0u;
+            _current_epoch = 1u;
+        }
         _transitions.clear();
     }
 
@@ -21,9 +30,79 @@ namespace Ailu::RHI::DX12
         // 只释放资源强引用，保留状态条目（状态ID仍在队列状态跟踪器里用于后续初始化），
         // 命令缓冲回到池中后不能再持有 D3D12 资源，否则交换链 ResizeBuffers 会因
         // 后台缓冲仍有未释放引用而返回 DXGI_ERROR_INVALID_CALL。
-        for (auto &[state_id, local_state]: _states)
-            local_state._resource._resource.Reset();
+        for (const u32 slot_idx : _active_slot_indices)
+            _slots[slot_idx]._value._resource._resource.Reset();
         _transitions.clear();
+    }
+
+    const LocalResourceState *D3DResourceStateTracker::FindSlot(ResourceStateId id) const noexcept
+    {
+        if (_slots.empty())
+            return nullptr;
+        const size_t mask = _slots.size() - 1u;
+        size_t idx = static_cast<size_t>(HashStateId(id)) & mask;
+        while (_slots[idx]._epoch == _current_epoch)
+        {
+            if (_slots[idx]._key == id)
+                return &_slots[idx]._value;
+            idx = (idx + 1u) & mask;
+        }
+        return nullptr;
+    }
+
+    void D3DResourceStateTracker::Rehash(size_t new_capacity)
+    {
+        Vector<Slot> new_slots(new_capacity);
+        const size_t mask = new_capacity - 1u;
+        for (u32 &active_idx : _active_slot_indices)
+        {
+            Slot &old_slot = _slots[active_idx];
+            size_t idx = static_cast<size_t>(HashStateId(old_slot._key)) & mask;
+            while (new_slots[idx]._epoch == _current_epoch)
+                idx = (idx + 1u) & mask;
+            new_slots[idx]._epoch = _current_epoch;
+            new_slots[idx]._key = old_slot._key;
+            new_slots[idx]._value = std::move(old_slot._value);
+            active_idx = static_cast<u32>(idx);
+        }
+        _slots.swap(new_slots);
+    }
+
+    std::pair<LocalResourceState *, bool> D3DResourceStateTracker::FindOrInsertSlot(const D3DResource &resource)
+    {
+        const ResourceStateId id = resource._state_id;
+        size_t idx = 0u;
+        if (!_slots.empty())
+        {
+            const size_t mask = _slots.size() - 1u;
+            idx = static_cast<size_t>(HashStateId(id)) & mask;
+            while (_slots[idx]._epoch == _current_epoch)
+            {
+                if (_slots[idx]._key == id)
+                    return {&_slots[idx]._value, false};
+                idx = (idx + 1u) & mask;
+            }
+        }
+        if (_slots.empty() || (_active_slot_indices.size() + 1u) * 10u >= _slots.size() * 7u)
+        {
+            Rehash(_slots.empty() ? 64u : _slots.size() * 2u);
+            const size_t mask = _slots.size() - 1u;
+            idx = static_cast<size_t>(HashStateId(id)) & mask;
+            while (_slots[idx]._epoch == _current_epoch)
+                idx = (idx + 1u) & mask;
+        }
+        Slot &slot = _slots[idx];
+        slot._epoch = _current_epoch;
+        slot._key = id;
+        slot._value._resource = resource;
+        slot._value._first_state._state = Render::EResourceState::kCommon;
+        slot._value._first_state._subresource_states.clear();
+        slot._value._current_state._state = Render::EResourceState::kCommon;
+        slot._value._current_state._subresource_states.clear();
+        slot._value._first_initialized.clear();
+        slot._value._all_subresources_initialized = false;
+        _active_slot_indices.push_back(static_cast<u32>(idx));
+        return {&slot._value, true};
     }
 
     void D3DResourceStateTracker::InitializeWholeResource(LocalResourceState &local_state,
@@ -66,11 +145,10 @@ namespace Ailu::RHI::DX12
         if (subresource != Render::kTotalSubRes && subresource >= resource._subresource_count)
             return;
 
-        auto [it, inserted] = _states.try_emplace(resource._state_id);
-        auto &local_state = it->second;
+        auto [local_state_ptr, inserted] = FindOrInsertSlot(resource);
+        auto &local_state = *local_state_ptr;
         if (inserted)
         {
-            local_state._resource = resource;
             if (subresource == Render::kTotalSubRes || resource._subresource_count == 1u)
             {
                 InitializeWholeResource(local_state, state);

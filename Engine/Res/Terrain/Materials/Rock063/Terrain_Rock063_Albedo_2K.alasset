@@ -1,0 +1,18 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "575047f5-2b09-47fe-86c0-77b8782c89fb",
+        "_asset_type": "Ailu::Render::Texture2D",
+        "_asset_name": "Terrain_Rock063_Albedo_2K"
+    },
+    "_file": "Rock063_2K-JPG_Color.jpg",
+    "_import_setting": {
+        "_content": "kColor",
+        "_is_srgb": true,
+        "_generate_mipmap": true,
+        "_is_readable": false,
+        "_max_size": "k2048x2048",
+        "_compression": "kAuto",
+        "_compression_quality": "kNormal"
+    }
+}

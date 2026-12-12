@@ -1,0 +1,18 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "2caeb19d-7457-4736-b3f5-abe7d2e50156",
+        "_asset_type": "Ailu::Render::Texture2D",
+        "_asset_name": "Terrain_Ground048_Normal_2K"
+    },
+    "_file": "Ground048_2K-JPG_NormalGL.jpg",
+    "_import_setting": {
+        "_content": "kNormal",
+        "_is_srgb": false,
+        "_generate_mipmap": true,
+        "_is_readable": false,
+        "_max_size": "k2048x2048",
+        "_compression": "kAuto",
+        "_compression_quality": "kNormal"
+    }
+}

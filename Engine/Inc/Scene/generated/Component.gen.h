@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __COMPONENT_GEN_H__
 //Struct ScriptPropertyData begin...........................
-#define COMPONENT_GEN_H_313_GENERATED_BODY \
+#define COMPONENT_GEN_H_323_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ScriptPropertyData_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -21,7 +21,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ECS::ScriptPrope
 //Struct ScriptPropertyData end...........................
 
 //Struct ProceduralSkySettings begin...........................
-#define COMPONENT_GEN_H_431_GENERATED_BODY \
+#define COMPONENT_GEN_H_441_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ProceduralSkySettings_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -37,7 +37,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ECS::ProceduralS
 //Struct ProceduralSkySettings end...........................
 
 //Struct EnvironmentComponent begin...........................
-#define COMPONENT_GEN_H_443_GENERATED_BODY \
+#define COMPONENT_GEN_H_453_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_EnvironmentComponent_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -53,7 +53,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ECS::Environment
 //Struct EnvironmentComponent end...........................
 
 //Struct LocalFogVolumeComponent begin...........................
-#define COMPONENT_GEN_H_487_GENERATED_BODY \
+#define COMPONENT_GEN_H_497_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_LocalFogVolumeComponent_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -69,7 +69,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ECS::LocalFogVol
 //Struct LocalFogVolumeComponent end...........................
 
 //Struct PostprocessVolumeComponent begin...........................
-#define COMPONENT_GEN_H_507_GENERATED_BODY \
+#define COMPONENT_GEN_H_517_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_PostprocessVolumeComponent_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -85,7 +85,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ECS::Postprocess
 //Struct PostprocessVolumeComponent end...........................
 
 //Struct CLightProbeGroup begin...........................
-#define COMPONENT_GEN_H_595_GENERATED_BODY \
+#define COMPONENT_GEN_H_610_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_CLightProbeGroup_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -101,7 +101,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ECS::CLightProbe
 //Struct CLightProbeGroup end...........................
 
 //Struct DDGIVolumeComponent begin...........................
-#define COMPONENT_GEN_H_629_GENERATED_BODY \
+#define COMPONENT_GEN_H_644_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_DDGIVolumeComponent_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -117,7 +117,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ECS::DDGIVolumeC
 //Struct DDGIVolumeComponent end...........................
 
 //Struct SurfelGIComponent begin...........................
-#define COMPONENT_GEN_H_666_GENERATED_BODY \
+#define COMPONENT_GEN_H_681_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_SurfelGIComponent_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -133,7 +133,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ECS::SurfelGICom
 //Struct SurfelGIComponent end...........................
 
 //Struct VfxComponent begin...........................
-#define COMPONENT_GEN_H_806_GENERATED_BODY \
+#define COMPONENT_GEN_H_821_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_VfxComponent_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -149,7 +149,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ECS::VfxComponen
 //Struct VfxComponent end...........................
 
 //Struct TerrainComponent begin...........................
-#define COMPONENT_GEN_H_827_GENERATED_BODY \
+#define COMPONENT_GEN_H_842_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_TerrainComponent_Type();\
                                 static const Type* GetPrivateStaticClass();\

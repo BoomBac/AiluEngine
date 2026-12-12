@@ -17,6 +17,7 @@
 #include "RenderFrameCompletion.h"
 #include "Render/ShaderInterop.h"
 #include <atomic>
+#include <span>
 #include <cstddef>
 #include <functional>
 #include <mutex>
@@ -463,6 +464,43 @@ namespace Ailu::Render
 #if defined(_DEBUG)
             _release_count.fetch_add(1u, std::memory_order_relaxed);
 #endif
+        }
+        void DeAllocBatch(std::span<GfxCommand *const> commands)
+        {
+            std::array<CommandPayload *, 32u> released{};
+            u32 released_count = 0u;
+            const auto flush_released = [&]()
+            {
+                _payload_pool.PushBatch(std::span<CommandPayload *>(released.data(), released_count));
+#if defined(_DEBUG)
+                _release_count.fetch_add(released_count, std::memory_order_relaxed);
+#endif
+                released_count = 0u;
+            };
+            for (auto *cmd : commands)
+            {
+                if (cmd == nullptr)
+                    continue;
+                auto payload = CommandPayload::FromCommand(cmd);
+                if (!payload->_in_use.exchange(false, std::memory_order_acq_rel))
+                {
+                    LOG_WARNING("Ignoring duplicate GPU command deallocation");
+#if defined(_DEBUG)
+                    _duplicate_return_count.fetch_add(1u, std::memory_order_relaxed);
+#endif
+                    continue;
+                }
+                DestroyCommand(cmd);
+#if defined(_DEBUG)
+                _destruct_count.fetch_add(1u, std::memory_order_relaxed);
+                _live_count.fetch_sub(1u, std::memory_order_relaxed);
+#endif
+                released[released_count++] = payload;
+                if (released_count == released.size())
+                    flush_released();
+            }
+            if (released_count != 0u)
+                flush_released();
         }
 
     private:

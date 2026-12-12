@@ -55,64 +55,69 @@ namespace Ailu::Render
 
     void DestroyCommand(GfxCommand *cmd)
     {
+        const auto destroy = []<typename T>(GfxCommand *command)
+        {
+            if constexpr (!std::is_trivially_destructible_v<T>)
+                static_cast<T *>(command)->~T();
+        };
         switch (cmd->GetCmdType())
         {
         case EGpuCommandType::kSetTarget:
-            static_cast<CommandSetTarget *>(cmd)->~CommandSetTarget();
+            destroy.template operator()<CommandSetTarget>(cmd);
             break;
         case EGpuCommandType::kClearTarget:
-            static_cast<CommandClearTarget *>(cmd)->~CommandClearTarget();
+            destroy.template operator()<CommandClearTarget>(cmd);
             break;
         case EGpuCommandType::kDraw:
-            static_cast<CommandDraw *>(cmd)->~CommandDraw();
+            destroy.template operator()<CommandDraw>(cmd);
             break;
         case EGpuCommandType::kDispatch:
-            static_cast<CommandDispatch *>(cmd)->~CommandDispatch();
+            destroy.template operator()<CommandDispatch>(cmd);
             break;
         case EGpuCommandType::kResourceUpload:
-            static_cast<CommandGpuResourceUpload *>(cmd)->~CommandGpuResourceUpload();
+            destroy.template operator()<CommandGpuResourceUpload>(cmd);
             break;
         case EGpuCommandType::kRequireResourceState:
-            static_cast<CommandRequireResourceState *>(cmd)->~CommandRequireResourceState();
+            destroy.template operator()<CommandRequireResourceState>(cmd);
             break;
         case EGpuCommandType::kUavBarrier:
-            static_cast<CommandUavBarrier *>(cmd)->~CommandUavBarrier();
+            destroy.template operator()<CommandUavBarrier>(cmd);
             break;
         case EGpuCommandType::kAllocConstBuffer:
-            static_cast<CommandAllocConstBuffer *>(cmd)->~CommandAllocConstBuffer();
+            destroy.template operator()<CommandAllocConstBuffer>(cmd);
             break;
         case EGpuCommandType::kCommandProfiler:
-            static_cast<CommandProfiler *>(cmd)->~CommandProfiler();
+            destroy.template operator()<CommandProfiler>(cmd);
             break;
         case EGpuCommandType::kCopyCounter:
-            static_cast<CommandCopyCounter *>(cmd)->~CommandCopyCounter();
+            destroy.template operator()<CommandCopyCounter>(cmd);
             break;
         case EGpuCommandType::kReadBack:
-            static_cast<CommandReadBack *>(cmd)->~CommandReadBack();
+            destroy.template operator()<CommandReadBack>(cmd);
             break;
         case EGpuCommandType::kReadBackTexture:
-            static_cast<CommandReadBackTexture *>(cmd)->~CommandReadBackTexture();
+            destroy.template operator()<CommandReadBackTexture>(cmd);
             break;
         case EGpuCommandType::kPresent:
-            static_cast<CommandPresent *>(cmd)->~CommandPresent();
+            destroy.template operator()<CommandPresent>(cmd);
             break;
         case EGpuCommandType::kEndFrame:
-            static_cast<CommandEndFrame *>(cmd)->~CommandEndFrame();
+            destroy.template operator()<CommandEndFrame>(cmd);
             break;
         case EGpuCommandType::kScissorRect:
-            static_cast<CommandScissor *>(cmd)->~CommandScissor();
+            destroy.template operator()<CommandScissor>(cmd);
             break;
         case EGpuCommandType::kBuildAS:
-            static_cast<CommandBuildAS *>(cmd)->~CommandBuildAS();
+            destroy.template operator()<CommandBuildAS>(cmd);
             break;
         case EGpuCommandType::kDispatchRays:
-            static_cast<CommandDispatchRays *>(cmd)->~CommandDispatchRays();
+            destroy.template operator()<CommandDispatchRays>(cmd);
             break;
         case EGpuCommandType::kDestroyGpuResource:
-            static_cast<CommandDestroyGpuResource *>(cmd)->~CommandDestroyGpuResource();
+            destroy.template operator()<CommandDestroyGpuResource>(cmd);
             break;
         case EGpuCommandType::kCustom:
-            static_cast<CommandCustom *>(cmd)->~CommandCustom();
+            destroy.template operator()<CommandCustom>(cmd);
             break;
         default:
             AL_ASSERT_MSG(false, "Unknown GPU command type cannot be destroyed");

@@ -46,6 +46,18 @@ namespace Ailu::Editor
             return TerrainContentHash(left) == TerrainContentHash(right);
         }
 
+        u64 TerrainOperationRecipeBytes(const TerrainOperation &operation)
+        {
+            return 4096u + u64(operation._stamp._heights.size()) * 32u + u64(operation._profile.size()) * 32u +
+                u64(operation._region._vertices.size()) * 64u + u64(operation._rules.size()) * 512u +
+                6u * (operation._stamp._source_reference.size() + operation._mask_name.size());
+        }
+
+        u64 TerrainBrushStrokeRecipeBytes(const TerrainBrushStroke &stroke)
+        {
+            return 256u + u64(stroke._samples.size()) * (sizeof(TerrainStrokeSample) + 24u);
+        }
+
         u64 TerrainSnapshotHistoryBytes(const TerrainData &data)
         {
             u64 bytes = sizeof(TerrainData) + data._heights.size() * sizeof(f32) + data._weights.size() + data._layers.size() * sizeof(TerrainLayer);
@@ -76,6 +88,7 @@ namespace Ailu::Editor
                         operation._stamp._heights.size() * sizeof(f32) + operation._stamp._source_reference.size() + operation._mask_name.size() +
                         operation._rules.size() * sizeof(TerrainPaintRule);
                 }
+                bytes += record->_brush_stroke._samples.size() * sizeof(TerrainStrokeSample);
             }
             return bytes;
         }
@@ -93,6 +106,7 @@ namespace Ailu::Editor
                     bytes += operation._region._vertices.capacity() * sizeof(Math::Vector2f) + operation._profile.capacity() * sizeof(f32) +
                         operation._stamp._heights.capacity() * sizeof(f32) + operation._stamp._source_reference.capacity() +
                         operation._mask_name.capacity() + operation._rules.capacity() * sizeof(TerrainPaintRule);
+                bytes += record._brush_stroke._samples.capacity() * sizeof(TerrainStrokeSample);
             }
             return bytes;
         }
@@ -192,14 +206,15 @@ namespace Ailu::Editor
         }
 
         std::shared_ptr<const TerrainPublishedChangeSet> MakeTerrainChangeSet(u64 from_revision, u64 to_revision, u64 source_hash,
-                                                                               u64 target_hash, const TerrainEditDelta &delta, bool use_delta)
+                                                                               u64 target_hash, const TerrainEditDelta &delta, bool use_delta,
+                                                                               bool layout_changed)
         {
             auto change_set = std::make_shared<TerrainPublishedChangeSet>();
             change_set->_from_snapshot_revision = from_revision;
             change_set->_to_snapshot_revision = to_revision;
             change_set->_source_content_hash = source_hash;
             change_set->_target_content_hash = target_hash;
-            change_set->_layout_changed = !use_delta;
+            change_set->_layout_changed = layout_changed;
             change_set->_terrain_metadata_changed = !use_delta;
             change_set->_mask_metadata_changed = !use_delta;
             if (use_delta)
@@ -577,12 +592,13 @@ namespace Ailu::Editor
                         return {false, "terrain_delta_invalid", "Terrain patch result hash differs from the retained authoring state"};
                     const u64 source_hash = undo ? _after_hash : _before_hash;
                     const auto &replacement_recipe = undo ? _before_recipe : _after_recipe;
+                    const bool layout_changed = !SameLayout(current->GetData(), data);
                     // Always construct a new sealed object. Undo restores exact bytes but never reuses an old revision or mutates a published snapshot.
                     candidate = MakeRef<TerrainAsset>(_name);
                     String error;
                     if (!candidate->SetData(std::move(data), &error, replacement_recipe,
                         MakeTerrainChangeSet(_lineage->_snapshot_revision, _lineage->_snapshot_revision + 1u, source_hash, replacement_hash,
-                                             _delta, _use_delta)))
+                                             _delta, _use_delta, layout_changed)))
                         return {false, "terrain_candidate_invalid", error};
                 }
                 String error;
@@ -766,8 +782,45 @@ namespace Ailu::Editor
         _last_result = std::move(accumulated);
     }
 
+    void TerrainEditSession::RebuildRecipeCaches()
+    {
+        _stroke_operation_ids.clear();
+        _recipe_operation_count = 0u;
+        _recipe_sample_count = 0u;
+        _recipe_estimated_bytes = 1024u;
+        for (const auto &record : _recipe._records)
+        {
+            if (!record)
+                continue;
+            if (record->_kind == TerrainRecipeRecord::EKind::kBrushStroke)
+            {
+                _recipe_sample_count += record->_brush_stroke._samples.size();
+                _recipe_estimated_bytes += TerrainBrushStrokeRecipeBytes(record->_brush_stroke);
+                continue;
+            }
+            if (record->_kind == TerrainRecipeRecord::EKind::kLayerConfig)
+            {
+                _recipe_estimated_bytes += 1024u + record->_layer_config._name.size();
+                continue;
+            }
+            _recipe_operation_count += record->_operations.size();
+            _recipe_estimated_bytes += 128u;
+            for (const auto &operation : record->_operations)
+            {
+                _stroke_operation_ids.insert(operation._id);
+                _recipe_estimated_bytes += TerrainOperationRecipeBytes(operation);
+            }
+        }
+    }
+
     bool TerrainEditSession::Begin(const Guid &guid, String *error, bool reset_recipe)
     {
+        if (!reset_recipe && _active && !_stroke_batch_active && !_explicit_history_change && _guid == guid)
+        {
+            if (CheckCurrent(error))
+                return true;
+            Cancel();
+        }
         Cancel();
         if (!EditingAllowed(error))
             return false;
@@ -815,6 +868,7 @@ namespace Ailu::Editor
         _residency_pin = std::move(pin);
         _working = _snapshot->GetData();
         _recipe = std::move(recipe);
+        RebuildRecipeCaches();
         _lineage = lineage;
         _edit_revision = edit_revision;
         _snapshot_revision = handle.GetRevision();
@@ -827,7 +881,8 @@ namespace Ailu::Editor
         _stroke_delta_estimate = 0u;
         _stroke_preview_sequence = 0u;
         _stroke_operations.clear();
-        _stroke_operation_ids.clear();
+        _stroke_brush.reset();
+        _stroke_brush_accumulator = {};
         _stroke_preview_result = {};
         _active = true;
         _explicit_history_change = false;
@@ -855,41 +910,27 @@ namespace Ailu::Editor
             return false;
         if (_stroke_batch_active)
             return Fail(error, "Use ApplyStrokeSamples while a stroke batch is active");
+        if (operations.empty())
+        {
+            if (error)
+                error->clear();
+            return true;
+        }
         if (operations.size() > budget._max_operations || _recipe._records.size() >= 16384u)
             return Fail(error, "Terrain request operation or recipe record limit exceeded");
-        std::set<Guid> existing_ids;
-        u64 total_operations = 0u;
-        u64 estimated_recipe_bytes = 1024u;
-        for (const auto &record : _recipe._records)
-        {
-            if (!record)
-                return Fail(error, "Terrain recipe contains a missing record");
-            if (record->_operations.size() > 1'000'000u - total_operations)
-                return Fail(error, "Terrain recipe cumulative operation limit exceeded");
-            total_operations += record->_operations.size();
-            if (estimated_recipe_bytes > 32ull * 1024ull * 1024ull - 128u)
-                return Fail(error, "Terrain recipe record metadata exceeds 32 MiB");
-            estimated_recipe_bytes += 128u;
-            for (const auto &operation : record->_operations)
-            {
-                existing_ids.insert(operation._id);
-                const u64 estimate = 4096u + u64(operation._stamp._heights.size()) * 32u + u64(operation._profile.size()) * 32u +
-                    u64(operation._region._vertices.size()) * 64u + u64(operation._rules.size()) * 512u +
-                    6u * (operation._stamp._source_reference.size() + operation._mask_name.size());
-                if (estimate > 32ull * 1024ull * 1024ull - estimated_recipe_bytes)
-                    return Fail(error, "Terrain recipe record metadata exceeds 32 MiB");
-                estimated_recipe_bytes += estimate;
-            }
-        }
-        if (operations.size() > 1'000'000u - total_operations)
+        if (_recipe_estimated_bytes > 32ull * 1024ull * 1024ull || _recipe_operation_count > 1'000'000u ||
+            _recipe_sample_count > 1'000'000u - _recipe_operation_count ||
+            operations.size() > 1'000'000u - _recipe_operation_count - _recipe_sample_count)
             return Fail(error, "Terrain recipe cumulative operation limit exceeded");
+        if (_recipe_estimated_bytes > 32ull * 1024ull * 1024ull - 128u)
+            return Fail(error, "Terrain recipe record metadata exceeds 32 MiB");
+        u64 estimated_recipe_bytes = _recipe_estimated_bytes + 128u;
+        std::set<Guid> batch_ids;
         for (const auto &operation : operations)
         {
-            if (!existing_ids.insert(operation._id).second)
+            if (operation._id.IsEmpty() || _stroke_operation_ids.contains(operation._id) || !batch_ids.insert(operation._id).second)
                 return Fail(error, "Terrain recipe operation ID already exists in an earlier record");
-            const u64 estimate = 4096u + u64(operation._stamp._heights.size()) * 32u + u64(operation._profile.size()) * 32u +
-                u64(operation._region._vertices.size()) * 64u + u64(operation._rules.size()) * 512u +
-                6u * (operation._stamp._source_reference.size() + operation._mask_name.size());
+            const u64 estimate = TerrainOperationRecipeBytes(operation);
             if (estimate > 32ull * 1024ull * 1024ull - estimated_recipe_bytes)
                 return Fail(error, "Terrain recipe record metadata exceeds 32 MiB");
             estimated_recipe_bytes += estimate;
@@ -914,6 +955,9 @@ namespace Ailu::Editor
         _allow_protected_commit = _allow_protected_commit || budget._allow_protected;
         _working = std::move(candidate);
         _recipe = std::move(recipe);
+        _stroke_operation_ids.insert(batch_ids.begin(), batch_ids.end());
+        _recipe_operation_count += operations.size();
+        _recipe_estimated_bytes = estimated_recipe_bytes;
         return true;
     }
 
@@ -924,14 +968,8 @@ namespace Ailu::Editor
         if (_stroke_batch_active || _explicit_history_change)
             return Fail(error, "A stroke batch cannot start during another Terrain edit mode");
         _stroke_operations.clear();
-        _stroke_operation_ids.clear();
-        for (const auto &record : _recipe._records)
-        {
-            if (!record)
-                return Fail(error, "Terrain recipe contains a missing record");
-            for (const auto &operation : record->_operations)
-                _stroke_operation_ids.insert(operation._id);
-        }
+        _stroke_brush.reset();
+        _stroke_brush_accumulator = {};
         _stroke_recipe_bytes = 128u;
         _stroke_delta_estimate = 0u;
         _stroke_batch_active = true;
@@ -940,12 +978,24 @@ namespace Ailu::Editor
         return true;
     }
 
+    bool TerrainEditSession::BeginBrushStroke(const TerrainBrushSettings &settings, String *error)
+    {
+        if (!CheckCurrent(error) || !ValidateTerrainBrushSettings(settings, _working, error))
+            return false;
+        if (!BeginStroke(error))
+            return false;
+        _stroke_brush.emplace();
+        _stroke_brush->_settings = settings;
+        _stroke_recipe_bytes = TerrainBrushStrokeRecipeBytes(*_stroke_brush);
+        return true;
+    }
+
     bool TerrainEditSession::ApplyStrokeSamples(std::span<const TerrainOperation> operations, String *error,
                                                 const TerrainEditBudget &budget)
     {
         if (!CheckCurrent(error))
             return false;
-        if (!_stroke_batch_active)
+        if (!_stroke_batch_active || _stroke_brush)
             return Fail(error, "No active Terrain stroke batch");
         if (operations.empty())
         {
@@ -954,11 +1004,15 @@ namespace Ailu::Editor
             return true;
         }
         if (_stroke_operations.size() > 4096u || operations.size() > 4096u - _stroke_operations.size() ||
-            operations.size() > budget._max_operations || _recipe._records.size() >= 16384u ||
-            operations.size() > 1'000'000u - std::min<u64>(_stroke_operation_ids.size(), 1'000'000u))
+            operations.size() > budget._max_operations || _recipe._records.size() >= 16384u || _stroke_operation_ids.size() > 1'000'000u ||
+            _recipe_sample_count > 1'000'000u - _stroke_operation_ids.size() ||
+            operations.size() > 1'000'000u - _stroke_operation_ids.size() - _recipe_sample_count)
             return Fail(error, "Terrain stroke exceeds its explicit 4096 operation or Recipe record limit");
         std::set<Guid> batch_ids;
-        u64 recipe_bytes = _stroke_recipe_bytes;
+        u64 stroke_recipe_bytes = _stroke_recipe_bytes;
+        if (_recipe_estimated_bytes > 32ull * 1024ull * 1024ull ||
+            stroke_recipe_bytes > 32ull * 1024ull * 1024ull - _recipe_estimated_bytes)
+            return Fail(error, "Terrain stroke Recipe record exceeds 32 MiB");
         for (const auto &operation : operations)
         {
             if (operation._id.IsEmpty() || _stroke_operation_ids.contains(operation._id) || !batch_ids.insert(operation._id).second)
@@ -966,10 +1020,11 @@ namespace Ailu::Editor
             const u64 estimate = 4096u + u64(operation._stamp._heights.size()) * 32u + u64(operation._profile.size()) * 32u +
                 u64(operation._region._vertices.size()) * 64u + u64(operation._rules.size()) * 512u +
                 6u * (operation._stamp._source_reference.size() + operation._mask_name.size());
-            if (estimate > 32ull * 1024ull * 1024ull - recipe_bytes)
+            if (estimate > 32ull * 1024ull * 1024ull - _recipe_estimated_bytes - stroke_recipe_bytes)
                 return Fail(error, "Terrain stroke Recipe record exceeds 32 MiB");
-            recipe_bytes += estimate;
+            stroke_recipe_bytes += estimate;
         }
+        const u64 recipe_bytes = _recipe_estimated_bytes + stroke_recipe_bytes;
         const auto compute_delta_estimate = [](const TerrainEditResult &accumulated)
         {
             u64 delta_estimate = sizeof(TerrainEditCommand);
@@ -1025,8 +1080,6 @@ namespace Ailu::Editor
             }
             UpdateAccumulatedStrokeDiff(_snapshot->GetData(), _working, result);
             _stroke_delta_estimate = compute_delta_estimate(_last_result);
-            if (_stroke_delta_estimate + recipe_bytes > _history->_limit_bytes)
-                return Fail(error, "Terrain stroke Delta and Recipe estimate exceed the shared Undo budget");
         }
 
         const auto append_preview_blocks = [](const Vector<TerrainEditRect> &source, Vector<TerrainEditRect> &target)
@@ -1043,8 +1096,75 @@ namespace Ailu::Editor
 
         _stroke_operations.insert(_stroke_operations.end(), operations.begin(), operations.end());
         _stroke_operation_ids.insert(batch_ids.begin(), batch_ids.end());
-        _stroke_recipe_bytes = recipe_bytes;
+        _stroke_recipe_bytes = stroke_recipe_bytes;
         _allow_protected_commit = _allow_protected_commit || budget._allow_protected;
+        if (error)
+            error->clear();
+        return true;
+    }
+
+    bool TerrainEditSession::ApplyBrushStrokeSamples(std::span<const TerrainStrokeSample> samples, String *error,
+                                                      const TerrainEditBudget &budget)
+    {
+        if (!CheckCurrent(error))
+            return false;
+        if (!_stroke_batch_active || !_stroke_brush)
+            return Fail(error, "No active Terrain BrushStroke record");
+        if (samples.empty())
+        {
+            if (error)
+                error->clear();
+            return true;
+        }
+        const u64 current_stroke_samples = _stroke_brush->_samples.size();
+        if (current_stroke_samples > 65536u || samples.size() > 65536u - current_stroke_samples || _recipe._records.size() >= 16384u)
+            return Fail(error, "Terrain brush stroke exceeds its 65536 sample or Recipe record limit");
+        const u64 total_samples = _recipe_sample_count + current_stroke_samples;
+        if (_recipe_estimated_bytes > 32ull * 1024ull * 1024ull || total_samples > 1'000'000u ||
+            samples.size() > 1'000'000u - total_samples ||
+            _recipe_operation_count > 1'000'000u - total_samples - samples.size())
+            return Fail(error, "Terrain recipe cumulative operation and brush sample limit exceeded");
+        const u64 recipe_bytes = _recipe_estimated_bytes + _stroke_recipe_bytes;
+        if (recipe_bytes > 32ull * 1024ull * 1024ull)
+            return Fail(error, "Terrain brush Recipe record exceeds 32 MiB");
+        const u64 sample_bytes = u64(samples.size()) * (sizeof(TerrainStrokeSample) + 24u);
+        if (sample_bytes > 32ull * 1024ull * 1024ull - recipe_bytes)
+            return Fail(error, "Terrain brush Recipe record exceeds 32 MiB");
+        TerrainEditResult result;
+        if (!ApplyTerrainBrushSamplesIncremental(_working, _stroke_brush->_settings, samples, _stroke_brush_accumulator,
+                                                  result, error, budget))
+            return false;
+        if (result.Changed())
+        {
+            UpdateAccumulatedStrokeDiff(_snapshot->GetData(), _working, result);
+            const auto estimate_delta = [](const TerrainEditResult &accumulated)
+            {
+                u64 bytes = sizeof(TerrainEditCommand);
+                const auto add_bytes = [&bytes](const Vector<TerrainEditRect> &rects, u32 sample_bytes)
+                {
+                    for (const auto &rect : rects)
+                        bytes += u64(rect._maximum.x - rect._minimum.x) * (rect._maximum.y - rect._minimum.y) *
+                            sample_bytes * 2u + sizeof(TerrainEditRect);
+                };
+                add_bytes(accumulated._dirty_height_blocks, sizeof(f32));
+                add_bytes(accumulated._dirty_weight_blocks, 4u);
+                return bytes;
+            };
+            _stroke_delta_estimate = estimate_delta(_last_result);
+            const auto append_blocks = [](const Vector<TerrainEditRect> &source, Vector<TerrainEditRect> &target)
+            {
+                for (const auto &rect : source)
+                {
+                    if (std::none_of(target.begin(), target.end(), [&](const TerrainEditRect &existing)
+                        { return existing._minimum == rect._minimum; }))
+                        target.push_back(rect);
+                }
+            };
+            append_blocks(result._dirty_height_blocks, _stroke_preview_result._dirty_height_blocks);
+            append_blocks(result._dirty_weight_blocks, _stroke_preview_result._dirty_weight_blocks);
+        }
+        _stroke_brush->_samples.insert(_stroke_brush->_samples.end(), samples.begin(), samples.end());
+        _stroke_recipe_bytes = TerrainBrushStrokeRecipeBytes(*_stroke_brush);
         if (error)
             error->clear();
         return true;
@@ -1070,7 +1190,7 @@ namespace Ailu::Editor
         update._base_revision = _snapshot_revision;
         update._session_generation = session_generation;
         update._from_sequence = _stroke_preview_sequence;
-        update._sequence = ++_stroke_preview_sequence;
+        update._sequence = _stroke_preview_sequence + 1u;
         update._signal = ETerrainPreviewSignal::kUpdate;
         const auto copy_patches = [&](const Vector<TerrainEditRect> &rects, u32 bytes_per_sample, u32 resolution_x,
                                       const u8 *source, Vector<TerrainPreviewPatch> &patches)
@@ -1096,9 +1216,18 @@ namespace Ailu::Editor
                      reinterpret_cast<const u8 *>(_working._heights.data()), update._height_patches);
         copy_patches(_stroke_preview_result._dirty_weight_blocks, 4u, _working._weight_resolution.x,
                      _working._weights.data(), update._weight_patches);
-        _stroke_preview_result = {};
         if (error)
             error->clear();
+        return true;
+    }
+
+    bool TerrainEditSession::AcknowledgePreviewUpdate(u64 sequence)
+    {
+        if (!CheckCurrent(nullptr) || !_stroke_batch_active || sequence != _stroke_preview_sequence + 1u ||
+            (_stroke_preview_result._dirty_height_blocks.empty() && _stroke_preview_result._dirty_weight_blocks.empty()))
+            return false;
+        _stroke_preview_sequence = sequence;
+        _stroke_preview_result = {};
         return true;
     }
 
@@ -1133,6 +1262,7 @@ namespace Ailu::Editor
         ResetAccumulatedDiff();
         _working = std::move(candidate);
         _recipe = std::move(updated_recipe);
+        RebuildRecipeCaches();
         _allow_protected_commit = _allow_protected_commit || budget._allow_protected;
         _explicit_history_change = true;
         return true;
@@ -1160,6 +1290,45 @@ namespace Ailu::Editor
         return Replay(UpgradeTerrainRecipe(candidate), error, budget);
     }
 
+    bool TerrainEditSession::ConfigureLayer(const Guid &layer_guid, TerrainLayer configuration, String *error)
+    {
+        if (!CheckCurrent(error) || _stroke_batch_active)
+            return Fail(error, "Terrain layer configuration requires an idle edit session");
+        auto layer = std::find_if(_working._layers.begin(), _working._layers.end(),
+            [&](const TerrainLayer &item) { return item._guid == layer_guid; });
+        if (layer == _working._layers.end() || configuration._guid != layer_guid)
+            return Fail(error, "Terrain layer configuration target identity is invalid");
+        if (layer->_name == configuration._name && layer->_albedo == configuration._albedo && layer->_normal == configuration._normal &&
+            layer->_mask == configuration._mask && layer->_tile_size == configuration._tile_size &&
+            layer->_roughness == configuration._roughness && layer->_normal_strength == configuration._normal_strength)
+        {
+            if (error)
+                error->clear();
+            return true;
+        }
+        TerrainData checked = _working;
+        auto checked_layer = std::find_if(checked._layers.begin(), checked._layers.end(),
+            [&](const TerrainLayer &item) { return item._guid == layer_guid; });
+        *checked_layer = configuration;
+        if (!ValidateTerrainMetadata(checked, error))
+            return false;
+        auto record = std::make_shared<TerrainRecipeRecord>();
+        record->_id = Guid::Generate();
+        record->_kind = TerrainRecipeRecord::EKind::kLayerConfig;
+        record->_layer_guid = layer_guid;
+        record->_layer_config = configuration;
+        *layer = std::move(configuration);
+        _recipe._records.push_back(std::move(record));
+        _recipe._baked_content_hash = TerrainContentHash(_working);
+        _last_result = {};
+        _last_result._layer_metadata_changed = true;
+        _explicit_history_change = true;
+        RebuildRecipeCaches();
+        if (error)
+            error->clear();
+        return true;
+    }
+
     bool TerrainEditSession::ResetBase(TerrainData data, String *error)
     {
         if (!CheckCurrent(error))
@@ -1180,6 +1349,7 @@ namespace Ailu::Editor
         ResetAccumulatedDiff();
         _working = std::move(data);
         _recipe = std::move(recipe);
+        RebuildRecipeCaches();
         _explicit_history_change = true;
         return true;
     }
@@ -1202,7 +1372,17 @@ namespace Ailu::Editor
         if (!_explicit_history_change && !_last_result.Changed())
         {
             _last_commit = {};
-            Cancel();
+            _stroke_batch_active = false;
+            _stroke_operations.clear();
+            _stroke_brush.reset();
+            _stroke_brush_accumulator = {};
+            _stroke_preview_result = {};
+            _stroke_preview_sequence = 0u;
+            _stroke_recipe_bytes = 0u;
+            _stroke_delta_estimate = 0u;
+            _last_result = {};
+            _allow_protected_commit = false;
+            ResetAccumulatedDiff();
             return {true, {}, "no_change"};
         }
         const u64 before_hash = _snapshot_content_hash != 0u ? _snapshot_content_hash : TerrainContentHash(_snapshot->GetData());
@@ -1210,7 +1390,17 @@ namespace Ailu::Editor
         if (!_explicit_history_change && after_hash == before_hash)
         {
             _last_commit = {};
-            Cancel();
+            _stroke_batch_active = false;
+            _stroke_operations.clear();
+            _stroke_brush.reset();
+            _stroke_brush_accumulator = {};
+            _stroke_preview_result = {};
+            _stroke_preview_sequence = 0u;
+            _stroke_recipe_bytes = 0u;
+            _stroke_delta_estimate = 0u;
+            _last_result = {};
+            _allow_protected_commit = false;
+            ResetAccumulatedDiff();
             return {true, {}, "no_change"};
         }
         const bool has_protected_masks = !_allow_protected_commit &&
@@ -1219,7 +1409,15 @@ namespace Ailu::Editor
         if (has_protected_masks && !ValidateTerrainProtectedChanges(_snapshot->GetData(), _working, _allow_protected_commit, &error))
             return {false, "terrain_protected_conflict", error};
         TerrainRecipe commit_recipe = _recipe;
-        if (_stroke_batch_active && !_stroke_operations.empty())
+        if (_stroke_batch_active && _stroke_brush && !_stroke_brush->_samples.empty())
+        {
+            auto record = std::make_shared<TerrainRecipeRecord>();
+            record->_id = Guid::Generate();
+            record->_kind = TerrainRecipeRecord::EKind::kBrushStroke;
+            record->_brush_stroke = *_stroke_brush;
+            commit_recipe._records.push_back(std::move(record));
+        }
+        else if (_stroke_batch_active && !_stroke_operations.empty())
         {
             auto record = std::make_shared<TerrainRecipeRecord>();
             record->_id = Guid::Generate();
@@ -1249,7 +1447,8 @@ namespace Ailu::Editor
         TerrainData baked = _working;
         commit_recipe._baked_content_hash = after_hash;
         if (!after->SetData(std::move(baked), &error, std::make_shared<const TerrainRecipe>(commit_recipe),
-            MakeTerrainChangeSet(_snapshot_revision, _snapshot_revision + 1u, before_hash, after_hash, delta, use_delta)))
+            MakeTerrainChangeSet(_snapshot_revision, _snapshot_revision + 1u, before_hash, after_hash, delta, use_delta,
+                                 !SameLayout(_snapshot->GetData(), _working))))
             return {false, "terrain_candidate_invalid", error};
         if (needs_non_undo)
         {
@@ -1270,9 +1469,12 @@ namespace Ailu::Editor
             _active = false;
             _working = {};
             _recipe = {};
+            _recipe_operation_count = _recipe_sample_count = _recipe_estimated_bytes = 0u;
             ResetAccumulatedDiff();
             _stroke_batch_active = false;
             _stroke_operations.clear();
+            _stroke_brush.reset();
+            _stroke_brush_accumulator = {};
             _stroke_operation_ids.clear();
             _stroke_preview_result = {};
             return {true, {}, "Published without Undo; all Editor command history was cleared"};
@@ -1287,14 +1489,25 @@ namespace Ailu::Editor
             _snapshot_revision = _lineage->_snapshot_revision;
             _edit_revision = _lineage->_edit_revision;
             _snapshot_content_hash = after_hash;
-            _active = false;
-            _working = {};
-            _recipe = {};
+            _recipe = std::move(commit_recipe);
+            if (_stroke_brush)
+                _recipe_sample_count += _stroke_brush->_samples.size();
+            else
+                _recipe_operation_count += _stroke_operations.size();
+            _recipe_estimated_bytes += _stroke_recipe_bytes;
+            _active = true;
+            _explicit_history_change = false;
+            _allow_protected_commit = false;
             ResetAccumulatedDiff();
             _stroke_batch_active = false;
             _stroke_operations.clear();
-            _stroke_operation_ids.clear();
+            _stroke_brush.reset();
+            _stroke_brush_accumulator = {};
             _stroke_preview_result = {};
+            _stroke_preview_sequence = 0u;
+            _stroke_recipe_bytes = 0u;
+            _stroke_delta_estimate = 0u;
+            _last_result = {};
         }
         return result;
     }
@@ -1305,7 +1518,10 @@ namespace Ailu::Editor
         _active = false;
         _stroke_batch_active = false;
         _stroke_operations.clear();
+        _stroke_brush.reset();
+        _stroke_brush_accumulator = {};
         _stroke_operation_ids.clear();
+        _recipe_operation_count = _recipe_sample_count = _recipe_estimated_bytes = 0u;
         _stroke_preview_result = {};
         _stroke_preview_sequence = 0u;
         _stroke_recipe_bytes = 0u;
@@ -1323,7 +1539,7 @@ namespace Ailu::Editor
     {
         if (!EditingAllowed(error))
             return false;
-        if (_active)
+        if (_stroke_batch_active || _explicit_history_change || _last_result.Changed())
             return Fail(error, "Commit or cancel the Terrain preview before saving");
         if (_guid.IsEmpty() || !_lineage || !_lineage->_handle.IsValid() ||
             _lineage->_handle.GetRevision() != _lineage->_snapshot_revision ||

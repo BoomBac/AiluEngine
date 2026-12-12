@@ -256,26 +256,36 @@ namespace Ailu::Render
 
     std::size_t RuntimePsoKeyHash::operator()(const RuntimePsoKey &key) const
     {
-        std::size_t hash = 0u;
-        const auto combine = [&hash](u64 value)
+        u64 hash = 0u;
+        const auto mix_word = [&hash](u64 value)
         {
-            hash ^= std::hash<u64>{}(value) + 0x9e3779b97f4a7c15ull + (hash << 6) + (hash >> 2);
+            value ^= value >> 30u;
+            value *= 0xbf58476d1ce4e5b9ull;
+            value ^= value >> 27u;
+            value *= 0x94d049bb133111ebull;
+            value ^= value >> 31u;
+            hash ^= value + 0x9e3779b97f4a7c15ull + (hash << 6u) + (hash >> 2u);
         };
         const auto &blend = key._blend_state;
         const auto &raster = key._raster_state;
         const auto &depth = key._depth_stencil_state;
-        for (u64 value : {key._snapshot_id, u64(key._pass_index), u64(key._variant_hash),
-             static_cast<u64>(key._topology), u64(blend._b_enable),
-             u64(blend._dst_alpha), u64(blend._dst_color), u64(blend._src_alpha), u64(blend._src_color),
-             u64(blend._color_op), u64(blend._alpha_op), u64(blend._color_mask), u64(raster._cull_mode),
-             u64(raster._fill_mode), u64(raster._b_cw), u64(raster._is_conservative), u64(depth._b_depth_write),
-             u64(depth._depth_test_func), u64(depth._b_front_stencil), u64(depth._stencil_test_func),
-             u64(depth._stencil_test_fail_op), u64(depth._stencil_depth_test_fail_op),
-             u64(depth._stencil_test_pass_op), u64(key._rt_state._color_rt_num), u64(key._rt_state._depth_rt)})
-            combine(value);
+        mix_word(key._snapshot_id);
+        mix_word((u64(key._variant_hash) << 32u) | (u64(key._pass_index) << 16u) |
+                 static_cast<u8>(key._topology));
+        mix_word(u64(blend._b_enable) | (u64(blend._dst_alpha) << 1u) | (u64(blend._dst_color) << 6u) |
+                 (u64(blend._src_alpha) << 11u) | (u64(blend._src_color) << 16u) |
+                 (u64(blend._color_op) << 21u) | (u64(blend._alpha_op) << 24u) |
+                 (u64(blend._color_mask) << 27u));
+        mix_word(u64(raster._cull_mode) | (u64(raster._fill_mode) << 2u) | (u64(raster._b_cw) << 3u) |
+                 (u64(raster._is_conservative) << 4u) | (u64(depth._b_depth_write) << 5u) |
+                 (u64(depth._depth_test_func) << 6u) | (u64(depth._b_front_stencil) << 10u) |
+                 (u64(depth._stencil_test_func) << 11u));
+        mix_word(u64(depth._stencil_test_fail_op) | (u64(depth._stencil_depth_test_fail_op) << 4u) |
+                 (u64(depth._stencil_test_pass_op) << 8u) | (u64(key._rt_state._color_rt_num) << 12u) |
+                 (u64(key._rt_state._depth_rt) << 16u));
         for (u32 index = 0; index < key._rt_state._color_rt_num && index < 8u; ++index)
-            combine(static_cast<u64>(key._rt_state._color_rt[index]));
-        return hash;
+            mix_word(static_cast<u64>(key._rt_state._color_rt[index]));
+        return static_cast<std::size_t>(hash);
     }
 
     Ref<const GraphicsPsoRequest> GraphicsPipelineStateMgr::FindRuntimeRequest(const RuntimePsoKey &key) const
@@ -285,6 +295,54 @@ namespace Ailu::Render
             return nullptr;
         const auto it = _runtime_library.find(key);
         return it == _runtime_library.end() ? nullptr : it->second->_request;
+    }
+
+    bool GraphicsPipelineStateMgr::TryAcquireRuntimeReady(
+        const RuntimePsoKey &key, Ref<const GraphicsPsoRequest> &out_request,
+        Ref<GraphicsPipelineStateObject> &out_pso, PsoKey &out_pso_key)
+    {
+        out_request.reset();
+        out_pso.reset();
+        out_pso_key = {};
+        PsoEntryRef entry;
+        Ref<GraphicsPipelineStateObject> pending_pso;
+        {
+            std::lock_guard lock(_pso_lock);
+            if (_shutting_down)
+                return false;
+            const auto it = _runtime_library.find(key);
+            if (it == _runtime_library.end())
+                return false;
+            entry = it->second;
+            out_request = entry->_request;
+            out_pso_key = entry->_key;
+            if (entry->_status == EPsoStatus::kReady)
+            {
+                out_pso = entry->_pso;
+                return out_pso != nullptr;
+            }
+            if (entry->_status != EPsoStatus::kPending)
+                return false;
+            pending_pso = entry->_pso;
+        }
+
+        if (pending_pso != nullptr && pending_pso->IsCompilationComplete())
+            CompleteEntry(entry, false);
+
+        std::lock_guard lock(_pso_lock);
+        if (_shutting_down)
+        {
+            out_request.reset();
+            out_pso.reset();
+            out_pso_key = {};
+            return false;
+        }
+        out_request = entry->_request;
+        out_pso_key = entry->_key;
+        if (entry->_status != EPsoStatus::kReady)
+            return false;
+        out_pso = entry->_pso;
+        return out_pso != nullptr;
     }
 
     void GraphicsPipelineStateMgr::RegisterRuntimeRequest(
@@ -1049,6 +1107,8 @@ namespace Ailu::Render
         _hash_input_layout = 0;
         _shader_revision = 0;
         _current_pso.reset();
+        for (auto &cache_slot : _local_runtime_pso_cache)
+            cache_slot = {};
         MarkPSODirty();
         _current_shader = nullptr;
         _current_pass_index = 0;
@@ -1086,7 +1146,27 @@ namespace Ailu::Render
         const RuntimePsoKey runtime_key{snapshot != nullptr ? snapshot->_runtime_id : 0u, _current_topology,
             _blend_state, _raster_state, _depth_stencil_state, _render_target_state,
             _current_pass_index, _current_variant_hash};
-        _current_request = snapshot != nullptr ? manager.FindRuntimeRequest(runtime_key) : nullptr;
+        const u64 runtime_hash = RuntimePsoKeyHash{}(runtime_key);
+        auto &cache_slot = _local_runtime_pso_cache[runtime_hash % _local_runtime_pso_cache.size()];
+        if (snapshot != nullptr && cache_slot._valid && cache_slot._hash == runtime_hash &&
+            cache_slot._shader_revision == revision && cache_slot._key == runtime_key &&
+            cache_slot._pso != nullptr && cache_slot._pso->IsReady())
+        {
+            _current_request = cache_slot._request;
+            _current_key = cache_slot._pso_key;
+            if (_current_pso.get() != cache_slot._pso.get())
+                _current_pso = cache_slot._pso;
+            _is_pso_dirty = false;
+            ++_rendering_states_data.PsoCacheHitCount;
+            return _current_pso.get();
+        }
+
+        Ref<const GraphicsPsoRequest> runtime_request;
+        Ref<GraphicsPipelineStateObject> runtime_pso;
+        PsoKey runtime_pso_key{};
+        const bool runtime_ready = snapshot != nullptr &&
+            manager.TryAcquireRuntimeReady(runtime_key, runtime_request, runtime_pso, runtime_pso_key);
+        _current_request = std::move(runtime_request);
         if (_current_request == nullptr && snapshot != nullptr)
         {
             GraphicsPipelineStateInitializer state;
@@ -1101,15 +1181,22 @@ namespace Ailu::Render
             manager.RegisterRuntimeRequest(runtime_key, _current_request);
         }
         _current_pso.reset();
-        if (_current_request != nullptr)
+        if (runtime_ready)
         {
-            _current_key = _current_request->_key;
-            // Content-identical snapshots can share the canonical entry but have different revisions.
-            _shader_revision = revision;
-            _current_pso = GraphicsPipelineStateMgr::Get().TryAcquireReady(*_current_request);
+            _current_key = runtime_pso_key;
+            _current_pso = std::move(runtime_pso);
         }
         if (_current_pso != nullptr)
+        {
+            cache_slot._hash = runtime_hash;
+            cache_slot._shader_revision = revision;
+            cache_slot._key = runtime_key;
+            cache_slot._request = _current_request;
+            cache_slot._pso = _current_pso;
+            cache_slot._pso_key = _current_key;
+            cache_slot._valid = true;
             ++_rendering_states_data.PsoCacheHitCount;
+        }
         else
         {
             ++_rendering_states_data.PsoCacheMissCount;
@@ -1118,6 +1205,17 @@ namespace Ailu::Render
             {
                 _current_pso = GraphicsPipelineStateMgr::Get().CreatePSO(_current_request);
                 _pso_creation_attempted = true;
+                if (_current_pso != nullptr && _current_pso->IsReady())
+                {
+                    _current_key = _current_request->_key;
+                    cache_slot._hash = runtime_hash;
+                    cache_slot._shader_revision = revision;
+                    cache_slot._key = runtime_key;
+                    cache_slot._request = _current_request;
+                    cache_slot._pso = _current_pso;
+                    cache_slot._pso_key = _current_key;
+                    cache_slot._valid = true;
+                }
             }
         }
         _is_pso_dirty = _current_pso == nullptr;

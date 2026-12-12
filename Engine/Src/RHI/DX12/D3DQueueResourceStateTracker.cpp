@@ -45,7 +45,7 @@ namespace Ailu::RHI::DX12
     D3DQueueResourceStateTracker::D3DQueueResourceStateTracker() : _retirement_queue(std::make_shared<StateRetirementQueue>()) {}
 
     D3DQueueResourceStateTracker::D3DQueueResourceStateTracker(D3DQueueResourceStateTracker *base)
-        : _retirement_queue(base->_retirement_queue), _base(base) {}
+        : _states(64u), _retirement_queue(base->_retirement_queue), _base(base) {}
 
     D3DQueueResourceStateTracker D3DQueueResourceStateTracker::CreateOverlay()
     {
@@ -61,8 +61,7 @@ namespace Ailu::RHI::DX12
             if (!_base->_states.contains(id)) ++_new_state_count;
         // All allocation/rehashing happens before ExecuteCommandLists. Existing keys need no extra capacity.
         const auto required_size = _base->_states.size() + _new_state_count;
-        if (required_size > _base->_states.bucket_count() * _base->_states.max_load_factor())
-            _base->_states.reserve(required_size);
+        _base->_states.Reserve(required_size);
         _commit_prepared = true;
     }
 
@@ -72,12 +71,14 @@ namespace Ailu::RHI::DX12
         static_assert(std::is_nothrow_move_assignable_v<ResourceState>);
         while (!_states.empty())
         {
-            auto node = _states.extract(_states.begin());
-            auto it = _base->_states.find(node.key());
+            auto overlay_it = _states.begin();
+            const ResourceStateId id = overlay_it->first;
+            auto it = _base->_states.find(id);
             if (it == _base->_states.end())
-                _base->_states.insert(std::move(node)); // Preallocated buckets, identical allocator, noexcept ID hash/equality.
+                _base->_states.try_emplace(id, std::move(overlay_it->second));
             else
-                it->second = std::move(node.mapped());
+                it->second = std::move(overlay_it->second);
+            _states.erase(id);
         }
         _commit_prepared = false;
     }
@@ -173,8 +174,17 @@ namespace Ailu::RHI::DX12
     bool D3DQueueResourceStateTracker::ResolveInitialBarriers(
         D3DCommandBuffer &command_buffer, const D3DResourceStateTracker &command_state_tracker)
     {
+        return ResolveInitialBarriers(
+            [](void *ctx) -> D3DCommandBuffer & { return *static_cast<D3DCommandBuffer *>(ctx); },
+            &command_buffer, command_state_tracker);
+    }
+
+    bool D3DQueueResourceStateTracker::ResolveInitialBarriers(
+        LazyCommandBufferGetter ensure_command_buffer, void *user_data,
+        const D3DResourceStateTracker &command_state_tracker)
+    {
         bool has_barriers = false;
-        for (const auto &[state_id, local_state]: command_state_tracker.States())
+        command_state_tracker.ForEachState([&](const ResourceStateId &, const LocalResourceState &local_state)
         {
             auto &queue_state = GetOrCreateState(local_state._resource);
 
@@ -186,8 +196,8 @@ namespace Ailu::RHI::DX12
                     if (NeedsBoundaryTransition(queue_state._state, first_state._state))
                     {
                         has_barriers = true;
-                        command_buffer.RecordQueueTransition(local_state._resource, queue_state._state,
-                                                             first_state._state, Render::kTotalSubRes);
+                        ensure_command_buffer(user_data).RecordQueueTransition(
+                            local_state._resource, queue_state._state, first_state._state, Render::kTotalSubRes);
                     }
                 }
                 else
@@ -198,12 +208,12 @@ namespace Ailu::RHI::DX12
                         if (NeedsBoundaryTransition(current_state, first_state._state))
                         {
                             has_barriers = true;
-                            command_buffer.RecordQueueTransition(local_state._resource, current_state,
-                                                                 first_state._state, subresource);
+                            ensure_command_buffer(user_data).RecordQueueTransition(
+                                local_state._resource, current_state, first_state._state, subresource);
                         }
                     }
                 }
-                continue;
+                return;
             }
 
             for (u32 subresource = 0u; subresource < local_state._resource._subresource_count; ++subresource)
@@ -215,16 +225,17 @@ namespace Ailu::RHI::DX12
                 if (NeedsBoundaryTransition(current_state, required_state))
                 {
                     has_barriers = true;
-                    command_buffer.RecordQueueTransition(local_state._resource, current_state, required_state, subresource);
+                    ensure_command_buffer(user_data).RecordQueueTransition(
+                        local_state._resource, current_state, required_state, subresource);
                 }
             }
-        }
+        });
         return has_barriers;
     }
 
     void D3DQueueResourceStateTracker::CommitFinalStates(const D3DResourceStateTracker &command_state_tracker)
     {
-        for (const auto &[state_id, local_state]: command_state_tracker.States())
+        command_state_tracker.ForEachState([&](const ResourceStateId &, const LocalResourceState &local_state)
         {
             auto &queue_state = GetOrCreateState(local_state._resource);
 
@@ -232,16 +243,18 @@ namespace Ailu::RHI::DX12
             if (current_state._subresource_states.empty())
             {
                 SetAllSubresourceStates(queue_state, current_state._state);
-                continue;
+                return;
             }
 
             for (u32 subresource = 0u; subresource < local_state._resource._subresource_count; ++subresource)
             {
                 if (local_state.IsInitialized(subresource))
+                {
                     SetState(queue_state, local_state._resource._subresource_count, subresource,
                              current_state._subresource_states[subresource]);
+                }
             }
-        }
+        });
     }
 
     void D3DQueueResourceStateTracker::SetExternalState(const D3DResource &resource,

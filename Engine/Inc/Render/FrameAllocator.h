@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Framework/Common/LinearAllocator.h"
+#include <atomic>
 #include <mutex>
 
 namespace Ailu::Render
@@ -32,8 +33,14 @@ namespace Ailu::Render
                           u64 &out_peak_bytes, u64 &out_last_frame) const;
 
     private:
+        inline static constexpr u64 kSubArenaBlockSize = 64u * 1024u;
         mutable std::mutex _mutex;
         LinearAllocator _allocator;
+        const u64 _instance_id;
+        std::atomic<u64> _reset_epoch{1u};
+        std::atomic<u32> _active_fast_allocations{0u};
+        std::atomic<u64> _requested_bytes{0u};
+        std::atomic<u64> _peak_requested_bytes{0u};
         u64 _last_frame = static_cast<u64>(-1);
     };
 }

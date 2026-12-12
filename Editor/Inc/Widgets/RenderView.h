@@ -10,6 +10,7 @@ namespace Ailu
 {
     class PropertyInfo;
     class TerrainAsset;
+    struct TerrainSample;
     namespace Render
     {
         enum class ECameraType;
@@ -75,26 +76,19 @@ namespace Ailu
             void Update(f32 dt) final;
             void TickBackground(f32 dt) override;
             void SetTerrainEditor(const Ref<TerrainAssetEditor> &editor);
+            bool IsTerrainEditorBound(const TerrainAssetEditor *editor) const;
+            bool TryGetTerrainHoverSample(TerrainSample &sample) const;
         private:
             bool TerrainBrushHit(Vector2f local_position, Vector2f &terrain_position, Vector3f &world_position) const;
             void RequestTerrainBrushSample();
-            void UpdateTerrainBrush();
+            void UpdateTerrainBrush(f32 dt);
             bool TerrainPressIsCurrent() const;
             void CancelTerrainPress();
             void CompleteTerrainPress();
             Weak<TerrainAssetEditor> _terrain_editor;
             bool _terrain_pointer_down = false;
-            bool _terrain_pick_pending = false;
-            bool _terrain_finish_pending = false;
-            bool _terrain_has_pending_move = false;
-            bool _terrain_break_before_pending = false;
             bool _terrain_has_last_sample = false;
-            u32 _terrain_pick_pending_frames = 0u;
-            Vector2f _terrain_pending_move_position = Vector2f::kZero;
-            Vector2f _terrain_last_request_position = Vector2f::kZero;
             Vector2f _terrain_last_sample_position = Vector2f::kZero;
-            u64 _terrain_pick_request_id = 0u;
-            u64 _terrain_input_generation = 0u;
             ObjectId _terrain_press_scene = kInvalidObjectId;
             u64 _terrain_press_entity = 0u;
             Ref<const TerrainAsset> _terrain_press_snapshot;

@@ -162,15 +162,18 @@ public:                                                                 \
             u64 _local_version = 0u;
             u64 _world_version = 0u;
             u64 _cached_parent_world_version = kInvalidVersion;
+            u64 _render_world_version = 1u;
 
             bool _local_dirty = true;
             bool _world_dirty = true;
             bool _world_to_local_dirty = true;
             bool _reset_render_interpolation = false;
+            bool _render_world_settled = false;
 
             void ResetRenderInterpolation()
             {
                 _reset_render_interpolation = true;
+                _render_world_settled = false;
             }
 
             bool SetLocalPosition(const Vector3f &position)
@@ -246,6 +249,12 @@ public:                                                                 \
                 AL_ASSERT(!_world_dirty);
                 return _render_world_matrix;
             }
+
+            u64 GetRenderWorldVersion() const
+            {
+                AL_ASSERT(!_world_dirty);
+                return _render_world_version;
+            }
             //world space
             Vector3f GetPosition() const
             {
@@ -288,6 +297,7 @@ public:                                                                 \
             {
                 _local_dirty = true;
                 _world_dirty = true;
+                _render_world_settled = false;
                 ++_local_version;
             }
         };
@@ -533,6 +543,11 @@ public:                                                                 \
             Vector<Ref<Material>> _p_mats;
             Vector<Guid> _material_guids;
             Vector<AABB> _transformed_aabbs;
+            const Mesh *_cached_bounds_mesh = nullptr;
+            u64 _cached_bounds_render_version = 0u;
+            u64 _cached_inv_render_version = 0u;
+            Matrix4x4f _cached_world_to_local = Matrix4x4f::Identity();
+            Vector3f _cached_inv_scale = Vector3f::kOne;
             EMotionVectorType _motion_vector_type = EMotionVectorType::kPerObject;
         };
 

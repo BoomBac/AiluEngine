@@ -340,6 +340,16 @@ namespace Ailu
 
         DockWindow *DockManager::FindDockWindow(StringView type_name) const
         {
+            return FindDockWindow([type_name](DockWindow *window)
+            {
+                return window != nullptr && window->GetType()->FullName() == type_name;
+            });
+        }
+
+        DockWindow *DockManager::FindDockWindow(const std::function<bool(DockWindow *)> &predicate) const
+        {
+            if (!predicate)
+                return nullptr;
             DockWindow *target = nullptr;
             std::function<void(DockNode *)> find_window = [&](DockNode *node)
             {
@@ -347,7 +357,7 @@ namespace Ailu
                     return;
                 if (node->_type == DockNode::EType::kLeaf)
                 {
-                    if (node->_window && node->_window->GetType()->FullName() == type_name)
+                    if (node->_window && predicate(node->_window.get()))
                         target = node->_window.get();
                     return;
                 }
@@ -365,8 +375,7 @@ namespace Ailu
                             find_window(split_item->Node().get());
                         if (target != nullptr)
                             return;
-                        if (auto *window = item->PrimaryWindow(); window != nullptr &&
-                            window->GetType()->FullName() == type_name)
+                        if (auto *window = item->PrimaryWindow(); window != nullptr && predicate(window))
                         {
                             target = window;
                             return;

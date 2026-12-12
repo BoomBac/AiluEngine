@@ -40,6 +40,43 @@
 
 namespace Ailu::Render
 {
+    namespace
+    {
+        void CullViewPrimitives(const SceneRenderData &scene_data, const ViewCullInput &input, CullResult &output,
+                                bool sort_by_distance)
+        {
+            output.clear();
+            if (scene_data._primitives == nullptr)
+                return;
+            const auto &vf = input._frustum;
+            for (const ScenePrimitive &primitive : *scene_data._primitives)
+            {
+                if ((primitive._layer_mask & input._layer_mask) == 0u ||
+                    (!input._is_custom_vp && !ViewFrustum::Conatin(vf, primitive._world_bounds)) ||
+                    primitive._material == nullptr)
+                    continue;
+                const u32 queue_id = primitive._material->RenderQueue();
+                output[queue_id].emplace_back(RenderableObjectData{
+                    primitive._primitive_index, Distance(primitive._world_bounds.Center(), input._camera_position),
+                    primitive._submesh_index, primitive._mesh, primitive._material, primitive._vertex_buffer,
+                    primitive._index_buffer, primitive._geometry_id, primitive._flags, primitive._entity_id});
+            }
+            if (!sort_by_distance)
+                return;
+            for (auto &it : output)
+            {
+                auto &objs = it.second;
+                const bool is_transparent = it.first >= Shader::kRenderQueueTransparent;
+                std::sort(objs.begin(), objs.end(),
+                          [is_transparent](const RenderableObjectData &a, const RenderableObjectData &b)
+                          {
+                              return is_transparent ? a._distance_to_cam > b._distance_to_cam
+                                                    : a._distance_to_cam < b._distance_to_cam;
+                          });
+            }
+        }
+    }
+
     using SceneManagement::SceneMgr;
     Renderer::Renderer() : _cur_fs(nullptr), _texture_debugger(MakeScope<RenderGraphTextureDebugger>())
     {
@@ -544,13 +581,20 @@ namespace Ailu::Render
     SceneRenderPreparation &Renderer::PrepareSceneRenderData(const Scene &s)
     {
         PROFILE_BLOCK_CPU("RenderPrepare.Scene")
-        _environment_system.Update(s);
         auto &entry = _scene_preparations[s.ID()];
         if (entry._preparation == nullptr)
             entry._preparation = MakeScope<SceneRenderPreparation>();
         const u64 frame_index = _frame_context._frame_index;
         entry._last_used_frame = frame_index;
         const bool should_prepare = !entry._preparation->IsPrepared(s, frame_index);
+        const bool multiple_scenes_this_frame = !should_prepare && std::any_of(
+            _scene_preparations.begin(), _scene_preparations.end(),
+            [scene_id = s.ID(), frame_index](const auto &kv)
+            {
+                return kv.first != scene_id && kv.second._last_used_frame == frame_index;
+            });
+        if (should_prepare || multiple_scenes_this_frame)
+            _environment_system.Update(s);
         if (should_prepare)
         {
             entry._preparation->Prepare(s, *_cur_fs, _environment_system.Runtime(), entry._last_used_frame);
@@ -773,6 +817,7 @@ namespace Ailu::Render
     void Renderer::SetRenderGraphDebugEnabled(bool enabled)
     {
         _rd_graph->_is_debug = enabled;
+        _rd_graph->SetDebugEnabled(enabled);
     }
 
     void Renderer::SetRenderGraphLifetimeDebugEnabled(bool enabled)
@@ -861,7 +906,8 @@ namespace Ailu::Render
                                                static_cast<ECubemapFace>(view_request._array_slice + 1u), 0u, 0u) : -1;
         RenderPassContext rendering_data{};
         rendering_data._frame = _frame_context;
-        rendering_data._scene_data = PrepareSceneRenderData(s).Data();
+        auto &preparation = PrepareSceneRenderData(s);
+        rendering_data._scene_data = preparation.Data();
         ShadowSet local_shadows;
         const ShadowSet *shadow_set = shared_shadows;
         if (request._enable_shadows && shadow_set == nullptr)
@@ -879,7 +925,7 @@ namespace Ailu::Render
         rendering_data._view._scene_identity = view_request._scene_identity;
         rendering_data._view._array_slice = view_request._array_slice;
         rendering_data._view._p_per_scene_cbuf = _cur_fs->GetViewSceneCB(s.ID(), rendering_data._view._view_id);
-        rendering_data._view._raster_area_light_buffer = PrepareSceneRenderData(s).PrepareViewLights(
+        rendering_data._view._raster_area_light_buffer = preparation.PrepareViewLights(
             s.ID(), rendering_data._view._view_id, shadow_set, *_cur_fs, *rendering_data._view._p_per_scene_cbuf);
         rendering_data._view._shadow_set = shadow_set;
         rendering_data._view._render_shadow_maps = render_shadow_maps;
@@ -945,7 +991,7 @@ namespace Ailu::Render
                 input._camera_position = view._camera.Position();
                 input._layer_mask = view._camera._layer_mask;
                 input._is_custom_vp = view._camera.IsCustomVP();
-                Cull(preparation.Data(), input, view._cull_result);
+                CullViewPrimitives(preparation.Data(), input, view._cull_result, false);
             });
         }
         JobSystem::Get().Wait(cull_group);
@@ -955,29 +1001,6 @@ namespace Ailu::Render
 
     void Renderer::Cull(const SceneRenderData &scene_data, const ViewCullInput &input, CullResult &output)
     {
-        output.clear();
-        if (scene_data._primitives == nullptr)
-            return;
-        const auto &vf = input._frustum;
-        for (const ScenePrimitive &primitive : *scene_data._primitives)
-        {
-            if ((primitive._layer_mask & input._layer_mask) == 0u ||
-                (!input._is_custom_vp && !ViewFrustum::Conatin(vf, primitive._world_bounds)) || primitive._material == nullptr)
-                continue;
-            const u32 queue_id = primitive._material->RenderQueue();
-            output[queue_id].emplace_back(RenderableObjectData{primitive._primitive_index,
-                Distance(primitive._world_bounds.Center(), input._camera_position), primitive._submesh_index, primitive._mesh,
-                primitive._material, primitive._vertex_buffer, primitive._index_buffer, primitive._geometry_id,
-                primitive._flags, primitive._entity_id});
-        }
-        for (auto &it: output)
-        {
-            auto &objs = it.second;
-            const bool is_transparent = it.first >= Shader::kRenderQueueTransparent;
-            std::sort(objs.begin(), objs.end(), [is_transparent](const RenderableObjectData &a, const RenderableObjectData &b)
-            {
-                return is_transparent ? a._distance_to_cam > b._distance_to_cam : a._distance_to_cam < b._distance_to_cam;
-            });
-        }
+        CullViewPrimitives(scene_data, input, output, true);
     }
 }// namespace Ailu

@@ -1,4 +1,6 @@
 #include "Render/SceneDrawSubmission.h"
+#include "Framework/Common/ScratchAllocator.h"
+#include "Framework/Core/Containers/AllocatorContainers.h"
 #include "Render/CommandBuffer.h"
 #include "Render/FrameResource.h"
 #include "Render/Material.h"
@@ -90,7 +92,7 @@ namespace Ailu::Render
         return item;
     }
 
-    void EmitQueuedDraws(CommandBuffer *cmd, Vector<QueuedDrawItem> &items,
+    void EmitQueuedDraws(CommandBuffer *cmd, std::span<const QueuedDrawItem> items,
                          EDrawSortPolicy policy)
     {
         // Each emitted pass captures its own uploaded buffer data version in its draw snapshots.
@@ -99,7 +101,8 @@ namespace Ailu::Render
         {
             u32 _item_index = 0u;
             u32 _instance_count = 0u;
-            CBufferPrimitiveDrawData _primitive_draw_data{};
+            i32 _instance_index_offset = -1;
+            bool _use_instance_index = false;
         };
 
         CommandRenderingStatesData submission_stats{};
@@ -122,7 +125,8 @@ namespace Ailu::Render
                 DrawSortKey _sort_key{};
                 u32 _item_index = 0u;
             };
-            Vector<SortedDrawRef> sorted_refs;
+            ScratchScope scratch(GetThreadScratchAllocator());
+            ScratchVector<SortedDrawRef> sorted_refs(scratch.Resource());
             sorted_refs.reserve(items.size());
             for (u32 item_index = 0u; item_index < items.size(); ++item_index)
             {
@@ -151,7 +155,7 @@ namespace Ailu::Render
             });
 #endif
 
-            Vector<QueuedDrawBatch> batches;
+            ScratchVector<QueuedDrawBatch> batches(scratch.Resource());
             batches.reserve(items.size());
             for (u32 begin = 0u; begin < sorted_refs.size();)
             {
@@ -171,12 +175,12 @@ namespace Ailu::Render
                 }
                 const u32 item_index = sorted_refs[begin]._item_index;
                 const u32 instance_count = end - begin;
-                CBufferPrimitiveDrawData draw_data = items[item_index]._primitive_draw_data;
+                const u32 primitive_base = items[item_index]._primitive_draw_data._primitive_base;
                 bool is_contiguous = true;
                 for (u32 index = begin + 1u; index < end; ++index)
                 {
                     const u32 primitive_index = items[sorted_refs[index]._item_index]._primitive_draw_data._primitive_base;
-                    if (primitive_index != draw_data._primitive_base + index - begin)
+                    if (primitive_index != primitive_base + index - begin)
                     {
                         is_contiguous = false;
                         break;
@@ -189,10 +193,11 @@ namespace Ailu::Render
                     for (u32 index = 0u; index < instance_count; ++index)
                         allocation._cpu_ptr[index] = items[sorted_refs[begin + index]._item_index]
                             ._primitive_draw_data._primitive_base;
-                    draw_data._instance_index_offset = allocation._offset;
-                    draw_data._flags |= kPrimitiveDrawUseInstanceIndex;
+                    batches.emplace_back(QueuedDrawBatch{item_index, instance_count,
+                                                         static_cast<i32>(allocation._offset), true});
                 }
-                batches.emplace_back(QueuedDrawBatch{item_index, instance_count, draw_data});
+                else
+                    batches.emplace_back(QueuedDrawBatch{item_index, instance_count, -1, false});
                 ++submission_stats.DrawStateBucketCount;
                 ++submission_stats.DrawBatchCount;
                 if (instance_count > 1u)
@@ -210,19 +215,26 @@ namespace Ailu::Render
                 if (command._material == nullptr)
                     continue;
                 cmd->SetStencilReference(static_cast<u8>(command._stencil_ref));
+                CBufferPrimitiveDrawData draw_data = items[batch._item_index]._primitive_draw_data;
+                if (batch._use_instance_index)
+                {
+                    draw_data._instance_index_offset = batch._instance_index_offset;
+                    draw_data._flags |= kPrimitiveDrawUseInstanceIndex;
+                }
                 cmd->DrawSceneMesh(command._vertex_buffer, command._index_buffer, command._material,
                                    command._submesh_index, command._pass_index,
-                                   batch._primitive_draw_data, batch._instance_count, command._variant_hash);
+                                   draw_data, batch._instance_count, command._variant_hash);
             }
             cmd->AddDrawSubmissionStats(submission_stats);
             return;
         }
 
-        Vector<QueuedDrawBatch> batches;
+        ScratchScope scratch(GetThreadScratchAllocator());
+        ScratchVector<QueuedDrawBatch> batches(scratch.Resource());
         batches.reserve(items.size());
         for (u32 item_index = 0u; item_index < items.size();)
         {
-            auto &item = items[item_index];
+            const auto &item = items[item_index];
             u32 batch_end = item_index + 1u;
             while (batch_end < items.size())
             {
@@ -242,11 +254,11 @@ namespace Ailu::Render
                 ++submission_stats.DrawInstancedBatchCount;
                 submission_stats.DrawInstancedPrimitiveCount += instance_count;
             }
-            CBufferPrimitiveDrawData draw_data = item._primitive_draw_data;
+            const u32 primitive_base = item._primitive_draw_data._primitive_base;
             bool is_contiguous = true;
             for (u32 index = item_index + 1u; index < batch_end; ++index)
             {
-                if (items[index]._primitive_draw_data._primitive_base != draw_data._primitive_base + index - item_index)
+                if (items[index]._primitive_draw_data._primitive_base != primitive_base + index - item_index)
                 {
                     is_contiguous = false;
                     break;
@@ -258,10 +270,11 @@ namespace Ailu::Render
                 auto allocation = FrameResource::Active()->AllocatePrimitiveIndices(instance_count);
                 for (u32 index = 0u; index < instance_count; ++index)
                     allocation._cpu_ptr[index] = items[item_index + index]._primitive_draw_data._primitive_base;
-                draw_data._instance_index_offset = allocation._offset;
-                draw_data._flags |= kPrimitiveDrawUseInstanceIndex;
+                batches.emplace_back(QueuedDrawBatch{item_index, instance_count,
+                                                     static_cast<i32>(allocation._offset), true});
             }
-            batches.emplace_back(QueuedDrawBatch{item_index, instance_count, draw_data});
+            else
+                batches.emplace_back(QueuedDrawBatch{item_index, instance_count, -1, false});
             item_index = batch_end;
         }
 
@@ -270,14 +283,20 @@ namespace Ailu::Render
         FrameResource::Active()->UploadPrimitiveIndices();
         for (const QueuedDrawBatch &batch: batches)
         {
-            auto &item = items[batch._item_index];
-            PreparedDrawCommand &command = item._command;
+            const auto &item = items[batch._item_index];
+            const PreparedDrawCommand &command = item._command;
             if (command._material == nullptr)
                 continue;
             cmd->SetStencilReference(static_cast<u8>(command._stencil_ref));
+            CBufferPrimitiveDrawData draw_data = item._primitive_draw_data;
+            if (batch._use_instance_index)
+            {
+                draw_data._instance_index_offset = batch._instance_index_offset;
+                draw_data._flags |= kPrimitiveDrawUseInstanceIndex;
+            }
             cmd->DrawSceneMesh(command._vertex_buffer, command._index_buffer, command._material,
                                command._submesh_index, command._pass_index,
-                               batch._primitive_draw_data, batch._instance_count, command._variant_hash);
+                               draw_data, batch._instance_count, command._variant_hash);
         }
         cmd->AddDrawSubmissionStats(submission_stats);
     }

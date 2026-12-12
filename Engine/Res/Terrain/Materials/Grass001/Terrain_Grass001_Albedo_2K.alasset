@@ -1,0 +1,18 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "3eb70014-21ef-45e5-8d25-e38cfab4b104",
+        "_asset_type": "Ailu::Render::Texture2D",
+        "_asset_name": "Terrain_Grass001_Albedo_2K"
+    },
+    "_file": "Grass001_2K-JPG_Color.jpg",
+    "_import_setting": {
+        "_content": "kColor",
+        "_is_srgb": true,
+        "_generate_mipmap": true,
+        "_is_readable": false,
+        "_max_size": "k2048x2048",
+        "_compression": "kAuto",
+        "_compression_quality": "kNormal"
+    }
+}

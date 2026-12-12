@@ -1,6 +1,7 @@
 #pragma once
 #include "FrameResourceValidation.h"
 #include "AssetHandlerFixture.h"
+#include "Assets/AssetDocument.h"
 #include "Framework/Common/AssetSystem.h"
 #include "RHI/DX12/D3DValidationFrame.h"
 #include "Render/ImageCapture/ImageCaptureService.h"
@@ -11,6 +12,7 @@
 #include "Render/RenderingData.h"
 #include "Render/Shader.h"
 #include "Scene/Component.h"
+#include "Scene/EntitySerializer.h"
 #include "Scene/Scene.h"
 #include <array>
 #include <cmath>
@@ -263,7 +265,11 @@ namespace Ailu::Tests
         scene->MarkStructureChanged();
 
         const String scene_uri = std::format("project://Scenes/{}.almap", desc._scene_name);
-        RequirePool(!SaveRenderCpuFixtureAsset(scene_uri, scene).IsEmpty(), "CPU rendering fixture scene save failed");
+        auto scene_document = MakeRef<SceneAssetDocument>();
+        String scene_doc_error;
+        RequirePool(SceneManagement::EntitySerializer::BuildSceneDocument(*scene, *scene_document, &scene_doc_error, false),
+                    "CPU rendering fixture scene capture failed");
+        RequirePool(!SaveRenderCpuFixtureAsset(scene_uri, std::move(scene_document)).IsEmpty(), "CPU rendering fixture scene save failed");
         RequirePool(AssetSystem::Get().Authoring().SaveDatabase(EAssetDomain::kProject), "CPU rendering fixture asset database save failed");
 
         const auto manifest_path = directory / "Assets/Scenes" / (desc._scene_name + ".scene-fixture.json");
@@ -330,7 +336,11 @@ namespace Ailu::Tests
                 light._shadow = {};
             }
             const String uri = populated ? "project://Scenes/Baseline3D.almap" : "project://Scenes/EmptyEditor.almap";
-            const auto asset = AssetSystem::Get().Authoring().CreateAndSave(uri, scene);
+            auto scene_document = MakeRef<SceneAssetDocument>();
+            String scene_doc_error;
+            RequirePool(SceneManagement::EntitySerializer::BuildSceneDocument(*scene, *scene_document, &scene_doc_error, false),
+                        "Baseline scene capture failed");
+            const auto asset = AssetSystem::Get().Authoring().CreateAndSave(uri, std::move(scene_document));
             RequirePool(asset._success, "Baseline scene save failed");
         }
         std::ofstream(directory / "scene-fixture.json")

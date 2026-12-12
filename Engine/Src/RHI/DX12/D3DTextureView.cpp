@@ -2,6 +2,7 @@
 #include "RHI/DX12/D3DFormat.h"
 #include "RHI/DX12/D3DCommandAccess.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
+#include <algorithm>
 #include <stdexcept>
 
 namespace Ailu::RHI::DX12
@@ -121,6 +122,66 @@ namespace Ailu::RHI::DX12
         return (static_cast<std::uint64_t>(resource._state_id._index) << 32) | resource._state_id._generation;
     }
 
+    D3DTextureViewInfo *D3DTextureViewCache::FindEntry(ViewHandle handle, const D3DResource &resource) const
+    {
+        if (!handle.IsValid() || handle._resource_version != TextureResourceVersion(resource))
+        {
+            return nullptr;
+        }
+        if (_views_by_index.empty())
+            return nullptr;
+        const size_t mask = _views_by_index.size() - 1u;
+        size_t index = (static_cast<size_t>(handle._view_index) * 0x9E3779B9u) & mask;
+        for (size_t probes = 0u; probes < _views_by_index.size(); ++probes)
+        {
+            const auto &slot = _views_by_index[index];
+            if (!slot._occupied)
+                return nullptr;
+            if (slot._view_index == handle._view_index)
+                return slot._view != nullptr && slot._view->_handle == handle ? slot._view : nullptr;
+            index = (index + 1u) & mask;
+        }
+        return nullptr;
+    }
+
+    void D3DTextureViewCache::EnsureViewIndexCapacity(std::size_t entry_count)
+    {
+        size_t capacity = _views_by_index.size();
+        if (capacity == 0u)
+            capacity = 16u;
+        while (entry_count * 100u > capacity * 65u)
+        {
+            if (capacity > _views_by_index.max_size() / 2u)
+                throw std::length_error("Texture view index capacity exhausted");
+            capacity *= 2u;
+        }
+        if (capacity == _views_by_index.size())
+            return;
+
+        std::vector<ViewIndexSlot> slots(capacity);
+        const size_t mask = slots.size() - 1u;
+        for (const auto &old_slot : _views_by_index)
+        {
+            if (!old_slot._occupied)
+                continue;
+            size_t index = (static_cast<size_t>(old_slot._view_index) * 0x9E3779B9u) & mask;
+            while (slots[index]._occupied)
+                index = (index + 1u) & mask;
+            slots[index] = old_slot;
+        }
+        _views_by_index.swap(slots);
+    }
+
+    void D3DTextureViewCache::InsertViewIndex(std::uint32_t view_index, D3DTextureViewInfo *view)
+    {
+        const size_t mask = _views_by_index.size() - 1u;
+        size_t index = (static_cast<size_t>(view_index) * 0x9E3779B9u) & mask;
+        while (_views_by_index[index]._occupied)
+            index = (index + 1u) & mask;
+        _views_by_index[index] = {view_index, view, true};
+        ++_indexed_view_count;
+    }
+
     static const char *ValidateTextureViewResource(ID3D12Device *device, const D3DResource &resource, const TextureDesc &desc)
     {
         if (device == nullptr) return "Texture view requires a device";
@@ -160,7 +221,7 @@ namespace Ailu::RHI::DX12
         const auto version = TextureResourceVersion(resource);
         if (version == 0) throw std::invalid_argument("Texture view requires a published native resource version");
         const auto hash = _force_hash_collisions ? 0u : CanonicalTextureViewHash(desc);
-        std::lock_guard lock(_mutex);
+        std::unique_lock lock(_mutex);
         const auto [begin, end] = _entries.equal_range(hash);
         for (auto it = begin; it != end; ++it)
         {
@@ -177,6 +238,7 @@ namespace Ailu::RHI::DX12
         static std::atomic<std::uint64_t> s_next_texture_view_index{0};
         const auto view_index = s_next_texture_view_index.fetch_add(1, std::memory_order_relaxed);
         if (view_index >= UINT32_MAX) throw std::overflow_error("Texture view identity exhausted");
+        EnsureViewIndexCapacity(_indexed_view_count + 1u);
         auto entry = std::make_unique<D3DTextureViewInfo>();
         if (const char *error = BuildTextureViewDesc(device, desc, resource_desc, entry->_native)) throw std::invalid_argument(error);
         entry->_desc = desc;
@@ -209,22 +271,15 @@ namespace Ailu::RHI::DX12
             else device->CreateDepthStencilView(resource.Get(), &entry->_native._dsv, entry->_cpu_handle);
         }
         auto result = entry.get();
-        const auto inserted = _entries.emplace(hash, std::move(entry));
-        try { _views_by_index.emplace(result->_handle._view_index, result); }
-        catch (...)
-        {
-            _entries.erase(inserted);
-            throw;
-        }
+        _entries.emplace(hash, std::move(entry));
+        InsertViewIndex(static_cast<std::uint32_t>(view_index), result);
         return result;
     }
 
     D3DTextureViewInfo *D3DTextureViewCache::Find(ViewHandle handle, const D3DResource &resource) const
     {
-        std::lock_guard lock(_mutex);
-        if (!handle.IsValid() || handle._resource_version != TextureResourceVersion(resource)) return nullptr;
-        const auto found = _views_by_index.find(handle._view_index);
-        return found != _views_by_index.end() && found->second->_handle == handle ? found->second : nullptr;
+        std::shared_lock lock(_mutex);
+        return FindEntry(handle, resource);
     }
     static void RequireTextureViewAccess(const D3DResource &resource, D3DCommandBuffer *cmd, const ResourceAccessDesc &access)
     {
@@ -232,9 +287,19 @@ namespace Ailu::RHI::DX12
         const auto native = resource->GetDesc();
         const auto layers = native.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 1u : native.DepthOrArraySize;
         const auto &range = access._texture_range;
+        const auto resource_plane_count = resource._subresource_count / (native.MipLevels * layers);
+        const bool covers_all_planes = resource_plane_count == 1u ||
+            (resource_plane_count == 2u && HasAnyFlags(range._aspect, EFormatAspect::kDepth) &&
+             HasAnyFlags(range._aspect, EFormatAspect::kStencil));
+        if (range._base_mip == 0u && range._mip_count == native.MipLevels && range._base_layer == 0u && range._layer_count == layers &&
+            covers_all_planes)
+        {
+            cmd->RequireState(resource, state, Render::kTotalSubRes);
+            return;
+        }
         const auto first_plane = range._aspect == EFormatAspect::kStencil ? 1u : 0u;
-        const auto plane_count = HasAnyFlags(range._aspect, EFormatAspect::kDepth) && HasAnyFlags(range._aspect, EFormatAspect::kStencil) ? 2u : 1u;
-        for (std::uint32_t plane = first_plane; plane < first_plane + plane_count; ++plane)
+        const auto view_plane_count = HasAnyFlags(range._aspect, EFormatAspect::kDepth) && HasAnyFlags(range._aspect, EFormatAspect::kStencil) ? 2u : 1u;
+        for (std::uint32_t plane = first_plane; plane < first_plane + view_plane_count; ++plane)
             for (std::uint32_t layer = range._base_layer; layer < range._base_layer + range._layer_count; ++layer)
                 for (std::uint32_t mip = range._base_mip; mip < range._base_mip + range._mip_count; ++mip)
                     cmd->RequireState(resource, state, mip + layer * native.MipLevels + plane * native.MipLevels * layers);
@@ -242,7 +307,8 @@ namespace Ailu::RHI::DX12
 
     bool D3DTextureViewCache::Bind(ViewHandle handle, const D3DResource &resource, D3DCommandBuffer *cmd, std::uint16_t slot, bool compute)
     {
-        auto *entry = Find(handle, resource);
+        std::shared_lock lock(_mutex);
+        auto *entry = FindEntry(handle, resource);
         if (entry == nullptr || cmd == nullptr || (entry->_desc._type != EViewType::kSampled && entry->_desc._type != EViewType::kStorage)) return false;
         ResourceAccessDesc access;
         access._access = entry->_desc._type == EViewType::kStorage ? EAccessType::kStorageRead | EAccessType::kStorageWrite : EAccessType::kShaderRead;
@@ -257,7 +323,8 @@ namespace Ailu::RHI::DX12
     }
     D3D12_CPU_DESCRIPTOR_HANDLE *D3DTextureViewCache::TargetCPUHandle(ViewHandle handle, const D3DResource &resource, D3DCommandBuffer *cmd)
     {
-        auto *entry = Find(handle, resource);
+        std::shared_lock lock(_mutex);
+        auto *entry = FindEntry(handle, resource);
         if (entry == nullptr || cmd == nullptr || (entry->_desc._type != EViewType::kColorAttachment && entry->_desc._type != EViewType::kDepthStencil))
             return nullptr;
         ResourceAccessDesc access;
@@ -271,9 +338,14 @@ namespace Ailu::RHI::DX12
     }
     void D3DTextureViewCache::Clear()
     {
-        std::lock_guard lock(_mutex);
-        _views_by_index.clear();
+        std::unique_lock lock(_mutex);
+        for (auto &slot : _views_by_index)
+        {
+            slot._view = nullptr;
+            slot._occupied = false;
+        }
+        _indexed_view_count = 0u;
         _entries.clear();
     }
-    std::size_t D3DTextureViewCache::Size() const { std::lock_guard lock(_mutex); return _entries.size(); }
+    std::size_t D3DTextureViewCache::Size() const { std::shared_lock lock(_mutex); return _entries.size(); }
 }

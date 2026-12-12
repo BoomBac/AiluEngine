@@ -1877,45 +1877,78 @@ namespace Ailu
 
     void AssetSystem::Unregister(const Guid &guid, bool invalidate_pins)
     {
+        UnregisterBatch(std::span(&guid, 1u), invalidate_pins);
+    }
+
+    void AssetSystem::UnregisterBatch(std::span<const Guid> guids, bool invalidate_pins)
+    {
         RequireOwner();
+        if (guids.empty())
+            return;
         if (_is_notifying)
         {
-            _sync_tasks.push([this, guid, invalidate_pins]() { Unregister(guid, invalidate_pins); });
+            Vector<Guid> deferred(guids.begin(), guids.end());
+            _sync_tasks.push([this, deferred = std::move(deferred), invalidate_pins]() { UnregisterBatch(deferred, invalidate_pins); });
             return;
         }
-        const auto record = _database.Find(guid);
-        if (!record)
-            return;
-        if (record->_guid != guid)
+        Vector<Guid> target_guids;
+        Vector<Guid> owner_guids;
+        Vector<Guid> registry_guids;
+        target_guids.reserve(guids.size());
+        owner_guids.reserve(guids.size());
+        registry_guids.reserve(guids.size());
+        std::set<Guid> seen_targets;
+        for (const Guid &guid : guids)
         {
-            _database.RemoveAlias(guid);
-            return;
+            const auto record = _database.Find(guid);
+            if (!record)
+                continue;
+            if (record->_guid != guid)
+            {
+                _database.RemoveAlias(guid);
+                continue;
+            }
+            if (!seen_targets.insert(record->_guid).second)
+                continue;
+            const Guid owner_guid = record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid;
+            if (!invalidate_pins && !_unmounting_project && !_is_shutting_down &&
+                (_asset_registry.QueryResidency(_asset_registry.FindHandle(owner_guid))._pin_count != 0u || _editor.EditState(owner_guid).IsDirty()))
+            {
+                LOG_WARNING("ASSET_UNREGISTER_BLOCKED asset={} reason=resident_pins", record->_uri);
+                continue;
+            }
+            target_guids.push_back(record->_guid);
+            owner_guids.push_back(owner_guid);
+            if (!record->_sub_asset)
+            {
+                auto children = _database.Children(record->_guid);
+                registry_guids.insert(registry_guids.end(), children.begin(), children.end());
+            }
+            registry_guids.push_back(record->_guid);
         }
-        const Guid owner_guid = record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid;
-        if (!invalidate_pins && !_unmounting_project && !_is_shutting_down &&
-            (_asset_registry.QueryResidency(_asset_registry.FindHandle(owner_guid))._pin_count != 0u || _editor.EditState(owner_guid).IsDirty()))
-        {
-            LOG_WARNING("ASSET_UNREGISTER_BLOCKED asset={} reason=resident_pins", record->_uri);
+        if (target_guids.empty())
             return;
-        }
         if (Render::g_pGfxContext != nullptr && !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Unregister asset"))
         {
-            _sync_tasks.push([this, guid, invalidate_pins] { Unregister(guid, invalidate_pins); });
+            _sync_tasks.push([this, target_guids = std::move(target_guids), invalidate_pins]()
+                             { UnregisterBatch(target_guids, invalidate_pins); });
             return;
         }
-        _loader->Invalidate(owner_guid);
-        _dirty_pins.erase(owner_guid);
-        _unused_since.erase(owner_guid);
-        auto guids = record->_sub_asset ? Vector<Guid>{} : _database.Children(record->_guid);
-        guids.push_back(record->_guid);
+        for (const Guid &owner_guid : owner_guids)
+        {
+            _loader->Invalidate(owner_guid);
+            _dirty_pins.erase(owner_guid);
+            _unused_since.erase(owner_guid);
+        }
         // All group handles become invalid under one read gate. Payload destruction follows Catalog cleanup outside that gate.
-        auto retired = _asset_registry.UnregisterGroup(guids);
-        for (const auto &removed : guids)
+        auto retired = _asset_registry.UnregisterGroup(registry_guids);
+        for (const auto &removed : registry_guids)
         {
             _pending_reload_requests.erase(removed);
             _editor._import_settings.erase(removed);
         }
-        _database.Unregister(record->_guid);
+        for (const Guid &target_guid : target_guids)
+            _database.Unregister(target_guid);
     }
 
     void AssetSystem::NotifyPublishedGroup(std::span<const AssetPublishedEvent> events)
@@ -2489,7 +2522,13 @@ namespace Ailu
 
     Ref<AssetVersionResidency> AssetSystem::PrepareVersionResidency(const Guid &owner, StringView type_name, StringView document, String &error)
     {
-        auto extracted = ExtractAssetDocumentReferences(type_name, document);
+        const auto extracted = ExtractAssetDocumentReferences(type_name, document);
+        return PrepareVersionResidency(owner, type_name, extracted, error);
+    }
+
+    Ref<AssetVersionResidency> AssetSystem::PrepareVersionResidency(const Guid &owner, StringView type_name,
+                                                                    const AssetReferenceExtraction &extracted, String &error)
+    {
         if (!extracted._errors.empty())
         {
             error = extracted._errors.front();

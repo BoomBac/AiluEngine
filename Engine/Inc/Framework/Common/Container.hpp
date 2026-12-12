@@ -2,9 +2,11 @@
 #define __CONTAINER_H__
 #include "Framework/Core/CoreMinimal.h"
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <span>
 #include <mutex>
 #include <optional>
 #include <vector>
@@ -120,6 +122,18 @@ namespace Ailu
                 _cv.notify_one();
                 return true;
             }
+            bool PushBatch(std::span<T> values)
+            {
+                if (values.empty())
+                    return true;
+                {
+                    std::lock_guard<std::mutex> lock(_mutex);
+                    for (const auto &value : values)
+                        _queue.push_back(value);
+                }
+                _cv.notify_all();
+                return true;
+            }
             template<typename... Args>
             bool Emplace(Args&&... args)
             {
@@ -149,6 +163,17 @@ namespace Ailu
                 value = std::move(_queue.front());
                 _queue.pop_front();
                 return true;
+            }
+            u32 TryPopBatch(std::span<T> values)
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                const auto count = std::min(values.size(), _queue.size());
+                for (std::size_t index = 0; index < count; ++index)
+                {
+                    values[index] = std::move(_queue.front());
+                    _queue.pop_front();
+                }
+                return static_cast<u32>(count);
             }
             T WaitPop()
             {

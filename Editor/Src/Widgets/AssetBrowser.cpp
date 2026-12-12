@@ -1664,10 +1664,7 @@ namespace Ailu
                                                          std::format("Delete {} selected assets?", assets.size());
             EditorPopup::ShowConfirmAt(popup_pos, message, [this, assets]()
             {
-                bool deleted = false;
-                for (const Guid &asset: assets)
-                    deleted = _operations.DeleteAsset(asset) || deleted;
-                if (deleted)
+                if (_operations.DeleteAssets(assets))
                 {
                     ClearSelection();
                     _content_dirty = true;

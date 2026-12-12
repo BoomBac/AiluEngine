@@ -150,6 +150,7 @@ namespace Ailu::Render::RDG
                 pass->_callback = nullptr;
                 pass->_name = "noname";
                 pass->_is_debugger_internal = false;
+                pass->_compile_index = ~0u;
             }
         }
         RenderPass() : RenderPass("noname") {};
@@ -183,6 +184,7 @@ namespace Ailu::Render::RDG
         String _name;
         EPassType _type;
         bool _is_debugger_internal = false;
+        u32 _compile_index = ~0u;
         Vector<RGHandle> _input_handles; // 输入资源句柄
         Vector<RGHandle> _output_handles;// 输出资源句柄
         Vector<ResourceAccessRecord> _input_access_records;
@@ -255,6 +257,8 @@ namespace Ailu::Render::RDG
         Vector<RenderGraphDebugSnapshot> GetDebugSnapshots() const;
         // Opt-in value-only diagnostics. Call while recording is idle; returns empty before successful compilation.
         Vector<RenderGraphResourceSnapshot> GetCompiledResourceSnapshots() const;
+        void SetDebugEnabled(bool enabled) { _debug_enabled.store(enabled, std::memory_order_relaxed); }
+        bool IsDebugEnabled() const { return _debug_enabled.load(std::memory_order_relaxed); }
         void SetLifetimeDebugEnabled(bool enabled) { _lifetime_debug_enabled.store(enabled, std::memory_order_relaxed); }
 
         template<typename T>
@@ -420,6 +424,7 @@ namespace Ailu::Render::RDG
         PassPool _pass_pool{64u};
         RenderGraphCompileStats _compile_stats;
         bool _is_compiled = false;
+        std::atomic<bool> _debug_enabled{true};
         std::atomic<bool> _lifetime_debug_enabled{false};
 
     };

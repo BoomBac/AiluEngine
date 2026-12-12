@@ -549,6 +549,46 @@
       "guid": "6af1af95-87d8-4cb4-8612-1a7a8d45d865",
       "path": "engine://Shaders/hlsl/ray_trace/PathTrace/raytracing.alasset",
       "type": "Ailu::Render::RayTracingShader"
+    },
+    {
+      "guid": "3eb70014-21ef-45e5-8d25-e38cfab4b104",
+      "path": "engine://Terrain/Materials/Grass001/Terrain_Grass001_Albedo_2K.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "f3d3494b-64ed-4f56-a31a-6114c6035bde",
+      "path": "engine://Terrain/Materials/Grass001/Terrain_Grass001_Normal_2K.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "c2519fc5-3f18-477e-9f55-bbec7b3c960d",
+      "path": "engine://Terrain/Materials/Ground048/Terrain_Ground048_Albedo_2K.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "2caeb19d-7457-4736-b3f5-abe7d2e50156",
+      "path": "engine://Terrain/Materials/Ground048/Terrain_Ground048_Normal_2K.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "575047f5-2b09-47fe-86c0-77b8782c89fb",
+      "path": "engine://Terrain/Materials/Rock063/Terrain_Rock063_Albedo_2K.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "5d9bf67c-56bb-4152-b90a-e04c37b59c46",
+      "path": "engine://Terrain/Materials/Rock063/Terrain_Rock063_Normal_2K.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "a268a6d7-e3c2-4231-bc14-da7d8cdd995b",
+      "path": "engine://Terrain/Materials/Ground083/Terrain_Ground083_Albedo_2K.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "1acdf4fb-3e50-4b28-962c-9d9968d75bd8",
+      "path": "engine://Terrain/Materials/Ground083/Terrain_Ground083_Normal_2K.alasset",
+      "type": "Ailu::Render::Texture2D"
     }
   ]
 }

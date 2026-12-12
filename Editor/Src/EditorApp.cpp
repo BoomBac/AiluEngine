@@ -113,8 +113,7 @@ namespace Ailu
             }
             const auto seed = [&](const wchar_t *name)
             {
-                const fs::path legacy = fs::path(Application::GetWorkingPath()) / name;
-                return default_profile && fs::is_regular_file(legacy) ? legacy.wstring() : (fs::path(ailu_root) / L"Editor" / name).wstring();
+                return (fs::path(ailu_root) / L"Editor" / name).wstring();
             };
             Application::SetEngineConfigPath((state_dir / L"EngineConfig.json").wstring(), seed(L"EngineConfig.json"));
             s_editor_root_path = ailu_root + L"Editor/";
@@ -464,7 +463,11 @@ namespace Ailu
         {
             const String launcher_theme_preset = _editor_config._theme_preset;
             JsonArchive ar;
-            const WString &load_path = fs::exists(s_editor_config_path) ? s_editor_config_path : s_editor_config_seed;
+            const WString runtime_config_path = (fs::path(Application::GetWorkingPath()) / L"EditorConfig.json").wstring();
+            const WString &load_path = fs::is_regular_file(runtime_config_path)
+                                           ? runtime_config_path
+                                           : fs::is_regular_file(s_editor_config_path) ? s_editor_config_path : s_editor_config_seed;
+            LOG_INFO(L"Loading EditorConfig from {}", load_path);
             ar.Load(load_path);
             const Type *type = EditorConfig::StaticType();
             for (auto &it: type->GetProperties())
@@ -520,7 +523,12 @@ namespace Ailu
             const Type *type = EditorConfig::StaticType();
             for (auto &it: type->GetProperties())
                 it.Serialize(&_editor_config, ar);
-            ar.Save(s_editor_config_path);
+            const WString runtime_config_path = (fs::path(Application::GetWorkingPath()) / L"EditorConfig.json").wstring();
+            const WString &save_path = fs::is_regular_file(runtime_config_path)
+                                           ? runtime_config_path
+                                           : fs::is_regular_file(s_editor_config_path) ? s_editor_config_path : s_editor_config_seed;
+            LOG_INFO(L"Saving EditorConfig to {}", save_path);
+            ar.Save(save_path);
 
         }
         void EditorApp::LoadEditorResource()

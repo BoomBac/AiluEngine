@@ -21,6 +21,7 @@
 namespace Ailu
 {
     struct CpuAssetPayloadStats;
+    struct AssetReferenceExtraction;
     class FileWatchService;
     class AnimationClip;
     class SkeletonAsset;
@@ -196,6 +197,7 @@ namespace Ailu
         bool ReloadAsset(const Guid &guid);
         void MarkAssetForReload(const Guid &guid, EAssetUpdateReason reason = EAssetUpdateReason::kSourceChanged);
         void Unregister(const Guid &guid, bool invalidate_pins = false);
+        void UnregisterBatch(std::span<const Guid> guids, bool invalidate_pins = false);
         void ValidateResidencyBinding(const Object &consumer, const Guid &dependency, const Object *exact = nullptr) const;
         AssetResidencyPin PinAsset(const Guid &guid, EAssetPinReason reason = EAssetPinReason::kConsumer);
         AssetReferenceBinding BindAssetReference(const Guid &guid, EAssetPinReason reason = EAssetPinReason::kConsumer);
@@ -242,6 +244,8 @@ namespace Ailu
         void InstallVersionResidency(const AssetLoadResult &candidate);
         Ref<AssetVersionResidency> SpecializeVersionResidency(const Ref<Object> &object, const Ref<AssetVersionResidency> &residency);
         Ref<AssetVersionResidency> PrepareVersionResidency(const Guid &owner, StringView type_name, StringView document, String &error);
+        Ref<AssetVersionResidency> PrepareVersionResidency(const Guid &owner, StringView type_name,
+                                                           const AssetReferenceExtraction &extracted, String &error);
         u64 TrimResidency(bool force);
         void TrackRetired(std::span<const Ref<Object>> objects) noexcept;
         bool Reload(const Guid &guid, EAssetUpdateReason reason, bool force_reimport);

@@ -198,6 +198,16 @@ float3 UnpackNormal(float2 f)
 	return normalize(n);
 }
 
+// Reconstruct tangent-space Z from RG so BC5_UNORM (two-channel) and RGBA normal maps decode identically.
+float3 UnpackTangentNormal(float2 encoded_xy, float strength = 1.0f)
+{
+    const float2 xy = encoded_xy * 2.0f - 1.0f;
+    const float z = sqrt(max(0.0f, 1.0f - saturate(dot(xy, xy))));
+    const float3 tangent_normal = float3(xy * strength, z);
+    const float length_sq = dot(tangent_normal, tangent_normal);
+    return length_sq > 1e-12f ? tangent_normal * rsqrt(length_sq) : float3(0.0f, 0.0f, 1.0f);
+}
+
 float4 ComputeClipSpacePosition(float2 ndc_pos, float depth)
 {
     float4 positionCS = float4(ndc_pos * 2.0 - 1.0, depth, 1.0);

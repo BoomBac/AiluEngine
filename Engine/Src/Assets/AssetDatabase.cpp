@@ -167,6 +167,47 @@ namespace Ailu
         return records;
     }
 
+    Vector<AssetRecord> AssetDatabase::QueryDirectoryAssets(EAssetDomain domain, StringView directory_uri, bool recursive) const
+    {
+        CheckOwner();
+        Vector<AssetRecord> records;
+        if (directory_uri.empty())
+            return records;
+        String prefix(directory_uri);
+        if (prefix.back() != '/')
+            prefix.push_back('/');
+        for (auto it = _uri_to_guid.lower_bound(prefix); it != _uri_to_guid.end() && it->first.starts_with(prefix); ++it)
+        {
+            if (!recursive && it->first.find('/', prefix.size()) != String::npos)
+                continue;
+            const auto found = _records.find(it->second);
+            if (found == _records.end() || found->second._domain != domain || found->second._sub_asset)
+                continue;
+            records.push_back(found->second);
+        }
+        return records;
+    }
+
+    void AssetDatabase::VisitTopLevel(const AssetQuery &query, const std::function<void(const AssetRecord &)> &visitor) const
+    {
+        CheckOwner();
+        if (!visitor)
+            return;
+        auto it = query._uri_prefix.empty() ? _uri_to_guid.begin() : _uri_to_guid.lower_bound(query._uri_prefix);
+        for (; it != _uri_to_guid.end(); ++it)
+        {
+            if (!query._uri_prefix.empty() && !it->first.starts_with(query._uri_prefix))
+                break;
+            const auto found = _records.find(it->second);
+            if (found == _records.end())
+                continue;
+            const auto &record = found->second;
+            if ((query._domain && record._domain != *query._domain) || !CompatibleType(query._type, record._type) || record._sub_asset)
+                continue;
+            visitor(record);
+        }
+    }
+
     Vector<Guid> AssetDatabase::Children(const Guid &owner_guid) const
     {
         CheckOwner();

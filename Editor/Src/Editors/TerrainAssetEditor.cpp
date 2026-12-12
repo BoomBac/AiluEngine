@@ -16,6 +16,7 @@
 #include "UI/UIFramework.h"
 #include "Widgets/RenderView.h"
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <cmath>
 #include <filesystem>
@@ -26,7 +27,44 @@ namespace Ailu::Editor
 {
     namespace
     {
+        u64 NextTerrainPreviewGeneration()
+        {
+            static std::atomic<u64> s_next_preview_generation{1u};
+            return s_next_preview_generation.fetch_add(1u, std::memory_order_relaxed);
+        }
+
         const Vector<String> kOperationNames{"Set Height", "Raise / Lower", "Flatten", "Smooth", "Noise", "Stamp", "Paint Layer", "Paint By Rule"};
+
+        String TerrainOperationName(ETerrainOperation operation)
+        {
+            switch (operation)
+            {
+            case ETerrainOperation::kSetHeight: return "Set Height";
+            case ETerrainOperation::kAddHeight: return "Raise / Lower";
+            case ETerrainOperation::kFlatten: return "Flatten";
+            case ETerrainOperation::kSmooth: return "Smooth";
+            case ETerrainOperation::kNoise: return "Noise";
+            case ETerrainOperation::kStamp: return "Stamp";
+            case ETerrainOperation::kPaintLayer: return "Paint Layer";
+            case ETerrainOperation::kPaintByRule: return "Paint By Rule";
+            case ETerrainOperation::kCarveSpline: return "Carve Spline";
+            case ETerrainOperation::kFlattenSpline: return "Flatten Spline";
+            case ETerrainOperation::kGenerateMask: return "Generate Mask";
+            }
+            return "Unknown Operation";
+        }
+
+        String TerrainBrushToolName(ETerrainBrushTool tool)
+        {
+            switch (tool)
+            {
+            case ETerrainBrushTool::kSculpt: return "Sculpt";
+            case ETerrainBrushTool::kSmooth: return "Smooth";
+            case ETerrainBrushTool::kFlatten: return "Flatten";
+            case ETerrainBrushTool::kPaint: return "Paint";
+            }
+            return "Unknown Brush";
+        }
 
         UI::Button *TerrainButton(UI::UIElement *parent, const String &name, const String &label, const std::function<void()> &action)
         {
@@ -51,7 +89,7 @@ namespace Ailu::Editor
         }
     }
 
-    TerrainAssetEditor::TerrainAssetEditor() : AssetEditor("Terrain Editor", {540.0f, 740.0f})
+    TerrainAssetEditor::TerrainAssetEditor() : AssetEditor("Terrain Editor", {340.0f, 740.0f})
     {
         SetPosition({80.0f, 70.0f});
         _operation._region._kind = ETerrainRegion::kCircle;
@@ -72,7 +110,10 @@ namespace Ailu::Editor
             return;
         const bool control = Input::IsKeyDown(EKey::kLCONTROL) || Input::IsKeyDown(EKey::kRCONTROL) || Input::IsKeyDown(EKey::kCONTROL);
         if (IsFocus() && control && Input::IsKeyDownAccurate(EKey::kS))
-            Report(SaveTerrain() ? "Saved baked terrain + recipe" : "Save failed; dirty retained");
+        {
+            if (SaveTerrain())
+                Report("Saved baked terrain + recipe");
+        }
         const auto record = GetAssetRecord();
         SetTitle("Terrain Editor - " + (record ? record->_name : GetAssetGuid().ToString()) + (IsDirty() ? " *" : ""));
         OnUpdate(dt);
@@ -80,7 +121,11 @@ namespace Ailu::Editor
 
     bool TerrainAssetEditor::SaveTerrain()
     {
-        CancelStroke();
+        if (_stroke_active || _stroke_preview_started || _preview_active)
+        {
+            Report("Finish or cancel the active Terrain preview before saving");
+            return false;
+        }
         String error;
         if (_terrain_session.AssetGuid() != GetAssetGuid())
         {
@@ -89,7 +134,6 @@ namespace Ailu::Editor
                 Report(error);
                 return false;
             }
-            _terrain_session.Cancel();
         }
         const bool saved = _terrain_session.Save(&error);
         if (!saved)
@@ -108,7 +152,8 @@ namespace Ailu::Editor
         }
         if (!IsEditingAllowed())
         {
-            Report("Stop Play mode before closing a Terrain editor with unsaved changes");
+            Report(Application::Get()._is_playing_mode ? "Stop Play mode before closing unsaved Terrain changes" :
+                "This Terrain asset is read-only; its unsaved candidate cannot be committed");
             return;
         }
         const Weak<TerrainAssetEditor> weak = std::dynamic_pointer_cast<TerrainAssetEditor>(SharedFromThis());
@@ -175,8 +220,7 @@ namespace Ailu::Editor
 
     void TerrainAssetEditor::OnClose()
     {
-        SetBrushEnabled(false);
-        CancelStroke();
+        ExitEditMode();
     }
 
     void TerrainAssetEditor::OnAssetReloaded()
@@ -201,11 +245,31 @@ namespace Ailu::Editor
         _body->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
         _body->SetPadding({12.0f, 8.0f, 12.0f, 10.0f});
         _body->Name("Terrain.Authoring");
-        auto *actions = TerrainActions(_body);
-        TerrainButton(actions, "Terrain.Save", "Save", [this]()
+        auto *target_row = TerrainActions(_body);
+        _target_info = target_row->AddChild<EditorText>("Select a Terrain instance to edit");
+        _target_info->Name("Terrain.Target");
+        _target_info->SetAutoWrap(true);
+        StyleEditorText(_target_info, true);
+        _target_info->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
+        _edit_mode_button = TerrainButton(target_row, "Terrain.EditMode", "Edit Terrain", [this]()
         {
-            CancelStroke();
-            Report(SaveTerrain() ? "Saved baked terrain + recipe" : "Save failed; dirty retained");
+            if (!_target_entity_guid.IsEmpty())
+            {
+                ExitEditMode();
+                return;
+            }
+            auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
+            const auto entity = Selection::FirstEntity();
+            if (scene != nullptr && scene->IsValidEntity(entity) && !GetAssetGuid().IsEmpty())
+                EnterEditMode(*scene, entity);
+            else
+                Report("Select a Terrain instance using this asset, then choose Edit Terrain in its Inspector");
+        });
+        auto *actions = TerrainActions(_body);
+        TerrainButton(actions, "Terrain.Save", "Save Terrain", [this]()
+        {
+            if (SaveTerrain())
+                Report("Saved baked terrain + recipe");
         });
         TerrainButton(actions, "Terrain.Undo", "Undo", [this]() { CancelStroke(); Report(EditorCommandManager::Get().Undo()._message); });
         TerrainButton(actions, "Terrain.Redo", "Redo", [this]() { CancelStroke(); Report(EditorCommandManager::Get().Redo()._message); });
@@ -216,36 +280,112 @@ namespace Ailu::Editor
         StyleEditorText(_status, true);
         _status->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto).Margin({0, 4, 0, 8});
 
-        AddSectionTitle(_body, "SCULPT / PAINT");
-        auto *tool = AddDropdownRow(_body, "Operation", kOperationNames);
+        auto *mode_row = TerrainActions(_body);
+        const std::array<String, 4> mode_names{"Sculpt", "Paint", "Generate", "Settings"};
+        for (u32 index = 0u; index < mode_names.size(); ++index)
+        {
+            _mode_tabs[index] = TerrainButton(mode_row, "Terrain.Mode." + mode_names[index], mode_names[index],
+                [this, index]() { SetPanelMode(static_cast<EPanelMode>(index)); });
+        }
+        const auto make_panel = [this](const String &name)
+        {
+            auto *panel = _body->AddChild<UI::VerticalBox>();
+            panel->Name("Terrain.Panel." + name);
+            panel->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
+            return panel;
+        };
+        _brush_panel = make_panel("Sculpt");
+        _paint_panel = make_panel("Paint");
+        _generate_panel = make_panel("Generate");
+        _settings_panel = make_panel("Settings");
+        AddSectionTitle(_brush_panel, "Brush");
+        auto *tool = AddDropdownRow(_generate_panel, "Operation", kOperationNames);
         tool->Name("Terrain.Operation");
         tool->SetSelectedIndex(static_cast<i32>(_operation._kind), false);
         tool->_on_selected_changed += [this](i32 index)
         {
-            SetBrushEnabled(false);
             if (index >= 0 && index < static_cast<i32>(kOperationNames.size()))
                 _operation._kind = static_cast<ETerrainOperation>(index);
+            SetPanelMode(EPanelMode::kGenerate);
         };
-        _brush_checkbox = AddCheckBoxRow(_body, "Brush in SceneView", false);
-        _brush_checkbox->Name("Terrain.BrushEnabled");
-        _brush_checkbox->_on_click += [this](bool enabled) { SetBrushEnabled(enabled); };
-        auto *region = AddDropdownRow(_body, "Region", {"All", "Rectangle", "Circle", "Polygon"});
+        _brush_tool = AddDropdownRow(_brush_panel, "Brush tool", {"Sculpt", "Smooth", "Flatten", "Paint"});
+        _brush_tool->Name("Terrain.BrushTool");
+        _brush_tool->SetSelectedIndex(static_cast<i32>(_brush_settings._tool), false);
+        _brush_tool->_on_selected_changed += [this](i32 index)
+        {
+            if (index >= 0 && index <= static_cast<i32>(ETerrainBrushTool::kPaint))
+            {
+                _brush_settings._tool = static_cast<ETerrainBrushTool>(index);
+                SetPanelMode(index == static_cast<i32>(ETerrainBrushTool::kPaint) ? EPanelMode::kPaint : EPanelMode::kSculpt);
+            }
+            RefreshStatus();
+        };
+        auto *brush_profile = AddDropdownRow(_brush_panel, "Brush profile", {"Soft", "Hard", "Sphere", "Tip"});
+        brush_profile->Name("Terrain.BrushProfile");
+        brush_profile->SetSelectedIndex(static_cast<i32>(_brush_settings._profile), false);
+        brush_profile->_on_selected_changed += [this](i32 index)
+        {
+            if (index >= 0 && index <= static_cast<i32>(ETerrainBrushProfile::kTip))
+                _brush_settings._profile = static_cast<ETerrainBrushProfile>(index);
+            RefreshStatus();
+        };
+        _brush_size_slider = AddFloatSliderRow(_brush_panel, "Brush size (m)", 4.0f, 128.0f, 16.0f,
+            [this](f32 value) { _brush_settings._radius = value * 0.5f; });
+        _brush_size_slider->Name("Terrain.BrushSize");
+        _brush_strength_slider = AddFloatSliderRow(_brush_panel, "Brush strength", 0.0f, 1.0f, 0.35f,
+            [this](f32 value) { _brush_settings._strength = value; });
+        _brush_strength_slider->Name("Terrain.BrushStrength");
+        AddFloatSliderRow(_brush_panel, "Hardness", 0.0f, 0.99f, 0.2f,
+            [this](f32 value) { _brush_settings._hardness = value; })->Name("Terrain.BrushHardness");
+        AddFloatInputRow(_brush_panel, "Sculpt rate (m/s)", "2", [this](f32 value) { _brush_settings._height_rate = value; })
+            ->Name("Terrain.BrushHeightRate");
+        AddFloatInputRow(_brush_panel, "Response rate (1/s)", "6", [this](f32 value) { _brush_settings._response_rate = value; })
+            ->Name("Terrain.BrushResponseRate");
+        AddFloatInputRow(_brush_panel, "Smooth radius (m)", "2", [this](f32 value) { _brush_settings._smooth_radius = value; })
+            ->Name("Terrain.BrushSmoothRadius");
+        _fixed_flatten = AddCheckBoxRow(_brush_panel, "Fixed Flatten Height", false);
+        _fixed_flatten->Name("Terrain.BrushFlattenFixed");
+        _fixed_flatten->_on_click += [this](bool value) { _flatten_height_fixed = value; RefreshStatus(); };
+        _flatten_height_input = AddFloatInputRow(_brush_panel, "Flatten target (m)", "0", [this](f32 value)
+            { _brush_settings._target_height = value; });
+        _flatten_height_input->Name("Terrain.BrushFlattenTarget");
+        TerrainButton(_brush_panel, "Terrain.PickFlattenHeight", "Pick height", [this]() { PickHeightFromCursor(); });
+        TerrainButton(_paint_panel, "Terrain.PickPaintLayer", "Pick dominant layer", [this]() { PickLayerFromCursor(); });
+        AddSectionTitle(_paint_panel, "Target layers");
+        _paint_layer_dropdown = AddDropdownRow(_paint_panel, "Paint layer", {});
+        _paint_layer_dropdown->Name("Terrain.PaintLayer");
+        _paint_layer_dropdown->_on_selected_changed += [this](i32 index)
+        {
+            const auto terrain = AssetSystem::Get().LoadSnapshot<TerrainAsset>(GetAssetGuid());
+            if (terrain && index >= 0 && index < static_cast<i32>(terrain->GetData()._layers.size()))
+            {
+                _layer = terrain->GetData()._layers[index]._guid;
+                RefreshLayers();
+                RefreshStatus();
+            }
+        };
+        _paint_hint = _paint_panel->AddChild<EditorText>();
+        _paint_hint->Name("Terrain.PaintHint");
+        _paint_hint->SetAutoWrap(true);
+        StyleEditorText(_paint_hint, true);
+        AddSectionTitle(_generate_panel, "Generate");
+        auto *region = AddDropdownRow(_generate_panel, "Region", {"All", "Rectangle", "Circle", "Polygon"});
         region->Name("Terrain.Region");
         region->SetSelectedIndex(static_cast<i32>(_operation._region._kind), false);
         region->_on_selected_changed += [this](i32 index) { _operation._region._kind = static_cast<ETerrainRegion>(index); };
-        _center_inputs[0] = AddFloatInputRow(_body, "Center X (m)", "64", [this](f32 value) { _operation._region._center.x = value; });
+        _center_inputs[0] = AddFloatInputRow(_generate_panel, "Center X (m)", "64", [this](f32 value) { _operation._region._center.x = value; });
         _center_inputs[0]->Name("Terrain.CenterX");
-        _center_inputs[1] = AddFloatInputRow(_body, "Center Z (m)", "64", [this](f32 value) { _operation._region._center.y = value; });
+        _center_inputs[1] = AddFloatInputRow(_generate_panel, "Center Z (m)", "64", [this](f32 value) { _operation._region._center.y = value; });
         _center_inputs[1]->Name("Terrain.CenterZ");
-        AddFloatInputRow(_body, "Radius (m)", "8", [this](f32 value) { _operation._region._radius = value; })->Name("Terrain.Radius");
-        AddFloatInputRow(_body, "Width (m)", "10", [this](f32 value) { _operation._region._size.x = value; });
-        AddFloatInputRow(_body, "Depth (m)", "10", [this](f32 value) { _operation._region._size.y = value; });
-        AddFloatInputRow(_body, "Rotation (deg)", "0", [this](f32 value) { _operation._region._rotation_degrees = value; });
-        AddFloatInputRow(_body, "Falloff (m)", "2", [this](f32 value) { _operation._region._falloff = value; })->Name("Terrain.Falloff");
-        AddFloatSliderRow(_body, "Strength", 0.0f, 1.0f, 1.0f, [this](f32 value) { _operation._strength = value; })->Name("Terrain.Strength");
-        AddFloatInputRow(_body, "Height / Delta (m)", "1", [this](f32 value) { _operation._height = value; })->Name("Terrain.Height");
-        AddFloatInputRow(_body, "Smooth radius (m)", "2", [this](f32 value) { _operation._smooth_radius = value; });
-        AddTextInputRow(_body, "Polygon x,z;...", "", [this](const String &text)
+        AddFloatInputRow(_generate_panel, "Radius (m)", "8", [this](f32 value) { _operation._region._radius = value; })->Name("Terrain.Radius");
+        AddFloatInputRow(_generate_panel, "Width (m)", "10", [this](f32 value) { _operation._region._size.x = value; });
+        AddFloatInputRow(_generate_panel, "Depth (m)", "10", [this](f32 value) { _operation._region._size.y = value; });
+        AddFloatInputRow(_generate_panel, "Rotation (deg)", "0", [this](f32 value) { _operation._region._rotation_degrees = value; });
+        AddFloatInputRow(_generate_panel, "Falloff (m)", "2", [this](f32 value) { _operation._region._falloff = value; })->Name("Terrain.Falloff");
+        AddFloatSliderRow(_generate_panel, "Strength", 0.0f, 1.0f, 1.0f, [this](f32 value) { _operation._strength = value; })->Name("Terrain.Strength");
+        AddFloatInputRow(_generate_panel, "Height / Delta (m)", "1", [this](f32 value) { _operation._height = value; })->Name("Terrain.Height");
+        AddFloatInputRow(_generate_panel, "Smooth radius (m)", "2", [this](f32 value) { _operation._smooth_radius = value; });
+        AddTextInputRow(_generate_panel, "Polygon x,z;...", "", [this](const String &text)
         {
             Vector<Vector2f> vertices;
             std::istringstream stream(text);
@@ -264,10 +404,10 @@ namespace Ailu::Editor
             }
             _operation._region._vertices = std::move(vertices);
         });
-        auto *apply_row = TerrainActions(_body);
+        auto *apply_row = TerrainActions(_generate_panel);
         TerrainButton(apply_row, "Terrain.Apply", "Apply Parameters", [this]() { ApplyParameters(); });
 
-        auto *noise_section = _body->AddChild<UI::CollapsibleView>("Noise / Stamp");
+        auto *noise_section = _generate_panel->AddChild<UI::CollapsibleView>("Noise / Stamp");
         noise_section->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
         auto *noise = noise_section->GetContent()->AddChild<UI::VerticalBox>();
         AddFloatInputRow(noise, "Amplitude (m)", "1", [this](f32 value) { _operation._amplitude = value; });
@@ -290,8 +430,8 @@ namespace Ailu::Editor
         stamp_blend->SetSelectedIndex(1, false);
         stamp_blend->_on_selected_changed += [this](i32 value) { _operation._stamp._blend = static_cast<ETerrainStampBlend>(value); };
 
-        AddSectionTitle(_body, "MATERIAL");
-        _layers = AddDropdownRow(_body, "Layer", {});
+        AddSectionTitle(_settings_panel, "Material layers");
+        _layers = AddDropdownRow(_settings_panel, "Configure layer", {});
         _layers->Name("Terrain.Layer");
         _layers->_on_selected_changed += [this](i32 index)
         {
@@ -305,7 +445,7 @@ namespace Ailu::Editor
         for (u32 channel = 0u; channel < 3u; ++channel)
         {
             const char *labels[] = {"Albedo", "Normal", "Mask"};
-            auto *texture = AddObjectAssetDropdownRow(_body, labels[channel], Render::Texture2D::StaticType());
+            auto *texture = AddObjectAssetDropdownRow(_settings_panel, labels[channel], Render::Texture2D::StaticType());
             _layer_textures[channel] = texture;
             texture->Name(String("Terrain.LayerTexture.") + labels[channel]);
             texture->_on_object_asset_selected += [this, channel](const Guid &guid, const Ref<Object> &)
@@ -318,25 +458,51 @@ namespace Ailu::Editor
                 {
                     if (layer._guid != _layer)
                         continue;
-                    Guid *channels[] = {&layer._albedo, &layer._normal, &layer._mask};
-                    *channels[channel] = guid;
-                    // The asset picker closes its own popup after this callback. Open confirmation on the next UI update.
-                    _pending_base = std::move(data);
-                    _pending_base_guid = GetAssetGuid();
-                    _pending_base_revision = AssetSystem::Get().GetHandle<TerrainAsset>(GetAssetGuid()).GetRevision();
+                    TerrainLayer configuration = _layer_config_dirty && _pending_layer_config._guid == layer._guid
+                        ? _pending_layer_config : layer;
+                    Guid *config_channels[] = {&configuration._albedo, &configuration._normal, &configuration._mask};
+                    *config_channels[channel] = guid;
+                    CommitLayerConfiguration(std::move(configuration));
                     return;
                 }
             };
         }
-        auto *base_help = _body->AddChild<EditorText>("New base clears recipe history. Undo restores the prior base and history.");
+        _layer_name_input = AddTextInputRow(_settings_panel, "Layer name", "", [this](const String &value)
+        {
+            _pending_layer_config._name = value;
+            _layer_config_dirty = true;
+        });
+        _layer_name_input->Name("Terrain.LayerName");
+        _layer_config_inputs[0] = AddFloatInputRow(_settings_panel, "Tile size (m)", "4", [this](f32 value)
+        {
+            _pending_layer_config._tile_size = value;
+            _layer_config_dirty = true;
+        });
+        _layer_config_inputs[0]->Name("Terrain.LayerTileSize");
+        _layer_config_inputs[1] = AddFloatInputRow(_settings_panel, "Roughness", "0.8", [this](f32 value)
+        {
+            _pending_layer_config._roughness = value;
+            _layer_config_dirty = true;
+        });
+        _layer_config_inputs[1]->Name("Terrain.LayerRoughness");
+        _layer_config_inputs[2] = AddFloatInputRow(_settings_panel, "Normal strength", "1", [this](f32 value)
+        {
+            _pending_layer_config._normal_strength = value;
+            _layer_config_dirty = true;
+        });
+        _layer_config_inputs[2]->Name("Terrain.LayerNormalStrength");
+        TerrainButton(_settings_panel, "Terrain.LayerApply", "Apply Layer Changes", [this]() { ApplyPendingLayerConfiguration(); });
+        auto *base_help = _settings_panel->AddChild<EditorText>(
+            "Texture selection and Apply Layer Changes create one Undo. Click Save Terrain to write changes to the asset file.");
         base_help->SetAutoWrap(true);
-        auto *material_actions = TerrainActions(_body);
-        TerrainButton(material_actions, "Terrain.AddLayer", "Add Layer", [this]() { AddLayer(); });
-        _weights = _body->AddChild<EditorText>();
+        auto *material_actions = TerrainActions(_settings_panel);
+        auto *add_layer = TerrainButton(material_actions, "Terrain.AddLayer", "Add Layer", [this]() { AddLayer(); });
+        add_layer->SetStyleId("Editor.ToolbarButtonOutlined");
+        _weights = _settings_panel->AddChild<EditorText>();
         _weights->Name("Terrain.WeightPreview");
         _weights->SetAutoWrap(true);
         StyleEditorText(_weights, true);
-        auto *rules = _body->AddChild<UI::CollapsibleView>("Material Rule (later operations override)");
+        auto *rules = _generate_panel->AddChild<UI::CollapsibleView>("Material Rule (later operations override)");
         rules->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
         auto *rule_body = rules->GetContent()->AddChild<UI::VerticalBox>();
         AddFloatInputRow(rule_body, "Min height (m)", "-10000", [this](f32 value) { _operation._rules[0]._min_height = value; });
@@ -347,8 +513,8 @@ namespace Ailu::Editor
         AddFloatInputRow(rule_body, "Slope feather (deg)", "0", [this](f32 value) { _operation._rules[0]._slope_feather = value; });
         AddCheckBoxRow(rule_body, "Reset to base", false)->_on_click += [this](bool value) { _operation._reset_to_base = value; };
 
-        AddSectionTitle(_body, "EDIT HISTORY");
-        _history = AddDropdownRow(_body, "Operation", {});
+        AddSectionTitle(_settings_panel, "Recipe history");
+        _history = AddDropdownRow(_settings_panel, "Record", {});
         _history->Name("Terrain.History");
         _history->_on_selected_changed += [this](i32 index)
         {
@@ -357,7 +523,7 @@ namespace Ailu::Editor
                 _history_enabled->SetChecked(_history_recipe._records[index]->_enabled, false);
             RefreshStatus();
         };
-        _history_enabled = AddCheckBoxRow(_body, "Enabled", true);
+        _history_enabled = AddCheckBoxRow(_settings_panel, "Enabled", true);
         _history_enabled->Name("Terrain.HistoryEnabled");
         _history_enabled->_on_click += [this](bool enabled)
         {
@@ -370,15 +536,17 @@ namespace Ailu::Editor
                 _history_recipe._baked_content_hash = 0u;
             }
         };
-        _history_info = _body->AddChild<EditorText>();
+        _history_info = _settings_panel->AddChild<EditorText>();
         _history_info->SetAutoWrap(true);
         _history_info->Name("Terrain.HistoryInfo");
         StyleEditorText(_history_info, true);
-        auto *history_actions = TerrainActions(_body);
+        auto *history_actions = TerrainActions(_settings_panel);
         TerrainButton(history_actions, "Terrain.HistoryUpdate", "Use Parameters", [this]()
         {
             if (!_history_recipe._base || _selected_history < 0 || _selected_history >= static_cast<i32>(_history_recipe._records.size()) ||
-                !_history_recipe._records[_selected_history] || _history_recipe._records[_selected_history]->_operations.size() != 1u)
+                !_history_recipe._records[_selected_history] ||
+                _history_recipe._records[_selected_history]->_kind != TerrainRecipeRecord::EKind::kOperations ||
+                _history_recipe._records[_selected_history]->_operations.size() != 1u)
             {
                 Report("Use Parameters edits a single-operation record; stroke dabs remain grouped.");
                 return;
@@ -409,11 +577,11 @@ namespace Ailu::Editor
             if (terrain && terrain->GetRecipe() && !terrain->GetRecipe()->_records.empty())
                 ResetBase(terrain->GetData());
         });
-        auto *replay_actions = TerrainActions(_body);
+        auto *replay_actions = TerrainActions(_settings_panel);
         TerrainButton(replay_actions, "Terrain.ReplayPreview", "Preview Replay", [this]() { PreviewHistory(); });
         TerrainButton(replay_actions, "Terrain.CommitPreview", "Commit Preview", [this]() { CommitPreview(); });
 
-        auto *import_section = _body->AddChild<UI::CollapsibleView>("Import / Reset Base");
+        auto *import_section = _settings_panel->AddChild<UI::CollapsibleView>("Import / Reset Base");
         import_section->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
         import_section->SetCollapsed(true);
         auto *import_body = import_section->GetContent()->AddChild<UI::VerticalBox>();
@@ -427,11 +595,257 @@ namespace Ailu::Editor
                 ResetBase(terrain->GetData());
         });
         ApplyEditorPropertyStyles(_body);
+        RefreshPanelMode();
     }
 
     bool TerrainAssetEditor::IsEditingAllowed() const
     {
-        return HasAsset() && !Application::Get()._is_playing_mode;
+        if (!HasAsset() || Application::Get()._is_playing_mode)
+            return false;
+        const auto record = AssetSystem::Get().Database().Find(GetAssetGuid());
+        return record.has_value() && !AssetSystem::Get().Storage().IsReadOnly(record->_domain);
+    }
+
+    void TerrainAssetEditor::SetPanelMode(EPanelMode mode)
+    {
+        if (_stroke_active)
+            CancelStroke();
+        _panel_mode = mode;
+        if (_brush_tool != nullptr)
+        {
+            if (mode == EPanelMode::kPaint)
+                _brush_settings._tool = ETerrainBrushTool::kPaint;
+            else if (mode == EPanelMode::kSculpt && _brush_settings._tool == ETerrainBrushTool::kPaint)
+                _brush_settings._tool = ETerrainBrushTool::kSculpt;
+            _brush_tool->SetSelectedIndex(static_cast<i32>(_brush_settings._tool), false);
+        }
+        const bool brush_panel_active = mode == EPanelMode::kSculpt || mode == EPanelMode::kPaint;
+        _brush_enabled = brush_panel_active && !_target_entity_guid.IsEmpty() && IsEditingAllowed();
+        if (_brush_enabled)
+        {
+            auto *view = dynamic_cast<SceneView *>(DockManager::Get().FindDockWindow("Ailu::Editor::SceneView"));
+            if (view != nullptr)
+                view->SetTerrainEditor(std::dynamic_pointer_cast<TerrainAssetEditor>(SharedFromThis()));
+            else
+            {
+                _brush_enabled = false;
+                Report("Open SceneView, select a Terrain instance, then choose Edit Terrain in its Inspector");
+            }
+        }
+        else if (brush_panel_active && _target_entity_guid.IsEmpty())
+            Report("Select a Terrain instance using this asset, then choose Edit Terrain in its Inspector");
+        RefreshPanelMode();
+        UpdateTargetHeader();
+        RefreshStatus();
+    }
+
+    void TerrainAssetEditor::RefreshPanelMode()
+    {
+        if (_brush_panel != nullptr)
+            _brush_panel->SetVisibility(_panel_mode == EPanelMode::kSculpt || _panel_mode == EPanelMode::kPaint
+                ? UI::EVisibility::kVisible : UI::EVisibility::kCollapsed);
+        if (_paint_panel != nullptr)
+            _paint_panel->SetVisibility(_panel_mode == EPanelMode::kPaint ? UI::EVisibility::kVisible : UI::EVisibility::kCollapsed);
+        if (_generate_panel != nullptr)
+            _generate_panel->SetVisibility(_panel_mode == EPanelMode::kGenerate ? UI::EVisibility::kVisible : UI::EVisibility::kCollapsed);
+        if (_settings_panel != nullptr)
+            _settings_panel->SetVisibility(_panel_mode == EPanelMode::kSettings ? UI::EVisibility::kVisible : UI::EVisibility::kCollapsed);
+        for (u32 index = 0u; index < 4u; ++index)
+            if (_mode_tabs[index] != nullptr)
+                _mode_tabs[index]->SetStyleId(index == static_cast<u32>(_panel_mode) ? "Primary" : "Editor.ToolbarButton");
+        if (_edit_mode_button != nullptr)
+        {
+            _edit_mode_button->SetText(_target_entity_guid.IsEmpty() ? "Edit Terrain" : "Exit");
+            _edit_mode_button->SetInteractiveEnabled(IsEditingAllowed() && !_stroke_active);
+        }
+    }
+
+    void TerrainAssetEditor::UpdateTargetHeader()
+    {
+        if (_target_info == nullptr)
+            return;
+        const auto record = GetAssetRecord();
+        const String asset_name = record ? record->_name : String("Terrain");
+        if (_target_entity_guid.IsEmpty())
+        {
+            _target_info->SetText(std::format("{}\nSelect a Terrain instance to edit", asset_name), false);
+            return;
+        }
+        auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
+        if (scene == nullptr || scene->ID() != _target_scene_id)
+        {
+            _target_info->SetText(std::format("{}\nTarget scene is no longer active", asset_name), false);
+            return;
+        }
+        const auto entity = scene->FindEntity(_target_entity_guid);
+        const auto *component = scene->IsValidEntity(entity) ? scene->GetRegister().GetComponent<ECS::TerrainComponent>(entity) : nullptr;
+        const auto terrain = component ? component->_terrain.Resolve() : nullptr;
+        if (!terrain || component->_terrain.GetGuid() != GetAssetGuid())
+        {
+            _target_info->SetText(std::format("{}\nTarget instance is no longer valid", asset_name), false);
+            return;
+        }
+        u32 shared_instances = 0u;
+        for (const auto &instance : scene->GetRegister().View<ECS::TerrainComponent>())
+            shared_instances += instance._terrain.GetGuid() == GetAssetGuid();
+        const auto &data = terrain->GetData();
+        const String access = record && !AssetSystem::Get().Storage().IsReadOnly(record->_domain) ? "Writable" : "Read-only";
+        _target_info->SetText(std::format("{}\n{:.0f} x {:.0f} m | {}² height | {} instances | {}",
+            asset_name, data._size.x, data._size.y, data._height_resolution.x, shared_instances, access), false);
+    }
+
+    bool TerrainAssetEditor::EnterEditMode(SceneManagement::Scene &scene, ECS::Entity entity)
+    {
+        if (!IsEditingAllowed() || SceneManagement::SceneMgr::Get().ActiveScene() != &scene || !scene.IsValidEntity(entity))
+        {
+            Report("Terrain edit mode requires a valid instance in the active Edit scene");
+            return false;
+        }
+        const auto *component = scene.GetRegister().GetComponent<ECS::TerrainComponent>(entity);
+        if (component == nullptr || component->_terrain.GetGuid() != GetAssetGuid() || !component->_visible || !scene.IsEntityEnabled(entity) ||
+            !scene.GetRegister().IsComponentEnabled<ECS::TerrainComponent>(entity))
+        {
+            Report("The selected instance is not a visible, enabled Terrain using this asset");
+            return false;
+        }
+        if (_stroke_active)
+            CancelStroke();
+        _target_scene_id = scene.ID();
+        _target_entity_guid = scene.GetEntityGuid(entity);
+        _context_scene_id = scene.ID();
+        auto *view = dynamic_cast<SceneView *>(DockManager::Get().FindDockWindow("Ailu::Editor::SceneView"));
+        if (view == nullptr)
+        {
+            _target_scene_id = kInvalidObjectId;
+            _target_entity_guid = Guid::EmptyGuid();
+            _brush_enabled = false;
+            Report("Open SceneView before entering Terrain edit mode");
+            UpdateTargetHeader();
+            return false;
+        }
+        view->SetTerrainEditor(std::dynamic_pointer_cast<TerrainAssetEditor>(SharedFromThis()));
+        view->SetFocus(true);
+        _brush_enabled = _panel_mode == EPanelMode::kSculpt || _panel_mode == EPanelMode::kPaint;
+        RefreshPanelMode();
+        Report(std::format("Editing {}. LMB paints the locked instance; Shift reverses Sculpt or paints the base layer; Esc cancels/exits.",
+            GetAssetRecord() ? GetAssetRecord()->_name : String("Terrain")));
+        UpdateTargetHeader();
+        return true;
+    }
+
+    void TerrainAssetEditor::ExitEditMode()
+    {
+        if (auto *view = dynamic_cast<SceneView *>(DockManager::Get().FindDockWindow("Ailu::Editor::SceneView"));
+            view != nullptr && view->IsTerrainEditorBound(this))
+        {
+            view->SetTerrainEditor(nullptr);
+            return;
+        }
+        DeactivateEditModeFromView();
+    }
+
+    void TerrainAssetEditor::DeactivateEditModeFromView()
+    {
+        CancelStroke();
+        _brush_enabled = false;
+        _target_scene_id = kInvalidObjectId;
+        _target_entity_guid = Guid::EmptyGuid();
+        UpdateTargetHeader();
+        RefreshPanelMode();
+        RefreshStatus();
+    }
+
+    ECS::Entity TerrainAssetEditor::ResolveEditTarget(const SceneManagement::Scene &scene) const
+    {
+        return !_target_entity_guid.IsEmpty() && scene.ID() == _target_scene_id ? scene.FindEntity(_target_entity_guid) : ECS::kInvalidEntity;
+    }
+
+    bool TerrainAssetEditor::IsEditTarget(const SceneManagement::Scene &scene, ECS::Entity entity) const
+    {
+        return !_target_entity_guid.IsEmpty() && scene.ID() == _target_scene_id && scene.IsValidEntity(entity) &&
+            scene.GetEntityGuid(entity) == _target_entity_guid;
+    }
+
+    void TerrainAssetEditor::AdjustBrushSize(bool increase)
+    {
+        if (!_brush_enabled || _stroke_active || _brush_size_slider == nullptr)
+            return;
+        const f32 diameter = std::clamp(_brush_settings._radius * 2.0f * (increase ? 1.15f : 1.0f / 1.15f), 4.0f, 128.0f);
+        _brush_size_slider->SetValue(diameter);
+    }
+
+    void TerrainAssetEditor::AdjustBrushStrength(bool increase)
+    {
+        if (!_brush_enabled || _stroke_active || _brush_strength_slider == nullptr)
+            return;
+        _brush_strength_slider->SetValue(std::clamp(_brush_settings._strength + (increase ? 0.05f : -0.05f), 0.0f, 1.0f));
+    }
+
+    void TerrainAssetEditor::BeginTemporarySmooth()
+    {
+        if (!_brush_enabled || _stroke_active || _panel_mode != EPanelMode::kSculpt || _temporary_smooth)
+            return;
+        _temporary_smooth = true;
+        _saved_brush_tool = _brush_settings._tool;
+        _brush_settings._tool = ETerrainBrushTool::kSmooth;
+        if (_brush_tool != nullptr)
+            _brush_tool->SetSelectedIndex(static_cast<i32>(_brush_settings._tool), false);
+        RefreshStatus();
+    }
+
+    void TerrainAssetEditor::EndTemporarySmooth()
+    {
+        if (!_temporary_smooth)
+            return;
+        _temporary_smooth = false;
+        if (!_stroke_active)
+        {
+            _brush_settings._tool = _saved_brush_tool;
+            if (_brush_tool != nullptr)
+                _brush_tool->SetSelectedIndex(static_cast<i32>(_brush_settings._tool), false);
+            RefreshStatus();
+        }
+    }
+
+    bool TerrainAssetEditor::PickHeightFromCursor()
+    {
+        auto *view = dynamic_cast<SceneView *>(DockManager::Get().FindDockWindow("Ailu::Editor::SceneView"));
+        TerrainSample sample;
+        if (!view || !view->TryGetTerrainHoverSample(sample))
+        {
+            Report("Move the pointer over the target Terrain to pick a height");
+            return false;
+        }
+        _brush_settings._target_height = sample._position.y;
+        _flatten_height_fixed = true;
+        if (_fixed_flatten != nullptr)
+            _fixed_flatten->SetChecked(true, false);
+        if (_flatten_height_input != nullptr)
+            _flatten_height_input->SetContent(std::format("{:.3f}", _brush_settings._target_height), false);
+        Report(std::format("Flatten target set to {:.3f} m", _brush_settings._target_height));
+        return true;
+    }
+
+    bool TerrainAssetEditor::PickLayerFromCursor()
+    {
+        auto *view = dynamic_cast<SceneView *>(DockManager::Get().FindDockWindow("Ailu::Editor::SceneView"));
+        TerrainSample sample;
+        if (!view || !view->TryGetTerrainHoverSample(sample))
+        {
+            Report("Move the pointer over the target Terrain to pick a layer");
+            return false;
+        }
+        const auto terrain = AssetSystem::Get().LoadSnapshot<TerrainAsset>(GetAssetGuid());
+        if (!terrain || terrain->GetData()._layers.empty())
+            return false;
+        const u32 layer_count = static_cast<u32>(terrain->GetData()._layers.size());
+        const u32 dominant = static_cast<u32>(std::distance(sample._weights.begin(),
+            std::max_element(sample._weights.begin(), sample._weights.begin() + layer_count)));
+        _layer = terrain->GetData()._layers[dominant]._guid;
+        RefreshLayers();
+        SetPanelMode(EPanelMode::kPaint);
+        Report(std::format("Paint layer selected: {}", terrain->GetData()._layers[dominant]._name));
+        return true;
     }
 
     bool TerrainAssetEditor::TryGetWorkingTerrain(const Guid &guid, u64 base_revision, const TerrainData *&data) const
@@ -443,19 +857,18 @@ namespace Ailu::Editor
         return true;
     }
 
-    bool TerrainAssetEditor::ApplyStrokeSamples(std::span<const TerrainOperation> operations)
+    bool TerrainAssetEditor::ApplyBrushSamples(std::span<const TerrainStrokeSample> samples)
     {
-        if (operations.empty())
+        if (samples.empty())
             return true;
-        if (!_terrain_session.ApplyStrokeSamples(operations))
+        String error;
+        if (!_terrain_session.ApplyBrushStrokeSamples(samples, &error))
         {
             CancelStroke();
-            Report("Terrain stroke batch failed; the entire private stroke was cancelled");
+            Report(error.empty() ? "Terrain stroke batch failed; the entire private stroke was cancelled" : error);
             return false;
         }
-        _stroke_operation_count += static_cast<u32>(operations.size());
         TerrainRenderUpdate update;
-        String error;
         if (!_terrain_session.CollectPreviewUpdate(_stroke_scene_id, _stroke_generation, update, &error))
         {
             if (!error.empty())
@@ -475,6 +888,12 @@ namespace Ailu::Editor
         {
             CancelStroke();
             Report("Terrain preview packet could not be queued; the entire private stroke was cancelled");
+            return false;
+        }
+        if (!_terrain_session.AcknowledgePreviewUpdate(update._sequence))
+        {
+            CancelStroke();
+            Report("Terrain preview packet acknowledgement did not match the active stroke");
             return false;
         }
         _stroke_preview_sequence = update._sequence;
@@ -534,7 +953,6 @@ namespace Ailu::Editor
             if (stroke)
             {
                 _stroke_active = false;
-                _stroke_operation_count = 0u;
                 CompleteStrokePreview(true);
             }
             _observed_revision = AssetSystem::Get().GetHandle<TerrainAsset>(GetAssetGuid()).GetRevision();
@@ -551,6 +969,12 @@ namespace Ailu::Editor
             if (stroke)
                 CancelStroke();
             Report(result._message);
+            return;
+        }
+        if (stroke)
+        {
+            CancelStroke();
+            Report("Terrain stroke exceeds the shared Undo budget; no changes from this stroke were published");
             return;
         }
         if (_pending_non_undo_confirmation)
@@ -587,7 +1011,6 @@ namespace Ailu::Editor
                     if (committed._success)
                     {
                         editor->_stroke_active = false;
-                        editor->_stroke_operation_count = 0u;
                         editor->CompleteStrokePreview(true);
                     }
                     else
@@ -603,7 +1026,6 @@ namespace Ailu::Editor
     {
         (void) dt;
         CheckSessionBoundary();
-        ProcessPendingBase();
         if (_pending_non_undo_confirmation && !UI::UIManager::Get()->GetPopupWidget())
         {
             _pending_non_undo_confirmation = false;
@@ -620,26 +1042,38 @@ namespace Ailu::Editor
         RefreshStatus();
     }
 
-    void TerrainAssetEditor::ProcessPendingBase()
+    void TerrainAssetEditor::CommitLayerConfiguration(TerrainLayer configuration)
     {
-        // Consume after the asset picker has closed, including while its owner has lost focus.
-        if (_pending_base && !UI::UIManager::Get()->GetPopupWidget())
+        if (_stroke_active)
         {
-            auto data = std::move(*_pending_base);
-            _pending_base.reset();
-            if (IsEditingAllowed() && GetAssetGuid() == _pending_base_guid &&
-                AssetSystem::Get().GetHandle<TerrainAsset>(GetAssetGuid()).GetRevision() == _pending_base_revision)
-                ResetBase(std::move(data));
-            else
-                Report("Asset changed before confirming layer edits; candidate discarded");
+            Report("Finish or cancel the active Terrain stroke before changing layer settings");
+            return;
         }
+        if (!IsEditingAllowed())
+            return;
+        String error;
+        const Guid layer_guid = configuration._guid;
+        if (!_terrain_session.Begin(GetAssetGuid(), &error) || !_terrain_session.ConfigureLayer(layer_guid, std::move(configuration), &error))
+        {
+            _terrain_session.Cancel();
+            Report(error);
+            return;
+        }
+        CommitSession("Layer settings applied as one Undo; click Save Terrain to persist", false);
+    }
+
+    void TerrainAssetEditor::ApplyPendingLayerConfiguration()
+    {
+        if (!_layer_config_dirty || _pending_layer_config._guid != _layer)
+            return;
+        _layer_config_dirty = false;
+        CommitLayerConfiguration(_pending_layer_config);
     }
 
     void TerrainAssetEditor::TickBackground(f32 dt)
     {
         (void) dt;
         CheckSessionBoundary();
-        ProcessPendingBase();
         RefreshStatus();
     }
 
@@ -650,21 +1084,36 @@ namespace Ailu::Editor
         if (_context_scene_id != scene_id)
         {
             _context_scene_id = scene_id;
-            CancelStroke();
+            if (_brush_enabled || !_target_entity_guid.IsEmpty())
+                ExitEditMode();
         }
-        const auto *component = _stroke_active && scene && scene->IsValidEntity(_stroke_entity) ?
-            scene->GetRegister().GetComponent<ECS::TerrainComponent>(_stroke_entity) : nullptr;
-        if (!IsEditingAllowed() || (_stroke_active && (!scene || scene->ID() != _stroke_scene_id ||
-            Selection::FirstEntity() != _stroke_entity || !component || component->_terrain.GetGuid() != GetAssetGuid())))
-            CancelStroke();
-        if (Input::IsKeyDownAccurate(EKey::kESCAPE))
-            CancelStroke();
+        if (!_target_entity_guid.IsEmpty())
+        {
+            const auto entity = scene != nullptr && scene->ID() == _target_scene_id ? scene->FindEntity(_target_entity_guid) : ECS::kInvalidEntity;
+            const auto *component = scene != nullptr && scene->IsValidEntity(entity)
+                ? scene->GetRegister().GetComponent<ECS::TerrainComponent>(entity) : nullptr;
+            const bool target_valid = scene != nullptr && scene->ID() == _target_scene_id && component != nullptr &&
+                component->_terrain.GetGuid() == GetAssetGuid() && component->_visible && scene->IsEntityEnabled(entity) &&
+                scene->GetRegister().IsComponentEnabled<ECS::TerrainComponent>(entity);
+            if (!IsEditingAllowed() || !target_valid || Selection::FirstEntity() != entity)
+            {
+                ExitEditMode();
+                Report("Terrain edit mode exited because its scene or selected target changed");
+                return;
+            }
+            if (_stroke_active && (scene->ID() != _stroke_scene_id || _stroke_entity != entity ||
+                _stroke_asset_guid != component->_terrain.GetGuid()))
+                CancelStroke();
+        }
+        else if (!IsEditingAllowed())
+            ExitEditMode();
     }
 
     void TerrainAssetEditor::RefreshStatus()
     {
         if (!_status || !HasAsset())
             return;
+        UpdateTargetHeader();
         const auto terrain = AssetSystem::Get().LoadSnapshot<TerrainAsset>(GetAssetGuid());
         if (!terrain)
             return;
@@ -681,16 +1130,18 @@ namespace Ailu::Editor
                 instances += component._terrain.GetGuid() == GetAssetGuid();
         }
         const String stroke = _stroke_active
-            ? std::format("Live preview generation {} sequence {} | {} dabs / {} touched height blocks / {} weight blocks",
-                _stroke_generation, _stroke_preview_sequence, _stroke_operation_count,
+            ? std::format("Live preview generation {} sequence {} | {} samples / {} touched height blocks / {} weight blocks",
+                _stroke_generation, _stroke_preview_sequence, _terrain_session.StrokeSampleCount(),
                 _terrain_session.LastResult()._dirty_height_blocks.size(), _terrain_session.LastResult()._dirty_weight_blocks.size())
             : String("Idle");
         String status = std::format("{} x {} samples | {:.1f} x {:.1f} m | CPU revision {} | {} shared instances\n",
             data._height_resolution.x, data._height_resolution.y, data._size.x, data._size.y,
             revision, instances);
         status += std::format("Undo {} / {} bytes | {}\n", _terrain_session.HistoryBytes(), _terrain_session.HistoryLimit(),
-            !IsEditingAllowed() ? "Play: baked data only" : _stroke_active ? "Private stroke: not published" :
-                _preview_active ? "Private replay preview" : "Edit mode");
+            Application::Get()._is_playing_mode ? "Play: baked data only" : !IsEditingAllowed() ? "Read-only" :
+                _stroke_active ? "Private stroke: not published" :
+                _preview_active ? "Private replay preview" : _target_entity_guid.IsEmpty() ? "No target" :
+                    _brush_enabled ? "Editing" : "Ready");
         status += std::format("{}\n{}", stroke, _message);
         if (_status->GetText() != status)
             _status->SetText(status, false);
@@ -704,13 +1155,20 @@ namespace Ailu::Editor
                 _weights->SetText(preview, false);
         }
         if (_history_recipe._base && _selected_history >= 0 && _selected_history < static_cast<i32>(_history_recipe._records.size()) &&
-            _history_recipe._records[_selected_history] && !_history_recipe._records[_selected_history]->_operations.empty())
+            _history_recipe._records[_selected_history])
         {
             const auto &record = *_history_recipe._records[_selected_history];
-            const auto &op = record._operations.front();
-            const String detail = record._operations.size() == 1u ? std::format("{} | strength {:.3f}, height {:.3f}, seed {}",
-                kOperationNames[static_cast<u32>(op._kind)], op._strength, op._height, op._seed) :
-                std::format("Brush stroke | {} ordered dabs; first: {}", record._operations.size(), kOperationNames[static_cast<u32>(op._kind)]);
+            String detail;
+            if (record._kind == TerrainRecipeRecord::EKind::kBrushStroke)
+                detail = std::format("{} BrushStroke | {} samples", TerrainBrushToolName(record._brush_stroke._settings._tool),
+                    record._brush_stroke._samples.size());
+            else if (!record._operations.empty())
+            {
+                const auto &op = record._operations.front();
+                detail = record._operations.size() == 1u ? std::format("{} | strength {:.3f}, height {:.3f}, seed {}",
+                    TerrainOperationName(op._kind), op._strength, op._height, op._seed) :
+                    std::format("Legacy operation stroke | {} operations; first: {}", record._operations.size(), TerrainOperationName(op._kind));
+            }
             const String info = std::format("Base {:016x}, baked {:016x}\nRecord {} | {} | {}",
                 _history_recipe._base->_content_hash, _history_recipe._baked_content_hash, record._id.ToString(),
                 record._enabled ? "enabled" : "disabled", detail);
@@ -720,7 +1178,9 @@ namespace Ailu::Editor
         const bool editing = IsEditingAllowed();
         const bool has_selected = _selected_history >= 0;
         const bool selected_single = has_selected && _selected_history < static_cast<i32>(_history_recipe._records.size()) &&
-            _history_recipe._records[_selected_history] && _history_recipe._records[_selected_history]->_operations.size() == 1u;
+            _history_recipe._records[_selected_history] &&
+            _history_recipe._records[_selected_history]->_kind == TerrainRecipeRecord::EKind::kOperations &&
+            _history_recipe._records[_selected_history]->_operations.size() == 1u;
         const bool has_records = !_history_recipe._records.empty();
         const bool has_checkpoint = _history_recipe._base && has_records;
         const bool can_earlier = _selected_history > 0;
@@ -728,7 +1188,7 @@ namespace Ailu::Editor
         const bool can_redo = EditorCommandManager::Get().CanRedo();
         const u32 enable_mask = (u32(editing) << 0u) | (u32(has_selected) << 1u) | (u32(selected_single) << 2u) |
             (u32(has_checkpoint) << 3u) | (u32(can_earlier) << 4u) | (u32(has_records) << 5u) |
-            (u32(_preview_active) << 6u) | (u32(can_undo) << 7u) | (u32(can_redo) << 8u);
+            (u32(_preview_active) << 6u) | (u32(can_undo) << 7u) | (u32(can_redo) << 8u) | (u32(_stroke_active) << 9u);
         if (_last_ui_enable_mask != enable_mask)
         {
             _last_ui_enable_mask = enable_mask;
@@ -736,7 +1196,11 @@ namespace Ailu::Editor
             {
                 bool enabled = editing;
                 const auto &name = element->Name();
-                if (name == "Terrain.HistoryEnabled")
+                if (_stroke_active && (name.rfind("Terrain.Brush", 0u) == 0u || name.rfind("Terrain.Mode.", 0u) == 0u ||
+                    name.rfind("Terrain.Layer", 0u) == 0u || name == "Terrain.EditMode" || name == "Terrain.Operation" ||
+                    name == "Terrain.PaintLayer"))
+                    enabled = false;
+                else if (name == "Terrain.HistoryEnabled")
                     enabled = enabled && has_selected;
                 else if (name == "Terrain.HistoryUpdate")
                     enabled = enabled && selected_single;
@@ -776,8 +1240,28 @@ namespace Ailu::Editor
         }
         _layers->SetItems(names);
         _layers->SetSelectedIndex(selected, false);
+        if (_paint_layer_dropdown != nullptr)
+        {
+            _paint_layer_dropdown->SetItems(names);
+            _paint_layer_dropdown->SetSelectedIndex(selected, false);
+        }
         const auto &layer = terrain->GetData()._layers[selected];
         _layer = layer._guid;
+        if (_paint_hint != nullptr)
+        {
+            if (terrain->GetData()._layers.size() < 2u)
+                _paint_hint->SetText("Only Base exists and already owns all weight. In Settings > Material layers, click Add Layer, confirm the Recipe reset, then paint the new layer.", false);
+            else if (selected == 0)
+                _paint_hint->SetText("Base is the erase target. Select another layer to paint; Shift paints Base.", false);
+            else
+                _paint_hint->SetText(std::format("Painting '{}'. Shift paints Base to erase or restore it.", layer._name), false);
+        }
+        _pending_layer_config = layer;
+        _layer_config_dirty = false;
+        _layer_name_input->SetContent(layer._name, false);
+        _layer_config_inputs[0]->SetContent(std::format("{:.6g}", layer._tile_size), false);
+        _layer_config_inputs[1]->SetContent(std::format("{:.6g}", layer._roughness), false);
+        _layer_config_inputs[2]->SetContent(std::format("{:.6g}", layer._normal_strength), false);
         const Guid channels[]{layer._albedo, layer._normal, layer._mask};
         for (u32 channel = 0u; channel < 3u; ++channel)
             _layer_textures[channel]->SetSelectedGuid(channels[channel], false);
@@ -795,11 +1279,20 @@ namespace Ailu::Editor
         for (u32 index = 0u; index < _history_recipe._records.size(); ++index)
         {
             const auto &record = _history_recipe._records[index];
-            if (!record || record->_operations.empty())
+            if (!record)
                 continue;
-            const auto &operation = record->_operations.front();
-            const String name = record->_operations.size() == 1u ? String(kOperationNames[static_cast<u32>(operation._kind)]) :
-                std::format("Brush stroke ({})", record->_operations.size());
+            String name;
+            if (record->_kind == TerrainRecipeRecord::EKind::kBrushStroke)
+                name = std::format("{} stroke ({} samples)", TerrainBrushToolName(record->_brush_stroke._settings._tool),
+                    record->_brush_stroke._samples.size());
+            else if (!record->_operations.empty())
+            {
+                const auto &operation = record->_operations.front();
+                name = record->_operations.size() == 1u ? String(TerrainOperationName(operation._kind)) :
+                    std::format("Legacy stroke ({})", record->_operations.size());
+            }
+            else
+                name = "Empty record";
             operations.push_back(std::format("{} {} {}", index + 1u, record->_enabled ? "on" : "off", name));
         }
         _history->SetItems(operations);
@@ -838,16 +1331,6 @@ namespace Ailu::Editor
                 operation._stamp._content_hash = TerrainStampHash(operation._stamp);
             }
         }
-        return operation;
-    }
-
-    TerrainOperation TerrainAssetEditor::MakeStrokeOperation(Vector2f position) const
-    {
-        auto operation = _stroke_operation_template;
-        operation._id = Guid::Generate();
-        operation._region._center = position;
-        operation._region._kind = ETerrainRegion::kCircle;
-        operation._stamp._center = position;
         return operation;
     }
 
@@ -893,117 +1376,127 @@ namespace Ailu::Editor
         CommitSession("Replay committed");
     }
 
-    void TerrainAssetEditor::SetBrushEnabled(bool enabled)
-    {
-        if (!enabled)
-            CancelStroke();
-        if (enabled && (_operation._kind == ETerrainOperation::kNoise || _operation._kind == ETerrainOperation::kStamp ||
-            _operation._kind == ETerrainOperation::kPaintByRule))
-        {
-            _brush_checkbox->SetChecked(false, false);
-            Report("Noise, Stamp and material rules use Apply Parameters. Choose Raise/Lower, Flatten, Smooth or Paint for a stroke.");
-            return;
-        }
-        _brush_enabled = enabled && IsEditingAllowed();
-        _brush_checkbox->SetChecked(_brush_enabled, false);
-        if (!_brush_enabled)
-            return;
-        auto *view = dynamic_cast<SceneView *>(DockManager::Get().FindDockWindow("Ailu::Editor::SceneView"));
-        if (!view)
-        {
-            _brush_enabled = false;
-            _brush_checkbox->SetChecked(false, false);
-            Report("Open SceneView before enabling the brush");
-            return;
-        }
-        view->SetTerrainEditor(std::dynamic_pointer_cast<TerrainAssetEditor>(SharedFromThis()));
-        Report("Select a Terrain instance using this asset. Left drag sculpts; Esc cancels. Lower uses a negative delta.");
-    }
-
     bool TerrainAssetEditor::BeginStroke(SceneManagement::Scene &scene, ECS::Entity entity, Vector2f local_position)
     {
-        if (!_brush_enabled || !IsEditingAllowed() || !scene.IsValidEntity(entity))
+        if (!_brush_enabled || !IsEditingAllowed() || !IsEditTarget(scene, entity) || !scene.IsValidEntity(entity))
             return false;
-        CancelStroke();
+        if (_stroke_active || _stroke_preview_started)
+            CancelStroke();
         const auto *component = scene.GetRegister().GetComponent<ECS::TerrainComponent>(entity);
         if (!component || component->_terrain.GetGuid() != GetAssetGuid())
             return false;
+        const auto terrain = component->_terrain.Resolve();
+        if (!terrain)
+            return false;
+        if (_brush_settings._tool == ETerrainBrushTool::kPaint && terrain->GetData()._layers.size() < 2u)
+        {
+            Report("Paint needs a non-base layer. In Settings > Material layers, click Add Layer first.");
+            return false;
+        }
+        auto settings = _brush_settings;
+        settings._layer = _layer;
+        if (settings._tool == ETerrainBrushTool::kFlatten && !_flatten_height_fixed)
+        {
+            TerrainSample sample;
+            if (!SampleSurface(terrain->GetData(), local_position, sample))
+            {
+                Report("Flatten needs a valid first terrain hit");
+                return false;
+            }
+            settings._target_height = sample._position.y;
+        }
         String error;
-        if (!_terrain_session.Begin(GetAssetGuid(), &error) || !_terrain_session.BeginStroke(&error))
+        if (!_terrain_session.Begin(GetAssetGuid(), &error) || !_terrain_session.BeginBrushStroke(settings, &error))
         {
             _terrain_session.Cancel();
             Report(error);
             return false;
         }
         _stroke_asset_guid = GetAssetGuid();
-        _stroke_generation = _session_generation;
+        _stroke_generation = NextTerrainPreviewGeneration();
         _stroke_base_revision = _terrain_session.BaseRevision();
         _stroke_preview_sequence = 0u;
         _stroke_preview_started = false;
-        _stroke_operation_count = 0u;
-        _stroke_operation_template = _operation;
-        _stroke_operation_template._layer = _layer;
-        if (!_stroke_operation_template._rules.empty())
-            _stroke_operation_template._rules[0]._layer = _layer;
         _stroke_scene_id = scene.ID();
         _stroke_entity = entity;
-        _stroke_last = local_position;
-        _stroke_distance = 0.0f;
-        _stroke_spacing = std::max(0.1f, _stroke_operation_template._region._radius * 0.25f);
+        _active_brush_settings = settings;
+        _stroke_sampler.Begin(local_position);
         _stroke_active = true;
-        _stroke_break = false;
-        const auto first = MakeStrokeOperation(local_position);
-        return ApplyStrokeSamples(std::span(&first, 1u));
+        RefreshStatus();
+        return true;
     }
 
-    void TerrainAssetEditor::ContinueStroke(Vector2f local_position)
+    void TerrainAssetEditor::ContinueStroke(Vector2f local_position, f32 dt, bool reverse)
     {
         if (!_stroke_active)
             return;
-        if (_stroke_break)
+        const auto &data = _terrain_session.Working();
+        const f32 height_dx = data._size.x / (data._height_resolution.x - 1u);
+        const f32 height_dz = data._size.y / (data._height_resolution.y - 1u);
+        const f32 weight_dx = data._size.x / data._weight_resolution.x;
+        const f32 weight_dz = data._size.y / data._weight_resolution.y;
+        const f32 grid_spacing = std::min({height_dx, height_dz, weight_dx, weight_dz});
+        const f32 max_distance = std::max(0.01f, std::min(_active_brush_settings._radius * 0.25f, grid_spacing * 0.5f));
+        Vector<TerrainStrokeSample> samples;
+        String error;
+        const u8 flags = reverse ? static_cast<u8>(ETerrainStrokeSampleFlag::kReverse) : 0u;
+        if (!_stroke_sampler.AddFrame(local_position, dt, max_distance, flags, samples, &error))
         {
-            _stroke_break = false;
-            _stroke_last = local_position;
-            if (_stroke_operation_count >= 4096u)
+            if (error.find("sample limit") != String::npos)
+            {
+                ApplyBrushSamples(samples);
+                FinishStroke(local_position, reverse);
+                Report(error);
+            }
+            else
             {
                 CancelStroke();
-                Report("Stroke budget exceeded; no changes published");
-                return;
+                Report(error);
             }
-            const auto operation = MakeStrokeOperation(local_position);
-            ApplyStrokeSamples(std::span(&operation, 1u));
             return;
         }
-        const Vector2f delta = local_position - _stroke_last;
-        const f32 distance = std::sqrt(delta.x * delta.x + delta.y * delta.y);
-        if (!std::isfinite(distance) || distance < 1e-6f)
-            return;
-        f32 offset = _stroke_spacing - _stroke_distance;
-        Vector<TerrainOperation> operations;
-        while (offset <= distance)
-        {
-            if (_stroke_operation_count + operations.size() >= 4096u)
-            {
-                CancelStroke();
-                Report("Stroke budget exceeded; no changes published");
-                return;
-            }
-            operations.push_back(MakeStrokeOperation(_stroke_last + delta * (offset / distance)));
-            offset += _stroke_spacing;
-        }
-        _stroke_distance = std::fmod(_stroke_distance + distance, _stroke_spacing);
-        _stroke_last = local_position;
-        ApplyStrokeSamples(operations);
+        ApplyBrushSamples(samples);
     }
 
-    void TerrainAssetEditor::FinishStroke()
+    void TerrainAssetEditor::BreakStrokePath()
+    {
+        Vector<TerrainStrokeSample> samples;
+        String error;
+        if (!_stroke_sampler.BreakPath(samples, &error) || !ApplyBrushSamples(samples))
+        {
+            if (_stroke_active)
+                CancelStroke();
+            Report(error);
+        }
+    }
+
+    void TerrainAssetEditor::FinishStroke(Vector2f local_position, bool reverse)
     {
         if (!_stroke_active)
             return;
         CheckSessionBoundary();
         if (!_stroke_active)
             return;
-        CommitSession("Stroke committed as one Undo; derived versions pending", true);
+        const auto &data = _terrain_session.Working();
+        const f32 height_dx = data._size.x / (data._height_resolution.x - 1u);
+        const f32 height_dz = data._size.y / (data._height_resolution.y - 1u);
+        const f32 weight_dx = data._size.x / data._weight_resolution.x;
+        const f32 weight_dz = data._size.y / data._weight_resolution.y;
+        const f32 max_distance = std::max(0.01f, std::min(_active_brush_settings._radius * 0.25f,
+            std::min({height_dx, height_dz, weight_dx, weight_dz}) * 0.5f));
+        Vector<TerrainStrokeSample> samples;
+        String error;
+        const u8 flags = reverse ? static_cast<u8>(ETerrainStrokeSampleFlag::kReverse) : 0u;
+        if (!_stroke_sampler.Finish(local_position, max_distance, flags, samples, &error) || !ApplyBrushSamples(samples))
+        {
+            if (_stroke_active)
+            {
+                CancelStroke();
+                Report(error);
+            }
+            return;
+        }
+        CommitSession("Stroke committed as one Undo; click Save Terrain to persist it", true);
     }
 
     void TerrainAssetEditor::CancelStroke()
@@ -1012,15 +1505,14 @@ namespace Ailu::Editor
         ++_session_generation;
         _pending_non_undo_confirmation = false;
         _stroke_active = false;
+        _stroke_sampler = {};
         _preview_active = false;
-        _stroke_operation_count = 0u;
         _stroke_base_revision = 0u;
         _stroke_asset_guid = Guid::EmptyGuid();
-        _pending_base.reset();
         _terrain_session.Cancel();
     }
 
-    void TerrainAssetEditor::ResetBase(TerrainData data)
+    void TerrainAssetEditor::ResetBase(TerrainData data, Guid select_layer)
     {
         if (!IsEditingAllowed())
             return;
@@ -1032,7 +1524,7 @@ namespace Ailu::Editor
         const u64 expected_generation = _session_generation;
         const u64 expected_revision = AssetSystem::Get().GetHandle<TerrainAsset>(GetAssetGuid()).GetRevision();
         EditorPopup::ShowConfirmAt(Input::GetMousePos(), "Clear recipe history?",
-            [weak, expected_guid, expected_scene, expected_generation, expected_revision, data = std::move(data)]() mutable
+            [weak, expected_guid, expected_scene, expected_generation, expected_revision, select_layer, data = std::move(data)]() mutable
             {
                 auto editor = weak.lock();
                 if (!editor)
@@ -1057,6 +1549,8 @@ namespace Ailu::Editor
                     editor->Report(error);
                     return;
                 }
+                if (!select_layer.IsEmpty())
+                    editor->_layer = select_layer;
                 editor->CommitSession("New base committed; save explicitly");
             }, "Replace Base");
     }
@@ -1074,7 +1568,7 @@ namespace Ailu::Editor
         layer._guid = Guid::Generate();
         layer._name = std::format("Layer {}", data._layers.size() + 1u);
         data._layers.push_back(layer);
-        ResetBase(std::move(data));
+        ResetBase(std::move(data), layer._guid);
     }
 
     void TerrainAssetEditor::ImportRaw()

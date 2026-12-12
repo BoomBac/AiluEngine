@@ -5,6 +5,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <span>
 #include <utility>
 
 #include "AlgFormat.h"
@@ -234,6 +235,8 @@ namespace Ailu::Render
         PsoHandle GetOrRequest(const Ref<const GraphicsPsoRequest> &request,
                                EPsoRequestPolicy policy = EPsoRequestPolicy::kMustComplete);
         Ref<const GraphicsPsoRequest> FindRuntimeRequest(const RuntimePsoKey &key) const;
+        bool TryAcquireRuntimeReady(const RuntimePsoKey &key, Ref<const GraphicsPsoRequest> &out_request,
+                                    Ref<GraphicsPipelineStateObject> &out_pso, PsoKey &out_pso_key);
         void RegisterRuntimeRequest(const RuntimePsoKey &key, const Ref<const GraphicsPsoRequest> &request);
         PsoHandle RetryFailed(const Ref<const GraphicsPsoRequest> &request,
                               EPsoRequestPolicy policy = EPsoRequestPolicy::kMustComplete);
@@ -352,9 +355,20 @@ namespace Ailu::Render
         GraphicsPipelineStateObject *FindMatchPSO();
         CommandRenderingStatesData& RenderingStatesData() { return _rendering_states_data; }
         void AccumulateRenderingStatesData(const CommandRenderingStatesData &data) { _rendering_states_data.Accumulate(data); }
-        const Vector<ResolvedPipelineBinding>& ResolvedBindResources() { return _resolved_bind_res; }
+        std::span<const ResolvedPipelineBinding> ResolvedBindResources() const { return _resolved_bind_res.View(); }
         void ClearResolvedBindResources() { _resolved_bind_res.clear(); }
     private:
+        struct RuntimePsoCacheSlot
+        {
+            u64 _hash = 0u;
+            u64 _shader_revision = 0u;
+            RuntimePsoKey _key{};
+            Ref<const GraphicsPsoRequest> _request;
+            Ref<GraphicsPipelineStateObject> _pso;
+            PsoKey _pso_key{};
+            bool _valid = false;
+        };
+
         void MarkPSODirty()
         {
             _is_pso_dirty = true;
@@ -385,7 +399,53 @@ namespace Ailu::Render
             return r;
         }
 #endif
-        Vector<ResolvedPipelineBinding> _resolved_bind_res;
+        // Inline fixed-capacity buffer for the common case (<= 64 draw bindings) with vector overflow for rare outliers.
+        struct ResolvedBindingBuffer
+        {
+            static constexpr u32 kInlineCapacity = 64u;
+            Array<ResolvedPipelineBinding, kInlineCapacity> _inline_entries{};
+            Vector<ResolvedPipelineBinding> _overflow;
+            u32 _count = 0u;
+            bool _use_overflow = false;
+
+            void emplace_back(const ResolvedPipelineBinding &resource)
+            {
+                if (_use_overflow)
+                {
+                    _overflow.emplace_back(resource);
+                    ++_count;
+                    return;
+                }
+                if (_count < kInlineCapacity)
+                {
+                    _inline_entries[_count++] = resource;
+                    return;
+                }
+                _overflow.reserve(kInlineCapacity * 2u);
+                _overflow.assign(_inline_entries.begin(), _inline_entries.end());
+                _overflow.emplace_back(resource);
+                ++_count;
+                _use_overflow = true;
+            }
+
+            void clear()
+            {
+                if (_use_overflow)
+                {
+                    _overflow.clear();
+                    _use_overflow = false;
+                }
+                _count = 0u;
+            }
+
+            std::span<const ResolvedPipelineBinding> View() const
+            {
+                const ResolvedPipelineBinding *data = _use_overflow ? _overflow.data() : _inline_entries.data();
+                return std::span<const ResolvedPipelineBinding>(data, _count);
+            }
+        };
+
+        ResolvedBindingBuffer _resolved_bind_res;
         RenderTargetState _render_target_state;
         inline static std::atomic<u64> s_pso_miss_count{0u};
         PsoKey _current_key{};
@@ -397,6 +457,7 @@ namespace Ailu::Render
         ObjectId _current_shader_id = 0u;
         u8 _hash_input_layout = 0u;
         Ref<GraphicsPipelineStateObject> _current_pso;
+        Array<RuntimePsoCacheSlot, 64u> _local_runtime_pso_cache{};
         ETopology _current_topology = ETopology::kTriangle;
         RHI::EPrimitiveTopology _current_primitive_topology = RHI::EPrimitiveTopology::kTriangleList;
         u8 _stencil_ref = 0u;

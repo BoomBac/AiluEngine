@@ -206,12 +206,9 @@ void TerrainLayer(Texture2D albedo_texture, Texture2D normal_texture, Texture2D 
     shading_normal = normal_ws;
     if (has_normal != 0u)
     {
-        float3 tangent_normal = normal_texture.Sample(g_LinearWrapSampler, uv).xyz * 2.0f - 1.0f;
-        tangent_normal.xy *= parameters.z;
-        const float normal_length = dot(tangent_normal, tangent_normal);
-        tangent_normal = normal_length > 1e-12f ? tangent_normal * rsqrt(normal_length) : float3(0, 0, 1);
+        const float3 tangent_normal = UnpackTangentNormal(normal_texture.Sample(g_LinearWrapSampler, uv).xy, parameters.z);
         const float3 tangent = normalize(float3(normal_ws.y, -normal_ws.x, 0.0f));
-        const float3 bitangent = normalize(cross(tangent, normal_ws));
+        const float3 bitangent = normalize(cross(normal_ws, tangent));
         shading_normal = normalize(tangent * tangent_normal.x + bitangent * tangent_normal.y + normal_ws * tangent_normal.z);
     }
 }

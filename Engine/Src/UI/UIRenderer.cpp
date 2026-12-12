@@ -79,6 +79,30 @@ namespace Ailu
                         position.y - ((vertex & 2u) ? size.y : 0.0f), size.x, size.y};
                 }
             }
+
+            const ShaderPropertyId &ColorPropertyId()
+            {
+                static const ShaderPropertyId s_id = ShaderPropertyRegistry::Get().Intern("_Color");
+                return s_id;
+            }
+
+            const ShaderPropertyId &ShadowSpreadPropertyId()
+            {
+                static const ShaderPropertyId s_id = ShaderPropertyRegistry::Get().Intern("_ShadowSpread");
+                return s_id;
+            }
+
+            const ShaderPropertyId &MainTexPropertyId()
+            {
+                static const ShaderPropertyId s_id = ShaderPropertyRegistry::Get().Intern("_MainTex");
+                return s_id;
+            }
+
+            const ShaderPropertyId &MsdfPxRangePropertyId()
+            {
+                static const ShaderPropertyId s_id = ShaderPropertyRegistry::Get().Intern("_MsdfPxRange");
+                return s_id;
+            }
         }
 
         UIRenderer::OpacityScope::OpacityScope(UIRenderer *renderer, f32 local_opacity) : _renderer(renderer)
@@ -119,11 +143,11 @@ namespace Ailu
             memcpy(_obj_cb->GetData(), &identity_data, sizeof(identity_data));
             _default_material = MakeRef<Material>(AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/default_ui.alasset").ResolveMutableSnapshot().get(),
                                                   "DefaultUIMaterial");
-            _default_material->SetTexture("_MainTex", Render::Texture::s_p_default_white);
+            _default_material->SetTexture(MainTexPropertyId(), Render::Texture::s_p_default_white);
             _shadow_material = MakeRef<Material>(AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/ui_shadow.alasset").ResolveMutableSnapshot().get(),
                                                  "UIShadowMaterial");
-            _shadow_material->SetFloat("_ShadowSpread", kWindowShadowSpread);
-            _shadow_material->SetVector("_Color", Colors::kWhite);
+            _shadow_material->SetFloat(ShadowSpreadPropertyId(), kWindowShadowSpread);
+            _shadow_material->SetVector(ColorPropertyId(), Colors::kWhite);
             _backdrop_blur_cs = AssetSystem::Get().Load<ComputeShader>("Shaders/hlsl/Compute/blur.alasset");
             const auto backdrop_blur_cs_snapshot = _backdrop_blur_cs.Get();
             _backdrop_blur_x_kernel = backdrop_blur_cs_snapshot->FindKernel("blur_x");
@@ -515,7 +539,7 @@ namespace Ailu
                     {
                         _texture_cache_alpha_composite_material = MakeRef<Material>(composite_shader.get(), "UITextureCacheAlpha");
                         _texture_cache_ui_material = MakeRef<Material>(ui_shader.get(), "UITextureCacheDraw");
-                        _texture_cache_ui_material->SetVector("_Color", Colors::kWhite);
+                        _texture_cache_ui_material->SetVector(ColorPropertyId(), Colors::kWhite);
                         _texture_cache_text_material = MakeRef<Material>(text_shader.get(), "UITextureCacheText");
                         _texture_cache_msdf_material = MakeRef<Material>(text_shader.get(), "UITextureCacheMsdf");
                         _texture_cache_msdf_material->EnableKeyword("_MSDF");
@@ -1552,9 +1576,9 @@ namespace Ailu
             }
             cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, &cb_per_cam, sizeof(CBufferPerCameraData));
             Color tint = Colors::kWhite;
-            b->_mat->SetVector("_Color", tint);
+            b->_mat->SetVector(ColorPropertyId(), tint);
             if (b->_mat.get() == _shadow_material.get())
-                b->_mat->SetFloat("_ShadowSpread", kWindowShadowSpread);
+                b->_mat->SetFloat(ShadowSpreadPropertyId(), kWindowShadowSpread);
             for (const auto &node: b->_nodes)
             {
                 if (node._is_backdrop_blur)
@@ -1578,6 +1602,9 @@ namespace Ailu
             Rect prev_scissor = target_full_rect;
             _stats._ui_draw_node_count += b->_nodes.size();
             const auto submit_start = UIClock::now();
+            Material *prev_material = nullptr;
+            Render::Texture *prev_main_tex = nullptr;
+            f32 prev_msdf_px_range = -1.0f;
             for (const auto& node: b->_nodes)
             {
                 Render::Texture *main_tex = node._main_tex;
@@ -1592,8 +1619,14 @@ namespace Ailu
                 if (use_cache_materials)
                     material = node._mat == _default_material.get() ? _texture_cache_ui_material.get() :
                         (node._msdf_px_range > 0.0f ? _texture_cache_msdf_material.get() : _texture_cache_text_material.get());
-                material->SetTexture("_MainTex", main_tex ? main_tex : Texture::s_p_default_white);
-                material->SetFloat("_MsdfPxRange", node._msdf_px_range);
+                Render::Texture *resolved_tex = main_tex ? main_tex : Texture::s_p_default_white;
+                if (material != prev_material || resolved_tex != prev_main_tex)
+                    material->SetTexture(MainTexPropertyId(), resolved_tex);
+                if (material != prev_material || node._msdf_px_range != prev_msdf_px_range)
+                    material->SetFloat(MsdfPxRangePropertyId(), node._msdf_px_range);
+                prev_material = material;
+                prev_main_tex = resolved_tex;
+                prev_msdf_px_range = node._msdf_px_range;
                 Rect scissor = full_rect;
                 if (scissor.width <= scissor.left || scissor.height <= scissor.top)
                     continue;

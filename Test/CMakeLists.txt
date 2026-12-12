@@ -2388,7 +2388,8 @@ add_custom_target(terrain_m2_acceptance_targets DEPENDS AiluBuild TerrainLodSmok
 # Terrain M3: pure CPU operations, real managed commands and a focused native derived-version mode.
 add_executable(TerrainAuthoringSmoke EXCLUDE_FROM_ALL TerrainAuthoringSmoke.cpp)
 add_executable(TerrainEditSmoke EXCLUDE_FROM_ALL TerrainEditSmoke.cpp
-    "${CMAKE_SOURCE_DIR}/Editor/Src/Terrain/TerrainEditSession.cpp")
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Terrain/TerrainEditSession.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Terrain/TerrainStrokeSampler.cpp")
 get_target_property(terrain_edit_sources VfxAuthoringSmoke SOURCES)
 list(FILTER terrain_edit_sources EXCLUDE REGEX "(^|/)VfxAuthoringSmoke[.]cpp$")
 target_sources(TerrainEditSmoke PRIVATE ${terrain_edit_sources})

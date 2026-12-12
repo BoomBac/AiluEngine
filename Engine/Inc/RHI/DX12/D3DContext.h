@@ -5,6 +5,7 @@
 #include <d3dx12.h>
 #include <dxgi1_6.h>
 #include <atomic>
+#include <cstdint>
 #include <condition_variable>
 #include <mutex>
 
@@ -324,7 +325,85 @@ namespace Ailu::RHI::DX12
         //std::atomic<u64> _fence_value[Render::RenderConstants::kFrameCount];
         ComPtr<ID3D12Fence> _p_cmd_buffer_fence;
         HANDLE _p_cmd_buffer_fence_event = nullptr;
+        struct FlatNativeResourceSet
+        {
+            struct Slot
+            {
+                u32 _epoch = 0u;
+                ID3D12Resource *_resource = nullptr;
+            };
+
+            void Reset()
+            {
+                _size = 0u;
+                if (_epoch == UINT32_MAX)
+                {
+                    for (auto &slot : _slots)
+                    {
+                        slot._epoch = 0u;
+                        slot._resource = nullptr;
+                    }
+                    _epoch = 1u;
+                }
+                else
+                    ++_epoch;
+            }
+
+            bool Insert(ID3D12Resource *resource)
+            {
+                if (resource == nullptr)
+                    return false;
+                if (_slots.empty())
+                    _slots.resize(256u);
+                if ((_size + 1u) * 100u > _slots.size() * 65u)
+                    Rehash(_slots.size() * 2u);
+                return InsertInto(_slots, _epoch, resource, _size);
+            }
+
+        private:
+            static size_t Hash(ID3D12Resource *resource)
+            {
+                const u64 value = (static_cast<u64>(reinterpret_cast<std::uintptr_t>(resource)) >> 4u) *
+                    0x9E3779B97F4A7C15ull;
+                return static_cast<size_t>(value ^ (value >> 32u));
+            }
+
+            static bool InsertInto(Vector<Slot> &slots, u32 epoch, ID3D12Resource *resource, size_t &size)
+            {
+                const size_t mask = slots.size() - 1u;
+                size_t index = Hash(resource) & mask;
+                while (slots[index]._epoch == epoch)
+                {
+                    if (slots[index]._resource == resource)
+                        return false;
+                    index = (index + 1u) & mask;
+                }
+                slots[index]._epoch = epoch;
+                slots[index]._resource = resource;
+                ++size;
+                return true;
+            }
+
+            void Rehash(size_t capacity)
+            {
+                Vector<Slot> slots;
+                slots.resize(capacity);
+                size_t size = 0u;
+                for (const auto &slot : _slots)
+                    if (slot._epoch == _epoch)
+                        InsertInto(slots, _epoch, slot._resource, size);
+                _slots.swap(slots);
+                _size = size;
+            }
+
+            Vector<Slot> _slots;
+            size_t _size = 0u;
+            u32 _epoch = 1u;
+        };
+
         std::mutex _command_submit_mtx;
+        FlatNativeResourceSet _submit_seen_native_resources;
+        Vector<GpuActivationUse> _submit_memory_uses;
 #if defined(_DEBUG)
         bool _gpu_activation_trace_enabled = false;
         Vector<GpuActivationTraceEntry> _gpu_activation_trace;

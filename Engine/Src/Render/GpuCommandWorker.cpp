@@ -162,8 +162,7 @@ namespace Ailu::Render
 
     void GpuCommandWorker::CommandGroup::ReleaseOwnedResources()
     {
-        for (auto &c : _cmds)
-            CommandPool::Get().DeAlloc(c);
+        CommandPool::Get().DeAllocBatch(std::span<GfxCommand *const>(_cmds.data(), _cmds.size()));
         _cmds.clear();
         for (auto handle : _params._released_temp_rts)
             g_pRenderTexturePool->CancelUnsubmittedRT(handle);

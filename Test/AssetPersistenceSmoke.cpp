@@ -3,6 +3,7 @@
 #include "Assets/AssetDatabase.h"
 #include "Assets/AssetDocument.h"
 #include "Assets/AssetHandlers.h"
+#include "Assets/DerivedDataCache.h"
 #include "Assets/ScriptAsset.h"
 #include "Assets/WidgetAsset.h"
 #include "Audio/AudioClip.h"
@@ -462,6 +463,87 @@ int wmain(int argc, wchar_t **argv)
             Require(resources.Authoring().Delete(durable) && !fs::exists(AssetSystem::GetResSysPath(moved_durable_uri)) &&
                         !fs::exists(AssetSystem::GetResSysPath(moved_durable_uri + ".almesh")),
                     "delete cleans an explicitly owned, unshared durable sidecar");
+        }
+        {
+            const auto batch_a = resources.Authoring().CreateAndSave("project://Imports/BatchA.alasset", MakeInput("BatchA"));
+            const auto batch_b = resources.Authoring().CreateAndSave("project://Imports/BatchB.alasset", MakeInput("BatchB"));
+            const Guid batch_mesh_guid = Guid::Generate();
+            const String batch_mesh_uri = "project://Imports/BatchMesh.alasset";
+            const fs::path batch_mesh_path = AssetSystem::GetResSysPath(batch_mesh_uri);
+            const fs::path batch_mesh_sidecar = AssetSystem::GetResSysPath(batch_mesh_uri + ".almesh");
+            Write(batch_mesh_path, "{\"_header\":{\"_guid\":\"" + batch_mesh_guid.ToString() +
+                "\",\"_asset_type\":\"Ailu::Render::Mesh\",\"_asset_name\":\"BatchMesh\",\"_dependencies\":[]}," +
+                "\"_file\":\"BatchMesh.alasset.almesh\",\"_material_identity_version\":1,\"_embedded_materials\":[]}");
+            Write(batch_mesh_sidecar, "batch-sidecar");
+            const auto batch_mesh = resources.Authoring().RegisterDocument(batch_mesh_uri, Render::Mesh::StaticType());
+
+            const Guid shared_mesh_a_guid = Guid::Generate();
+            const String shared_mesh_a_uri = "project://Imports/SharedMeshA.alasset";
+            const fs::path shared_mesh_a_path = AssetSystem::GetResSysPath(shared_mesh_a_uri);
+            const fs::path shared_mesh_sidecar = AssetSystem::GetResSysPath(shared_mesh_a_uri + ".almesh");
+            Write(shared_mesh_a_path, "{\"_header\":{\"_guid\":\"" + shared_mesh_a_guid.ToString() +
+                "\",\"_asset_type\":\"Ailu::Render::Mesh\",\"_asset_name\":\"SharedMeshA\",\"_dependencies\":[]}," +
+                "\"_file\":\"SharedMeshA.alasset.almesh\",\"_material_identity_version\":1,\"_embedded_materials\":[]}");
+            Write(shared_mesh_sidecar, "shared-sidecar");
+            const auto shared_mesh_a = resources.Authoring().RegisterDocument(shared_mesh_a_uri, Render::Mesh::StaticType());
+
+            const Guid shared_mesh_b_guid = Guid::Generate();
+            const String shared_mesh_b_uri = "project://Imports/SharedMeshB.alasset";
+            Write(AssetSystem::GetResSysPath(shared_mesh_b_uri), "{\"_header\":{\"_guid\":\"" + shared_mesh_b_guid.ToString() +
+                "\",\"_asset_type\":\"Ailu::Render::Mesh\",\"_asset_name\":\"SharedMeshB\",\"_dependencies\":[]}," +
+                "\"_file\":\"SharedMeshA.alasset.almesh\",\"_material_identity_version\":1,\"_embedded_materials\":[]}");
+            const auto shared_mesh_b = resources.Authoring().RegisterDocument(shared_mesh_b_uri, Render::Mesh::StaticType());
+
+            Require(batch_a._success && batch_b._success && batch_mesh._success && shared_mesh_a._success && shared_mesh_b._success,
+                    "batch delete fixture creates inputs and durable/shared mesh documents");
+            const Vector<Guid> batch_guids{batch_a._guid, batch_b._guid, batch_mesh._guid, shared_mesh_a._guid};
+            const auto before_batch_failure = Snapshot(project_root);
+            {
+                LockedFile locked_database(database);
+                Require(!resources.Authoring().Delete(batch_guids) && Snapshot(project_root) == before_batch_failure &&
+                            resources.Database().Find(batch_a._guid).has_value() &&
+                            resources.Database().Find(batch_mesh._guid).has_value(),
+                        "batch delete database failure restores all staged documents and sidecars");
+            }
+            Require(resources.Authoring().Delete(batch_guids) && !resources.Database().Find(batch_a._guid) &&
+                        !resources.Database().Find(batch_b._guid) && !resources.Database().Find(batch_mesh._guid) &&
+                        !resources.Database().Find(shared_mesh_a._guid) &&
+                        !fs::exists(AssetSystem::GetResSysPath("project://Imports/BatchA.alasset")) &&
+                        !fs::exists(AssetSystem::GetResSysPath("project://Imports/BatchB.alasset")) &&
+                        !fs::exists(batch_mesh_path) && !fs::exists(batch_mesh_sidecar) &&
+                        !fs::exists(shared_mesh_a_path) && fs::exists(shared_mesh_sidecar) &&
+                        resources.Authoring().Delete(shared_mesh_b._guid) &&
+                        !fs::exists(AssetSystem::GetResSysPath(shared_mesh_b_uri)),
+                    "batch delete removes selected documents and unshared sidecars while preserving shared sidecars");
+            fs::remove(shared_mesh_sidecar);
+        }
+        {
+            const fs::path ddc_root = root / "DdcIndexSmoke";
+            DerivedDataCache ddc(ddc_root.wstring());
+            AssetArtifactKey key;
+            key._source_hash = 0x1122334455667788ull;
+            key._importer_version = 1u;
+            key._artifact_version = kTextureArtifactVersion;
+            AssetArtifactWriter writer;
+            const Vector<u8> payload{1u, 2u, 3u, 4u};
+            writer.AddSection(1u, payload, static_cast<u32>(payload.size()), sizeof(u8));
+            Vector<u8> bytes;
+            Require(writer.Serialize(EAssetArtifactType::kTexture, kTextureArtifactVersion, key, bytes),
+                    "DDC batch delete fixture serializes artifact");
+            const Guid guid_a = Guid::Generate();
+            const Guid guid_b = Guid::Generate();
+            const Guid guid_keep = Guid::Generate();
+            Require(ddc.Store(guid_a, key, bytes) && ddc.Store(guid_b, key, bytes) && ddc.Store(guid_keep, key, bytes),
+                    "DDC batch delete fixture stores three artifacts");
+            const Vector<Guid> remove_first{guid_a, guid_b};
+            Require(ddc.RemoveArtifacts(remove_first) && !fs::exists(ddc.GetArtifactPath(guid_a, key)) &&
+                        !fs::exists(ddc.GetArtifactPath(guid_b, key)) && fs::exists(ddc.GetArtifactPath(guid_keep, key)),
+                    "DDC RemoveArtifacts batch removes targeted artifacts via lazy index while keeping others");
+            Require(ddc.RemoveOrphanArtifacts(Vector<Guid>{guid_keep}) && fs::exists(ddc.GetArtifactPath(guid_keep, key)) &&
+                        ddc.Store(guid_a, key, bytes) && fs::exists(ddc.GetArtifactPath(guid_a, key)) &&
+                        ddc.RemoveArtifacts(guid_a) && !fs::exists(ddc.GetArtifactPath(guid_a, key)) &&
+                        fs::exists(ddc.GetArtifactPath(guid_keep, key)),
+                    "DDC index remains synchronized across RemoveOrphanArtifacts, Store and RemoveArtifacts");
         }
         const auto before_type_conflict = Snapshot(project_root);
         Require(!resources.Authoring().CreateAndSave(input_uri, MakeRef<WidgetAsset>("Wrong type"))._success &&

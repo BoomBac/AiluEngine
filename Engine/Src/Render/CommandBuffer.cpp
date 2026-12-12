@@ -7,9 +7,9 @@
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "Render/CommandBuffer.h"
 #include "Render/ShaderInterop.h"
+#include <algorithm>
 #include <optional>
 #include <limits>
-#include <unordered_set>
 #include <stdexcept>
 #include "Render/GfxCommand.h"
 #include "Render/Material.h"
@@ -50,6 +50,86 @@ namespace Ailu::Render
         {
             return resource != nullptr ? resource->TypedHandle<BufferTag>() : BufferHandle{};
         }
+
+        class FlatPointerSet
+        {
+        public:
+            bool Contains(const GpuResource *ptr) const noexcept
+            {
+                if (ptr == nullptr || _size == 0u)
+                    return false;
+                const size_t mask = _slots.size() - 1u;
+                size_t idx = HashPtr(ptr) & mask;
+                while (true)
+                {
+                    const GpuResource *entry = _slots[idx];
+                    if (entry == ptr)
+                        return true;
+                    if (entry == nullptr)
+                        return false;
+                    idx = (idx + 1u) & mask;
+                }
+            }
+
+            bool Insert(const GpuResource *ptr)
+            {
+                AL_ASSERT(ptr != nullptr);
+                if (_slots.empty())
+                    Rehash(64u);
+                else if ((_size + 1u) * 100u > _slots.size() * 65u)
+                    Rehash(_slots.size() * 2u);
+                const size_t mask = _slots.size() - 1u;
+                size_t idx = HashPtr(ptr) & mask;
+                while (true)
+                {
+                    const GpuResource *entry = _slots[idx];
+                    if (entry == ptr)
+                        return false;
+                    if (entry == nullptr)
+                    {
+                        _slots[idx] = ptr;
+                        ++_size;
+                        return true;
+                    }
+                    idx = (idx + 1u) & mask;
+                }
+            }
+
+            void Clear() noexcept
+            {
+                if (_size != 0u)
+                {
+                    std::fill(_slots.begin(), _slots.end(), nullptr);
+                    _size = 0u;
+                }
+            }
+
+        private:
+            static size_t HashPtr(const GpuResource *ptr) noexcept
+            {
+                const u64 x = (reinterpret_cast<uintptr_t>(ptr) >> 4u) * 0x9E3779B97F4A7C15ull;
+                return static_cast<size_t>(x ^ (x >> 32u));
+            }
+
+            void Rehash(size_t new_capacity)
+            {
+                Vector<const GpuResource *> new_slots(new_capacity, nullptr);
+                const size_t mask = new_capacity - 1u;
+                for (const GpuResource *entry : _slots)
+                {
+                    if (entry == nullptr)
+                        continue;
+                    size_t idx = HashPtr(entry) & mask;
+                    while (new_slots[idx] != nullptr)
+                        idx = (idx + 1u) & mask;
+                    new_slots[idx] = entry;
+                }
+                _slots = std::move(new_slots);
+            }
+
+            Vector<const GpuResource *> _slots;
+            size_t _size = 0u;
+        };
 
         class GeometryBindingCache
         {
@@ -310,16 +390,17 @@ namespace Ailu::Render
         {
             if (owner == nullptr)
                 return;
-            const auto [position, inserted] = _resource_owner_ids.insert(owner.get());
-            if (!inserted)
+            const GpuResource *ptr = owner.get();
+            if (_resource_owner_ids.Contains(ptr))
                 return;
+            _resource_owners.push_back(std::move(owner));
             try
             {
-                _resource_owners.push_back(std::move(owner));
+                _resource_owner_ids.Insert(ptr);
             }
             catch (...)
             {
-                _resource_owner_ids.erase(position);
+                _resource_owners.pop_back();
                 throw;
             }
         }
@@ -327,14 +408,14 @@ namespace Ailu::Render
         {
             if (resource == nullptr)
                 return {};
-            auto owner = std::dynamic_pointer_cast<GpuResource>(const_cast<GpuResource *>(resource)->SharedFromThis());
-            if (!owner || !resource->Handle().IsValid())
+            auto shared_object = const_cast<GpuResource *>(resource)->SharedFromThis();
+            if (!shared_object || !resource->Handle().IsValid())
                 throw std::logic_error("Recorded GPU resources require a live adopted strong owner");
-            return owner;
+            return std::static_pointer_cast<GpuResource>(std::move(shared_object));
         }
         void RetainResource(const GpuResource *resource)
         {
-            if (resource != nullptr && !_resource_owner_ids.contains(resource))
+            if (resource != nullptr && !_resource_owner_ids.Contains(resource))
                 RetainOwner(RequireResourceOwner(resource));
         }
         GpuResourceHandle GetResourceHandle(const GpuResource *resource)
@@ -482,16 +563,9 @@ namespace Ailu::Render
             {
                 if (per_obj_cb != nullptr)
                 {
-                    // 将per-object cbuffer烘焙进command_resources，CaptureDrawState会写入binding snapshot，
-                    // RHI draw路径只回放snapshot，无需在D3DContext再单独绑定
-                    SetBindingOwner(per_obj_id, per_obj_cb);
-                    auto &binding = _command_resources[per_obj_id];
-                    binding._resource = per_obj_cb;
-                    binding._resource_type = EBindResDescType::kConstBuffer;
-                    binding._addi_info = {};
-                    _command_resources_version.fetch_add(1u, std::memory_order_relaxed);
+                    RetainResource(per_obj_cb);
                 }
-                else
+                else if (!_command_resources.empty())
                 {
                     // 本draw的per-object cbuffer句柄无效；若command_resources里残留的是上一个
                     // per_obj_cb draw烘焙的ConstantBuffer，则移除，避免串到本次draw
@@ -506,6 +580,18 @@ namespace Ailu::Render
                 }
             }
             const auto &resolved_bindings = ResolveCommandBindings(binding_layout);
+            Material::ResolvedCommandBinding direct_per_obj_override;
+            const Material::ResolvedCommandBinding *direct_per_obj_override_ptr = nullptr;
+            if (per_obj_slot != kInvalidSlot && per_obj_cb != nullptr)
+            {
+                direct_per_obj_override._property_id = per_obj_id;
+                direct_per_obj_override._binding._resource = per_obj_cb;
+                direct_per_obj_override._binding._resource_type = EBindResDescType::kConstBuffer;
+                direct_per_obj_override._bind_slot = per_obj_slot;
+                direct_per_obj_override._layout_type = static_cast<i32>(EBindResDescType::kConstBuffer);
+                direct_per_obj_override._is_ok = true;
+                direct_per_obj_override_ptr = &direct_per_obj_override;
+            }
             cmd->_material_id = mat->ID();
             cmd->_material_draw_state = mat->CaptureDrawState(cmd->_pass_index,
                                                               _frame_context._frame_slot,
@@ -514,7 +600,8 @@ namespace Ailu::Render
                                                               _global_resource_snapshot,
                                                               &resolved_bindings, &_rendering_states_data,
                                                               cmd->_variant_override_hash, _frame_context._slot_epoch,
-                                                              _submission_frame_id == kInvalidRenderingFrameId);
+                                                              _submission_frame_id == kInvalidRenderingFrameId,
+                                                              direct_per_obj_override_ptr);
             RetainBindingOwners(cmd->_material_draw_state._bindings);
             if (_stencil_reference) cmd->_material_draw_state._stencil_ref = *_stencil_reference;
         }
@@ -549,7 +636,7 @@ namespace Ailu::Render
             }
             _commands.clear();
             _resource_owners.clear();
-            _resource_owner_ids.clear();
+            _resource_owner_ids.Clear();
             _binding_owners.clear();
             for (Rect &viewport : _viewports)
                 viewport = Rect();
@@ -1431,7 +1518,7 @@ namespace Ailu::Render
         GeometryBindingCache _geometry_binding_cache;
         Vector<Ref<GpuResource>> _resource_owners;
         HashMap<ShaderPropertyId, Ref<GpuResource>> _binding_owners;
-        std::unordered_set<const GpuResource *> _resource_owner_ids;
+        FlatPointerSet _resource_owner_ids;
         Array<Rect, RenderConstants::kMaxMRTNum> _viewports;
         RDG::RenderGraph *_render_graph = nullptr;
         // CommandBuffer局部资源，以kPriorityCmd烘焙进draw state snapshot
@@ -1879,7 +1966,7 @@ namespace Ailu::Render
         [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         // Named binding authoring owners survive TakeCommands; each later group pins its still-bound exact resources again.
         _impl->RetainBindingAuthoringOwners();
-        _impl->_resource_owner_ids.clear();
+        _impl->_resource_owner_ids.Clear();
         return std::exchange(_impl->_resource_owners, {});
     }
 

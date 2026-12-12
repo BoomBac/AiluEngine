@@ -167,6 +167,7 @@ namespace Ailu
             u64 _local_light_froxel_count = 0u;
             Texture3D *_medium_texture = nullptr;
         private:
+            AssetHandle<Texture2D> _blue_noise_handle;
             AssetRef<ComputeShader> _volumetric_fog;
             ComputeShaderKernelId _light_injection_kernel = kInvalidComputeShaderKernelId;
             bool _local_light_overflow = false;

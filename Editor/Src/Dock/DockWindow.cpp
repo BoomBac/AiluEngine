@@ -156,6 +156,8 @@ namespace Ailu
                 ? (cache_override[0] == '2' && cache_override[1] == '\0') : g_engine_config._enable_editor_widget_texture_cache;
             if (enable_widget_texture_cache)
                 _title_widget->SetTextureCacheMode(UI::EWidgetTextureCacheMode::kTexture);
+            if (auto atlas = LoadEditorIconAtlas(); atlas != nullptr)
+                _title_widget->SetTextureCacheStaticImage(std::move(atlas));
             auto c = MakeRef<UI::Canvas>();
             c->GetSlot()->Size(Vector2f(size.x, g_editor_style._window_title_height));
             _title_bar_root = c->AddChild<UI::Border>();
@@ -562,6 +564,8 @@ namespace Ailu
                 cache_override != nullptr ? (cache_override[0] == '2' && cache_override[1] == '\0')
                                           : g_engine_config._enable_editor_widget_texture_cache)
                 _tab_bar->SetTextureCacheMode(UI::EWidgetTextureCacheMode::kTexture);
+            if (auto atlas = LoadEditorIconAtlas(); atlas != nullptr)
+                _tab_bar->SetTextureCacheStaticImage(std::move(atlas));
             _tab_bar->Name("DockTab");
             _tab_bar->SetSize(_size);
             auto c = MakeRef<UI::Canvas>();

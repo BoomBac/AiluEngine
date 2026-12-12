@@ -1,0 +1,18 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "5d9bf67c-56bb-4152-b90a-e04c37b59c46",
+        "_asset_type": "Ailu::Render::Texture2D",
+        "_asset_name": "Terrain_Rock063_Normal_2K"
+    },
+    "_file": "Rock063_2K-JPG_NormalGL.jpg",
+    "_import_setting": {
+        "_content": "kNormal",
+        "_is_srgb": false,
+        "_generate_mipmap": true,
+        "_is_readable": false,
+        "_max_size": "k2048x2048",
+        "_compression": "kAuto",
+        "_compression_quality": "kNormal"
+    }
+}

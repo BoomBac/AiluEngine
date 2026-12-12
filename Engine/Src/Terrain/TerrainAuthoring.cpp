@@ -228,6 +228,24 @@ namespace Ailu
             return {{first(bounds._min_x / dx - offset, resolution.x), first(bounds._min_z / dz - offset, resolution.y)},
                     {last(bounds._max_x / dx - offset, resolution.x), last(bounds._max_z / dz - offset, resolution.y)}};
         }
+        TerrainEditRect BrushBounds(const TerrainBrushSettings &settings, Math::Vector2f center, const TerrainData &data, bool weights)
+        {
+            const auto resolution = weights ? data._weight_resolution : data._height_resolution;
+            const f64 dx = data._size.x / f64(weights ? resolution.x : resolution.x - 1u);
+            const f64 dz = data._size.y / f64(weights ? resolution.y : resolution.y - 1u);
+            const f64 offset = weights ? 0.5 : 0.0;
+            const f64 radius = settings._radius;
+            const f64 min_x = center.x - radius;
+            const f64 max_x = center.x + radius;
+            const f64 min_z = center.y - radius;
+            const f64 max_z = center.y + radius;
+            if (max_x < 0.0 || max_z < 0.0 || min_x > data._size.x || min_z > data._size.y)
+                return {};
+            const auto first = [](f64 value, u32 count) { return static_cast<u32>(std::clamp(std::ceil(value), 0.0, f64(count))); };
+            const auto last = [](f64 value, u32 count) { return static_cast<u32>(std::clamp(std::floor(value) + 1.0, 0.0, f64(count))); };
+            return {{first(min_x / dx - offset, resolution.x), first(min_z / dz - offset, resolution.y)},
+                    {last(max_x / dx - offset, resolution.x), last(max_z / dz - offset, resolution.y)}};
+        }
         i32 LayerIndex(const TerrainData &data, const Guid &guid)
         {
             for (u32 index = 0u; index < data._layers.size(); ++index)
@@ -661,6 +679,63 @@ namespace Ailu
         if (distance == 0.0)
             return 1.0f;
         return region._falloff > 0.0f ? static_cast<f32>(1.0 - Smooth(distance / region._falloff)) : 0.0f;
+    }
+
+    bool ValidateTerrainBrushSettings(const TerrainBrushSettings &settings, const TerrainData &data, String *error)
+    {
+        if (static_cast<u32>(settings._tool) > static_cast<u32>(ETerrainBrushTool::kPaint) ||
+            static_cast<u32>(settings._profile) > static_cast<u32>(ETerrainBrushProfile::kTip))
+            return Fail(error, "Terrain brush tool or profile is unsupported");
+        if (!Finite(settings._radius) || settings._radius < 0.1f || settings._radius > std::max(data._size.x, data._size.y) ||
+            !Finite(settings._strength) || settings._strength < 0.0f || settings._strength > 1.0f ||
+            !Finite(settings._hardness) || settings._hardness < 0.0f || settings._hardness > 0.99f ||
+            !Finite(settings._height_rate) || settings._height_rate < 0.0f || settings._height_rate > 1000.0f ||
+            !Finite(settings._response_rate) || settings._response_rate <= 0.0f || settings._response_rate > 100.0f ||
+            !Finite(settings._smooth_radius) || settings._smooth_radius < 0.0f || settings._smooth_radius > 64.0f ||
+            !Finite(settings._target_height) || std::abs(settings._target_height) > 10000.0f)
+            return Fail(error, "Terrain brush settings are non-finite or outside bounded v1 ranges");
+        if (settings._tool == ETerrainBrushTool::kPaint && LayerIndex(data, settings._layer) < 0)
+            return Fail(error, "Terrain brush paint layer GUID does not exist");
+        if (error)
+            error->clear();
+        return true;
+    }
+
+    bool ValidateTerrainBrushStroke(const TerrainBrushStroke &stroke, const TerrainData &data, String *error)
+    {
+        if (stroke._version != 1u || stroke._samples.empty() || stroke._samples.size() > 65536u ||
+            !ValidateTerrainBrushSettings(stroke._settings, data, error))
+            return Fail(error, "Terrain brush stroke version, sample count or settings are invalid");
+        for (const auto &sample : stroke._samples)
+        {
+            if (!Finite(sample._position) || sample._position.x < 0.0f || sample._position.y < 0.0f ||
+                sample._position.x > data._size.x || sample._position.y > data._size.y ||
+                !Finite(sample._duration) || sample._duration <= 0.0f || sample._duration > 1.0f || (sample._flags & ~1u) != 0u)
+                return Fail(error, "Terrain brush sample position, duration or flags are invalid");
+        }
+        if (error)
+            error->clear();
+        return true;
+    }
+
+    f32 EvaluateTerrainBrushWeight(f32 distance, const TerrainBrushSettings &settings)
+    {
+        if (!Finite(distance) || distance < 0.0f || !Finite(settings._radius) || settings._radius <= 0.0f || distance >= settings._radius)
+            return 0.0f;
+        if (settings._profile == ETerrainBrushProfile::kHard)
+            return 1.0f;
+        const f32 inner_radius = settings._radius * settings._hardness;
+        if (distance <= inner_radius)
+            return 1.0f;
+        const f32 t = std::clamp((distance - inner_radius) / (settings._radius - inner_radius), 0.0f, 1.0f);
+        switch (settings._profile)
+        {
+        case ETerrainBrushProfile::kSoft: return 1.0f - static_cast<f32>(Smooth(t));
+        case ETerrainBrushProfile::kSphere: return std::sqrt(std::max(0.0f, 1.0f - t * t));
+        case ETerrainBrushProfile::kTip: return (1.0f - t) * (1.0f - t);
+        case ETerrainBrushProfile::kHard: return 1.0f;
+        }
+        return 0.0f;
     }
 
     u64 TerrainStampHash(const TerrainStamp &stamp)
@@ -1318,6 +1393,385 @@ namespace Ailu
         return true;
     }
 
+    namespace
+    {
+        struct TerrainBrushDispatch
+        {
+            const TerrainStrokeSample *_sample = nullptr;
+            TerrainEditRect _rect;
+        };
+
+        bool ApplyTerrainBrushSamplesInPlace(TerrainData &working, const TerrainBrushSettings &settings,
+                                             std::span<const TerrainStrokeSample> samples, TerrainBrushAccumulator &accumulator,
+                                             TerrainEditResult &result, String *error, const TerrainEditBudget &budget)
+        {
+            if (!ValidateTerrainMetadata(working, error) || !ValidateTerrainBrushSettings(settings, working, error))
+                return false;
+            if (samples.size() > 65536u)
+                return Fail(error, "Terrain brush batch exceeds the 65536 sample safety limit");
+            const bool paint = settings._tool == ETerrainBrushTool::kPaint;
+            const auto resolution = paint ? working._weight_resolution : working._height_resolution;
+            const f64 dx = working._size.x / f64(paint ? resolution.x : resolution.x - 1u);
+            const f64 dz = working._size.y / f64(paint ? resolution.y : resolution.y - 1u);
+            const f64 offset = paint ? 0.5 : 0.0;
+            Vector<TerrainBrushDispatch> dispatches;
+            dispatches.reserve(samples.size());
+            std::set<std::pair<u32, u32>> touched_height_blocks;
+            std::set<std::pair<u32, u32>> touched_weight_blocks;
+            u64 visits = 0u;
+            for (const auto &sample : samples)
+            {
+                if (!Finite(sample._position) || sample._position.x < 0.0f || sample._position.y < 0.0f ||
+                    sample._position.x > working._size.x || sample._position.y > working._size.y ||
+                    !Finite(sample._duration) || sample._duration <= 0.0f || sample._duration > 1.0f || (sample._flags & ~1u) != 0u)
+                    return Fail(error, "Terrain brush sample position, duration or flags are invalid");
+                const auto rect = BrushBounds(settings, sample._position, working, paint);
+                if (rect.Empty())
+                {
+                    dispatches.push_back({&sample, {}});
+                    continue;
+                }
+                const u64 sample_visits = u64(rect._maximum.x - rect._minimum.x) * (rect._maximum.y - rect._minimum.y);
+                if (sample_visits > budget._max_footprint || visits > budget._max_footprint - sample_visits)
+                    return Fail(error, "Terrain brush visit footprint exceeds the edit budget");
+                visits += sample_visits;
+                IncludeBlocks(rect, paint ? touched_weight_blocks : touched_height_blocks);
+                dispatches.push_back({&sample, rect});
+            }
+            u64 accumulator_bytes = 0u;
+            for (const auto &[key, values] : accumulator._weight_blocks)
+            {
+                static_cast<void>(key);
+                accumulator_bytes += values.size() * sizeof(f32);
+            }
+            if (paint)
+            {
+                const u64 block_bytes = u64(kTerrainEditBlockSize) * kTerrainEditBlockSize * 4u * sizeof(f32);
+                u64 new_blocks = 0u;
+                for (const auto &key : touched_weight_blocks)
+                    new_blocks += accumulator._weight_blocks.contains(key) ? 0u : 1u;
+                if (accumulator_bytes > budget._max_working_bytes ||
+                    new_blocks > (budget._max_working_bytes - accumulator_bytes) / block_bytes)
+                    return Fail(error, "Terrain brush paint accumulator exceeds the working-memory budget");
+            }
+
+            struct SavedBlock
+            {
+                TerrainEditRect _rect;
+                Vector<u8> _bytes;
+            };
+            Vector<SavedBlock> saved_height_blocks;
+            for (const auto &[block_x, block_z] : touched_height_blocks)
+            {
+                SavedBlock block;
+                block._rect = BlockRect(block_x, block_z, working._height_resolution);
+                const u32 width = block._rect._maximum.x - block._rect._minimum.x;
+                const u32 height = block._rect._maximum.y - block._rect._minimum.y;
+                const size_t row_bytes = size_t(width) * sizeof(f32);
+                block._bytes.resize(row_bytes * height);
+                for (u32 row = 0u; row < height; ++row)
+                {
+                    const size_t source = size_t(block._rect._minimum.y + row) * working._height_resolution.x + block._rect._minimum.x;
+                    std::memcpy(block._bytes.data() + size_t(row) * row_bytes, working._heights.data() + source, row_bytes);
+                }
+                saved_height_blocks.push_back(std::move(block));
+            }
+            Vector<SavedBlock> saved_weight_blocks;
+            for (const auto &[block_x, block_z] : touched_weight_blocks)
+            {
+                SavedBlock block;
+                block._rect = BlockRect(block_x, block_z, working._weight_resolution);
+                const u32 width = block._rect._maximum.x - block._rect._minimum.x;
+                const u32 height = block._rect._maximum.y - block._rect._minimum.y;
+                const size_t row_bytes = size_t(width) * 4u;
+                block._bytes.resize(row_bytes * height);
+                for (u32 row = 0u; row < height; ++row)
+                {
+                    const size_t source = (size_t(block._rect._minimum.y + row) * working._weight_resolution.x + block._rect._minimum.x) * 4u;
+                    std::memcpy(block._bytes.data() + size_t(row) * row_bytes, working._weights.data() + source, row_bytes);
+                }
+                saved_weight_blocks.push_back(std::move(block));
+            }
+            const auto rollback = [&]()
+            {
+                for (const auto &block : saved_height_blocks)
+                {
+                    const u32 width = block._rect._maximum.x - block._rect._minimum.x;
+                    const u32 height = block._rect._maximum.y - block._rect._minimum.y;
+                    const size_t row_bytes = size_t(width) * sizeof(f32);
+                    for (u32 row = 0u; row < height; ++row)
+                    {
+                        const size_t target = size_t(block._rect._minimum.y + row) * working._height_resolution.x + block._rect._minimum.x;
+                        std::memcpy(working._heights.data() + target, block._bytes.data() + size_t(row) * row_bytes, row_bytes);
+                    }
+                }
+                for (const auto &block : saved_weight_blocks)
+                {
+                    const u32 width = block._rect._maximum.x - block._rect._minimum.x;
+                    const u32 height = block._rect._maximum.y - block._rect._minimum.y;
+                    const size_t row_bytes = size_t(width) * 4u;
+                    for (u32 row = 0u; row < height; ++row)
+                    {
+                        const size_t target = (size_t(block._rect._minimum.y + row) * working._weight_resolution.x + block._rect._minimum.x) * 4u;
+                        std::memcpy(working._weights.data() + target, block._bytes.data() + size_t(row) * row_bytes, row_bytes);
+                    }
+                }
+            };
+
+            const u32 height_width = working._height_resolution.x;
+            const u32 height_count = working._height_resolution.y;
+            const u32 layer_count = static_cast<u32>(working._layers.size());
+            const i32 configured_layer = paint ? LayerIndex(working, settings._layer) : 0;
+            const u32 smooth_rx = static_cast<u32>(std::ceil(settings._smooth_radius / (working._size.x / (height_width - 1u))));
+            const u32 smooth_rz = static_cast<u32>(std::ceil(settings._smooth_radius /
+                (working._size.y / (working._height_resolution.y - 1u))));
+            for (const auto &dispatch : dispatches)
+            {
+                const auto &sample = *dispatch._sample;
+                const auto &rect = dispatch._rect;
+                if (rect.Empty())
+                    continue;
+                const u32 width = rect._maximum.x - rect._minimum.x;
+                const u32 height = rect._maximum.y - rect._minimum.y;
+                const u32 rx = std::min(smooth_rx, height_width - 1u);
+                const u32 rz = std::min(smooth_rz, height_count - 1u);
+                const u32 read_z0 = rect._minimum.y > rz ? rect._minimum.y - rz : 0u;
+                const u32 read_z1 = std::min(height_count, rect._maximum.y + rz);
+                Vector<f64> horizontal_prefix;
+                Vector<f32> horizontal;
+                Vector<f64> vertical_prefix;
+                Vector<f32> smooth_targets;
+                if (!paint && settings._tool == ETerrainBrushTool::kSmooth)
+                {
+                    horizontal_prefix.resize(size_t(height_width) + 1u);
+                    horizontal.resize(size_t(width) * (read_z1 - read_z0));
+                    smooth_targets.resize(size_t(width) * height);
+                    for (u32 z = read_z0; z < read_z1; ++z)
+                    {
+                        horizontal_prefix[0] = 0.0;
+                        const size_t row = size_t(z) * height_width;
+                        for (u32 x = 0u; x < height_width; ++x)
+                            horizontal_prefix[x + 1u] = horizontal_prefix[x] + working._heights[row + x];
+                        for (u32 x = rect._minimum.x; x < rect._maximum.x; ++x)
+                        {
+                            const u32 x0 = x > rx ? x - rx : 0u;
+                            const u32 x1 = std::min(height_width, x + rx + 1u);
+                            horizontal[size_t(z - read_z0) * width + (x - rect._minimum.x)] =
+                                static_cast<f32>((horizontal_prefix[x1] - horizontal_prefix[x0]) / (x1 - x0));
+                        }
+                    }
+                    vertical_prefix.resize(size_t(read_z1 - read_z0) + 1u);
+                    for (u32 local_x = 0u; local_x < width; ++local_x)
+                    {
+                        vertical_prefix[0] = 0.0;
+                        for (u32 read_z = read_z0; read_z < read_z1; ++read_z)
+                        {
+                            const size_t horizontal_index = size_t(read_z - read_z0) * width + local_x;
+                            vertical_prefix[read_z - read_z0 + 1u] = vertical_prefix[read_z - read_z0] + horizontal[horizontal_index];
+                        }
+                        for (u32 z = rect._minimum.y; z < rect._maximum.y; ++z)
+                        {
+                            const u32 z0 = z > rz ? z - rz : 0u;
+                            const u32 z1 = std::min(height_count, z + rz + 1u);
+                            smooth_targets[size_t(z - rect._minimum.y) * width + local_x] =
+                                static_cast<f32>((vertical_prefix[z1 - read_z0] - vertical_prefix[z0 - read_z0]) / (z1 - z0));
+                        }
+                    }
+                }
+                const bool reverse = (sample._flags & static_cast<u8>(ETerrainStrokeSampleFlag::kReverse)) != 0u;
+                const f32 direction = reverse ? -1.0f : 1.0f;
+                const f32 paint_alpha_base = settings._response_rate * settings._strength * sample._duration;
+                const f32 dx_sample = static_cast<f32>(dx), dz_sample = static_cast<f32>(dz);
+                for (u32 z = rect._minimum.y; z < rect._maximum.y; ++z)
+                {
+                    for (u32 x = rect._minimum.x; x < rect._maximum.x; ++x)
+                    {
+                        const f32 px = static_cast<f32>((x + offset) * dx_sample);
+                        const f32 pz = static_cast<f32>((z + offset) * dz_sample);
+                        const f32 influence = EvaluateTerrainBrushWeight(std::hypot(px - sample._position.x, pz - sample._position.y), settings);
+                        if (influence <= 0.0f)
+                            continue;
+                        const f32 alpha = 1.0f - std::exp(-paint_alpha_base * influence);
+                        if (paint)
+                        {
+                            const auto block_key = std::pair{x / kTerrainEditBlockSize, z / kTerrainEditBlockSize};
+                            auto [block_it, inserted] = accumulator._weight_blocks.try_emplace(block_key);
+                            if (inserted)
+                            {
+                                block_it->second.resize(size_t(kTerrainEditBlockSize) * kTerrainEditBlockSize * 4u, 0.0f);
+                                const u32 block_x0 = block_key.first * kTerrainEditBlockSize;
+                                const u32 block_z0 = block_key.second * kTerrainEditBlockSize;
+                                for (u32 local_z = 0u; local_z < kTerrainEditBlockSize && block_z0 + local_z < working._weight_resolution.y; ++local_z)
+                                {
+                                    for (u32 local_x = 0u; local_x < kTerrainEditBlockSize && block_x0 + local_x < working._weight_resolution.x; ++local_x)
+                                    {
+                                        const size_t source = (size_t(block_z0 + local_z) * working._weight_resolution.x + block_x0 + local_x) * 4u;
+                                        const size_t target = (size_t(local_z) * kTerrainEditBlockSize + local_x) * 4u;
+                                        for (u32 layer = 0u; layer < layer_count; ++layer)
+                                            block_it->second[target + layer] = working._weights[source + layer] / 255.0f;
+                                    }
+                                }
+                            }
+                            const size_t cell = (size_t(z % kTerrainEditBlockSize) * kTerrainEditBlockSize + x % kTerrainEditBlockSize) * 4u;
+                            const u32 target_layer = reverse ? 0u : static_cast<u32>(configured_layer);
+                            std::array<f32, 4> value{};
+                            for (u32 layer = 0u; layer < layer_count; ++layer)
+                            {
+                                f32 &weight = block_it->second[cell + layer];
+                                weight = std::lerp(weight, layer == target_layer ? 1.0f : 0.0f, alpha);
+                                value[layer] = weight;
+                            }
+                            std::array<u8, 4> quantized{};
+                            if (!QuantizeTerrainWeights(value, layer_count, quantized))
+                            {
+                                rollback();
+                                return Fail(error, "Terrain brush Paint weight quantization failed");
+                            }
+                            std::memcpy(working._weights.data() + (size_t(z) * working._weight_resolution.x + x) * 4u,
+                                        quantized.data(), quantized.size());
+                        }
+                        else
+                        {
+                            const size_t index = size_t(z) * height_width + x;
+                            f32 &height_value = working._heights[index];
+                            if (settings._tool == ETerrainBrushTool::kSculpt)
+                                height_value += influence * settings._strength * settings._height_rate * sample._duration * direction;
+                            else if (settings._tool == ETerrainBrushTool::kFlatten)
+                                height_value = std::lerp(height_value, settings._target_height, alpha);
+                            else
+                            {
+                                const f32 target = smooth_targets[size_t(z - rect._minimum.y) * width + (x - rect._minimum.x)];
+                                height_value = std::lerp(height_value, target, alpha);
+                            }
+                        }
+                    }
+                }
+            }
+
+            TerrainEditResult changes;
+            std::set<std::pair<u32, u32>> tiles;
+            const auto add_tiles = [&](const TerrainEditRect &rect, bool heights)
+            {
+                if (rect.Empty())
+                    return;
+                for (const auto tile : TerrainDirtyTiles(working, rect._minimum,
+                    {rect._maximum.x - 1u, rect._maximum.y - 1u}, heights))
+                    tiles.emplace(tile.x, tile.y);
+            };
+            for (const auto &block : saved_height_blocks)
+            {
+                const u32 width = block._rect._maximum.x - block._rect._minimum.x;
+                const u32 height = block._rect._maximum.y - block._rect._minimum.y;
+                const auto *before = reinterpret_cast<const f32 *>(block._bytes.data());
+                bool changed = false;
+                for (u32 local_z = 0u; local_z < height; ++local_z)
+                {
+                    for (u32 local_x = 0u; local_x < width; ++local_x)
+                    {
+                        const u32 x = block._rect._minimum.x + local_x;
+                        const u32 z = block._rect._minimum.y + local_z;
+                        const f32 after = working._heights[size_t(z) * height_width + x];
+                        if (!Finite(after) || std::abs(after) > 10000.0f)
+                        {
+                            rollback();
+                            return Fail(error, "Terrain brush height is non-finite or outside [-10000,10000]");
+                        }
+                        if (std::bit_cast<u32>(before[size_t(local_z) * width + local_x]) == std::bit_cast<u32>(after))
+                            continue;
+                        ++changes._changed_samples;
+                        Include(changes._dirty_height_samples, x, z);
+                        changed = true;
+                    }
+                }
+                if (changed)
+                {
+                    changes._dirty_height_blocks.push_back(block._rect);
+                    add_tiles(block._rect, true);
+                }
+            }
+            for (const auto &block : saved_weight_blocks)
+            {
+                const u32 width = block._rect._maximum.x - block._rect._minimum.x;
+                const u32 height = block._rect._maximum.y - block._rect._minimum.y;
+                bool changed = false;
+                for (u32 local_z = 0u; local_z < height; ++local_z)
+                {
+                    for (u32 local_x = 0u; local_x < width; ++local_x)
+                    {
+                        const u32 x = block._rect._minimum.x + local_x;
+                        const u32 z = block._rect._minimum.y + local_z;
+                        const size_t source = (size_t(local_z) * width + local_x) * 4u;
+                        const size_t target = (size_t(z) * working._weight_resolution.x + x) * 4u;
+                        if (std::memcmp(block._bytes.data() + source, working._weights.data() + target, 4u) == 0)
+                            continue;
+                        ++changes._changed_weight_texels;
+                        Include(changes._dirty_weight_texels, x, z);
+                        changed = true;
+                    }
+                }
+                if (changed)
+                {
+                    changes._dirty_weight_blocks.push_back(block._rect);
+                    add_tiles(block._rect, false);
+                }
+            }
+            for (const auto &[tile_x, tile_z] : tiles)
+                changes._affected_tiles.push_back({tile_x, tile_z});
+            result = std::move(changes);
+            if (error)
+                error->clear();
+            return true;
+        }
+    }
+
+    bool ApplyTerrainBrushSamplesIncremental(TerrainData &working, const TerrainBrushSettings &settings,
+                                              std::span<const TerrainStrokeSample> samples,
+                                              TerrainBrushAccumulator &accumulator, TerrainEditResult &result,
+                                              String *error, const TerrainEditBudget &budget)
+    {
+        if (samples.empty())
+        {
+            result = {};
+            if (error)
+                error->clear();
+            return true;
+        }
+        TerrainBrushAccumulator candidate_accumulator = accumulator;
+        const bool has_protected_masks = !budget._allow_protected &&
+            std::any_of(working._masks.begin(), working._masks.end(), [](const TerrainMask &mask) { return mask._protected; });
+        if (has_protected_masks)
+        {
+            TerrainData candidate = working;
+            TerrainEditResult candidate_result;
+            if (!ApplyTerrainBrushSamplesInPlace(candidate, settings, samples, candidate_accumulator, candidate_result, error, budget) ||
+                !ValidateTerrainProtectedChanges(working, candidate, false, error))
+                return false;
+            working = std::move(candidate);
+            accumulator = std::move(candidate_accumulator);
+            result = std::move(candidate_result);
+            return true;
+        }
+        if (!ApplyTerrainBrushSamplesInPlace(working, settings, samples, candidate_accumulator, result, error, budget))
+            return false;
+        accumulator = std::move(candidate_accumulator);
+        return true;
+    }
+
+    bool ApplyTerrainBrushStroke(const TerrainData &source, const TerrainBrushStroke &stroke, TerrainData &output,
+                                 TerrainEditResult &result, String *error, const TerrainEditBudget &budget)
+    {
+        if (!ValidateTerrainBrushStroke(stroke, source, error))
+            return false;
+        TerrainData candidate = source;
+        TerrainBrushAccumulator accumulator;
+        TerrainEditResult changes;
+        if (!ApplyTerrainBrushSamplesIncremental(candidate, stroke._settings, stroke._samples, accumulator, changes, error, budget))
+            return false;
+        output = std::move(candidate);
+        result = std::move(changes);
+        return true;
+    }
+
     TerrainRecipe UpgradeTerrainRecipe(const TerrainRecipeV1 &legacy)
     {
         TerrainRecipe recipe;
@@ -1341,7 +1795,7 @@ namespace Ailu
 
     bool ExportTerrainRecipeV1(const TerrainRecipe &recipe, TerrainRecipeV1 &legacy, String *error)
     {
-        if (recipe._version != 2u || recipe._algorithm_version != kTerrainAuthoringVersion || !recipe._base ||
+        if (recipe._version != 3u || recipe._algorithm_version != kTerrainAuthoringVersion || !recipe._base ||
             recipe._base->_content_hash == 0u || recipe._base->_content_hash != TerrainContentHash(recipe._base->_data))
             return Fail(error, "Terrain recipe cannot be exported: invalid immutable base or version");
         TerrainRecipeV1 candidate;
@@ -1352,6 +1806,10 @@ namespace Ailu
         {
             if (!record)
                 return Fail(error, "Terrain recipe contains a missing record");
+            if (record->_kind == TerrainRecipeRecord::EKind::kBrushStroke)
+                return Fail(error, "Terrain Recipe v1 export cannot represent BrushStroke records");
+            if (record->_kind == TerrainRecipeRecord::EKind::kLayerConfig)
+                return Fail(error, "Terrain Recipe v1 export cannot represent LayerConfig records");
             for (const auto &operation : record->_operations)
             {
                 auto legacy_operation = operation;
@@ -1365,32 +1823,41 @@ namespace Ailu
         return true;
     }
 
-    Vector<TerrainOperation> FlattenTerrainRecipe(const TerrainRecipe &recipe)
+    bool FlattenTerrainRecipe(const TerrainRecipe &recipe, Vector<TerrainOperation> &operations, String *error)
     {
-        Vector<TerrainOperation> operations;
+        if (recipe._version != 3u || !recipe._base)
+            return Fail(error, "Terrain recipe cannot be flattened: invalid version or base");
+        Vector<TerrainOperation> candidate;
         for (const auto &record : recipe._records)
         {
             if (!record)
-                continue;
+                return Fail(error, "Terrain recipe contains a missing record");
+            if (record->_kind == TerrainRecipeRecord::EKind::kBrushStroke)
+                return Fail(error, "Terrain recipe contains BrushStroke records that cannot be flattened into legacy operations");
+            if (record->_kind == TerrainRecipeRecord::EKind::kLayerConfig)
+                return Fail(error, "Terrain recipe contains LayerConfig records that cannot be flattened into legacy operations");
             for (const auto &operation : record->_operations)
             {
                 auto flattened = operation;
                 flattened._enabled = flattened._enabled && record->_enabled;
-                operations.push_back(std::move(flattened));
+                candidate.push_back(std::move(flattened));
             }
         }
-        return operations;
+        operations = std::move(candidate);
+        if (error)
+            error->clear();
+        return true;
     }
 
     bool ReplayTerrainRecipe(const TerrainRecipe &recipe, TerrainData &output, TerrainEditResult &result, String *error,
                              const TerrainEditBudget &budget)
     {
-        if (recipe._version != 2u || recipe._algorithm_version != kTerrainAuthoringVersion || !recipe._base ||
+        if (recipe._version != 3u || recipe._algorithm_version != kTerrainAuthoringVersion || !recipe._base ||
             recipe._base->_content_hash == 0u || recipe._base->_content_hash != TerrainContentHash(recipe._base->_data) ||
             recipe._records.size() > 16384u)
             return Fail(error, "Terrain recipe version or immutable base hash mismatch");
         const TerrainData &base_data = recipe._base->_data;
-        u64 operation_count = 0u, total_visits = 0u;
+        u64 operation_count = 0u, brush_sample_count = 0u, total_visits = 0u;
         std::set<Guid> record_ids, operation_ids;
         u64 potential_protected_masks = 0u;
         for (const auto &mask : base_data._masks)
@@ -1408,10 +1875,73 @@ namespace Ailu
         potential_protected_masks = std::min<u64>(8u, potential_protected_masks);
         for (const auto &record : recipe._records)
         {
-            if (!record || !record->_id.IsValid() || !record_ids.insert(record->_id).second || record->_operations.empty() ||
-                record->_operations.size() > budget._max_operations || operation_count > 1'000'000u - record->_operations.size())
-                return Fail(error, "Terrain recipe record identity or replay operation limit is invalid");
+            if (!record || !record->_id.IsValid() || !record_ids.insert(record->_id).second)
+                return Fail(error, "Terrain recipe record identity is invalid or duplicated");
+            if (record->_kind == TerrainRecipeRecord::EKind::kBrushStroke)
+            {
+                if (!record->_operations.empty() || !ValidateTerrainBrushStroke(record->_brush_stroke, base_data, error))
+                    return Fail(error, "Terrain recipe BrushStroke payload is invalid");
+                const auto &stroke = record->_brush_stroke;
+                if (brush_sample_count > 1'000'000u - stroke._samples.size())
+                    return Fail(error, "Terrain recipe cumulative brush sample limit exceeded");
+                brush_sample_count += stroke._samples.size();
+                if (!record->_enabled)
+                    continue;
+                for (const auto &sample : stroke._samples)
+                {
+                    const bool weights = stroke._settings._tool == ETerrainBrushTool::kPaint;
+                    const auto rect = BrushBounds(stroke._settings, sample._position, base_data, weights);
+                    if (rect.Empty())
+                        continue;
+                    u64 visits = u64(rect._maximum.x - rect._minimum.x) * (rect._maximum.y - rect._minimum.y);
+                    if (stroke._settings._tool == ETerrainBrushTool::kSmooth)
+                    {
+                        const u32 rx = std::min(base_data._height_resolution.x - 1u, static_cast<u32>(std::ceil(
+                            stroke._settings._smooth_radius * (base_data._height_resolution.x - 1u) / base_data._size.x)));
+                        const u32 rz = std::min(base_data._height_resolution.y - 1u, static_cast<u32>(std::ceil(
+                            stroke._settings._smooth_radius * (base_data._height_resolution.y - 1u) / base_data._size.y)));
+                        visits *= 1u + 2ull * rx + 2ull * rz;
+                    }
+                    if (!budget._allow_protected && potential_protected_masks != 0u)
+                    {
+                        u64 guard_width = rect._maximum.x - rect._minimum.x;
+                        u64 guard_height = rect._maximum.y - rect._minimum.y;
+                        if (!weights)
+                        {
+                            guard_width += rect._minimum.x > 0u ? 1u : 0u;
+                            guard_height += rect._minimum.y > 0u ? 1u : 0u;
+                        }
+                        visits += guard_width * guard_height * potential_protected_masks *
+                            (5u + 2u * std::max<size_t>(1u, base_data._masks.size() + 8u));
+                    }
+                    if (visits > budget._max_footprint || total_visits > budget._max_footprint - visits)
+                        return Fail(error, "Terrain recipe total replay footprint exceeds budget");
+                    total_visits += visits;
+                }
+                continue;
+            }
+            if (record->_kind == TerrainRecipeRecord::EKind::kLayerConfig)
+            {
+                if (!record->_operations.empty() || !record->_brush_stroke._samples.empty() || !record->_layer_guid.IsValid() ||
+                    record->_layer_config._guid != record->_layer_guid)
+                    return Fail(error, "Terrain recipe LayerConfig payload is invalid");
+                TerrainData candidate = base_data;
+                auto layer = std::find_if(candidate._layers.begin(), candidate._layers.end(),
+                    [&](const TerrainLayer &item) { return item._guid == record->_layer_guid; });
+                if (layer == candidate._layers.end())
+                    return Fail(error, "Terrain recipe LayerConfig references a missing stable layer");
+                *layer = record->_layer_config;
+                if (!ValidateTerrainMetadata(candidate, error))
+                    return Fail(error, "Terrain recipe LayerConfig metadata is invalid");
+                continue;
+            }
+            if (record->_kind != TerrainRecipeRecord::EKind::kOperations || record->_brush_stroke._samples.size() != 0u ||
+                record->_operations.empty() || record->_operations.size() > budget._max_operations ||
+                operation_count > 1'000'000u - record->_operations.size())
+                return Fail(error, "Terrain recipe record kind or replay operation limit is invalid");
             operation_count += record->_operations.size();
+            if (brush_sample_count > 1'000'000u - operation_count)
+                return Fail(error, "Terrain recipe total operation and brush sample limit exceeded");
             for (const auto &operation : record->_operations)
             {
                 if (!ValidateOperation(operation, base_data, error) || !operation_ids.insert(operation._id).second)
@@ -1457,9 +1987,12 @@ namespace Ailu
                 total_visits += visits;
             }
         }
+        if (operation_count > 1'000'000u - brush_sample_count)
+            return Fail(error, "Terrain recipe total operation and brush sample limit exceeded");
         TerrainData candidate = base_data;
         TerrainEditRect touched_heights, touched_weights, touched_masks;
         bool mask_metadata_changed = false;
+        bool layer_metadata_changed = false;
         Vector<TerrainOperation> batch;
         batch.reserve(std::min<u32>(budget._max_operations, 4096u));
         const auto flush_batch = [&]()
@@ -1482,6 +2015,37 @@ namespace Ailu
         {
             if (!record->_enabled)
                 continue;
+            if (record->_kind == TerrainRecipeRecord::EKind::kBrushStroke)
+            {
+                if (!flush_batch())
+                    return false;
+                TerrainData next;
+                TerrainEditResult brush_result;
+                if (!ApplyTerrainBrushStroke(candidate, record->_brush_stroke, next, brush_result, error, budget))
+                    return false;
+                candidate = std::move(next);
+                IncludeRect(touched_heights, brush_result._dirty_height_samples);
+                IncludeRect(touched_weights, brush_result._dirty_weight_texels);
+                continue;
+            }
+            if (record->_kind == TerrainRecipeRecord::EKind::kLayerConfig)
+            {
+                if (!flush_batch())
+                    return false;
+                auto layer = std::find_if(candidate._layers.begin(), candidate._layers.end(),
+                    [&](const TerrainLayer &item) { return item._guid == record->_layer_guid; });
+                if (layer == candidate._layers.end())
+                    return Fail(error, "Terrain recipe LayerConfig references a missing stable layer");
+                const TerrainLayer previous = *layer;
+                *layer = record->_layer_config;
+                if (!ValidateTerrainMetadata(candidate, error))
+                {
+                    *layer = previous;
+                    return false;
+                }
+                layer_metadata_changed = true;
+                continue;
+            }
             for (const auto &source_operation : record->_operations)
             {
                 auto operation = source_operation;
@@ -1498,6 +2062,7 @@ namespace Ailu
             return Fail(error, "Terrain recipe replay does not match its stored baked content hash");
         TerrainEditResult changes;
         changes._mask_metadata_changed = mask_metadata_changed;
+        changes._layer_metadata_changed = layer_metadata_changed;
         const auto compare_heights = [&]
         {
             for (u32 z = touched_heights._minimum.y; z < touched_heights._maximum.y; ++z)
@@ -1686,6 +2251,41 @@ namespace Ailu
             writer.Key("height_offset"); writer.Double(stamp._height_offset);
             writer.Key("blend"); writer.Uint(static_cast<u32>(stamp._blend));
             writer.EndObject();
+            writer.EndObject();
+        }
+        u64 TerrainOperationRecipeEstimate(const TerrainOperation &operation)
+        {
+            return 4096u + u64(operation._stamp._heights.size()) * 32u + u64(operation._profile.size()) * 32u +
+                u64(operation._region._vertices.size()) * 64u + u64(operation._rules.size()) * 512u +
+                6u * (operation._stamp._source_reference.size() + operation._mask_name.size());
+        }
+        void WriteBrushStroke(JsonWriter &writer, const TerrainBrushStroke &stroke)
+        {
+            const auto &settings = stroke._settings;
+            writer.StartObject();
+            writer.Key("version"); writer.Uint(stroke._version);
+            writer.Key("settings"); writer.StartObject();
+            writer.Key("tool"); writer.Uint(static_cast<u32>(settings._tool));
+            writer.Key("profile"); writer.Uint(static_cast<u32>(settings._profile));
+            writer.Key("radius"); writer.Double(settings._radius);
+            writer.Key("strength"); writer.Double(settings._strength);
+            writer.Key("hardness"); writer.Double(settings._hardness);
+            writer.Key("height_rate"); writer.Double(settings._height_rate);
+            writer.Key("response_rate"); writer.Double(settings._response_rate);
+            writer.Key("smooth_radius"); writer.Double(settings._smooth_radius);
+            writer.Key("target_height"); writer.Double(settings._target_height);
+            writer.Key("layer"); WriteString(writer, settings._layer.ToString());
+            writer.EndObject();
+            writer.Key("samples"); writer.StartArray();
+            for (const auto &sample : stroke._samples)
+            {
+                writer.StartObject();
+                writer.Key("position"); WriteVector(writer, sample._position);
+                writer.Key("duration"); writer.Double(sample._duration);
+                writer.Key("flags"); writer.Uint(sample._flags);
+                writer.EndObject();
+            }
+            writer.EndArray();
             writer.EndObject();
         }
         void WriteBase(JsonWriter &writer, const TerrainData &data, const Vector<u8> &payload, bool include_payload_hex = true)
@@ -1885,6 +2485,45 @@ namespace Ailu
             stamp._blend = static_cast<ETerrainStampBlend>(blend);
             return op;
         }
+        TerrainBrushSettings ReadBrushSettings(const rapidjson::Value &value)
+        {
+            TerrainBrushSettings settings;
+            const u32 tool = ReadU32(Member(value, "tool"));
+            const u32 profile = ReadU32(Member(value, "profile"));
+            if (tool > static_cast<u32>(ETerrainBrushTool::kPaint) || profile > static_cast<u32>(ETerrainBrushProfile::kTip))
+                throw std::runtime_error("Unknown terrain brush tool or profile");
+            settings._tool = static_cast<ETerrainBrushTool>(tool);
+            settings._profile = static_cast<ETerrainBrushProfile>(profile);
+            settings._radius = ReadFloat(Member(value, "radius"));
+            settings._strength = ReadFloat(Member(value, "strength"));
+            settings._hardness = ReadFloat(Member(value, "hardness"));
+            settings._height_rate = ReadFloat(Member(value, "height_rate"));
+            settings._response_rate = ReadFloat(Member(value, "response_rate"));
+            settings._smooth_radius = ReadFloat(Member(value, "smooth_radius"));
+            settings._target_height = ReadFloat(Member(value, "target_height"));
+            settings._layer = Guid(ReadString(Member(value, "layer")));
+            return settings;
+        }
+        TerrainBrushStroke ReadBrushStroke(const rapidjson::Value &value)
+        {
+            TerrainBrushStroke stroke;
+            stroke._version = ReadU32(Member(value, "version"));
+            stroke._settings = ReadBrushSettings(Member(value, "settings"));
+            const auto &samples = RequireJsonArray(Member(value, "samples"), 65536u);
+            stroke._samples.reserve(samples.Size());
+            for (const auto &row : samples.GetArray())
+            {
+                TerrainStrokeSample sample;
+                sample._position = ReadVector(Member(row, "position"));
+                sample._duration = ReadFloat(Member(row, "duration"));
+                const u32 flags = ReadU32(Member(row, "flags"));
+                if (flags > 255u)
+                    throw std::runtime_error("Terrain brush sample flags exceed uint8");
+                sample._flags = static_cast<u8>(flags);
+                stroke._samples.push_back(sample);
+            }
+            return stroke;
+        }
         TerrainData ReadBase(const rapidjson::Value &value, std::span<const u8> binary_payload = {})
         {
             TerrainData data;
@@ -2059,7 +2698,7 @@ namespace Ailu
 
     bool SerializeTerrainRecipeSidecar(const TerrainRecipe &recipe, Vector<u8> &bytes, String *error)
     {
-        if (recipe._version != 2u || recipe._algorithm_version != kTerrainAuthoringVersion || !recipe._base ||
+        if (recipe._version != 3u || recipe._algorithm_version != kTerrainAuthoringVersion || !recipe._base ||
             recipe._base->_content_hash == 0u || recipe._base->_content_hash != TerrainContentHash(recipe._base->_data) ||
             recipe._records.size() > 16384u)
             return Fail(error, "Terrain recipe sidecar version, base or record count is invalid");
@@ -2076,41 +2715,93 @@ namespace Ailu
         rapidjson::StringBuffer records_buffer;
         JsonWriter records_writer(records_buffer);
         records_writer.StartObject();
-        records_writer.Key("version"); records_writer.Uint(2u);
+        records_writer.Key("version"); records_writer.Uint(3u);
         records_writer.Key("algorithm_version"); records_writer.Uint(recipe._algorithm_version);
         records_writer.Key("records"); records_writer.StartArray();
         std::set<Guid> record_ids, operation_ids;
-        u64 operation_count = 0u;
+        u64 operation_count = 0u, brush_sample_count = 0u;
         u64 estimated_records_bytes = 1024u;
         for (const auto &record : recipe._records)
         {
-            if (!record || !record->_id.IsValid() || !record_ids.insert(record->_id).second || record->_operations.size() > 4096u ||
-                record->_operations.empty() || operation_count > 1'000'000u - record->_operations.size())
-                return Fail(error, "Terrain recipe record identity or operation count is invalid");
-            operation_count += record->_operations.size();
-            if (estimated_records_bytes > kMaxRecipeBytes - 128u)
-                return Fail(error, "Terrain recipe records exceed 32 MiB");
-            estimated_records_bytes += 128u;
-            for (const auto &operation : record->_operations)
+            if (!record || !record->_id.IsValid() || !record_ids.insert(record->_id).second)
+                return Fail(error, "Terrain recipe record identity is invalid or duplicated");
+            u64 record_estimate = 512u;
+            if (record->_kind == TerrainRecipeRecord::EKind::kOperations)
             {
-                if (!ValidateOperation(operation, base_data, error) || !operation_ids.insert(operation._id).second)
-                    return Fail(error, "Terrain recipe contains an invalid or duplicate operation ID");
-                const u64 estimate = 4096u + u64(operation._stamp._heights.size()) * 32u + u64(operation._profile.size()) * 32u +
-                    u64(operation._region._vertices.size()) * 64u + u64(operation._rules.size()) * 512u +
-                    6u * (operation._stamp._source_reference.size() + operation._mask_name.size());
-                if (estimate > kMaxRecipeBytes - estimated_records_bytes)
-                    return Fail(error, "Terrain recipe records exceed 32 MiB");
-                estimated_records_bytes += estimate;
+                if (!record->_brush_stroke._samples.empty() || record->_operations.empty() || record->_operations.size() > 4096u ||
+                    operation_count > 1'000'000u - record->_operations.size())
+                    return Fail(error, "Terrain operations record kind or count is invalid");
+                operation_count += record->_operations.size();
+            }
+            else if (record->_kind == TerrainRecipeRecord::EKind::kBrushStroke)
+            {
+                if (!record->_operations.empty() || !ValidateTerrainBrushStroke(record->_brush_stroke, base_data, error) ||
+                    brush_sample_count > 1'000'000u - record->_brush_stroke._samples.size())
+                    return Fail(error, "Terrain BrushStroke record is invalid or exceeds its cumulative sample limit");
+                brush_sample_count += record->_brush_stroke._samples.size();
+                record_estimate += u64(record->_brush_stroke._samples.size()) * 80u;
+            }
+            else if (record->_kind == TerrainRecipeRecord::EKind::kLayerConfig)
+            {
+                TerrainData checked = base_data;
+                auto layer = std::find_if(checked._layers.begin(), checked._layers.end(),
+                    [&](const TerrainLayer &item) { return item._guid == record->_layer_guid; });
+                if (!record->_operations.empty() || !record->_brush_stroke._samples.empty() || layer == checked._layers.end() ||
+                    record->_layer_config._guid != record->_layer_guid)
+                    return Fail(error, "Terrain LayerConfig record identity is invalid");
+                *layer = record->_layer_config;
+                if (!ValidateTerrainMetadata(checked, error))
+                    return Fail(error, "Terrain LayerConfig record metadata is invalid");
+                record_estimate += 1024u + 6u * (record->_layer_config._name.size() + record->_layer_guid.ToString().size());
+            }
+            else
+                return Fail(error, "Terrain recipe record kind is unsupported");
+            if (operation_count > 1'000'000u - brush_sample_count || record_estimate > kMaxRecipeBytes - estimated_records_bytes)
+                return Fail(error, "Terrain recipe records exceed 32 MiB");
+            estimated_records_bytes += record_estimate;
+            if (record->_kind == TerrainRecipeRecord::EKind::kOperations)
+            {
+                for (const auto &operation : record->_operations)
+                {
+                    if (!ValidateOperation(operation, base_data, error) || !operation_ids.insert(operation._id).second)
+                        return Fail(error, "Terrain recipe contains an invalid or duplicate operation ID");
+                    const u64 estimate = TerrainOperationRecipeEstimate(operation);
+                    if (estimate > kMaxRecipeBytes - estimated_records_bytes)
+                        return Fail(error, "Terrain recipe records exceed 32 MiB");
+                    estimated_records_bytes += estimate;
+                }
             }
             records_writer.StartObject();
             records_writer.Key("id"); WriteString(records_writer, record->_id.ToString());
             records_writer.Key("enabled"); records_writer.Bool(record->_enabled);
-            records_writer.Key("operations"); records_writer.StartArray();
-            for (const auto &operation : record->_operations)
+            if (record->_kind == TerrainRecipeRecord::EKind::kOperations)
             {
-                WriteOperation(records_writer, operation);
+                records_writer.Key("kind"); WriteString(records_writer, "operations");
+                records_writer.Key("operations"); records_writer.StartArray();
+                for (const auto &operation : record->_operations)
+                    WriteOperation(records_writer, operation);
+                records_writer.EndArray();
             }
-            records_writer.EndArray();
+            else if (record->_kind == TerrainRecipeRecord::EKind::kBrushStroke)
+            {
+                records_writer.Key("kind"); WriteString(records_writer, "brush_stroke");
+                records_writer.Key("brush_stroke"); WriteBrushStroke(records_writer, record->_brush_stroke);
+            }
+            else
+            {
+                const auto &layer = record->_layer_config;
+                records_writer.Key("kind"); WriteString(records_writer, "layer_config");
+                records_writer.Key("layer_guid"); WriteString(records_writer, record->_layer_guid.ToString());
+                records_writer.Key("layer_config"); records_writer.StartObject();
+                records_writer.Key("name"); WriteString(records_writer, layer._name);
+                records_writer.Key("albedo"); WriteString(records_writer, layer._albedo.ToString());
+                records_writer.Key("normal"); WriteString(records_writer, layer._normal.ToString());
+                records_writer.Key("mask"); WriteString(records_writer, layer._mask.ToString());
+                records_writer.Key("tile_size"); records_writer.Double(layer._tile_size);
+                records_writer.Key("roughness"); records_writer.Double(layer._roughness);
+                records_writer.Key("normal_strength"); records_writer.Double(layer._normal_strength);
+                records_writer.EndObject();
+            }
             records_writer.EndObject();
         }
         records_writer.EndArray();
@@ -2121,7 +2812,7 @@ namespace Ailu
         if (total_size > kMaxRecipeBytes + kMaxRecipeBaseMetadataBytes + kTerrainMaxPayloadBytes + kTerrainRecipeSidecarHeaderBytes)
             return Fail(error, "Terrain recipe sidecar exceeds its total byte limit");
         Vector<u8> candidate(static_cast<size_t>(total_size));
-        constexpr std::array<u8, 8> kMagic = {'A', 'T', 'R', 'C', 'P', 'V', '2', 0u};
+        constexpr std::array<u8, 8> kMagic = {'A', 'T', 'R', 'C', 'P', 'V', '3', 0u};
         std::copy(kMagic.begin(), kMagic.end(), candidate.begin());
         WriteLe32(candidate, 8u, 1u);
         WriteLe32(candidate, 12u, kTerrainRecipeSidecarHeaderBytes);
@@ -2146,8 +2837,11 @@ namespace Ailu
     {
         if (bytes.size() < kTerrainRecipeSidecarHeaderBytes)
             return Fail(error, "Terrain recipe sidecar header is truncated");
-        constexpr std::array<u8, 8> kMagic = {'A', 'T', 'R', 'C', 'P', 'V', '2', 0u};
-        if (!std::equal(kMagic.begin(), kMagic.end(), bytes.begin()) || ReadLe32(bytes, 8u) != 1u ||
+        constexpr std::array<u8, 8> kMagicV2 = {'A', 'T', 'R', 'C', 'P', 'V', '2', 0u};
+        constexpr std::array<u8, 8> kMagicV3 = {'A', 'T', 'R', 'C', 'P', 'V', '3', 0u};
+        const bool schema_v2 = std::equal(kMagicV2.begin(), kMagicV2.end(), bytes.begin());
+        const bool schema_v3 = std::equal(kMagicV3.begin(), kMagicV3.end(), bytes.begin());
+        if ((!schema_v2 && !schema_v3) || ReadLe32(bytes, 8u) != 1u ||
             ReadLe32(bytes, 12u) != kTerrainRecipeSidecarHeaderBytes)
             return Fail(error, "Terrain recipe sidecar magic or format version is unsupported");
         const u64 base_metadata_size = ReadLe64(bytes, 16u);
@@ -2202,10 +2896,11 @@ namespace Ailu
         try
         {
             TerrainData base_data = ReadBase(base_document, payload);
-            if (TerrainContentHash(base_data) != base_hash || records_document.HasMember("version") == false ||
-                ReadU32(Member(records_document, "version")) != 2u ||
+            const u32 records_version = ReadU32(Member(records_document, "version"));
+            if (TerrainContentHash(base_data) != base_hash || (schema_v2 && records_version != 2u) ||
+                (schema_v3 && records_version != 3u) ||
                 ReadU32(Member(records_document, "algorithm_version")) != kTerrainAuthoringVersion)
-                return Fail(error, "Terrain recipe sidecar base hash, schema or algorithm version mismatch");
+                return Fail(error, "Terrain recipe sidecar base hash, magic/schema pairing or algorithm version mismatch");
             TerrainRecipe candidate;
             auto base = std::make_shared<TerrainRecipeBase>();
             base->_content_hash = base_hash;
@@ -2213,24 +2908,68 @@ namespace Ailu
             candidate._base = std::move(base);
             candidate._baked_content_hash = baked_hash;
             std::set<Guid> record_ids, operation_ids;
-            u64 operation_count = 0u;
+            u64 operation_count = 0u, brush_sample_count = 0u;
             for (const auto &row : RequireJsonArray(Member(records_document, "records"), 16384u).GetArray())
             {
                 auto record = std::make_shared<TerrainRecipeRecord>();
                 record->_id = Guid(ReadString(Member(row, "id")));
                 record->_enabled = ReadBool(Member(row, "enabled"));
-                const auto &operations = RequireJsonArray(Member(row, "operations"), 4096u);
-                if (operations.Empty() || !record->_id.IsValid() || !record_ids.insert(record->_id).second ||
-                    operation_count > 1'000'000u - operations.Size())
-                    return Fail(error, "Terrain recipe record identity or total operation count is invalid");
-                operation_count += operations.Size();
-                for (const auto &operation_json : operations.GetArray())
+                const String kind = schema_v2 ? String("operations") : ReadString(Member(row, "kind"));
+                if (kind == "operations")
                 {
-                    auto operation = ReadOperation(operation_json);
-                    if (!ValidateOperation(operation, candidate._base->_data, error) || !operation_ids.insert(operation._id).second)
-                        return Fail(error, "Terrain recipe operation is invalid or has a duplicate ID");
-                    record->_operations.push_back(std::move(operation));
+                    record->_kind = TerrainRecipeRecord::EKind::kOperations;
+                    const auto &operations = RequireJsonArray(Member(row, "operations"), 4096u);
+                    if (operations.Empty() || !record->_id.IsValid() || !record_ids.insert(record->_id).second ||
+                        operation_count > 1'000'000u - operations.Size())
+                        return Fail(error, "Terrain recipe operation record identity or total count is invalid");
+                    operation_count += operations.Size();
+                    for (const auto &operation_json : operations.GetArray())
+                    {
+                        auto operation = ReadOperation(operation_json);
+                        if (!ValidateOperation(operation, candidate._base->_data, error) || !operation_ids.insert(operation._id).second)
+                            return Fail(error, "Terrain recipe operation is invalid or has a duplicate ID");
+                        record->_operations.push_back(std::move(operation));
+                    }
                 }
+                else if (kind == "brush_stroke" && schema_v3)
+                {
+                    record->_kind = TerrainRecipeRecord::EKind::kBrushStroke;
+                    record->_brush_stroke = ReadBrushStroke(Member(row, "brush_stroke"));
+                    if (!record->_id.IsValid() || !record_ids.insert(record->_id).second ||
+                        !ValidateTerrainBrushStroke(record->_brush_stroke, candidate._base->_data, error) ||
+                        brush_sample_count > 1'000'000u - record->_brush_stroke._samples.size())
+                        return Fail(error, "Terrain recipe BrushStroke identity, payload or cumulative sample count is invalid");
+                    brush_sample_count += record->_brush_stroke._samples.size();
+                }
+                else if (kind == "layer_config" && schema_v3)
+                {
+                    record->_kind = TerrainRecipeRecord::EKind::kLayerConfig;
+                    record->_layer_guid = Guid(ReadString(Member(row, "layer_guid")));
+                    const auto &config = Member(row, "layer_config");
+                    auto current_layer = std::find_if(candidate._base->_data._layers.begin(), candidate._base->_data._layers.end(),
+                        [&](const TerrainLayer &layer) { return layer._guid == record->_layer_guid; });
+                    if (current_layer == candidate._base->_data._layers.end())
+                        return Fail(error, "Terrain recipe LayerConfig references an unknown stable layer");
+                    record->_layer_config = *current_layer;
+                    record->_layer_config._name = ReadString(Member(config, "name"));
+                    record->_layer_config._albedo = Guid(ReadString(Member(config, "albedo")));
+                    record->_layer_config._normal = Guid(ReadString(Member(config, "normal")));
+                    record->_layer_config._mask = Guid(ReadString(Member(config, "mask")));
+                    record->_layer_config._tile_size = ReadFloat(Member(config, "tile_size"));
+                    record->_layer_config._roughness = ReadFloat(Member(config, "roughness"));
+                    record->_layer_config._normal_strength = ReadFloat(Member(config, "normal_strength"));
+                    TerrainData checked = candidate._base->_data;
+                    auto layer = std::find_if(checked._layers.begin(), checked._layers.end(),
+                        [&](const TerrainLayer &item) { return item._guid == record->_layer_guid; });
+                    *layer = record->_layer_config;
+                    if (!record->_id.IsValid() || !record_ids.insert(record->_id).second ||
+                        !ValidateTerrainMetadata(checked, error))
+                        return Fail(error, "Terrain recipe LayerConfig identity or metadata is invalid");
+                }
+                else
+                    return Fail(error, "Terrain recipe record kind is unsupported by this sidecar schema");
+                if (operation_count > 1'000'000u - brush_sample_count)
+                    return Fail(error, "Terrain recipe operation and brush sample total exceeds its limit");
                 candidate._records.push_back(std::move(record));
             }
             recipe = std::move(candidate);

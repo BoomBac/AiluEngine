@@ -743,7 +743,8 @@ namespace Ailu::ECS
             const bool exact_collision_chain = snapshot && change_set && body != _impl->_bodies.end() && body->second._is_terrain &&
                 status._applied_revision != 0u && change_set->_from_snapshot_revision == status._applied_revision &&
                 change_set->_to_snapshot_revision == revision && change_set->_source_content_hash == state._applied_content_hash &&
-                change_set->_target_content_hash != 0u && !change_set->_layout_changed && !change_set->_terrain_metadata_changed;
+                change_set->_target_content_hash != 0u && !change_set->_layout_changed &&
+                (!change_set->_terrain_metadata_changed || change_set->_dirty_height_blocks.empty());
             Vector<Math::Vector2UInt> dirty_tiles;
             bool incremental_collision = false;
             bool no_geometry_change = false;

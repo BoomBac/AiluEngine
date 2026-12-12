@@ -10,7 +10,6 @@
 #include <exception>
 #include <limits>
 #include <stdexcept>
-#include <unordered_set>
 
 using namespace Ailu::Render;
 
@@ -125,18 +124,22 @@ namespace Ailu::RHI::DX12
                 _gpu_memory_allocator->Collect(completed_fence, _fence_value);
 
                 // Walk only the closed lists' exact native owners. Deduplicate before any native tag/allocator lookup.
-                Vector<GpuActivationUse> memory_uses;
+                _submit_memory_uses.clear();
+                _submit_seen_native_resources.Reset();
                 if (_gpu_memory_allocator->HasPendingActivations())
                 {
-                    std::unordered_set<ID3D12Resource *> seen_native_resources;
                     for (u32 list_index = 0u; list_index < d3d_cmds.size(); ++list_index)
                     {
                         auto *recording = d3d_cmds[list_index];
                         const auto append_use = [&](ID3D12Resource *resource)
                         {
-                            if (resource && seen_native_resources.insert(resource).second) memory_uses.push_back({list_index, resource});
+                            if (_submit_seen_native_resources.Insert(resource))
+                                _submit_memory_uses.push_back({list_index, resource});
                         };
-                        for (const auto &[id, state] : recording->StateTracker().States()) append_use(state._resource.Get());
+                        recording->StateTracker().ForEachState([&](const ResourceStateId &, const LocalResourceState &state)
+                        {
+                            append_use(state._resource.Get());
+                        });
                         for (const auto &resource : recording->_barrier_resources) append_use(resource.Get());
                         for (const auto &[allocator, descriptor_recording] : recording->_descriptor_recordings)
                             if (descriptor_recording)
@@ -144,7 +147,7 @@ namespace Ailu::RHI::DX12
                     }
                 }
                 GpuActivationPlan activation_plan;
-                _gpu_memory_allocator->PrepareActivationPlan(memory_uses, activation_plan);
+                _gpu_memory_allocator->PrepareActivationPlan(_submit_memory_uses, activation_plan);
                 size_t activation_cursor = 0u;
 #if defined(_DEBUG)
                 Vector<GpuActivationTraceEntry> pending_activation_trace;
@@ -153,82 +156,98 @@ namespace Ailu::RHI::DX12
                 for (u32 list_index = 0u; list_index < d3d_cmds.size(); ++list_index)
                 {
                     auto *d3dcmd = d3d_cmds[list_index];
-                    auto queue_state_cmd = RHICommandBufferPool::Get("QueueResourceState");
+                    Ref<RHICommandBuffer> queue_state_cmd;
+                    D3DCommandBuffer *queue_state_d3dcmd = nullptr;
+                    const auto ensure_queue_state_cmd = [&]() -> D3DCommandBuffer &
+                    {
+                        if (queue_state_d3dcmd == nullptr)
+                        {
+                            queue_state_cmd = RHICommandBufferPool::Get("QueueResourceState");
+                            queue_state_d3dcmd = static_cast<D3DCommandBuffer *>(queue_state_cmd.get());
+#if defined(_DEBUG)
+                            if (_gpu_activation_trace_enabled)
+                                queue_state_d3dcmd->CaptureValidationBarriers(true);
+#endif
+                            queue_state_d3dcmd->BeginResourceBarrierBatch();
+                        }
+                        return *queue_state_d3dcmd;
+                    };
                     try
                     {
-                        auto *queue_state_d3dcmd = static_cast<D3DCommandBuffer *>(queue_state_cmd.get());
-#if defined(_DEBUG)
-                        if (_gpu_activation_trace_enabled) queue_state_d3dcmd->CaptureValidationBarriers(true);
-#endif
                         // The interval starts before this frame's first queue prologue transition/activation, even if it is otherwise empty.
                         const bool has_timing_begin = submission_timing && d3dcmd->HasSubmissionGpuFrame() &&
-                            submission_timer->RecordSubmissionBegin(queue_state_d3dcmd->NativeCmdList(),
+                            submission_timer->RecordSubmissionBegin(ensure_queue_state_cmd().NativeCmdList(),
                                                                     d3dcmd->SubmissionGpuTicket(), completed_fence);
-                        queue_state_d3dcmd->BeginResourceBarrierBatch();
                         const size_t first_activation = activation_cursor;
                         while (activation_cursor < activation_plan.Entries().size() &&
                                activation_plan.Entries()[activation_cursor]._list_index == list_index)
                         {
-                            queue_state_d3dcmd->ActivatePlacedResource(activation_plan.Entries()[activation_cursor]._resource);
+                            ensure_queue_state_cmd().ActivatePlacedResource(activation_plan.Entries()[activation_cursor]._resource);
                             ++activation_cursor;
                         }
                         const bool has_initial_transitions =
-                            planned_queue_states.ResolveInitialBarriers(*queue_state_d3dcmd, d3dcmd->StateTracker());
+                            planned_queue_states.ResolveInitialBarriersLazy(ensure_queue_state_cmd, d3dcmd->StateTracker());
                         const bool has_queue_barriers = has_initial_transitions || activation_cursor != first_activation;
-                        queue_state_d3dcmd->EndResourceBarrierBatch();
+                        if (queue_state_d3dcmd != nullptr)
+                        {
+                            queue_state_d3dcmd->EndResourceBarrierBatch();
 #if defined(_DEBUG)
-                        if (_gpu_activation_trace_enabled)
-                        {
-                            const auto &barriers = queue_state_d3dcmd->ValidationBarriers();
-                            for (u32 barrier_index = 0u; barrier_index < barriers.size(); ++barrier_index)
+                            if (_gpu_activation_trace_enabled)
                             {
-                                const auto &barrier = barriers[barrier_index];
-                                GpuActivationTraceEntry trace;
-                                trace._list_index = list_index;
-                                trace._barrier_index = barrier_index;
-                                trace._barrier_type = static_cast<u32>(barrier.Type);
-                                ID3D12Resource *resource = nullptr;
-                                if (barrier.Type == D3D12_RESOURCE_BARRIER_TYPE_ALIASING)
+                                const auto &barriers = queue_state_d3dcmd->ValidationBarriers();
+                                for (u32 barrier_index = 0u; barrier_index < barriers.size(); ++barrier_index)
                                 {
-                                    resource = barrier.Aliasing.pResourceAfter;
-                                    trace._before_native_resource = reinterpret_cast<u64>(barrier.Aliasing.pResourceBefore);
-                                    trace._is_activation = std::any_of(activation_plan.Entries().begin() + first_activation,
-                                                                      activation_plan.Entries().begin() + activation_cursor,
-                                                                      [&](const auto &entry) { return entry._resource == resource; });
+                                    const auto &barrier = barriers[barrier_index];
+                                    GpuActivationTraceEntry trace;
+                                    trace._list_index = list_index;
+                                    trace._barrier_index = barrier_index;
+                                    trace._barrier_type = static_cast<u32>(barrier.Type);
+                                    ID3D12Resource *resource = nullptr;
+                                    if (barrier.Type == D3D12_RESOURCE_BARRIER_TYPE_ALIASING)
+                                    {
+                                        resource = barrier.Aliasing.pResourceAfter;
+                                        trace._before_native_resource = reinterpret_cast<u64>(barrier.Aliasing.pResourceBefore);
+                                        trace._is_activation = std::any_of(activation_plan.Entries().begin() + first_activation,
+                                                                           activation_plan.Entries().begin() + activation_cursor,
+                                                                           [&](const auto &entry) { return entry._resource == resource; });
+                                    }
+                                    else if (barrier.Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION)
+                                    {
+                                        resource = barrier.Transition.pResource;
+                                        trace._state_before = static_cast<u32>(barrier.Transition.StateBefore);
+                                        trace._state_after = static_cast<u32>(barrier.Transition.StateAfter);
+                                    }
+                                    else if (barrier.Type == D3D12_RESOURCE_BARRIER_TYPE_UAV)
+                                        resource = barrier.UAV.pResource;
+                                    trace._native_resource = reinterpret_cast<u64>(resource);
+                                    GpuAllocationInfo allocation;
+                                    if (resource && _gpu_memory_allocator->TryGetAllocationInfo(resource, allocation))
+                                        trace._allocation_id = allocation._allocation_id;
+                                    pending_activation_trace.emplace_back(trace);
                                 }
-                                else if (barrier.Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION)
-                                {
-                                    resource = barrier.Transition.pResource;
-                                    trace._state_before = static_cast<u32>(barrier.Transition.StateBefore);
-                                    trace._state_after = static_cast<u32>(barrier.Transition.StateAfter);
-                                }
-                                else if (barrier.Type == D3D12_RESOURCE_BARRIER_TYPE_UAV)
-                                    resource = barrier.UAV.pResource;
-                                trace._native_resource = reinterpret_cast<u64>(resource);
-                                GpuAllocationInfo allocation;
-                                if (resource && _gpu_memory_allocator->TryGetAllocationInfo(resource, allocation))
-                                    trace._allocation_id = allocation._allocation_id;
-                                pending_activation_trace.emplace_back(trace);
                             }
-                        }
 #endif
-                        planned_queue_states.CommitFinalStates(d3dcmd->StateTracker());
-                        if (has_queue_barriers || has_timing_begin)
-                        {
-                            queue_state_d3dcmd->Close();
-                            native_cmds.emplace_back(queue_state_d3dcmd->NativeCmdList());
-                            queue_state_cmds.emplace_back(std::move(queue_state_cmd));
                         }
-                        else
+                        planned_queue_states.CommitFinalStates(d3dcmd->StateTracker());
+                        if (queue_state_d3dcmd != nullptr)
                         {
                             queue_state_d3dcmd->Close();
-                            RHICommandBufferPool::Release(queue_state_cmd);
+                            if (has_queue_barriers || has_timing_begin)
+                            {
+                                native_cmds.emplace_back(queue_state_d3dcmd->NativeCmdList());
+                                queue_state_cmds.emplace_back(std::move(queue_state_cmd));
+                            }
+                            else
+                            {
+                                RHICommandBufferPool::Release(queue_state_cmd);
+                            }
                         }
                         native_cmds.emplace_back(d3dcmd->NativeCmdList());
                     }
                     catch (...)
                     {
-                        if (queue_state_cmd) RHICommandBufferPool::Release(queue_state_cmd);
+                        if (queue_state_cmd)
+                            RHICommandBufferPool::Release(queue_state_cmd);
                         throw;
                     }
                 }
@@ -239,7 +258,7 @@ namespace Ailu::RHI::DX12
                 if (ValidationStatisticsEnabled())
                 {
                     ++_validation_statistics._submits;
-                    _validation_statistics._gpu_memory_unique_native_uses += memory_uses.size();
+                    _validation_statistics._gpu_memory_unique_native_uses += _submit_memory_uses.size();
                     _validation_statistics._gpu_memory_activations += activation_plan.Entries().size();
                     _validation_statistics._submitted_lists += native_cmds.size();
                     _validation_statistics._touched_states += planned_queue_states.States().size();
@@ -255,7 +274,7 @@ namespace Ailu::RHI::DX12
                     };
                     for (const auto *recording : d3d_cmds)
                     {
-                        _validation_statistics._resource_list_touches += recording->StateTracker().States().size();
+                        _validation_statistics._resource_list_touches += recording->StateTracker().Size();
                         accumulate_validation(recording);
                     }
                     for (const auto &recording : queue_state_cmds)

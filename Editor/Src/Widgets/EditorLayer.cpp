@@ -653,6 +653,8 @@ namespace Ailu
             }
             else if (g_engine_config._enable_editor_widget_texture_cache)
                 _toolbar_widget->SetTextureCacheMode(UI::EWidgetTextureCacheMode::kTexture);
+            if (auto atlas = LoadEditorIconAtlas(); atlas != nullptr)
+                _toolbar_widget->SetTextureCacheStaticImage(std::move(atlas));
             auto toolbar_border = MakeRef<UI::Border>();
             toolbar_border->_bg_color = g_editor_style._toolbar_bg_color;
             toolbar_border->_border_color = g_editor_style._toolbar_border_color;
@@ -1046,6 +1048,8 @@ namespace Ailu
                 cache_override != nullptr ? (cache_override[0] == '2' && cache_override[1] == '\0')
                                           : g_engine_config._enable_editor_widget_texture_cache)
                 _tool_rail_widget->SetTextureCacheMode(UI::EWidgetTextureCacheMode::kTexture);
+            if (auto atlas = LoadEditorIconAtlas(); atlas != nullptr)
+                _tool_rail_widget->SetTextureCacheStaticImage(std::move(atlas));
             _tool_rail_widget->Name("EditorToolRail");
 
             auto border = MakeRef<UI::Border>();

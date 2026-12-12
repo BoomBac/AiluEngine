@@ -144,10 +144,12 @@ height/slope-degree masks in declaration order; later rules have priority throug
 reset-to-base is regional and strength weighted. Quantization floors normalized weights to 255 and distributes the remainder by descending fractional part,
 using stable layer-index ties. Active channels sum exactly to 255, inactive channels stay zero; zero-sum input is rejected.
 
-`TerrainRecipe` is an immutable V2 authoring value with a shared immutable baked base and ordered immutable records; a brush stroke is one record containing
-its ordered dabs. Replay starts from the stored base and applies enabled records in order. Baked height/weights/layers/masks remain the sole runtime authority;
+`TerrainRecipe` is an immutable V3 authoring value with a shared immutable baked base and ordered immutable records; records represent legacy operations,
+versioned brush strokes, or complete stable-GUID `LayerConfig` values. LayerConfig edits name, texture references and material scalars without changing
+height/weight payloads or layer identity/order. Replay starts from the stored base and applies enabled records in order. Baked height/weights/layers/masks remain the sole runtime authority;
 asset loading never replays authoring history. Schema 1/2 documents can carry bounded V1 inline JSON for migration. Schema 3 stores only an empty legacy
-`_recipe_json` compatibility field and a content-addressed `.alterrainrecipe` sidecar reference. The sidecar has a fixed little-endian header, bounded base
+`_recipe_json` compatibility field and a content-addressed `.alterrainrecipe` sidecar reference. Its V3 record discriminants include operations, brush strokes
+and LayerConfig; readers reject unknown kinds instead of ignoring them. The sidecar has a fixed little-endian header, bounded base
 metadata, the existing binary Terrain payload for the base, and bounded record metadata. Its file hash, section lengths, path containment, base hash and baked
 hash are checked before accepting it; malformed or missing authoring data fails closed. Saving commits the V3 manifest after its native sidecars are prepared;
 no cross-asset disk atomicity is claimed. Checkpoint/rebase remains an explicit Editor or authorized Automation operation. `TerrainContentHash` covers layout,
@@ -193,7 +195,9 @@ does not auto-save.
 Each Terrain authoring publication carries an optional runtime-only `TerrainPublishedChangeSet` in the immutable `TerrainAsset` snapshot. It contains exact
 source/target hashes and monotonically increasing from/to snapshot revisions, sparse dirty block rects by data channel, and metadata fallback flags. It is not
 reflected or persisted. The existing `AssetPublishedEvent` carries the same old/new revision pair; consumers must match both identities and use full fallback
-when a set is absent, metadata/layout changed or revisions are discontinuous. Asset creation and Make Unique retain
+when a set is absent, unsupported metadata/layout changed or revisions are discontinuous. Same-layout metadata-only publications carry no dirty height blocks;
+Physics advances their applied revision without rebuilding collision. TerrainRenderer currently uses its conservative derived-state rebuild for layer metadata
+changes, so texture/material rebinding may also rebuild height/weight resources. Asset creation and Make Unique retain
 the existing non-Undo asset-creation semantics; rebinding the component uses a normal managed command.
 Discard of already-published unsaved edits uses the existing authoring owner plus its explicit authorized loader path to publish saved baked data and Recipe anew,
 then mark clean. Ordinary reload still rejects dirty/edit-pinned data. A failed discard preserves the old CPU snapshot, dirty state and modal error for retry;

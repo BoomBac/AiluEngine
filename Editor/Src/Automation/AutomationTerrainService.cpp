@@ -170,7 +170,7 @@ namespace Ailu::Editor
                 add(OutputTuple("size", "Physical XZ meters.", 2u));
                 add(OutputTuple("height_resolution", "Endpoint-inclusive samples.", 2u, true));
                 add(OutputTuple("weight_resolution", "Cell-centered texels.", 2u, true));
-                add(Field("recipe_owned", "Persisted M3 operation history exists.", Type::kBool));
+                  add(Field("recipe_owned", "Persisted Terrain authoring history exists.", Type::kBool));
                 auto binding = Field("instance_binding", "Use existing scene.add_component and scene.set_property/transaction; no Terrain-specific entity API.",
                                      Type::kObject, true);
                 binding._fields = {Enum("component_type", "Stable component descriptor.", {"Ailu.ECS.TerrainComponent"}, true),
@@ -758,7 +758,8 @@ namespace Ailu::Editor
                 for (const auto &record : target._snapshot->GetRecipe()->_records)
                 {
                     if (record)
-                        recipe_dab_count += record->_operations.size();
+                        recipe_dab_count += record->_kind == TerrainRecipeRecord::EKind::kBrushStroke
+                            ? record->_brush_stroke._samples.size() : record->_operations.size();
                 }
             }
             const auto record = AssetSystem::Get().Database().Find(target._guid);
@@ -1044,7 +1045,7 @@ namespace Ailu::Editor
                 return Failure(committed._error_code, committed._message, "checkpoint", target._revision);
             target._snapshot = AssetSystem::Get().LoadSnapshot<TerrainAsset>(target._guid);
             target._revision = AssetSystem::Get().GetHandle<TerrainAsset>(target._guid).GetRevision();
-            AutomationObject result{{"status", AutomationValue("checkpointed")}, {"recipe_version", AutomationValue(2u)},
+              AutomationObject result{{"status", AutomationValue("checkpointed")}, {"recipe_version", AutomationValue(3u)},
                 {"recipe_record_count", Text(0u)}, {"recipe_dab_count", Text(0u)}, {"checkpoint_available", AutomationValue(false)}};
             Identity(result, target);
             return AutomationResult::Ok(AutomationValue(std::move(result)));

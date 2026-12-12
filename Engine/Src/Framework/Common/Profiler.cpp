@@ -1,5 +1,6 @@
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/Application.h"
+#include "Framework/Common/EngineConfig.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
 #include "pch.h"
@@ -73,8 +74,18 @@ namespace Ailu
     void Profiler::Shutdown()
     {
     }
+    bool Profiler::IsGpuProfileBlockActive() noexcept
+    {
+#if AILU_ENABLE_ENGINE_PROFILER
+        return true;
+#else
+        return g_engine_config._enable_pix || g_engine_config._enable_dred_breadcrumbs;
+#endif
+    }
     u32 Profiler::StartGpuProfile(RHICommandBuffer *cmdList, const String &name)
     {
+        if (!IsEngineProfilerEnabled())
+            return kInvalidProfileIndex;
         std::lock_guard<std::mutex> lock(_gpu_mutex);
         u32 profileIdx = kInvalidProfileIndex;
         u32 reusable_idx = kInvalidProfileIndex;
@@ -114,6 +125,8 @@ namespace Ailu
     }
     void Profiler::EndGpuProfile(RHICommandBuffer *cmdList, u32 idx)
     {
+        if (!IsEngineProfilerEnabled())
+            return;
         std::lock_guard<std::mutex> lock(_gpu_mutex);
         AL_ASSERT(idx < numProfiles);
         ProfileData &profile_data = _gpu_profiles[idx];
@@ -129,6 +142,8 @@ namespace Ailu
     }
     u32 Profiler::StartCPUProfile(const String &name)
     {
+        if (!IsEngineProfilerEnabled())
+            return kInvalidProfileIndex;
         std::lock_guard<std::mutex> lock(_lock);
         u32 profileIdx = kInvalidProfileIndex;
         u32 reusable_idx = kInvalidProfileIndex;
@@ -172,6 +187,8 @@ namespace Ailu
     }
     void Profiler::EndCPUProfile(u32 idx)
     {
+        if (!IsEngineProfilerEnabled())
+            return;
         std::lock_guard<std::mutex> lock(_lock);
         AL_ASSERT(idx < numCPUProfiles);
         ProfileData &profile_data = _cpu_profiles[idx];
@@ -186,18 +203,24 @@ namespace Ailu
     }
     void Profiler::AddCPUProfilerHierarchy(bool begin_profiler, u32 index)
     {
+        if (!IsEngineProfilerEnabled())
+            return;
         std::lock_guard<std::mutex> lock(_lock);
         auto tid = std::this_thread::get_id();
         _cpu_profiler_queue[tid].emplace_back(begin_profiler, index, tid,_cpu_profiles[index].Name,_cur_frame);
     }
     void Profiler::AddGPUProfilerHierarchy(bool begin_profiler, u32 index)
     {
+        if (!IsEngineProfilerEnabled())
+            return;
         std::lock_guard<std::mutex> lock(_gpu_mutex);
         _gpu_profiler_queue.emplace(begin_profiler, index, std::this_thread::get_id(), _gpu_profiles[index].Name,_cur_frame);
     }
 
     void Profiler::CollectGPUTimeData()
     {
+        if (!IsEngineProfilerEnabled())
+            return;
         std::lock_guard<std::mutex> lock(_gpu_mutex);
         while (!Profiler::Get()._gpu_profiler_queue.empty())
         {
@@ -231,6 +254,8 @@ namespace Ailu
     }
     void Profiler::BeginFrame()
     {
+        if (!IsEngineProfilerEnabled())
+            return;
         std::scoped_lock lock(_lock, _gpu_mutex);
         _is_record_mode = _is_start_record;
         _cur_frame = Application::Get().GetFrameCount();
@@ -238,6 +263,8 @@ namespace Ailu
 
     void Profiler::EndFrame()
     {
+        if (!IsEngineProfilerEnabled())
+            return;
         static auto update_profile = [](ProfileData &profile)
         {
             if (profile._is_start && !profile._is_finished)

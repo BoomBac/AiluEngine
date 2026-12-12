@@ -280,6 +280,106 @@ namespace
               u32(output._weights[0]) + output._weights[1] == 255u,
               "slope feather midpoint within one UNorm step");
     }
+
+    void BrushChecks(const TerrainData &base)
+    {
+        TerrainBrushSettings settings;
+        settings._radius = 8.0f;
+        settings._hardness = 0.25f;
+        Check(EvaluateTerrainBrushWeight(0.0f, settings) == 1.0f && EvaluateTerrainBrushWeight(8.0f, settings) == 0.0f,
+              "soft brush has full center and zero exterior boundary");
+        settings._profile = ETerrainBrushProfile::kHard;
+        Check(EvaluateTerrainBrushWeight(7.99f, settings) == 1.0f && EvaluateTerrainBrushWeight(8.0f, settings) == 0.0f,
+              "hard profile ignores hardness and clamps at radius");
+        settings._profile = ETerrainBrushProfile::kSphere;
+        const f32 sphere = EvaluateTerrainBrushWeight(5.0f, settings);
+        settings._profile = ETerrainBrushProfile::kTip;
+        const f32 tip = EvaluateTerrainBrushWeight(5.0f, settings);
+        Check(sphere > tip && tip > 0.0f, "sphere and tip profiles produce distinct predictable edge weights");
+
+        String error;
+        settings._profile = ETerrainBrushProfile::kSoft;
+        settings._radius = 0.05f;
+        Check(!ValidateTerrainBrushSettings(settings, base, &error), "brush radius below safe minimum is rejected");
+        settings._radius = 8.0f;
+        settings._strength = std::numeric_limits<f32>::quiet_NaN();
+        Check(!ValidateTerrainBrushSettings(settings, base, &error), "non-finite brush strength is rejected");
+
+        TerrainStrokeSample sample{{64.0f, 64.0f}, 2.0f, 0u};
+        settings = {};
+        settings._radius = 1.0f;
+        settings._strength = 0.35f;
+        settings._height_rate = 2.0f;
+        Vector<TerrainStrokeSample> samples(120u, sample);
+        for (auto &entry : samples)
+            entry._duration = 1.0f / 60.0f;
+        TerrainData raised;
+        TerrainEditResult result;
+        Check(ApplyTerrainBrushStroke(base, TerrainBrushStroke{1u, settings, samples}, raised, result, &error) &&
+              Near(raised._heights[64u * 129u + 64u], 1.4f, 1e-3f), "stationary two-second Sculpt integrates rate over sample duration");
+        for (auto &entry : samples)
+            entry._flags = static_cast<u8>(ETerrainStrokeSampleFlag::kReverse);
+        TerrainData lowered;
+        Check(ApplyTerrainBrushStroke(raised, TerrainBrushStroke{1u, settings, samples}, lowered, result, &error) &&
+              Near(lowered._heights[64u * 129u + 64u], 0.0f, 1e-3f), "reverse Sculpt subtracts the same integrated amount");
+
+        settings._tool = ETerrainBrushTool::kFlatten;
+        settings._target_height = 3.0f;
+        settings._response_rate = 6.0f;
+        for (auto &entry : samples)
+            entry._flags = 0u;
+        TerrainData flattened;
+        Check(ApplyTerrainBrushStroke(base, TerrainBrushStroke{1u, settings, samples}, flattened, result, &error) &&
+              flattened._heights[64u * 129u + 64u] > 2.9f, "Flatten converges toward its captured target");
+        settings._tool = ETerrainBrushTool::kSmooth;
+        TerrainData slope = base;
+        slope._heights[64u * 129u + 64u] = 100.0f;
+        TerrainData smoothed;
+        Check(ApplyTerrainBrushStroke(slope, TerrainBrushStroke{1u, settings, samples}, smoothed, result, &error) &&
+              smoothed._heights[64u * 129u + 64u] < slope._heights[64u * 129u + 64u], "Smooth converges toward its deterministic neighborhood target");
+
+        TerrainData paint_base = base;
+        paint_base._layers.push_back({Guid::Generate(), "Paint"});
+        settings = {};
+        settings._tool = ETerrainBrushTool::kPaint;
+        settings._layer = paint_base._layers[1]._guid;
+        settings._radius = 1.0f;
+        settings._strength = 0.001f;
+        settings._response_rate = 6.0f;
+        TerrainBrushAccumulator accumulator;
+        TerrainData painted = paint_base;
+        bool became_visible = false;
+        const TerrainStrokeSample paint_sample{{64.5f, 64.5f}, 1.0f / 60.0f, 0u};
+        for (u32 index = 0u; index < 256u; ++index)
+        {
+            Check(ApplyTerrainBrushSamplesIncremental(painted, settings, std::span(&paint_sample, 1u), accumulator, result, &error),
+                  "incremental Paint sample accepted");
+            const size_t texel = 64u * 128u + 64u;
+            became_visible = became_visible || painted._weights[texel * 4u + 1u] != 0u;
+        }
+        const size_t paint_texel = 64u * 128u + 64u;
+        Check(became_visible && u32(painted._weights[paint_texel * 4u]) + painted._weights[paint_texel * 4u + 1u] == 255u,
+              "sparse float Paint accumulator retains low-strength contributions and quantizes valid weights");
+        TerrainBrushStroke paint_stroke{1u, settings, Vector<TerrainStrokeSample>(256u, paint_sample)};
+        TerrainData replayed;
+        Check(ApplyTerrainBrushStroke(paint_base, paint_stroke, replayed, result, &error) &&
+              TerrainContentHash(replayed) == TerrainContentHash(painted), "Paint replay shares accumulator semantics and exact baked result");
+
+        TerrainData protected_base = base;
+        TerrainMask protected_mask;
+        protected_mask._guid = Guid::Generate();
+        protected_mask._name = "Protected Brush Cell";
+        protected_mask._protected = true;
+        protected_mask._values.resize(size_t(protected_base._weight_resolution.x) * protected_base._weight_resolution.y, 0u);
+        protected_mask._values[64u * protected_base._weight_resolution.x + 64u] = 255u;
+        protected_base._masks.push_back(std::move(protected_mask));
+        TerrainBrushStroke protected_stroke{1u, TerrainBrushSettings{}, {{ {64.0f, 64.0f}, 1.0f / 60.0f, 0u }}};
+        const u64 protected_hash = TerrainContentHash(protected_base);
+        TerrainData protected_output = protected_base;
+        Check(!ApplyTerrainBrushStroke(protected_base, protected_stroke, protected_output, result, &error) &&
+              TerrainContentHash(protected_output) == protected_hash,
+              "protected-mask BrushStroke rejects atomically without changing candidate output");
+    }
     void FailureAndRecipeChecks(const TerrainData &base)
     {
         TerrainData output = base;
@@ -365,6 +465,136 @@ namespace
         Check(!SerializeTerrainRecipe(recipe, json), "unknown algorithm version rejected");
     }
 
+    void BrushRecipeChecks(const TerrainData &base)
+    {
+        String error;
+        TerrainRecipe recipe;
+        auto recipe_base = std::make_shared<TerrainRecipeBase>();
+        recipe_base->_data = base;
+        recipe_base->_content_hash = TerrainContentHash(base);
+        recipe._base = recipe_base;
+        auto operation_record = std::make_shared<TerrainRecipeRecord>();
+        operation_record->_id = Guid::Generate();
+        auto operation = Op(ETerrainOperation::kAddHeight);
+        operation._height = 1.0f;
+        operation._region._kind = ETerrainRegion::kCircle;
+        operation._region._center = {64.0f, 64.0f};
+        operation._region._radius = 2.0f;
+        operation_record->_operations.push_back(operation);
+        recipe._records.push_back(operation_record);
+        auto brush_record = std::make_shared<TerrainRecipeRecord>();
+        brush_record->_id = Guid::Generate();
+        brush_record->_kind = TerrainRecipeRecord::EKind::kBrushStroke;
+        brush_record->_brush_stroke._settings._radius = 1.0f;
+        brush_record->_brush_stroke._settings._height_rate = 2.0f;
+        brush_record->_brush_stroke._samples.push_back({{64.0f, 64.0f}, 1.0f / 60.0f, 0u});
+        recipe._records.push_back(brush_record);
+        auto layer_record = std::make_shared<TerrainRecipeRecord>();
+        layer_record->_id = Guid::Generate();
+        layer_record->_kind = TerrainRecipeRecord::EKind::kLayerConfig;
+        layer_record->_layer_guid = base._layers.front()._guid;
+        layer_record->_layer_config = base._layers.front();
+        layer_record->_layer_config._roughness = 0.35f;
+        recipe._records.push_back(layer_record);
+
+        TerrainData replayed;
+        TerrainEditResult result;
+        Check(ReplayTerrainRecipe(recipe, replayed, result, &error), "mixed ordered Recipe operation and BrushStroke replay succeeds");
+        recipe._baked_content_hash = TerrainContentHash(replayed);
+        Vector<u8> sidecar;
+        Check(SerializeTerrainRecipeSidecar(recipe, sidecar, &error), "version 3 mixed Recipe sidecar serializes");
+        TerrainRecipe decoded;
+        Check(DeserializeTerrainRecipeSidecar(sidecar, decoded, &error) && decoded._version == 3u &&
+              decoded._records.size() == 3u && decoded._records[1]->_kind == TerrainRecipeRecord::EKind::kBrushStroke &&
+              decoded._records[2]->_kind == TerrainRecipeRecord::EKind::kLayerConfig,
+              "version 3 mixed Recipe sidecar restores typed stroke and LayerConfig records");
+        TerrainRecipe layer_only = decoded;
+        layer_only._records = {decoded._records.back()};
+        layer_only._baked_content_hash = 0u;
+        Vector<TerrainOperation> legacy_operations;
+        TerrainRecipeV1 legacy_recipe;
+        Check(!ExportTerrainRecipeV1(layer_only, legacy_recipe, &error) && error.find("LayerConfig") != String::npos &&
+              !FlattenTerrainRecipe(layer_only, legacy_operations, &error) && error.find("LayerConfig") != String::npos,
+              "legacy export and flatten reject LayerConfig with an explicit unrepresentable-record error");
+        TerrainData round_trip;
+        Check(ReplayTerrainRecipe(decoded, round_trip, result, &error) && TerrainContentHash(round_trip) == TerrainContentHash(replayed),
+              "version 3 save-load-replay preserves baked hash");
+        Vector<TerrainOperation> flattened;
+        TerrainRecipeV1 legacy;
+        Check(!ExportTerrainRecipeV1(decoded, legacy, &error) && !FlattenTerrainRecipe(decoded, flattened, &error) &&
+              error.find("BrushStroke") != String::npos, "legacy flatten/export rejects unrepresentable BrushStroke explicitly");
+
+        auto disabled_recipe = decoded;
+        auto disabled_brush = std::make_shared<TerrainRecipeRecord>(*disabled_recipe._records[1]);
+        disabled_brush->_enabled = false;
+        disabled_recipe._records[1] = disabled_brush;
+        disabled_recipe._baked_content_hash = 0u;
+        Check(ReplayTerrainRecipe(disabled_recipe, round_trip, result, &error) && round_trip._heights[64u * 129u + 64u] == 1.0f,
+              "disabled BrushStroke record is skipped in mixed replay");
+
+        TerrainRecipe retained = decoded;
+        const auto retained_base = retained._base;
+        auto malformed = sidecar;
+        malformed[0u] = 'X';
+        Check(!DeserializeTerrainRecipeSidecar(malformed, retained, &error) && retained._base == retained_base,
+              "malformed mixed sidecar fails atomically without replacing caller Recipe");
+        auto invalid_record = std::make_shared<TerrainRecipeRecord>(*decoded._records[1]);
+        invalid_record->_brush_stroke._version = 2u;
+        auto invalid_recipe = decoded;
+        invalid_recipe._records[1] = invalid_record;
+        Check(!SerializeTerrainRecipeSidecar(invalid_recipe, sidecar, &error), "unknown BrushStroke algorithm version is rejected");
+        invalid_record = std::make_shared<TerrainRecipeRecord>(*decoded._records[1]);
+        invalid_record->_brush_stroke._samples[0]._position.x = std::numeric_limits<f32>::quiet_NaN();
+        invalid_recipe._records[1] = invalid_record;
+        Check(!SerializeTerrainRecipeSidecar(invalid_recipe, sidecar, &error), "non-finite BrushStroke sample is rejected");
+        invalid_record = std::make_shared<TerrainRecipeRecord>(*decoded._records[1]);
+        invalid_recipe = decoded;
+        invalid_record->_id = decoded._records[0]->_id;
+        invalid_recipe._records[1] = invalid_record;
+        Check(!SerializeTerrainRecipeSidecar(invalid_recipe, sidecar, &error), "duplicate mixed Recipe record IDs are rejected");
+        invalid_record = std::make_shared<TerrainRecipeRecord>(*decoded._records[1]);
+        invalid_record->_brush_stroke._samples.resize(65537u);
+        invalid_recipe = decoded;
+        invalid_recipe._records[1] = invalid_record;
+        Check(!SerializeTerrainRecipeSidecar(invalid_recipe, sidecar, &error), "BrushStroke sample count above the per-record limit is rejected");
+    }
+
+    u64 ReadLe64(const Vector<u8> &bytes, size_t offset)
+    {
+        u64 value = 0u;
+        for (u32 index = 0u; index < 8u; ++index)
+            value |= u64(bytes[offset + index]) << (index * 8u);
+        return value;
+    }
+
+    void WriteLe64(Vector<u8> &bytes, size_t offset, u64 value)
+    {
+        for (u32 index = 0u; index < 8u; ++index)
+            bytes[offset + index] = static_cast<u8>(value >> (index * 8u));
+    }
+
+    bool MakeLegacyV2Sidecar(const Vector<u8> &v3_bytes, Vector<u8> &v2_bytes)
+    {
+        constexpr size_t kHeaderBytes = 56u;
+        const size_t records_offset = kHeaderBytes + static_cast<size_t>(ReadLe64(v3_bytes, 16u) + ReadLe64(v3_bytes, 24u));
+        if (records_offset > v3_bytes.size())
+            return false;
+        String records(reinterpret_cast<const char *>(v3_bytes.data() + records_offset), v3_bytes.size() - records_offset);
+        const auto version = records.find("\"version\":3");
+        if (version == String::npos)
+            return false;
+        records.replace(version, String("\"version\":3").size(), "\"version\":2");
+        size_t kind = 0u;
+        while ((kind = records.find(",\"kind\":\"operations\"", kind)) != String::npos)
+            records.erase(kind, String(",\"kind\":\"operations\"").size());
+        v2_bytes.assign(v3_bytes.begin(), v3_bytes.begin() + records_offset);
+        v2_bytes.insert(v2_bytes.end(), records.begin(), records.end());
+        constexpr std::array<u8, 8> kMagic = {'A', 'T', 'R', 'C', 'P', 'V', '2', 0u};
+        std::copy(kMagic.begin(), kMagic.end(), v2_bytes.begin());
+        WriteLe64(v2_bytes, 32u, records.size());
+        return true;
+    }
+
     void RecipeSidecarChecks()
     {
         TerrainData small_base;
@@ -418,10 +648,39 @@ namespace
         }
         Vector<u8> long_bytes;
         Check(SerializeTerrainRecipeSidecar(long_recipe, long_bytes, &error) && long_bytes.size() < 32ull * 1024ull * 1024ull,
-              "4097 ordered Recipe records encode within the record metadata budget");
+              "4097 ordered v3 Recipe records encode within the record metadata budget");
         TerrainRecipe decoded_long;
         Check(DeserializeTerrainRecipeSidecar(long_bytes, decoded_long, &error) && decoded_long._records.size() == 4097u,
-              "V2 sidecar preserves more than the legacy 4096-operation cap");
+              "V3 sidecar preserves more than the legacy 4096-operation cap");
+        Vector<u8> legacy_v2_bytes;
+        TerrainRecipe decoded_v2;
+        Check(MakeLegacyV2Sidecar(long_bytes, legacy_v2_bytes) && DeserializeTerrainRecipeSidecar(legacy_v2_bytes, decoded_v2, &error) &&
+              decoded_v2._records.size() == 4097u && decoded_v2._version == 3u,
+              "legacy v2 operations-only sidecar upgrades atomically to the v3 in-memory schema");
+        TerrainRecipe hundred_strokes;
+        auto hundred_base = std::make_shared<TerrainRecipeBase>();
+        hundred_base->_data = small_base;
+        hundred_base->_content_hash = TerrainContentHash(small_base);
+        hundred_strokes._base = hundred_base;
+        for (u32 stroke_index = 0u; stroke_index < 100u; ++stroke_index)
+        {
+            auto record = std::make_shared<TerrainRecipeRecord>();
+            record->_id = Guid::Generate();
+            record->_kind = TerrainRecipeRecord::EKind::kBrushStroke;
+            record->_brush_stroke._settings._radius = 8.0f;
+            record->_brush_stroke._samples.resize(60u, TerrainStrokeSample{{64.0f, 64.0f}, 1.0f / 60.0f, 0u});
+            record->_brush_stroke._settings._height_rate = 2.0f;
+            hundred_strokes._records.push_back(std::move(record));
+        }
+        Vector<u8> hundred_bytes;
+        const bool hundred_serialized = SerializeTerrainRecipeSidecar(hundred_strokes, hundred_bytes, &error);
+        const u64 new_record_bytes = hundred_serialized ? ReadLe64(hundred_bytes, 32u) : 0u;
+        const u64 legacy_estimated_bytes = 100u * 60u * 4096u;
+        Check(hundred_serialized && new_record_bytes < legacy_estimated_bytes,
+              "100 BrushStroke records persist within a fraction of the legacy per-dab Recipe estimate");
+        if (hundred_serialized)
+            std::cout << "METRIC 100_strokes samples=6000 record_bytes=" << new_record_bytes <<
+                " legacy_estimated_bytes=" << legacy_estimated_bytes << '\n';
         const auto retained_base = decoded_long._base;
         auto damaged_bytes = long_bytes;
         damaged_bytes.back() ^= 0x1u;
@@ -434,7 +693,7 @@ namespace
         TerrainData long_result;
         TerrainEditResult long_changes;
         Check(ReplayTerrainRecipe(decoded_long, long_result, long_changes, &error, replay_budget) && long_changes.Changed(),
-              "4097 grouped records replay in bounded batches without publishing intermediate states");
+              "4097 grouped v3 records replay in bounded batches without publishing intermediate states");
 
         TerrainData large_base;
         Check(CreateFlatTerrain({2049u, 2049u}, {2048.0f, 2048.0f}, 0.0f, large_base, &error),
@@ -473,7 +732,9 @@ int main()
     HeightChecks(base);
     NoiseStampChecks(base);
     WeightChecks(base);
+    BrushChecks(base);
     FailureAndRecipeChecks(base);
+    BrushRecipeChecks(base);
     RecipeSidecarChecks();
     std::cout << "TerrainAuthoringSmoke " << s_checks << " checks, " << s_failures << " failures\n";
     return s_failures == 0u ? 0 : 1;

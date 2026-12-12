@@ -235,7 +235,8 @@ namespace Ailu::Render
                                            const ShaderGlobalResourceSnapshot &global_resources,
                                            const Vector<ResolvedCommandBinding> *command_resources = nullptr,
                                            CommandRenderingStatesData *statistics = nullptr,
-                                           u32 variant_override_hash = UINT32_MAX, u64 slot_epoch = 0u, bool persistent_upload = false);
+                                           u32 variant_override_hash = UINT32_MAX, u64 slot_epoch = 0u, bool persistent_upload = false,
+                                           const ResolvedCommandBinding *direct_per_obj_override = nullptr);
         [[nodiscard]] Shader *GetShader() const { return _p_shader; };
         [[nodiscard]] Shader *GetActiveShader() const { return _p_active_shader; };
         static ShaderPropertyId SurfacePropertyId() { return ShaderPropertyRegistry::Get().Intern("_surface"); }
@@ -366,6 +367,10 @@ namespace Ailu::Render
             u64 _global_res_layout_version = 0u;
             u64 _global_res_binding_version = 0u;
             i16 _cbuf_bind_slot = -1;
+            u64 _cached_raster_state_hash = 0u;
+            u64 _cached_base_raster_hash = 0u;
+            ObjectId _cached_raster_shader_id = kInvalidObjectId;
+            ECullMode _cached_cull_mode = ECullMode::kBack;
             bool _valid = false;
             Vector<ResolvedResourceBinding> _global_res_bindings;
             // 该 state 只含材质/全局绑定，不含 command 级覆盖，命中后按副本合并本 draw 的 command_resources。
@@ -463,6 +468,13 @@ namespace Ailu::Render
         Map<String, Vector4f> _common_vector_property;
         ECullMode _cull_mode = ECullMode::kBack;
     private:
+        struct CachedCommonUintProperty
+        {
+            ShaderPropertyId _property_id = kInvalidShaderPropertyId;
+            u32 _value = 0u;
+        };
+        mutable Vector<CachedCommonUintProperty> _common_uint_cache;
+        mutable bool _common_uint_cache_dirty = true;
         ESurfaceType _surface = ESurfaceType::kOpaque;
         EMaterialID _material_id = EMaterialID::kStandard;
         u16 _sampler_mask_offset = 0u;

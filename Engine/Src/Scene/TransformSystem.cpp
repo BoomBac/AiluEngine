@@ -154,6 +154,7 @@ namespace Ailu
                 // Frame-driven edits must not interpolate against a fixed-step snapshot.
                 if (!fixed_update || transform->_reset_render_interpolation)
                 {
+                    transform->_render_world_settled = false;
                     transform->_prev_world_matrix = transform->_world_matrix;
                     transform->_prev_position = transform->_position;
                     transform->_prev_rotation = transform->_rotation;
@@ -162,6 +163,7 @@ namespace Ailu
 
                 if (!has_previous_world)
                 {
+                    transform->_render_world_settled = false;
                     transform->_prev_world_matrix = transform->_world_matrix;
                     transform->_prev_position = transform->_position;
                     transform->_prev_rotation = transform->_rotation;
@@ -173,6 +175,7 @@ namespace Ailu
                     transform->_render_scale = transform->_scale;
                 }
 
+                transform->_render_world_settled = false;
                 ++transform->_world_version;
                 transform->_local_dirty = false;
                 transform->_world_dirty = false;

@@ -565,6 +565,7 @@ namespace Ailu
                     usage.AddVector(operation._rules);
                     usage.AddString(operation._mask_name);
                 }
+                usage.AddVector(record->_brush_stroke._samples);
             }
         }
         for (const auto &layer : _data._layers)

@@ -99,9 +99,13 @@ namespace Ailu
     {
         JsonArchive ar;
         g_engine_config._enable_inter_frame_streaming = false; // Missing legacy fields retain the opt-in default on reload too.
-        const WString &load_path = std::filesystem::exists(s_engine_config_path) || s_engine_config_fallback_path.empty()
-                                       ? s_engine_config_path
-                                       : s_engine_config_fallback_path;
+        const WString runtime_config_path = (std::filesystem::path(GetWorkingPath()) / L"EngineConfig.json").wstring();
+        const WString &load_path = std::filesystem::is_regular_file(runtime_config_path)
+                                       ? runtime_config_path
+                                       : std::filesystem::is_regular_file(s_engine_config_path) || s_engine_config_fallback_path.empty()
+                                             ? s_engine_config_path
+                                             : s_engine_config_fallback_path;
+        LOG_INFO(L"Loading EngineConfig from {}", load_path);
         ar.Load(load_path);
         const Type *type = EngineConfig::StaticType();
         for (auto &it: type->GetProperties())
@@ -123,7 +127,7 @@ namespace Ailu
         {
             LoadEngineConfig();
             _pending_render_mode = g_engine_config.isMultiThreadRender ? 1 : 0;
-            LOG_INFO(L"Reloaded engine config: {}", s_engine_config_path);
+            LOG_INFO(L"Reloaded engine config");
         });
     }
 
@@ -442,11 +446,13 @@ namespace Ailu
         LOG_INFO("Application Initialize Success with {} s", 0.001f * TimeMgr::Get().GetElapsedSinceLastMark());
         _before_update += []()
         {
-            Profiler::Get().BeginFrame();
+            if constexpr (Profiler::IsEngineProfilerEnabled())
+                Profiler::Get().BeginFrame();
         };
         _after_update += [this]()
         {
-            Profiler::Get().EndFrame();
+            if constexpr (Profiler::IsEngineProfilerEnabled())
+                Profiler::Get().EndFrame();
             Core::ThreadPool::Get().ClearRecords();
             _frame_count.fetch_add(1u, std::memory_order_relaxed);
         };
@@ -517,11 +523,18 @@ namespace Ailu
             can_save_engine_config = !ProjectManager::Get().CurrentProject().IsReadOnly();
         if (can_save_engine_config)
         {
+            const WString runtime_config_path = (std::filesystem::path(GetWorkingPath()) / L"EngineConfig.json").wstring();
+            const WString &save_path = std::filesystem::is_regular_file(runtime_config_path)
+                                           ? runtime_config_path
+                                           : std::filesystem::is_regular_file(s_engine_config_path) || s_engine_config_fallback_path.empty()
+                                                 ? s_engine_config_path
+                                                 : s_engine_config_fallback_path;
+            LOG_INFO(L"Saving EngineConfig to {}", save_path);
             JsonArchive ar;
             const Type *type = EngineConfig::StaticType();
             for (auto &it: type->GetProperties())
                 it.Serialize(&g_engine_config, ar);
-            ar.Save(s_engine_config_path);
+            ar.Save(save_path);
         }
         _state.store(EApplicationState::kShuttingDown);
         if (_p_window != nullptr) _p_window->SetRelativeMouseMode(false);

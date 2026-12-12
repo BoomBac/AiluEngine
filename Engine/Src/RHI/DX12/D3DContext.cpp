@@ -124,6 +124,16 @@ namespace Ailu::RHI::DX12
                 throw std::invalid_argument("Buffer readback requires copy source usage and a range within requested bytes");
         }
 
+        inline D3DGPUBuffer *AsD3DBuffer(GpuResource *res)
+        {
+            if (res == nullptr)
+                return nullptr;
+            const EGpuResType type = res->GetResourceType();
+            if ((type == EGpuResType::kBuffer || type == EGpuResType::kRWBuffer) && res->CurrentBufferDataVersion() != nullptr)
+                return static_cast<D3DGPUBuffer *>(res);
+            return nullptr;
+        }
+
         void ValidateIndirectBuffer(D3DGPUBuffer *buffer, u64 offset, u64 argument_size)
         {
             if (buffer == nullptr || offset % sizeof(u32) != 0u ||
@@ -2793,7 +2803,7 @@ namespace Ailu::RHI::DX12
             auto state_cmd = static_cast<CommandRequireResourceState *>(cmd);
             if (auto *res = GpuResourceRegistry::Get().Resolve(state_cmd->_res); res != nullptr)
             {
-                if (auto *buffer = dynamic_cast<D3DGPUBuffer *>(res))
+                if (auto *buffer = AsD3DBuffer(res))
                     d3dcmd->EnsureBufferVersion(buffer, state_cmd->_buffer_version);
                 if (state_cmd->_uses_access) static_cast<D3DCommandBuffer *>(cmd_buffer)->RequireAccess(res, state_cmd->_access);
                 else res->RequireState(cmd_buffer, state_cmd->_state, state_cmd->_sub_res);
@@ -2896,7 +2906,7 @@ namespace Ailu::RHI::DX12
                         binding._resource._index, binding._resource._generation));
                 if (binding_resource != nullptr && !IsShaderResourceTypeCompatible(binding_resource, binding._resource_type))
                     throw std::invalid_argument("Graphics binding snapshot resource type does not match reflection");
-                if (auto *buffer = dynamic_cast<D3DGPUBuffer *>(binding_resource))
+                if (auto *buffer = AsD3DBuffer(binding_resource))
                 {
                     d3dcmd->EnsureBufferVersion(buffer, binding._data_version);
                 }
@@ -3076,7 +3086,7 @@ namespace Ailu::RHI::DX12
                 d3dcmd->Statistics()._vertex_num += vertex_count;
                 if (arg_buffer)
                 {
-                    auto *d3d_buf = dynamic_cast<D3DGPUBuffer *>(arg_buffer);
+                    auto *d3d_buf = AsD3DBuffer(arg_buffer);
                     ValidateIndirectBuffer(d3d_buf, draw_cmd->_arg_offset,
                                            is_indexed_draw ? sizeof(D3D12_DRAW_INDEXED_ARGUMENTS) : sizeof(D3D12_DRAW_ARGUMENTS));
                     d3dcmd->EnsureBufferVersion(d3d_buf, draw_cmd->_argument_version);
@@ -3225,14 +3235,14 @@ namespace Ailu::RHI::DX12
                         throw std::logic_error("Standalone compute constants are missing their native upload page");
                     d3dcmd->RetainResource(binding._data_version._upload._native_page.As<ID3D12Resource>());
                 }
-                auto *buffer = dynamic_cast<D3DGPUBuffer *>(GpuResourceRegistry::Get().Resolve(binding._resource));
+                auto *buffer = AsD3DBuffer(GpuResourceRegistry::Get().Resolve(binding._resource));
                 if (buffer != nullptr)
                     d3dcmd->EnsureBufferVersion(buffer, binding._data_version);
             }
             compute_shader->Bind(d3dcmd, cmd_disp->_kernel, cmd_disp->_bindings);
             if (is_indirect)
             {
-                auto *d3d_buf = dynamic_cast<D3DGPUBuffer *>(dispatch_arg_buffer);
+                auto *d3d_buf = AsD3DBuffer(dispatch_arg_buffer);
                 ValidateIndirectBuffer(d3d_buf, cmd_disp->_arg_offset, sizeof(D3D12_DISPATCH_ARGUMENTS));
                 d3dcmd->EnsureBufferVersion(d3d_buf, cmd_disp->_argument_version);
                 ResourceAccessDesc access{EAccessType::kIndirectRead, EPipelineStage::kDrawIndirect};
@@ -3275,12 +3285,15 @@ namespace Ailu::RHI::DX12
 
             if (cmd_profiler->_is_start)
             {
-                if (g_engine_config._enable_pix || g_engine_config._enable_dred_breadcrumbs) PIXBeginEvent(dxcmd, 0u, cmd_profiler->_name.c_str());
+                if (g_engine_config._enable_pix || g_engine_config._enable_dred_breadcrumbs)
+                    PIXBeginEvent(dxcmd, 0u, cmd_profiler->_name.c_str());
+#if AILU_ENABLE_ENGINE_PROFILER
                 cmd_profiler->_gpu_index = Profiler::Get().StartGpuProfile(cmd_buffer, cmd_profiler->_name);
                 Profiler::Get().AddGPUProfilerHierarchy(true, (u32) cmd_profiler->_gpu_index);
                 cmd_profiler->_cpu_index = Profiler::Get().StartCPUProfile(cmd_profiler->_name + "_Submit");
                 Profiler::Get().AddCPUProfilerHierarchy(true, (u32) cmd_profiler->_cpu_index);
                 d3dcmd->PushProfiler(cmd_profiler);
+#endif
 
                 // #if defined(TRACY_ENABLE)
                 //                 if (tracy_active)
@@ -3303,6 +3316,7 @@ namespace Ailu::RHI::DX12
             }
             else
             {
+#if AILU_ENABLE_ENGINE_PROFILER
                 CommandProfiler *begin_profiler = d3dcmd->TopProfiler();
                 AL_ASSERT(begin_profiler != nullptr);
                 Profiler::Get().EndGpuProfile(cmd_buffer, begin_profiler->_gpu_index);
@@ -3310,7 +3324,9 @@ namespace Ailu::RHI::DX12
                 Profiler::Get().EndCPUProfile(begin_profiler->_cpu_index);
                 Profiler::Get().AddCPUProfilerHierarchy(false, (u32) begin_profiler->_cpu_index);
                 d3dcmd->PopProfiler();
-                if (g_engine_config._enable_pix || g_engine_config._enable_dred_breadcrumbs) PIXEndEvent(dxcmd);
+#endif
+                if (g_engine_config._enable_pix || g_engine_config._enable_dred_breadcrumbs)
+                    PIXEndEvent(dxcmd);
 
                 // #if defined(TRACY_ENABLE)
                 //                 if (tracy_active && !s_tracy_gpu_zone_stack.empty())

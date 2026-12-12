@@ -446,7 +446,7 @@ namespace
         Require(handle.GetRevision() == before_recipe_revision && TerrainContentHash(handle.Resolve()->GetData()) == committed_hash &&
                 EditorCommandManager::Get().UndoCount() == before_recipe_undo,
                 "repeated same fixed-base Recipe is idempotent and does not publish or accumulate relative AddHeight");
-        Require(owned.at("recipe_version").AsUInt() == 2u && owned.at("recipe_record_count").AsString() == "1" &&
+        Require(owned.at("recipe_version").AsUInt() == 3u && owned.at("recipe_record_count").AsString() == "1" &&
                 owned.at("recipe_dab_count").AsString() == "1", "terrain.describe exposes grouped Recipe version, record and dab counts");
         AutomationArray record_rows;
         for (const auto &record : handle.Resolve()->GetRecipe()->_records)
@@ -576,18 +576,60 @@ namespace
         const auto saved_undo_revision = handle.GetRevision();
         Require(Invoke(service, "editor.redo", {})._success && TerrainContentHash(handle.Resolve()->GetData()) == committed_hash &&
                 handle.GetRevision() > saved_undo_revision, "actual successful save preserves Redo lineage and monotonic revision");
+        TerrainEditSession brush_session;
+        String brush_error;
+        TerrainBrushSettings brush_settings;
+        brush_settings._tool = ETerrainBrushTool::kSculpt;
+        brush_settings._radius = 8.0f;
+        brush_settings._strength = 0.35f;
+        brush_settings._height_rate = 2.0f;
+        const TerrainStrokeSample brush_sample{{64.0f, 64.0f}, 0.1f, 0u};
+        Require(brush_session.Begin(guid, &brush_error) && brush_session.BeginBrushStroke(brush_settings, &brush_error) &&
+                brush_session.ApplyBrushStrokeSamples(std::span(&brush_sample, 1u), &brush_error) &&
+                brush_session.CommitStroke()._success,
+                "create a committed BrushStroke after the existing Agent Recipe record");
+        TerrainEditSession layer_config_session;
+        TerrainLayer updated_layer = handle.Resolve()->GetData()._layers.front();
+        updated_layer._roughness = std::clamp(updated_layer._roughness * 0.75f, 0.0f, 1.0f);
+        String layer_error;
+        Require(layer_config_session.Begin(guid, &layer_error) &&
+                layer_config_session.ConfigureLayer(updated_layer._guid, updated_layer, &layer_error) &&
+                layer_config_session.Commit()._success,
+                "commit LayerConfig metadata after Agent records and an interactive BrushStroke");
+        auto append_agent_args = Edit(guid, std::to_string(handle.GetRevision()), "add_height", 0.25f);
+        append_agent_args["save"] = AutomationValue(true);
+        const auto append_agent = Ok(service, "terrain.apply", append_agent_args);
+        const auto mixed_snapshot = AssetSystem::Get().LoadSnapshot<TerrainAsset>(guid);
+        const auto &mixed_records = mixed_snapshot->GetRecipe()->_records;
+        Require(append_agent.at("saved").AsBool() && mixed_records.size() == 4u &&
+                mixed_records[1]->_kind == TerrainRecipeRecord::EKind::kBrushStroke &&
+                mixed_records[2]->_kind == TerrainRecipeRecord::EKind::kLayerConfig &&
+                mixed_records[3]->_kind == TerrainRecipeRecord::EKind::kOperations,
+                "Agent append preserves BrushStroke and LayerConfig ordering in the mixed Recipe");
+        auto mixed_stats_args = Target(guid);
+        mixed_stats_args["kind"] = AutomationValue("region_stats");
+        mixed_stats_args["region"] = AutomationValue(JsonObject(R"({"min_x":0,"min_z":0,"max_x":128,"max_z":128})"));
+        mixed_stats_args["sample_step_m"] = AutomationValue(4.0f);
+        const auto mixed_stats = Ok(service, "terrain.query", mixed_stats_args, false);
+        Require(mixed_stats.at("valid").AsBool() && mixed_stats.at("sample_count").AsUInt() > 0u,
+                "Terrain analysis reads the baked result after mixed Agent append");
+        const u64 mixed_hash = TerrainContentHash(mixed_snapshot->GetData());
         // Existing asset.save uses the editing revision (not the Terrain registry revision string).
         auto saved = Invoke(service, "asset.save", {{"asset_guid", AutomationValue(guid.ToString())},
             {"expected_revision", AutomationValue(resources.Authoring().EditState(guid)._revision)}});
         Require(saved._success && !resources.Authoring().EditState(guid).IsDirty(), "explicit existing asset.save persists edited Terrain");
         Write(root / "saved-identity.json", AutomationValue(AutomationObject{{"asset_guid", AutomationValue(guid.ToString())},
-            {"content_hash", AutomationValue(candidate_hash)}}));
+            {"content_hash", AutomationValue(std::format("{:016x}", mixed_hash))}}));
         EditorCommandManager::Get().Clear();
         StopResources();
         StartResources(root);
         const auto reopened = AssetSystem::Get().LoadSnapshot<TerrainAsset>(guid);
-        Require(reopened && TerrainContentHash(reopened->GetData()) == committed_hash && reopened->GetRecipe(),
-                "AssetSystem close/reopen preserves GUID, content and replay Recipe");
+        Require(reopened && TerrainContentHash(reopened->GetData()) == mixed_hash && reopened->GetRecipe() &&
+                reopened->GetRecipe()->_records.size() == 4u &&
+                reopened->GetRecipe()->_records[1]->_kind == TerrainRecipeRecord::EKind::kBrushStroke &&
+                reopened->GetRecipe()->_records[2]->_kind == TerrainRecipeRecord::EKind::kLayerConfig &&
+                reopened->GetRecipe()->_records[3]->_kind == TerrainRecipeRecord::EKind::kOperations,
+                "AssetSystem close/reopen preserves ordered mixed Agent, BrushStroke and LayerConfig records");
         auto checkpoint_args = Target(guid);
         checkpoint_args["expected_revision"] = AutomationValue(std::to_string(AssetSystem::Get().GetHandle<TerrainAsset>(guid).GetRevision()));
         checkpoint_args["expected_hash"] = AutomationValue(std::format("{:016x}", TerrainContentHash(reopened->GetData())));
@@ -599,7 +641,7 @@ namespace
         const auto checkpointed = Invoke(service, "terrain.checkpoint", checkpoint_args, true, &destructive);
         const auto checkpoint_snapshot = AssetSystem::Get().LoadSnapshot<TerrainAsset>(guid);
         Require(checkpointed._success && checkpoint_snapshot && checkpoint_snapshot->GetRecipe() &&
-                checkpoint_snapshot->GetRecipe()->_records.empty() && TerrainContentHash(checkpoint_snapshot->GetData()) == committed_hash &&
+                checkpoint_snapshot->GetRecipe()->_records.empty() && TerrainContentHash(checkpoint_snapshot->GetData()) == mixed_hash &&
                 AssetSystem::Get().GetHandle<TerrainAsset>(guid).GetRevision() > checkpoint_revision,
                 "authorized checkpoint rebases the immutable Recipe base without changing baked content");
         Require(EditorCommandManager::Get().Undo()._success &&
@@ -643,11 +685,13 @@ int main(int argc, char **argv)
     if (argc != 2)
         return 2;
     const auto root = std::filesystem::absolute(argv[1]).lexically_normal();
+    const auto relative_m2 = root.lexically_relative("F:/AiluEngine/TestArtifacts/TerrainInteractiveAuthoring/M2");
     const auto relative_m4 = root.lexically_relative("F:/AiluEngine/TestArtifacts/Terrain/M4");
     const auto relative_m5 = root.lexically_relative("F:/AiluEngine/TestArtifacts/Terrain/M5");
     const auto relative_merge = root.lexically_relative("F:/AiluEngine/TestArtifacts/Terrain/MainMerge");
     const auto within_stage = [](const auto &relative) { return !relative.empty() && !relative.is_absolute() && *relative.begin() != ".."; };
-    if ((!within_stage(relative_m4) && !within_stage(relative_m5) && !within_stage(relative_merge)) || std::filesystem::exists(root))
+    if ((!within_stage(relative_m2) && !within_stage(relative_m4) && !within_stage(relative_m5) && !within_stage(relative_merge)) ||
+        std::filesystem::exists(root))
         return 2;
     std::filesystem::create_directories(root / "project/Assets");
     std::filesystem::create_directories(root / "project/Library");

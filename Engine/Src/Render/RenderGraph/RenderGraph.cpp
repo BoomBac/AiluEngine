@@ -839,17 +839,22 @@ namespace Ailu
             if (!ValidateResourceAccesses())
                 return false;
 
+            const u32 pass_count = static_cast<u32>(_passes.size());
+            _sorted_passes.reserve(pass_count);
+            for (u32 i = 0u; i < pass_count; ++i)
+            {
+                if (_passes[i] != nullptr)
+                    _passes[i]->_compile_index = i;
+            }
+
             ScratchScope scratch(GetThreadScratchAllocator());
-            ScratchHashMap<RenderPass *, ScratchVector<RenderPass *>> pass_dependencies(scratch.Resource());
-            ScratchHashMap<RenderPass *, ScratchHashSet<RenderPass *>> unique_dependencies(scratch.Resource());
-            ScratchHashMap<RenderPass *, u32> in_degrees(scratch.Resource());
+            ScratchVector<ScratchVector<u32>> pass_dependencies(pass_count, scratch.Resource());
+            ScratchVector<u32> in_degrees(pass_count, 0u, scratch.Resource());
+            const u32 bitset_words_per_row = (pass_count + 63u) / 64u;
+            ScratchVector<u64> edge_seen(static_cast<size_t>(pass_count) * bitset_words_per_row, 0ull, scratch.Resource());
 
             {
                 PROFILE_BLOCK_CPU("RenderGraph::BuildDependency")
-                // 初始化
-                for (auto* pass : _passes)
-                    in_degrees[pass] = 0;
-
                 const auto build_dependencies = [&](auto &resources)
                 {
                     for (auto& [id, node] : resources)
@@ -858,17 +863,25 @@ namespace Ailu
                         {
                             if (!ver._producer)
                                 continue;
+                            const u32 producer_idx = ver._producer->_compile_index;
+                            if (producer_idx >= pass_count || _passes[producer_idx] != ver._producer)
+                                continue;
 
                             for (auto* consumer : ver._consumers)
                             {
-                                if (consumer == ver._producer)
+                                if (consumer == nullptr || consumer == ver._producer)
+                                    continue;
+                                const u32 consumer_idx = consumer->_compile_index;
+                                if (consumer_idx >= pass_count || _passes[consumer_idx] != consumer)
                                     continue;
 
-                                auto &deps = unique_dependencies[ver._producer];
-                                if (deps.insert(consumer).second)
+                                const size_t word_index = static_cast<size_t>(producer_idx) * bitset_words_per_row + (consumer_idx >> 6u);
+                                const u64 bit_mask = 1ull << (consumer_idx & 63u);
+                                if ((edge_seen[word_index] & bit_mask) == 0ull)
                                 {
-                                    pass_dependencies[ver._producer].push_back(consumer);
-                                    in_degrees[consumer]++;
+                                    edge_seen[word_index] |= bit_mask;
+                                    pass_dependencies[producer_idx].push_back(consumer_idx);
+                                    in_degrees[consumer_idx]++;
                                     _compile_stats._dependency_edge_count++;
                                 }
                             }
@@ -883,20 +896,24 @@ namespace Ailu
             {
                 PROFILE_BLOCK_CPU("RenderGraph::TopologicalSort")
                 // 拓扑排序
-                Queue<RenderPass*> q;
+                ScratchVector<u32> queue(scratch.Resource());
+                queue.reserve(pass_count);
 
-                for (auto& [pass, deg] : in_degrees)
-                    if (deg == 0) q.push(pass);
-
-                while (!q.empty())
+                for (u32 i = 0u; i < pass_count; ++i)
                 {
-                    auto* p = q.front(); q.pop();
-                    _sorted_passes.push_back(p);
+                    if (_passes[i] != nullptr && in_degrees[i] == 0u)
+                        queue.push_back(i);
+                }
 
-                    for (auto* dep : pass_dependencies[p])
+                for (size_t head = 0u; head < queue.size(); ++head)
+                {
+                    const u32 p = queue[head];
+                    _sorted_passes.push_back(_passes[p]);
+
+                    for (const u32 dep : pass_dependencies[p])
                     {
-                        if (--in_degrees[dep] == 0)
-                            q.push(dep);
+                        if (--in_degrees[dep] == 0u)
+                            queue.push_back(dep);
                     }
                 }
             }
@@ -1033,131 +1050,152 @@ namespace Ailu
                 return false;
             }
 
-            RenderGraphDebugSnapshot debug_snapshot = make_debug_snapshot();
-            bool collect_lifetimes = _lifetime_debug_enabled.load(std::memory_order_relaxed);
+            const u64 camera_runtime_id = data._view._camera != nullptr ? data._view._camera->RuntimeId() : 0u;
+            const u64 view_id = data._view._view_id != 0u ? data._view._view_id : camera_runtime_id;
+            const bool lifetime_debug = _lifetime_debug_enabled.load(std::memory_order_relaxed);
+            bool collect_debug_snapshot = _debug_enabled.load(std::memory_order_relaxed) || lifetime_debug;
 #if AILU_ENABLE_FRAME_DEBUGGER
-            collect_lifetimes = collect_lifetimes || capture_session != nullptr;
+            collect_debug_snapshot = collect_debug_snapshot || (capture_session != nullptr);
 #endif
-            if (collect_lifetimes)
-                debug_snapshot._resources = GetCompiledResourceSnapshots();
-            const auto collect_textures = [&debug_snapshot](const auto &resources)
+            if (collect_debug_snapshot)
             {
-                for (const auto &[id, node]: resources)
+                RenderGraphDebugSnapshot debug_snapshot = make_debug_snapshot();
+                bool collect_lifetimes = lifetime_debug;
+#if AILU_ENABLE_FRAME_DEBUGGER
+                collect_lifetimes = collect_lifetimes || capture_session != nullptr;
+#endif
+                if (collect_lifetimes)
+                    debug_snapshot._resources = GetCompiledResourceSnapshots();
+                debug_snapshot._textures.reserve(_external_resources.size() + _transient_resources.size());
+                const auto collect_textures = [&debug_snapshot](const auto &resources)
                 {
-                    if (!node._is_tex)
-                        continue;
-                    RenderGraphTextureSnapshot texture_snapshot;
-                    if (node._versions.empty())
-                        continue;
-                    texture_snapshot._handle = node._versions.back()._handle;
-                    texture_snapshot._name = node._name;
-                    texture_snapshot._volume_alpha_interpretation = node._volume_alpha_interpretation;
-                    texture_snapshot._is_imported = node._is_external;
-                    texture_snapshot._is_transient = node._is_transient;
-                    texture_snapshot._is_allocated = node._is_external ? node._extern_raw_res != nullptr : node._is_allocated;
-                    if (auto *texture = dynamic_cast<Texture *>(node.GetResource()); texture != nullptr)
+                    for (const auto &[id, node]: resources)
                     {
-                        texture_snapshot._physical_desc = texture->GetPhysicalTextureDesc();
-                        texture_snapshot._has_physical_desc = true;
-                    }
-                    else
-                    {
-                        texture_snapshot._physical_desc = node.TextureRequest()._key._resource;
-                        texture_snapshot._has_physical_desc = true;
-                    }
-                    debug_snapshot._textures.emplace_back(std::move(texture_snapshot));
-                }
-            };
-            collect_textures(_external_resources);
-            collect_textures(_transient_resources);
-            debug_snapshot._passes.reserve(_compiled_passes.size());
-            for (u32 pass_index = 0u; pass_index < _compiled_passes.size(); ++pass_index)
-            {
-                const auto &compiled_pass = _compiled_passes[pass_index];
-                if (compiled_pass._pass == nullptr)
-                    continue;
-                RenderGraphPassSnapshot pass_snapshot;
-                pass_snapshot._name = compiled_pass._pass->_name;
-                pass_snapshot._type = compiled_pass._pass->_type;
-                pass_snapshot._is_debugger_internal = compiled_pass._pass->_is_debugger_internal;
-                pass_snapshot._sorted_index = pass_index;
-                pass_snapshot._name_ordinal = GetPassNameOrdinal(compiled_pass);
-                const auto record_pass = std::find(_passes.begin(), _passes.end(), compiled_pass._pass);
-                pass_snapshot._record_index = static_cast<u32>(std::distance(_passes.begin(), record_pass));
-                const auto append_accesses = [this, &pass_snapshot](const Vector<ResourceAccessRecord> &records,
-                                                                     bool is_output)
-                {
-                    for (u32 access_index = 0u; access_index < records.size(); ++access_index)
-                    {
-                        const auto &record = records[access_index];
-                        RenderGraphPassAccessSnapshot access_snapshot;
-                        access_snapshot._handle = record._handle;
-                        access_snapshot._resource_name = GetResourceName(record._handle);
-                        access_snapshot._access = record._access;
-                        access_snapshot._access_index = access_index;
-                        access_snapshot._is_output = is_output;
-                        if (const auto *node = GetResourceNode(record._handle); node != nullptr)
+                        if (!node._is_tex || node._versions.empty())
+                            continue;
+                        RenderGraphTextureSnapshot texture_snapshot;
+                        texture_snapshot._handle = node._versions.back()._handle;
+                        texture_snapshot._name = node._name;
+                        texture_snapshot._volume_alpha_interpretation = node._volume_alpha_interpretation;
+                        texture_snapshot._is_imported = node._is_external;
+                        texture_snapshot._is_transient = node._is_transient;
+                        texture_snapshot._is_allocated = node._is_external ? node._extern_raw_res != nullptr : node._is_allocated;
+                        if (auto *texture = static_cast<Texture *>(node.GetResource()); texture != nullptr)
                         {
-                            access_snapshot._is_texture = node->_is_tex;
-                            access_snapshot._runtime_instance_id = reinterpret_cast<u64>(node->GetResource());
-                            access_snapshot._is_imported = node->_is_external;
-                            access_snapshot._is_allocated = node->_is_external
-                                ? node->_extern_raw_res != nullptr : node->_is_allocated;
-                            if (record._handle._version < node->_versions.size())
-                                access_snapshot._has_producer = node->_versions[record._handle._version]._producer != nullptr;
+                            texture_snapshot._physical_desc = texture->GetPhysicalTextureDesc();
+                            texture_snapshot._has_physical_desc = true;
                         }
-                        pass_snapshot._accesses.emplace_back(std::move(access_snapshot));
+                        else
+                        {
+                            texture_snapshot._physical_desc = node.TextureRequest()._key._resource;
+                            texture_snapshot._has_physical_desc = true;
+                        }
+                        debug_snapshot._textures.emplace_back(std::move(texture_snapshot));
                     }
                 };
-                append_accesses(compiled_pass._pass->_input_access_records, false);
-                append_accesses(compiled_pass._pass->_output_access_records, true);
-                debug_snapshot._passes.emplace_back(std::move(pass_snapshot));
-            }
-#if AILU_ENABLE_FRAME_DEBUGGER
-            // Preserve resource-labelled logical edges even when Compile deduplicates scheduling edges between pass pairs.
-            const auto collect_dependencies = [this, &debug_snapshot, capture_session](const auto &resources)
-            {
-                for (const auto &[id, node] : resources)
-                    for (const auto &version : node._versions)
+                collect_textures(_external_resources);
+                collect_textures(_transient_resources);
+                ScratchScope snapshot_scratch(GetThreadScratchAllocator());
+                ScratchHashMap<StringView, u32> pass_name_ordinals(snapshot_scratch.Resource());
+                debug_snapshot._passes.reserve(_compiled_passes.size());
+                for (u32 pass_index = 0u; pass_index < _compiled_passes.size(); ++pass_index)
+                {
+                    const auto &compiled_pass = _compiled_passes[pass_index];
+                    if (compiled_pass._pass == nullptr)
+                        continue;
+                    RenderGraphPassSnapshot pass_snapshot;
+                    pass_snapshot._name = compiled_pass._pass->_name;
+                    pass_snapshot._type = compiled_pass._pass->_type;
+                    pass_snapshot._is_debugger_internal = compiled_pass._pass->_is_debugger_internal;
+                    pass_snapshot._sorted_index = pass_index;
+                    pass_snapshot._name_ordinal = pass_name_ordinals[compiled_pass._pass->_name]++;
+                    pass_snapshot._record_index = GetPassRecordIndex(compiled_pass);
+                    const auto &input_records = compiled_pass._pass->_input_access_records;
+                    const auto &output_records = compiled_pass._pass->_output_access_records;
+                    pass_snapshot._accesses.reserve(input_records.size() + output_records.size());
+                    const auto append_accesses = [this, &pass_snapshot](const Vector<ResourceAccessRecord> &records,
+                                                                         bool is_output)
                     {
-                        if (version._producer == nullptr)
-                            continue;
-                        const auto producer = std::find(_passes.begin(), _passes.end(), version._producer);
-                        const auto append_dependency = [&](RenderGraphDependencySnapshot dependency)
+                        for (u32 access_index = 0u; access_index < records.size(); ++access_index)
                         {
-                            // Charge vector growth and temporary/captured storage before capture-only allocation.
-                            if (capture_session->TryReserveCaptureMemory(4u * sizeof(RenderGraphDependencySnapshot)))
-                                debug_snapshot._dependencies.push_back(std::move(dependency));
-                        };
-                        for (auto consumer_entry = version._consumers.begin(); consumer_entry != version._consumers.end(); ++consumer_entry)
-                        {
-                            const auto *consumer = *consumer_entry;
-                            if (consumer == version._producer || std::find(version._consumers.begin(), consumer_entry, consumer) != consumer_entry)
-                                continue;
-                            const auto consumer_it = std::find(_passes.begin(), _passes.end(), consumer);
-                            bool has_access = false;
-                            for (const auto &access : consumer->_input_access_records)
-                                if (access._handle == version._handle)
-                                {
-                                    has_access = true;
-                                    append_dependency({static_cast<u32>(std::distance(_passes.begin(), producer)),
-                                        static_cast<u32>(std::distance(_passes.begin(), consumer_it)), version._handle, access._access, false});
-                                }
-                            // WriteAfter creates ordering without declaring a GPU input read.
-                            if (!has_access)
-                                append_dependency({static_cast<u32>(std::distance(_passes.begin(), producer)),
-                                    static_cast<u32>(std::distance(_passes.begin(), consumer_it)), version._handle, {}, true});
+                            const auto &record = records[access_index];
+                            RenderGraphPassAccessSnapshot access_snapshot;
+                            access_snapshot._handle = record._handle;
+                            access_snapshot._access = record._access;
+                            access_snapshot._access_index = access_index;
+                            access_snapshot._is_output = is_output;
+                            if (const auto *node = GetResourceNode(record._handle); node != nullptr)
+                            {
+                                access_snapshot._resource_name = node->_name;
+                                access_snapshot._is_texture = node->_is_tex;
+                                access_snapshot._runtime_instance_id = reinterpret_cast<u64>(node->GetResource());
+                                access_snapshot._is_imported = node->_is_external;
+                                access_snapshot._is_allocated = node->_is_external
+                                    ? node->_extern_raw_res != nullptr : node->_is_allocated;
+                                if (record._handle._version < node->_versions.size())
+                                    access_snapshot._has_producer = node->_versions[record._handle._version]._producer != nullptr;
+                            }
+                            pass_snapshot._accesses.emplace_back(std::move(access_snapshot));
                         }
+                    };
+                    append_accesses(input_records, false);
+                    append_accesses(output_records, true);
+                    debug_snapshot._passes.emplace_back(std::move(pass_snapshot));
+                }
+#if AILU_ENABLE_FRAME_DEBUGGER
+                // Preserve resource-labelled logical edges even when Compile deduplicates scheduling edges between pass pairs.
+                const auto resolve_record_index = [this](const RenderPass *pass) -> u32
+                {
+                    if (pass != nullptr)
+                    {
+                        const u32 idx = pass->_compile_index;
+                        if (idx < _passes.size() && _passes[idx] == pass)
+                            return idx;
                     }
-            };
-            if (capture_session != nullptr)
-            {
-                collect_dependencies(_external_resources);
-                collect_dependencies(_transient_resources);
-            }
+                    const auto found = std::find(_passes.begin(), _passes.end(), pass);
+                    return static_cast<u32>(std::distance(_passes.begin(), found));
+                };
+                const auto collect_dependencies = [this, &debug_snapshot, capture_session, &resolve_record_index](const auto &resources)
+                {
+                    for (const auto &[id, node] : resources)
+                        for (const auto &version : node._versions)
+                        {
+                            if (version._producer == nullptr)
+                                continue;
+                            const u32 producer_record_index = resolve_record_index(version._producer);
+                            const auto append_dependency = [&](RenderGraphDependencySnapshot dependency)
+                            {
+                                // Charge vector growth and temporary/captured storage before capture-only allocation.
+                                if (capture_session->TryReserveCaptureMemory(4u * sizeof(RenderGraphDependencySnapshot)))
+                                    debug_snapshot._dependencies.push_back(std::move(dependency));
+                            };
+                            for (auto consumer_entry = version._consumers.begin(); consumer_entry != version._consumers.end(); ++consumer_entry)
+                            {
+                                const auto *consumer = *consumer_entry;
+                                if (consumer == version._producer || std::find(version._consumers.begin(), consumer_entry, consumer) != consumer_entry)
+                                    continue;
+                                const u32 consumer_record_index = resolve_record_index(consumer);
+                                bool has_access = false;
+                                for (const auto &access : consumer->_input_access_records)
+                                    if (access._handle == version._handle)
+                                    {
+                                        has_access = true;
+                                        append_dependency({producer_record_index, consumer_record_index, version._handle, access._access, false});
+                                    }
+                                // WriteAfter creates ordering without declaring a GPU input read.
+                                if (!has_access)
+                                    append_dependency({producer_record_index, consumer_record_index, version._handle, {}, true});
+                            }
+                        }
+                };
+                if (capture_session != nullptr)
+                {
+                    collect_dependencies(_external_resources);
+                    collect_dependencies(_transient_resources);
+                }
 #endif
-            const u64 view_id = debug_snapshot._view_id;
-            publish_debug_snapshot(std::move(debug_snapshot));
+                publish_debug_snapshot(std::move(debug_snapshot));
+            }
 
             PROFILE_BLOCK_CPU("RenderGraph::Execute")
             // ExecuteCommandBuffer 只把命令推给 worker，前面这段 pass 循环就是纯 CPU 命令录制时间。
@@ -1495,6 +1533,12 @@ namespace Ailu
 
         u32 RenderGraph::GetPassRecordIndex(const CompiledRenderPass &compiled_pass) const
         {
+            if (compiled_pass._pass != nullptr)
+            {
+                const u32 idx = compiled_pass._pass->_compile_index;
+                if (idx < _passes.size() && _passes[idx] == compiled_pass._pass)
+                    return idx;
+            }
             const auto found = std::find(_passes.begin(), _passes.end(), compiled_pass._pass);
             return found != _passes.end() ? static_cast<u32>(std::distance(_passes.begin(), found)) : ~0u;
         }

@@ -2,6 +2,7 @@
 
 #include "Render/DrawSubmission.h"
 #include "Render/ShaderInterop.h"
+#include <span>
 
 namespace Ailu::Render
 {
@@ -21,5 +22,5 @@ namespace Ailu::Render
                                              bool force_alpha_test = false, u32 variant_override_hash = UINT32_MAX,
                                              u16 stencil_ref_override = UINT16_MAX);
     // Uploads this pass's complete primitive indirection table before recording any owning draw snapshot.
-    AILU_API void EmitQueuedDraws(CommandBuffer *cmd, Vector<QueuedDrawItem> &items, EDrawSortPolicy policy = EDrawSortPolicy::kOpaque);
+    AILU_API void EmitQueuedDraws(CommandBuffer *cmd, std::span<const QueuedDrawItem> items, EDrawSortPolicy policy = EDrawSortPolicy::kOpaque);
 }

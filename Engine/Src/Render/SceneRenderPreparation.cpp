@@ -45,7 +45,9 @@ namespace Ailu::Render
                                                         const ShadowSet *shadow_set, FrameResource &frame_resource, ConstantBuffer &view_scene_cbuf)
     {
         view_scene_cbuf.SetData(frame_resource.GetSceneCB(scene_hash)->GetData(), sizeof(CBufferPerSceneData));
-        auto view_area_lights = _raster_area_lights;
+        Vector<ShaderArealLightData> view_area_lights;
+        if (!_raster_area_lights.empty())
+            view_area_lights = _raster_area_lights;
         ApplyShadowSetToLightData(shadow_set, view_scene_cbuf, view_area_lights);
         // Shadow matrices are per view; keep uploads separate across frame slots, scenes and cameras.
         auto *area_buffer = frame_resource.GetAreaLightBuffer(scene_hash, camera_runtime_id,
@@ -347,8 +349,26 @@ namespace Ailu::Render
                             continue;
                         const auto &transform = r.GetComponent<ComponentType, ECS::TransformComponent>(entity_index);
                         const Matrix4x4f &local_to_world = transform->GetRenderWorldMatrix();
-                        const Matrix4x4f world_to_local = MatrixInverse(local_to_world);
-                        const Vector3f inv_scale = Vector3f::kOne / transform->_local_transform._scale;
+                        Matrix4x4f world_to_local;
+                        Vector3f inv_scale;
+                        if constexpr (std::is_same_v<ComponentType, ECS::StaticMeshComponent>)
+                        {
+                            if (renderable._cached_inv_render_version == transform->GetRenderWorldVersion())
+                            {
+                                world_to_local = renderable._cached_world_to_local;
+                                inv_scale = renderable._cached_inv_scale;
+                            }
+                            else
+                            {
+                                world_to_local = MatrixInverse(local_to_world);
+                                inv_scale = Vector3f::kOne / transform->_local_transform._scale;
+                            }
+                        }
+                        else
+                        {
+                            world_to_local = MatrixInverse(local_to_world);
+                            inv_scale = Vector3f::kOne / transform->_local_transform._scale;
+                        }
                         VertexBuffer *vertex_buffer = is_skinned ?
                             ECS::SkinningSystem::ResolveVertexBuffer(mesh, static_cast<u32>(entity)) : nullptr;
                         if (vertex_buffer == nullptr)

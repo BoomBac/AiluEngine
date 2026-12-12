@@ -9,7 +9,9 @@
 #include "RenderConstants.h"
 #include "CoreType.h"
 #include "RHI/Types/Sampler.h"
+#include <array>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 
 
@@ -205,13 +207,56 @@ namespace Ailu
 
             static u8 GenHash(T &obj)
             {
-                std::lock_guard<std::mutex> lock(_mutex);
-                for (u32 i = 0; i < _s_data.size(); i++) { if (_s_data[i] == obj) return i; }
-                if (_s_data.size() >= 256u)
-                    throw std::length_error("Pipeline state registry exceeded 256 entries");
-                obj.Hash(static_cast<u8>(_s_data.size()));
-                _s_data.push_back(obj);
-                return static_cast<u8>(obj.Hash());
+                struct ThreadCacheEntry
+                {
+                    std::optional<T> _state;
+                    u8 _hash = 0u;
+                };
+                static constexpr u32 kCacheCapacity = 16u;
+                // Avoid default-constructing T during TLS init because T's default ctor calls GenHash.
+                thread_local std::array<ThreadCacheEntry, kCacheCapacity> s_cache{};
+                thread_local u32 s_count = 0u;
+                thread_local u32 s_next_slot = 0u;
+                for (u32 i = 0u; i < s_count; ++i)
+                {
+                    if (*s_cache[i]._state == obj)
+                        return s_cache[i]._hash;
+                }
+                u8 resolved_hash = 0u;
+                {
+                    std::lock_guard<std::mutex> lock(_mutex);
+                    bool found = false;
+                    for (u32 i = 0u; i < _s_data.size(); ++i)
+                    {
+                        if (_s_data[i] == obj)
+                        {
+                            resolved_hash = static_cast<u8>(i);
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found)
+                    {
+                        if (_s_data.size() >= 256u)
+                            throw std::length_error("Pipeline state registry exceeded 256 entries");
+                        resolved_hash = static_cast<u8>(_s_data.size());
+                        obj.Hash(resolved_hash);
+                        _s_data.push_back(obj);
+                    }
+                }
+                u32 target_slot = s_next_slot;
+                if (s_count < kCacheCapacity)
+                {
+                    target_slot = s_count;
+                    ++s_count;
+                }
+                else
+                {
+                    s_next_slot = (s_next_slot + 1u) % kCacheCapacity;
+                }
+                s_cache[target_slot]._state.emplace(obj);
+                s_cache[target_slot]._hash = resolved_hash;
+                return resolved_hash;
             }
 
             static T Get(const u8 &hash)

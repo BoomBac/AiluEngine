@@ -269,7 +269,8 @@ def RunGpu(options, case, environment=None, parent=None):
         if not fixture.exists():
             shutil.copytree(kRepo / "Engine/Res", fixture / "Engine/Res")
             (fixture / "Engine/Inc/Render").mkdir(parents=True)
-            shutil.copyfile(kRepo / "Engine/Inc/Render/ShaderInterop.h", fixture / "Engine/Inc/Render/ShaderInterop.h")
+            for header in ("ShaderInterop.h", "ShaderFeatureInterop.h", "ShaderInteropTypes.h"):
+                shutil.copyfile(kRepo / "Engine/Inc/Render" / header, fixture / "Engine/Inc/Render" / header)
             (fixture / "Test").mkdir()
             for filename in ("GpuWorkloadRaster.hlsl", "GpuWorkloadCompute.hlsl"):
                 shutil.copyfile(kRepo / "Test" / filename, fixture / "Test" / filename)

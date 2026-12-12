@@ -42,7 +42,7 @@ namespace Ailu
     private:
         Vector<std::filesystem::path> _directories;
         Vector<std::filesystem::path> _files;
-        HashMap<std::filesystem::path, std::filesystem::file_time_type> _known_files;
+        HashMap<WString, std::filesystem::file_time_type> _known_files;
         bool _has_snapshot = false;
     };
 

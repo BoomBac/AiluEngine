@@ -1,0 +1,18 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "1acdf4fb-3e50-4b28-962c-9d9968d75bd8",
+        "_asset_type": "Ailu::Render::Texture2D",
+        "_asset_name": "Terrain_Ground083_Normal_2K"
+    },
+    "_file": "Ground083_2K-JPG_NormalGL.jpg",
+    "_import_setting": {
+        "_content": "kNormal",
+        "_is_srgb": false,
+        "_generate_mipmap": true,
+        "_is_readable": false,
+        "_max_size": "k2048x2048",
+        "_compression": "kAuto",
+        "_compression_quality": "kNormal"
+    }
+}

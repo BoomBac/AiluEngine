@@ -26,6 +26,7 @@
 #include "Assets/PrefabAsset.h"
 #include "Scene/Scene.h"
 #include "Scene/PrefabSystem.h"
+#include "Terrain/TerrainQuery.h"
 #include "UI/DragDrop.h"
 #include "UI/Composite.h"
 #include <cmath>
@@ -347,8 +348,6 @@ namespace Ailu
             _source->OnMouseMove() += [this](UI::UIEvent &e) {
                 Vector4f rect = e._current_target->GetArrangeRect();
                 _mouse_pos = e._mouse_position - rect.xy;
-                if (_terrain_pointer_down)
-                    RequestTerrainBrushSample();
             };
             // 新增：按下开始拖拽
             _source->OnMouseDown() += [this](UI::UIEvent &e)
@@ -362,10 +361,6 @@ namespace Ailu
                     {
                         _mouse_pos = local_pos;
                         _terrain_pointer_down = true;
-                        _terrain_pick_pending = false;
-                        _terrain_finish_pending = false;
-                        _terrain_has_pending_move = false;
-                        _terrain_break_before_pending = false;
                         _terrain_has_last_sample = false;
                         const auto *scene = SceneMgr::Get().ActiveScene();
                         _terrain_press_scene = scene ? scene->ID() : kInvalidObjectId;
@@ -377,8 +372,6 @@ namespace Ailu
                         _terrain_press_revision = AssetSystem::Get().GetHandle<TerrainAsset>(_terrain_press_guid).GetRevision();
                         _terrain_press_edit_revision = AssetSystem::Get().Authoring().EditState(_terrain_press_guid)._revision;
                         _terrain_stroke_started = false;
-                        ++_terrain_input_generation;
-                        ++_terrain_pick_request_id;
                         RequestTerrainBrushSample();
                         e._is_handled = true;
                         return;
@@ -390,6 +383,8 @@ namespace Ailu
                 }
                 else if (e._key_code == EKey::kRBUTTON)
                 {
+                    if (_terrain_pointer_down)
+                        CancelTerrainPress();
                     const bool restored_projection = _camera_controller->RestoreProjection();
                     _is_camera_input_active = true;
                     Vector4f rect = e._current_target->GetArrangeRect();
@@ -434,9 +429,9 @@ namespace Ailu
                         }
                         else
                         {
-                            _terrain_pointer_down = false;
-                            _terrain_finish_pending = true;
                             RequestTerrainBrushSample();
+                            if (_terrain_pointer_down)
+                                CompleteTerrainPress();
                         }
                         e._is_handled = true;
                         return;
@@ -485,6 +480,30 @@ namespace Ailu
             };
             _source->OnKeyDown() += [this](UI::UIEvent &e)
             {
+                const auto terrain_editor = _terrain_editor.lock();
+                auto *focused_element = UI::UIManager::Get()->GetFocusedElement();
+                const auto *focused_input = dynamic_cast<const UI::InputBlock *>(focused_element);
+                const bool text_input_active = focused_input != nullptr && focused_input->IsEditing();
+                if (terrain_editor && terrain_editor->BrushEnabled() && IsSceneViewportFocused() && !text_input_active)
+                {
+                    const auto key = static_cast<i32>(e._key_code);
+                    if (e._key_code == EKey::kF)
+                    {
+                        terrain_editor->BeginTemporarySmooth();
+                        e._is_handled = true;
+                        return;
+                    }
+                    if (key == 0xDB || key == 0xDD)
+                    {
+                        const bool increase = key == 0xDD;
+                        if (Input::IsKeyDown(EKey::kSHIFT))
+                            terrain_editor->AdjustBrushStrength(increase);
+                        else
+                            terrain_editor->AdjustBrushSize(increase);
+                        e._is_handled = true;
+                        return;
+                    }
+                }
                 if (e._key_code == EKey::kW)
                 {
                     _transform_gizmo->SetMode(EGizmoMode::kTranslate);
@@ -511,9 +530,14 @@ namespace Ailu
                 {
                     _camera_controller->Accelerate(false);
                 }
+                if (e._key_code == EKey::kF)
+                    if (auto editor = _terrain_editor.lock())
+                        editor->EndTemporarySmooth();
             };
             _source->OnMouseScroll() += [this](UI::UIEvent &e)
             {
+                if (_terrain_pointer_down)
+                    CancelTerrainPress();
                 _camera_controller->RestoreProjection();
                 if (IsSceneCamera2D())
                 {
@@ -615,32 +639,69 @@ namespace Ailu
         }
         void SceneView::SetTerrainEditor(const Ref<TerrainAssetEditor> &editor)
         {
-            if (auto previous = _terrain_editor.lock(); previous && previous != editor)
-                previous->CancelStroke();
+            const auto previous = _terrain_editor.lock();
+            if (previous && previous != editor)
+            {
+                _terrain_pointer_down = false;
+                _terrain_has_last_sample = false;
+                _terrain_press_snapshot.reset();
+                _terrain_stroke_started = false;
+                previous->DeactivateEditModeFromView();
+            }
             _terrain_editor = editor;
-            _terrain_press_snapshot.reset();
-            _terrain_pointer_down = false;
-            _terrain_pick_pending = false;
-            _terrain_finish_pending = false;
-            _terrain_has_pending_move = false;
-            _terrain_break_before_pending = false;
-            _terrain_has_last_sample = false;
-            _terrain_pick_pending_frames = 0u;
-            ++_terrain_input_generation;
-            ++_terrain_pick_request_id;
+            if (!editor)
+            {
+                _terrain_pointer_down = false;
+                _terrain_has_last_sample = false;
+                _terrain_press_snapshot.reset();
+                _terrain_stroke_started = false;
+            }
+        }
+
+        bool SceneView::IsTerrainEditorBound(const TerrainAssetEditor *editor) const
+        {
+            return editor != nullptr && _terrain_editor.lock().get() == editor;
+        }
+
+        bool SceneView::TryGetTerrainHoverSample(TerrainSample &sample) const
+        {
+            auto editor = _terrain_editor.lock();
+            auto *scene = SceneMgr::Get().ActiveScene();
+            if (!editor || !editor->BrushEnabled() || scene == nullptr)
+                return false;
+            const auto entity = editor->ResolveEditTarget(*scene);
+            if (!scene->IsValidEntity(entity))
+                return false;
+            Vector2f local_position;
+            Vector3f world_position;
+            if (!TerrainBrushHit(_mouse_pos, local_position, world_position))
+                return false;
+            const auto *component = scene->GetRegister().GetComponent<ECS::TerrainComponent>(entity);
+            const auto terrain = component ? component->_terrain.Resolve() : nullptr;
+            if (!terrain)
+                return false;
+            const TerrainData *data = &terrain->GetData();
+            const u64 revision = AssetSystem::Get().GetHandle<TerrainAsset>(component->_terrain.GetGuid()).GetRevision();
+            if (const TerrainData *working_data = nullptr; editor->TryGetWorkingTerrain(component->_terrain.GetGuid(), revision, working_data))
+                data = working_data;
+            return SampleSurface(*data, local_position, sample);
         }
 
         bool SceneView::TerrainBrushHit(Vector2f local_position, Vector2f &terrain_position, Vector3f &world_position) const
         {
             auto editor = _terrain_editor.lock();
             auto *scene = SceneMgr::Get().ActiveScene();
-            const auto entity = Selection::FirstEntity();
+            const auto entity = _terrain_pointer_down ? _terrain_press_entity :
+                (editor && scene ? editor->ResolveEditTarget(*scene) : ECS::kInvalidEntity);
             if (!editor || !editor->BrushEnabled() || !scene || !scene->IsValidEntity(entity) || !Camera::sCurrent ||
                 local_position.x < 0.0f || local_position.y < 0.0f || local_position.x >= _view_size.x || local_position.y >= _view_size.y)
                 return false;
+            if (!editor->IsEditTarget(*scene, entity))
+                return false;
             const auto *component = scene->GetRegister().GetComponent<ECS::TerrainComponent>(entity);
             const auto terrain = component ? component->_terrain.Resolve() : nullptr;
-            if (!terrain || component->_terrain.GetGuid() != editor->GetAssetGuid() || !scene->IsEntityEnabled(entity) ||
+            const Guid target_guid = _terrain_pointer_down ? _terrain_press_guid : editor->GetAssetGuid();
+            if (!terrain || component->_terrain.GetGuid() != target_guid || !scene->IsEntityEnabled(entity) ||
                 !scene->GetRegister().IsComponentEnabled<ECS::TerrainComponent>(entity) || !component->_visible)
                 return false;
             Vector3f translation;
@@ -649,9 +710,9 @@ namespace Ailu
             const Ray ray{Camera::sCurrent->Position() - translation, Camera::sCurrent->ScreenToWorld(ViewToRenderPosition(local_position))};
             TerrainHit hit;
             const TerrainData *source_data = &terrain->GetData();
-            const u64 revision = AssetSystem::Get().GetHandle<TerrainAsset>(component->_terrain.GetGuid()).GetRevision();
+            const u64 revision = AssetSystem::Get().GetHandle<TerrainAsset>(target_guid).GetRevision();
             if (const TerrainData *working_data = nullptr;
-                editor->TryGetWorkingTerrain(component->_terrain.GetGuid(), revision, working_data))
+                editor->TryGetWorkingTerrain(target_guid, revision, working_data))
                 source_data = working_data;
             if (!RaycastTerrain(*source_data, ray, 100000.0f, hit))
                 return false;
@@ -664,8 +725,7 @@ namespace Ailu
         {
             const auto *scene = SceneMgr::Get().ActiveScene();
             const auto editor = _terrain_editor.lock();
-            if ((!_terrain_pointer_down && !_terrain_finish_pending) || !_terrain_press_snapshot || !scene ||
-                scene->ID() != _terrain_press_scene || !editor ||
+            if (!_terrain_pointer_down || !_terrain_press_snapshot || !scene || scene->ID() != _terrain_press_scene || !editor ||
                 Selection::FirstEntity() != _terrain_press_entity || editor->GetAssetGuid() != _terrain_press_guid ||
                 !scene->IsValidEntity(_terrain_press_entity))
                 return false;
@@ -673,6 +733,7 @@ namespace Ailu
             return component && scene->IsEntityEnabled(_terrain_press_entity) &&
                 scene->GetRegister().IsComponentEnabled<ECS::TerrainComponent>(_terrain_press_entity) && component->_visible &&
                 component->_terrain.GetGuid() == _terrain_press_guid && component->_terrain.Resolve() == _terrain_press_snapshot &&
+                editor->IsEditTarget(*scene, _terrain_press_entity) &&
                 AssetSystem::Get().GetHandle<TerrainAsset>(_terrain_press_guid).GetRevision() == _terrain_press_revision &&
                 AssetSystem::Get().Authoring().EditState(_terrain_press_guid)._revision == _terrain_press_edit_revision;
         }
@@ -682,21 +743,15 @@ namespace Ailu
             if (auto editor = _terrain_editor.lock())
                 editor->CancelStroke();
             _terrain_pointer_down = false;
-            _terrain_pick_pending = false;
-            _terrain_finish_pending = false;
-            _terrain_has_pending_move = false;
-            _terrain_break_before_pending = false;
             _terrain_has_last_sample = false;
-            _terrain_pick_pending_frames = 0u;
             _terrain_press_snapshot.reset();
-            ++_terrain_input_generation;
-            ++_terrain_pick_request_id;
+            _terrain_stroke_started = false;
         }
 
         void SceneView::CompleteTerrainPress()
         {
             auto editor = _terrain_editor.lock();
-            if (!editor || !_terrain_finish_pending || _terrain_pick_pending || _terrain_has_pending_move)
+            if (!editor || !_terrain_pointer_down)
                 return;
             if (!TerrainPressIsCurrent())
             {
@@ -704,14 +759,22 @@ namespace Ailu
                 return;
             }
             if (_terrain_stroke_started && editor->IsStrokeActive())
-                editor->FinishStroke();
+            {
+                Vector2f terrain_position;
+                Vector3f world_position;
+                if (TerrainBrushHit(_mouse_pos, terrain_position, world_position))
+                {
+                    _terrain_last_sample_position = terrain_position;
+                    _terrain_has_last_sample = true;
+                }
+                else
+                    editor->BreakStrokePath();
+                editor->FinishStroke(_terrain_last_sample_position, Input::IsKeyDown(EKey::kSHIFT));
+            }
             _terrain_pointer_down = false;
-            _terrain_finish_pending = false;
             _terrain_press_snapshot.reset();
             _terrain_has_last_sample = false;
-            _terrain_pick_pending_frames = 0u;
-            ++_terrain_input_generation;
-            ++_terrain_pick_request_id;
+            _terrain_stroke_started = false;
         }
 
         void SceneView::RequestTerrainBrushSample()
@@ -720,150 +783,126 @@ namespace Ailu
             auto *scene = SceneMgr::Get().ActiveScene();
             Vector2f terrain_position;
             Vector3f world_position;
-            if ((!_terrain_pointer_down && !_terrain_finish_pending) || !scene || !editor)
+            if (!_terrain_pointer_down || !scene || !editor)
                 return;
-            if (_terrain_pick_pending)
-            {
-                if ((_terrain_has_pending_move && _terrain_pending_move_position != _mouse_pos) ||
-                    (!_terrain_has_pending_move && _mouse_pos != _terrain_last_request_position))
-                {
-                    _terrain_break_before_pending = true;
-                    _terrain_pending_move_position = _mouse_pos;
-                    _terrain_has_pending_move = true;
-                }
-                return;
-            }
             if (!TerrainPressIsCurrent())
             {
                 CancelTerrainPress();
                 return;
             }
-            if (_terrain_has_last_sample && _mouse_pos == _terrain_last_sample_position)
-            {
-                if (_terrain_finish_pending)
-                    CompleteTerrainPress();
+            if (_terrain_stroke_started)
                 return;
-            }
             if (!TerrainBrushHit(_mouse_pos, terrain_position, world_position))
+                return;
+            _terrain_stroke_started = editor->BeginStroke(*scene, _terrain_press_entity, terrain_position);
+            if (!_terrain_stroke_started)
             {
-                editor->BreakStrokePath();
-                _terrain_last_sample_position = _mouse_pos;
-                _terrain_has_last_sample = true;
-                if (_terrain_finish_pending)
-                    CompleteTerrainPress();
+                CancelTerrainPress();
                 return;
             }
-            const auto entity = Selection::FirstEntity();
-            const auto scene_id = scene->ID();
-            const auto generation = _terrain_input_generation;
-            const auto local_position = _mouse_pos;
-            const auto render_position = ViewToRenderPosition(local_position);
-            const auto camera_position = Camera::sCurrent->Position();
-            const auto camera_rotation = Camera::sCurrent->Rotation();
-            const auto view_size = _view_size;
-            const auto output_size = _committed_output_size;
-            const auto request_id = ++_terrain_pick_request_id;
-            const auto *request_camera = Camera::sCurrent;
-            const Weak<SceneView> weak = std::dynamic_pointer_cast<SceneView>(SharedFromThis());
-            _terrain_pick_pending = true;
-            _terrain_pick_pending_frames = 0u;
-            _terrain_last_request_position = local_position;
-            // Reuse the depth-tested Editor ID pass, including ordinary meshes in front of terrain.
-            s_editor_layer->_pick.GetPickID(static_cast<u16>(render_position.x), static_cast<u16>(render_position.y),
-                [weak, terrain_position, entity, scene_id, generation, request_id, request_camera, local_position, camera_position, camera_rotation,
-                 view_size, output_size](ECS::Entity picked, u32)
-                {
-                    const auto view = weak.lock();
-                    if (!view)
-                        return;
-                    if (generation != view->_terrain_input_generation || request_id != view->_terrain_pick_request_id)
-                        return;
-                    view->_terrain_pick_pending = false;
-                    view->_terrain_pick_pending_frames = 0u;
-                    auto active_editor = view->_terrain_editor.lock();
-                    auto *active_scene = SceneMgr::Get().ActiveScene();
-                    if (generation != view->_terrain_input_generation)
-                        return;
-                    if (!active_editor || (!view->_terrain_pointer_down && !view->_terrain_finish_pending) || !active_scene ||
-                        active_scene->ID() != scene_id || Selection::FirstEntity() != entity || Application::Get()._is_playing_mode)
-                    {
-                        view->CancelTerrainPress();
-                        return;
-                    }
-                    if (!view->TerrainPressIsCurrent())
-                    {
-                        view->CancelTerrainPress();
-                        return;
-                    }
-                    const bool camera_stale = Camera::sCurrent != request_camera || !Camera::sCurrent || Camera::sCurrent->Position() != camera_position ||
-                        Camera::sCurrent->Rotation() != camera_rotation || view->_view_size != view_size ||
-                        view->_committed_output_size != output_size;
-                    if (camera_stale || picked != entity)
-                    {
-                        active_editor->BreakStrokePath();
-                    }
-                    else if (!view->_terrain_stroke_started)
-                    {
-                        view->_terrain_stroke_started = active_editor->BeginStroke(*active_scene, entity, terrain_position);
-                        if (!view->_terrain_stroke_started)
-                            view->CancelTerrainPress();
-                    }
-                    else if (active_editor->IsStrokeActive())
-                        active_editor->ContinueStroke(terrain_position);
-                    else
-                        view->CancelTerrainPress();
-                    if (generation != view->_terrain_input_generation)
-                        return;
-                    view->_terrain_last_sample_position = local_position;
-                    view->_terrain_has_last_sample = true;
-                    if (view->_terrain_has_pending_move)
-                    {
-                        const auto next_position = view->_terrain_pending_move_position;
-                        const bool break_path = view->_terrain_break_before_pending;
-                        view->_terrain_has_pending_move = false;
-                        view->_terrain_break_before_pending = false;
-                        view->_mouse_pos = next_position;
-                        if (break_path)
-                            active_editor->BreakStrokePath();
-                        view->RequestTerrainBrushSample();
-                    }
-                    else if (view->_terrain_finish_pending)
-                        view->CompleteTerrainPress();
-                });
+            _terrain_last_sample_position = terrain_position;
+            _terrain_has_last_sample = true;
         }
 
-        void SceneView::UpdateTerrainBrush()
+        void SceneView::UpdateTerrainBrush(f32 dt)
         {
             const auto editor = _terrain_editor.lock();
             if (!editor)
                 return;
-            if (Application::Get()._is_playing_mode || !editor->BrushEnabled() || Input::IsKeyDownAccurate(EKey::kESCAPE) ||
+            if (Input::IsKeyDownAccurate(EKey::kESCAPE) && editor->IsEditModeActive())
+            {
+                if (_terrain_pointer_down || editor->IsStrokeActive())
+                    CancelTerrainPress();
+                else
+                    editor->ExitEditMode();
+                return;
+            }
+            if (Application::Get()._is_playing_mode || !editor->BrushEnabled() ||
                 (_terrain_pointer_down && (!TerrainPressIsCurrent() || UI::UIManager::Get()->_capture_target != _source)))
             {
                 if (_terrain_pointer_down || editor->IsStrokeActive())
                     CancelTerrainPress();
                 return;
             }
-            if (_terrain_pick_pending && ++_terrain_pick_pending_frames > 120u)
-            {
-                LOG_WARNING("Terrain brush pick timed out; cancelling the active stroke");
-                CancelTerrainPress();
-                return;
-            }
             if (_terrain_pointer_down && !Input::IsKeyDown(EKey::kLBUTTON))
+                CompleteTerrainPress();
+            if (_terrain_pointer_down)
             {
-                CancelTerrainPress();
+                Vector2f terrain_position;
+                Vector3f stroke_world_position;
+                if (!TerrainPressIsCurrent())
+                {
+                    CancelTerrainPress();
+                    return;
+                }
+                if (TerrainBrushHit(_mouse_pos, terrain_position, stroke_world_position))
+                {
+                    if (!_terrain_stroke_started)
+                        RequestTerrainBrushSample();
+                    if (_terrain_stroke_started && editor->IsStrokeActive())
+                    {
+                        editor->ContinueStroke(terrain_position, dt, Input::IsKeyDown(EKey::kSHIFT));
+                        _terrain_last_sample_position = terrain_position;
+                        _terrain_has_last_sample = true;
+                    }
+                }
+                else if (_terrain_stroke_started)
+                {
+                    editor->BreakStrokePath();
+                    _terrain_has_last_sample = false;
+                }
             }
-            if (_terrain_pointer_down && !_terrain_pick_pending)
-                RequestTerrainBrushSample();
-            Vector2f position;
-            Vector3f world_position;
-            if (TerrainBrushHit(_mouse_pos, position, world_position))
+            auto *ui_manager = UI::UIManager::Get();
+            if (!_is_camera_input_active && ui_manager != nullptr && ui_manager->_hover_target == _source)
             {
-                Render::Gizmo::DrawCircle(world_position + Vector3f(0.0f, 0.05f, 0.0f),
-                    Vector3f(editor->BrushRadius(), 0.0f, 0.0f), Vector3f(0.0f, 0.0f, editor->BrushRadius()), 48u);
+                Vector2f center;
+                Vector3f ignored_world_position;
+                auto *scene = SceneMgr::Get().ActiveScene();
+                const auto entity = scene != nullptr ? editor->ResolveEditTarget(*scene) : ECS::kInvalidEntity;
+                if (scene != nullptr && scene->IsValidEntity(entity) && TerrainBrushHit(_mouse_pos, center, ignored_world_position))
+                {
+                    const auto *component = scene->GetRegister().GetComponent<ECS::TerrainComponent>(entity);
+                    const auto terrain = component ? component->_terrain.Resolve() : nullptr;
+                    Vector3f translation;
+                    if (terrain && ResolveTerrainTranslation(*scene, entity, translation))
+                    {
+                        const TerrainData *data = &terrain->GetData();
+                        const u64 revision = AssetSystem::Get().GetHandle<TerrainAsset>(component->_terrain.GetGuid()).GetRevision();
+                        if (const TerrainData *working_data = nullptr;
+                            editor->TryGetWorkingTerrain(component->_terrain.GetGuid(), revision, working_data))
+                            data = working_data;
+                        const auto &settings = editor->BrushSettings();
+                        const Color color = Input::IsKeyDown(EKey::kSHIFT) ? Color(1.0f, 0.55f, 0.12f, 1.0f) :
+                            Color(0.35f, 0.85f, 0.95f, 1.0f);
+                        const auto draw_ring = [&](f32 radius)
+                        {
+                            constexpr u32 kRingSegments = 64u;
+                            Vector3f previous;
+                            bool previous_valid = false;
+                            for (u32 index = 0u; index <= kRingSegments; ++index)
+                            {
+                                const f32 angle = Math::kTwoPi * index / kRingSegments;
+                                TerrainSample sample;
+                                const Vector2f position{center.x + std::cos(angle) * radius, center.y + std::sin(angle) * radius};
+                                const bool valid = SampleSurface(*data, position, sample);
+                                if (valid)
+                                {
+                                    const Vector3f point = sample._position + translation + Vector3f(0.0f, 0.03f, 0.0f);
+                                    if (previous_valid)
+                                        Render::Gizmo::DrawLine(previous, point, color);
+                                    previous = point;
+                                }
+                                previous_valid = valid;
+                            }
+                        };
+                        draw_ring(settings._radius);
+                        if (settings._profile != ETerrainBrushProfile::kHard && settings._hardness > 0.0f)
+                            draw_ring(settings._radius * settings._hardness);
+                    }
+                }
             }
         }
+
         void SceneView::ProcessPendingPlaceActorSpawns()
         {
             auto *active_scene = SceneMgr::Get().ActiveScene();
@@ -898,7 +937,7 @@ namespace Ailu
                 ApplySunVisibilityDebugStyle(_sun_visibility_debug_frame, _sun_visibility_debug_label);
                 _is_scene_toolbar_state_dirty = true;
             }
-            UpdateTerrainBrush();
+            UpdateTerrainBrush(dt);
             if (Application::Get()._is_playing_mode)
             {
                 auto &pipeline = Render::RenderPipeline::Get();

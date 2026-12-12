@@ -5,6 +5,8 @@
 #include "Render/Features/CommonPasses.h"
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/Allocator.hpp"
+#include "Framework/Common/ScratchAllocator.h"
+#include "Framework/Core/Containers/AllocatorContainers.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Render/Buffer.h"
 #include "Render/SceneDrawSubmission.h"
@@ -94,7 +96,8 @@ namespace Ailu::Render
                 camera_data._ZBufferParams = Vector4f(view._camera_near, view._camera_far, 0.0f, 0.0f);
             cmd->SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, &camera_data, sizeof(CBufferPerCameraData));
 
-            Vector<QueuedDrawItem> draw_items;
+            ScratchScope scratch(GetThreadScratchAllocator());
+            ScratchVector<QueuedDrawItem> draw_items(scratch.Resource());
             for (const auto &[queue, objects] : view._cull_result)
             {
                 for (const auto &object : objects)
@@ -562,7 +565,8 @@ namespace Ailu::Render
                           cmd->ClearRenderTarget(Colors::kBlack);
                           cmd->SetRenderTargets(targets, rendering_data._rg_handles._depth_target);
                         cmd->ClearRenderTarget(kZFar, 0u);
-                        Vector<QueuedDrawItem> draw_items;
+                        ScratchScope scratch(GetThreadScratchAllocator());
+                        ScratchVector<QueuedDrawItem> draw_items(scratch.Resource());
                         for (auto &it: *rendering_data._view._cull_results)
                         {
                             auto &[queue, objs] = it;
@@ -1133,9 +1137,11 @@ namespace Ailu::Render
                         {
                             cmd->SetRenderTarget(rendering_data._rg_handles._motion_vector_tex,
                                                  rendering_data._rg_handles._depth_target);
+                          ScratchScope scratch(GetThreadScratchAllocator());
+                          ScratchVector<QueuedDrawItem> draw_items(scratch.Resource());
                           for (const auto &[queue, objects] : *rendering_data._view._cull_results)
                           {
-                              Vector<QueuedDrawItem> draw_items;
+                              draw_items.clear();
                               draw_items.reserve(objects.size());
                               for (const auto &object : objects)
                               {
@@ -1264,7 +1270,8 @@ namespace Ailu::Render
         [this](RDG::RenderGraph& graph, CommandBuffer *cmd, const RenderPassContext &data){
             cmd->SetRenderTarget(nullptr,graph.Resolve<RenderTexture>(data._rg_handles._depth_target));
             cmd->ClearRenderTarget(kZFar, 0u);
-            Vector<QueuedDrawItem> draw_items;
+            ScratchScope scratch(GetThreadScratchAllocator());
+            ScratchVector<QueuedDrawItem> draw_items(scratch.Resource());
             for (auto &it: *data._view._cull_results)
             {
                 auto &[queue, objs] = it;

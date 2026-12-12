@@ -1727,6 +1727,7 @@ namespace Ailu::SceneManagement
             transform_system->Update(_register, fixed_delta_time);
         for (auto &transform: _register.View<ECS::TransformComponent>())
         {
+            transform._render_world_settled = false;
             transform._prev_world_matrix = transform._world_matrix;
             transform._prev_position = transform._position;
             transform._prev_rotation = transform._rotation;
@@ -1799,6 +1800,14 @@ namespace Ailu::SceneManagement
             const bool unchanged = transform._prev_position == transform._position &&
                                    transform._prev_rotation == transform._rotation &&
                                    transform._prev_scale == transform._scale;
+            const bool is_static_now = !has_history || transform._reset_render_interpolation || unchanged;
+            if (is_static_now && transform._render_world_settled)
+            {
+                transform._prev_render_world_matrix = transform._render_world_matrix;
+                transform._reset_render_interpolation = false;
+                continue;
+            }
+
             // Mixing identical snapshots can round differently as alpha changes and spuriously dirty the TLAS.
             const Transform render_transform = has_history && !transform._reset_render_interpolation && !unchanged
                                                    ? Transform::Mix(
@@ -1817,6 +1826,8 @@ namespace Ailu::SceneManagement
                 transform._prev_render_world_matrix = transform._render_world_matrix;
             else if (transform._reset_render_interpolation)
                 transform._prev_render_world_matrix = transform._render_world_matrix;
+            ++transform._render_world_version;
+            transform._render_world_settled = unchanged || !has_history || transform._reset_render_interpolation;
             transform._reset_render_interpolation = false;
         }
     }
@@ -1858,19 +1869,35 @@ namespace Ailu::SceneManagement
                     previous = renderable;
                 }
                 ++renderable_count;
+                const u64 render_version = transform->GetRenderWorldVersion();
+                const bool bounds_unchanged = component._cached_bounds_mesh == component._p_mesh.get() &&
+                                              component._cached_bounds_render_version == render_version &&
+                                              component._transformed_aabbs.size() == bound_box.size();
                 if (component._transformed_aabbs.size() != bound_box.size())
                 {
                     component._transformed_aabbs.resize(bound_box.size());
                     _tlas_dirty = true;
                     _dirty = true;
                 }
-                for (i32 i = 0; i < bound_box.size(); ++i)
+                if (!bounds_unchanged)
                 {
-                    const auto transformed_aabb = bound_box[i] * transform->GetRenderWorldMatrix();
-                    auto &previous = component._transformed_aabbs[i];
-                    if (!(previous._min == transformed_aabb._min) || !(previous._max == transformed_aabb._max))
-                        _tlas_dirty = true;
-                    previous = transformed_aabb;
+                    for (i32 i = 0; i < bound_box.size(); ++i)
+                    {
+                        const auto transformed_aabb = bound_box[i] * transform->GetRenderWorldMatrix();
+                        auto &previous = component._transformed_aabbs[i];
+                        if (!(previous._min == transformed_aabb._min) || !(previous._max == transformed_aabb._max))
+                            _tlas_dirty = true;
+                        previous = transformed_aabb;
+                    }
+                    component._cached_bounds_mesh = component._p_mesh.get();
+                    component._cached_bounds_render_version = render_version;
+                }
+                if (component._cached_inv_render_version != render_version)
+                {
+                    component._cached_world_to_local = MatrixInverse(transform->GetRenderWorldMatrix());
+                    const Vector3f scale = transform->_local_transform._scale;
+                    component._cached_inv_scale = Vector3f::kOne / scale;
+                    component._cached_inv_render_version = render_version;
                 }
                 if (!bound_box.empty())
                     aabb_count += static_cast<u32>(bound_box.size() - 1u);

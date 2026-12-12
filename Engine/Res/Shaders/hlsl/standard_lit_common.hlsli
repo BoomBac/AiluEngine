@@ -79,7 +79,7 @@ void InitSurfaceData(StandardPSInput input,out SurfaceData surface)
                                                        input, _NormalHeightParameters, MaterialViewMipBias(1u));
 		else
 		{
-		surface.wnormal = _NormalTex.SampleBias(g_material_samplers[_NormalTexSamplerIndex], input.uv0, MaterialViewMipBias(1u)).xyz * 2.0 - 1.0;
+		surface.wnormal = UnpackTangentNormal(_NormalTex.SampleBias(g_material_samplers[_NormalTexSamplerIndex], input.uv0, MaterialViewMipBias(1u)).xy);
 		surface.wnormal = normalize(mul(surface.wnormal,input.btn));
 		}
 	}
@@ -118,8 +118,7 @@ void InitSurfaceDataCheckboard(StandardPSInput input,out SurfaceData surface)
 	float c1 = 1 - (lerp(0.4,1,t1.g) * t1.r * camera_fadeout);
 	c0 *= c1.xxx;
 	surface.albedo = c0.xxxx;
-	surface.wnormal = _NormalTex.SampleBias(g_material_samplers[_NormalTexSamplerIndex], uv100 * 2, MaterialViewMipBias(1u)).xyz * 2.0 - 1.0;
-	surface.wnormal *= float3(0.3,0.3,1);
+	surface.wnormal = UnpackTangentNormal(_NormalTex.SampleBias(g_material_samplers[_NormalTexSamplerIndex], uv100 * 2, MaterialViewMipBias(1u)).xy, 0.3f);
 	surface.wnormal = lerp(float3(0,0,1),surface.wnormal,camera_fadeout);
 	surface.wnormal = normalize(mul(surface.wnormal,input.btn));
 	surface.emssive = 0.0.rrr;

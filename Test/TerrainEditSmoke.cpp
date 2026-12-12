@@ -1,4 +1,5 @@
 #include "Terrain/TerrainEditSession.h"
+#include "Terrain/TerrainStrokeSampler.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Log.h"
@@ -11,6 +12,7 @@
 #include <Ext/rapidjson/inc/writer.h>
 #include <Windows.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -111,6 +113,59 @@ namespace
                std::memcmp(a._heights.data(), b._heights.data(), a._heights.size() * sizeof(f32)) == 0;
     }
 
+    Vector<TerrainStrokeSample> SampleLinearStroke(u32 fps, bool &valid)
+    {
+        TerrainStrokeSampler sampler;
+        Vector<TerrainStrokeSample> samples;
+        sampler.Begin({0.0f, 0.0f});
+        for (u32 frame = 1u; frame <= fps * 2u; ++frame)
+        {
+            const f32 x = 10.0f * frame / (fps * 2u);
+            valid = sampler.AddFrame({x, 0.0f}, 1.0f / fps, 0.25f, 0u, samples) && valid;
+        }
+        valid = sampler.Finish({10.0f, 0.0f}, 0.25f, 0u, samples) && valid;
+        return samples;
+    }
+
+    void CheckTerrainStrokeSampler()
+    {
+        bool valid = true;
+        const auto samples_30 = SampleLinearStroke(30u, valid);
+        const auto samples_60 = SampleLinearStroke(60u, valid);
+        const auto samples_120 = SampleLinearStroke(120u, valid);
+        const auto samples_240 = SampleLinearStroke(240u, valid);
+        const auto same_path = [](const auto &a, const auto &b)
+        {
+            if (a.size() != b.size())
+                return false;
+            for (size_t index = 0u; index < a.size(); ++index)
+                if (std::abs(a[index]._position.x - b[index]._position.x) > 1e-3f ||
+                    std::abs(a[index]._position.y - b[index]._position.y) > 1e-3f ||
+                    std::abs(a[index]._duration - b[index]._duration) > 1e-5f)
+                    return false;
+            return true;
+        };
+        const bool same_rates = same_path(samples_30, samples_60) && same_path(samples_30, samples_120) &&
+            same_path(samples_30, samples_240);
+        Require(valid && same_rates, std::format("30/60/120/240 Hz linear paths match within tolerance (counts {}, {}, {}, {})",
+            samples_30.size(), samples_60.size(), samples_120.size(), samples_240.size()));
+        f32 elapsed = 0.0f;
+        for (const auto &sample : samples_60)
+            elapsed += sample._duration;
+        Require(std::abs(elapsed - 2.0f) <= 1e-4f, "fixed-step stroke preserves two seconds of effective time");
+
+        TerrainStrokeSampler sampler;
+        Vector<TerrainStrokeSample> samples;
+        sampler.Begin({0.0f, 0.0f});
+        const bool gap_valid = sampler.AddFrame({1.0f, 0.0f}, 1.0f / 60.0f, 0.25f, 0u, samples) &&
+            sampler.BreakPath(samples) && sampler.AddFrame({10.0f, 0.0f}, 1.0f / 60.0f, 0.25f, 0u, samples) &&
+            sampler.AddFrame({10.1f, 0.0f}, 1.0f / 60.0f, 0.25f, 0u, samples) &&
+            sampler.Finish({10.1f, 0.0f}, 0.25f, 0u, samples);
+        const bool no_bridge = std::none_of(samples.begin(), samples.end(), [](const auto &sample)
+            { return sample._position.x > 1.0f && sample._position.x < 10.0f; });
+        Require(gap_valid && no_bridge, "terrain miss flushes valid prefix and never interpolates across the gap");
+    }
+
     String RecipeJson(const TerrainAsset &asset)
     {
         if (!asset.GetRecipe())
@@ -170,7 +225,8 @@ namespace
                 "preview does not publish and old exact snapshot remains current");
         Require(manager.UndoCount() == 0u && session.HistoryBytes() == 0u, "preview allocates no Undo entry");
         const auto preview_hash = TerrainContentHash(session.Working());
-        Require(preview_hash != TerrainContentHash(flat) && FlattenTerrainRecipe(session.Recipe()).size() == 2u,
+        Vector<TerrainOperation> flattened_recipe;
+        Require(preview_hash != TerrainContentHash(flat) && FlattenTerrainRecipe(session.Recipe(), flattened_recipe) && flattened_recipe.size() == 2u,
                 "preview retains one ordered replayable record");
         Require(session.LastResult()._affected_tiles.size() == 2u, "sample edit across shared x=128 boundary includes both tiles");
         Require(session.Commit()._success, "one managed command commits the entire batch");
@@ -223,6 +279,43 @@ namespace
         Require(manager.Redo()._success && manager.Redo()._success && TerrainContentHash(handle.Resolve()->GetData()) == twice_hash,
                 "consecutive Redo preserves ordered results across shared sessions");
 
+        TerrainEditSession layer_config(history);
+        const auto before_layer_config = handle.Resolve();
+        const auto before_layer_recipe_size = before_layer_config->GetRecipe()->_records.size();
+        TerrainLayer updated_layer = before_layer_config->GetData()._layers[1];
+        updated_layer._roughness = 0.37f;
+        updated_layer._tile_size = 7.0f;
+        Require(layer_config.Begin(guid, &error) && layer_config.ConfigureLayer(updated_layer._guid, updated_layer, &error) &&
+                layer_config.Commit()._success, "LayerConfig commits through one ordinary Undo command");
+        const auto configured = handle.Resolve();
+        Require(configured->GetRecipe()->_records.size() == before_layer_recipe_size + 1u &&
+                configured->GetRecipe()->_records.back()->_kind == TerrainRecipeRecord::EKind::kLayerConfig &&
+                configured->GetData()._heights == before_layer_config->GetData()._heights &&
+                configured->GetData()._weights == before_layer_config->GetData()._weights &&
+                configured->GetData()._layers[1]._roughness == 0.37f && configured->GetData()._layers[1]._tile_size == 7.0f,
+                "LayerConfig changes only stable layer metadata and leaves height/paint bytes unchanged");
+        TerrainData configured_replay;
+        TerrainEditResult configured_result;
+        Vector<u8> configured_sidecar;
+        TerrainRecipe decoded_config;
+        Require(ReplayTerrainRecipe(*configured->GetRecipe(), configured_replay, configured_result, &error) &&
+                TerrainContentHash(configured_replay) == TerrainContentHash(configured->GetData()) &&
+                SerializeTerrainRecipeSidecar(*configured->GetRecipe(), configured_sidecar, &error) &&
+                DeserializeTerrainRecipeSidecar(configured_sidecar, decoded_config, &error),
+                "LayerConfig mixed Recipe serializes, reloads and reproduces the baked content hash");
+        Require(manager.Undo()._success && handle.Resolve()->GetRecipe()->_records.size() == before_layer_recipe_size &&
+                handle.Resolve()->GetData()._layers[1]._roughness == before_layer_config->GetData()._layers[1]._roughness &&
+                manager.Redo()._success && handle.Resolve()->GetData()._layers[1]._roughness == 0.37f &&
+                manager.Undo()._success && handle.Resolve()->GetRecipe()->_records.size() == before_layer_recipe_size,
+                "LayerConfig Undo and Redo restore complete metadata while retaining prior history state");
+        const u64 no_op_layer_revision = handle.GetRevision();
+        const size_t no_op_layer_history = manager.UndoCount();
+        TerrainEditSession no_op_layer(history);
+        const TerrainLayer unchanged_layer = handle.Resolve()->GetData()._layers[1];
+        Require(no_op_layer.Begin(guid, &error) && no_op_layer.ConfigureLayer(unchanged_layer._guid, unchanged_layer, &error) &&
+                no_op_layer.Commit()._success && handle.GetRevision() == no_op_layer_revision && manager.UndoCount() == no_op_layer_history,
+                "LayerConfig metadata no-op creates no publication or Undo command");
+
         Require(session.Begin(guid, &error), "begin cancellation preview");
         auto cancel_op = Operation(ETerrainOperation::kAddHeight, 3.0f);
         const auto cancel_before = handle.Resolve();
@@ -252,7 +345,9 @@ namespace
         const auto private_hash = TerrainContentHash(session.Working());
         Require(!session.Apply(std::span(&invalid, 1u), &error) && TerrainContentHash(session.Working()) == private_hash &&
                 handle.GetRevision() == cancel_revision, "invalid operation preserves private and published state");
-        auto duplicate = FlattenTerrainRecipe(session.Recipe())[0];
+        Vector<TerrainOperation> legacy_flattened_recipe;
+        Require(FlattenTerrainRecipe(session.Recipe(), legacy_flattened_recipe) && !legacy_flattened_recipe.empty(), "Flatten legacy operation Recipe");
+        auto duplicate = legacy_flattened_recipe[0];
         duplicate._enabled = true;
         duplicate._height = 7.0f;
         Require(!session.Apply(std::span(&duplicate, 1u), &error) && TerrainContentHash(session.Working()) == private_hash &&
@@ -440,6 +535,11 @@ namespace
                 first_preview._session_generation == 3u && first_preview._from_sequence == 0u && first_preview._sequence == 1u &&
                 first_preview._height_patches.size() == 1u && first_preview._weight_patches.empty(),
                 "first sample batch exports an owning sequenced height-only preview block");
+        TerrainRenderUpdate retry_preview;
+        Require(stroke.CollectPreviewUpdate(77u, 3u, retry_preview, &error) && retry_preview._sequence == first_preview._sequence &&
+                retry_preview._height_patches.front()._bytes == first_preview._height_patches.front()._bytes,
+                "unacknowledged preview collection preserves the exact packet for retry");
+        Require(stroke.AcknowledgePreviewUpdate(first_preview._sequence), "accepted first preview advances the stroke sequence");
         const auto &first_patch = first_preview._height_patches.front();
         Require(first_patch._row_pitch == (first_patch._rect._maximum.x - first_patch._rect._minimum.x) * sizeof(f32) &&
                 first_patch._bytes.size() == static_cast<size_t>(first_patch._row_pitch) *
@@ -452,6 +552,7 @@ namespace
         Require(stroke.CollectPreviewUpdate(77u, 3u, second_preview, &error) && second_preview._from_sequence == 1u &&
                 second_preview._sequence == 2u && second_preview._height_patches.size() == 1u,
                 "successive sample batches preserve a contiguous preview sequence");
+        Require(stroke.AcknowledgePreviewUpdate(second_preview._sequence), "accepted second preview clears its accumulated patches");
         u64 preview_sequence = 2u;
         for (u32 first_index = 0u; first_index < 198u; first_index += 10u)
         {
@@ -473,6 +574,7 @@ namespace
             Require(stroke.CollectPreviewUpdate(77u, 3u, preview, &error) && preview._from_sequence == preview_sequence &&
                     preview._sequence == ++preview_sequence,
                     "two-hundred-dab stroke preview sequence remains contiguous across frame batches");
+            Require(stroke.AcknowledgePreviewUpdate(preview._sequence), "accepted batched preview clears its pending dirty blocks");
         }
         const u64 expected_hash = TerrainContentHash(stroke.Working());
         Require(stroke.CommitStroke()._success, "commit the completed two-hundred-dab stroke batch once");
@@ -484,6 +586,106 @@ namespace
         Require(manager.Undo()._success && TerrainContentHash(resources.LoadSnapshot<TerrainAsset>(created._guid)->GetData()) == TerrainContentHash(base) &&
                 manager.Redo()._success && TerrainContentHash(resources.LoadSnapshot<TerrainAsset>(created._guid)->GetData()) == expected_hash,
                 "the live stroke owns exactly one reversible managed command");
+        manager.Clear();
+
+        TerrainEditSession brush(history);
+        TerrainBrushSettings brush_settings;
+        brush_settings._radius = 2.0f;
+        const TerrainStrokeSample brush_sample{{64.0f, 64.0f}, 1.0f / 60.0f, 0u};
+        const size_t previous_record_count = resources.LoadSnapshot<TerrainAsset>(created._guid)->GetRecipe()->_records.size();
+        Require(brush.Begin(created._guid, &error) && brush.BeginBrushStroke(brush_settings, &error) &&
+                brush.ApplyBrushStrokeSamples(std::span(&brush_sample, 1u), &error) &&
+                brush.Recipe()._records.size() == previous_record_count,
+                "interactive BrushStroke mutates private Working while keeping one pending record");
+        const u64 brush_hash = TerrainContentHash(brush.Working());
+        const auto *brush_working_heights = brush.Working()._heights.data();
+        Require(brush.CommitStroke()._success, "interactive BrushStroke commits through the existing managed Undo transaction");
+        Require(brush.IsActive() && brush.Working()._heights.data() == brush_working_heights && brush.Begin(created._guid, &error) &&
+                brush.Working()._heights.data() == brush_working_heights,
+                "a same-lineage next stroke reuses its private working height allocation");
+        Require(brush.BeginBrushStroke(brush_settings, &error) && brush.ApplyBrushStrokeSamples(std::span(&brush_sample, 1u), &error) &&
+                brush.CommitStroke()._success && brush.Working()._heights.data() == brush_working_heights,
+                "a second committed stroke appends through the cached Recipe context");
+        const u64 second_brush_hash = TerrainContentHash(brush.Working());
+        const auto brush_committed = resources.LoadSnapshot<TerrainAsset>(created._guid);
+        Require(brush_committed && brush_committed->GetRecipe()->_records.size() == previous_record_count + 2u &&
+                brush_committed->GetRecipe()->_records[previous_record_count]->_kind == TerrainRecipeRecord::EKind::kBrushStroke &&
+                brush_committed->GetRecipe()->_records[previous_record_count + 1u]->_kind == TerrainRecipeRecord::EKind::kBrushStroke &&
+                brush_committed->GetData()._heights.data() != brush_working_heights && TerrainContentHash(brush_committed->GetData()) == second_brush_hash,
+                "consecutive BrushStrokes persist as ordered typed Recipe records and publish immutable data");
+        Require(manager.Undo()._success && TerrainContentHash(resources.LoadSnapshot<TerrainAsset>(created._guid)->GetData()) == brush_hash &&
+                manager.Redo()._success && TerrainContentHash(resources.LoadSnapshot<TerrainAsset>(created._guid)->GetData()) == second_brush_hash,
+                "each cached BrushStroke commit owns one ordered Undo and Redo command");
+        manager.Clear();
+
+        brush_settings._strength = 0.0f;
+        Require(brush.Begin(created._guid, &error) && brush.BeginBrushStroke(brush_settings, &error) &&
+                brush.ApplyBrushStrokeSamples(std::span(&brush_sample, 1u), &error) && brush.CommitStroke()._success &&
+                manager.UndoCount() == 0u, "no-op BrushStroke commits without creating an Undo entry");
+        brush_settings._strength = 0.35f;
+        const auto before_cancel = resources.LoadSnapshot<TerrainAsset>(created._guid);
+        Require(brush.Begin(created._guid, &error) && brush.BeginBrushStroke(brush_settings, &error) &&
+                brush.ApplyBrushStrokeSamples(std::span(&brush_sample, 1u), &error), "prepare private BrushStroke for cancellation");
+        brush.Cancel();
+        Require(resources.LoadSnapshot<TerrainAsset>(created._guid) == before_cancel && manager.UndoCount() == 0u,
+                "cancelled BrushStroke preserves published snapshot and Undo history");
+
+        auto tiny_history = std::make_shared<TerrainHistoryBudget>();
+        tiny_history->_limit_bytes = 1u;
+        TerrainEditSession limited_brush(tiny_history);
+        bool marker_alive = false;
+        Require(manager.ExecuteCommand(std::make_unique<HistoryMarkerCommand>(marker_alive))._success,
+                "seed unrelated command before the hard Undo limit check");
+        const auto limited_before = resources.LoadSnapshot<TerrainAsset>(created._guid);
+        const u64 limited_revision = resources.GetHandle<TerrainAsset>(created._guid).GetRevision();
+        Require(limited_brush.Begin(created._guid, &error) && limited_brush.BeginBrushStroke(brush_settings, &error) &&
+                limited_brush.ApplyBrushStrokeSamples(std::span(&brush_sample, 1u), &error) &&
+                TerrainContentHash(limited_brush.Working()) != TerrainContentHash(limited_before->GetData()),
+                "Undo-over-budget BrushStroke remains a tracked private candidate after applying its sample");
+        const auto limited_commit = limited_brush.CommitStroke();
+        Require(!limited_commit._success && limited_commit._error_code == "terrain_history_budget" && marker_alive &&
+                manager.UndoCount() == 1u && resources.LoadSnapshot<TerrainAsset>(created._guid) == limited_before &&
+                resources.GetHandle<TerrainAsset>(created._guid).GetRevision() == limited_revision,
+                "Undo hard limit preserves published Terrain and unrelated Editor history");
+        limited_brush.Cancel();
+        Require(!limited_brush.IsActive() && resources.LoadSnapshot<TerrainAsset>(created._guid) == limited_before && marker_alive,
+                "cancelling the unpublishable BrushStroke discards its private candidate only");
+        manager.Clear();
+    }
+
+    void CheckLayerConfigPersistence()
+    {
+        auto &resources = AssetSystem::Get();
+        auto &manager = EditorCommandManager::Get();
+        manager.Clear();
+        TerrainData data;
+        String error;
+        Require(CreateFlatTerrain({129u, 129u}, {128.0f, 128.0f}, 0.0f, data, &error), "create LayerConfig persistence fixture");
+        data._layers.push_back({Guid::Generate(), "Persistence Layer"});
+        auto asset = MakeRef<TerrainAsset>("LayerConfigPersistence");
+        Require(asset->SetData(data, &error), "seal LayerConfig persistence Terrain");
+        const auto created = resources.Authoring().CreateAndSave("project://Terrain/LayerConfigPersistence.alasset", asset);
+        Require(created._success, "create and save LayerConfig persistence fixture");
+        auto history = std::make_shared<TerrainHistoryBudget>();
+        TerrainEditSession session(history);
+        auto updated = data._layers[1];
+        updated._name = "Persistence Layer Updated";
+        updated._tile_size = 9.0f;
+        Require(session.Begin(created._guid, &error) && session.ConfigureLayer(updated._guid, updated, &error) && session.Commit()._success,
+                "commit durable LayerConfig edit");
+        Require(session.Save(&error), "save LayerConfig manifest and content-addressed Recipe sidecar");
+        session.Cancel();
+        manager.Clear();
+        Require(resources.ReloadAsset(created._guid), "reload saved LayerConfig Terrain through the ordinary AssetSystem handler");
+        const auto reopened = resources.LoadSnapshot<TerrainAsset>(created._guid);
+        TerrainData replayed;
+        TerrainEditResult result;
+        Require(reopened && reopened->GetData()._layers[1]._name == "Persistence Layer Updated" &&
+                reopened->GetData()._layers[1]._tile_size == 9.0f && reopened->GetRecipe() &&
+                reopened->GetRecipe()->_records.back()->_kind == TerrainRecipeRecord::EKind::kLayerConfig &&
+                ReplayTerrainRecipe(*reopened->GetRecipe(), replayed, result, &error) &&
+                TerrainContentHash(replayed) == TerrainContentHash(reopened->GetData()),
+                "save/reload restores layer metadata and ordered Recipe replay hash");
         manager.Clear();
     }
 
@@ -738,6 +940,152 @@ namespace
         Require(bulk_handle.Resolve() == cancelled_before && bulk_handle.GetRevision() == cancelled_revision && manager.UndoCount() == 0u,
                 "cancelling an over-budget candidate leaves the published asset and history untouched");
     }
+
+    void CheckInteractiveCpuProfile(const Path &root)
+    {
+        auto &resources = AssetSystem::Get();
+        auto &manager = EditorCommandManager::Get();
+        const auto run_profile = [&](u32 resolution, const String &name)
+        {
+            TerrainData data;
+            String error;
+            Require(CreateFlatTerrain({resolution, resolution}, {static_cast<f32>(resolution - 1u),
+                    static_cast<f32>(resolution - 1u)}, 0.0f, data, &error),
+                    std::format("create {}-square interactive CPU profile fixture", resolution));
+            TerrainLayer paint_layer;
+            paint_layer._guid = Guid::Generate();
+            paint_layer._name = "Profile Paint";
+            const Guid paint_layer_guid = paint_layer._guid;
+            data._layers.push_back(std::move(paint_layer));
+            auto asset = MakeRef<TerrainAsset>(name);
+            Require(asset->SetData(std::move(data), &error), std::format("seal {}-square profile Terrain", resolution));
+            const auto created = resources.Authoring().Create("project://Terrain/" + name + ".alasset", asset, false);
+            Require(created._success, std::format("register {}-square profile Terrain", resolution));
+
+            auto history = std::make_shared<TerrainHistoryBudget>();
+            TerrainEditSession session(history);
+            Vector<f64> stroke_milliseconds;
+            Vector<f64> solver_milliseconds;
+            Vector<f64> packet_milliseconds;
+            Vector<f64> commit_milliseconds;
+            stroke_milliseconds.reserve(100u);
+            solver_milliseconds.reserve(100u);
+            packet_milliseconds.reserve(100u);
+            commit_milliseconds.reserve(100u);
+            u32 changed_strokes = 0u;
+            u32 sculpt_changes = 0u, smooth_changes = 0u, paint_changes = 0u;
+            u64 history_peak_bytes = 0u;
+            const f32 center = static_cast<f32>(resolution - 1u) * 0.5f;
+            const f32 offset = resolution == 1025u ? 2.0f : 1.0f;
+            const f32 *working_height_storage = nullptr;
+            const u8 *working_weight_storage = nullptr;
+            bool working_storage_stable = true;
+            for (u32 stroke_index = 0u; stroke_index < 100u; ++stroke_index)
+            {
+                const auto stroke_start = std::chrono::steady_clock::now();
+                if (!session.Begin(created._guid, &error))
+                    throw std::runtime_error("profile Begin failed: " + error);
+                if (!working_height_storage)
+                {
+                    working_height_storage = session.Working()._heights.data();
+                    working_weight_storage = session.Working()._weights.data();
+                }
+                working_storage_stable = working_storage_stable &&
+                    session.Working()._heights.data() == working_height_storage && session.Working()._weights.data() == working_weight_storage;
+                TerrainBrushSettings settings;
+                settings._radius = 8.0f;
+                settings._strength = 0.35f;
+                settings._height_rate = 12.0f;
+                settings._response_rate = 8.0f;
+                settings._smooth_radius = 2.0f;
+                settings._layer = paint_layer_guid;
+                const u32 tool_index = stroke_index % 3u;
+                settings._tool = tool_index == 0u ? ETerrainBrushTool::kSculpt :
+                    (tool_index == 1u ? ETerrainBrushTool::kSmooth : ETerrainBrushTool::kPaint);
+                if (!session.BeginBrushStroke(settings, &error))
+                    throw std::runtime_error("profile BeginBrushStroke failed: " + error);
+                const f32 x = center + static_cast<f32>(stroke_index % 10u) * offset - 4.5f * offset;
+                const f32 z = center + static_cast<f32>((stroke_index / 10u) % 10u) * offset - 4.5f * offset;
+                const TerrainStrokeSample sample{{x, z}, 1.0f / 60.0f, 0u};
+                auto phase_start = std::chrono::steady_clock::now();
+                if (!session.ApplyBrushStrokeSamples(std::span(&sample, 1u), &error))
+                    throw std::runtime_error("profile sample rejected: " + error);
+                const auto solver_done = std::chrono::steady_clock::now();
+                TerrainRenderUpdate preview;
+                if (!session.CollectPreviewUpdate(91u, 1u, preview, &error))
+                    throw std::runtime_error("profile preview packing failed: " + error);
+                if (!preview._asset_guid.IsEmpty())
+                {
+                    if (!session.AcknowledgePreviewUpdate(preview._sequence))
+                        throw std::runtime_error("profile preview acknowledgement failed");
+                }
+                const auto packet_done = std::chrono::steady_clock::now();
+                solver_milliseconds.push_back(std::chrono::duration<f64, std::milli>(solver_done - phase_start).count());
+                packet_milliseconds.push_back(std::chrono::duration<f64, std::milli>(packet_done - solver_done).count());
+                if (session.LastResult().Changed())
+                {
+                    ++changed_strokes;
+                    if (tool_index == 0u)
+                        ++sculpt_changes;
+                    else if (tool_index == 1u)
+                        ++smooth_changes;
+                    else
+                        ++paint_changes;
+                }
+                phase_start = std::chrono::steady_clock::now();
+                const auto commit = session.CommitStroke();
+                const auto commit_done = std::chrono::steady_clock::now();
+                if (!commit._success)
+                    throw std::runtime_error("profile commit rejected: " + commit._message);
+                commit_milliseconds.push_back(std::chrono::duration<f64, std::milli>(commit_done - phase_start).count());
+                stroke_milliseconds.push_back(std::chrono::duration<f64, std::milli>(commit_done - stroke_start).count());
+                history_peak_bytes = std::max(history_peak_bytes, history->_used_bytes);
+            }
+            const f64 first_stroke_ms = stroke_milliseconds.front();
+            Vector<f64> warmed_strokes(stroke_milliseconds.begin() + 1, stroke_milliseconds.end());
+            std::sort(stroke_milliseconds.begin(), stroke_milliseconds.end());
+            const auto percentile = [](Vector<f64> values, f64 p)
+            {
+                std::sort(values.begin(), values.end());
+                const size_t index = std::min(values.size() - 1u, static_cast<size_t>(std::ceil(p * values.size())) - 1u);
+                return values[index];
+            };
+            std::sort(warmed_strokes.begin(), warmed_strokes.end());
+            const u64 working_allocation_bytes = u64(resolution) * resolution * sizeof(f32) +
+                u64(resolution - 1u) * (resolution - 1u) * 4u;
+            Require(working_storage_stable, "100 same-lineage profile strokes retain the private height allocation");
+            Require(sculpt_changes > 0u && smooth_changes > 0u && paint_changes > 0u,
+                    "Sculpt, Smooth and Paint all change the profile fixture");
+            Require(changed_strokes > 0u && history_peak_bytes <= history->_limit_bytes,
+                    "100 mixed-tool profile strokes avoid rejection and remain within the shared history cap");
+            const String report = std::format(
+                "{{\"configuration\":\"DebugSmoke\",\"timing_scope\":\"TerrainEditSession CPU; no SceneView or GPU\","
+                "\"resolution\":{},\"stroke_count\":100,\"tool_mix\":[\"Sculpt\",\"Smooth\",\"Paint\"],"
+                "\"sample_count\":100,\"changed_strokes\":{},\"p50_ms\":{:.6f},\"p95_ms\":{:.6f},"
+                "\"p99_ms\":{:.6f},\"warm_p50_ms\":{:.6f},\"warm_p95_ms\":{:.6f},\"warm_p99_ms\":{:.6f},"
+                "\"solver_p95_ms\":{:.6f},\"packet_pack_p95_ms\":{:.6f},\"commit_p95_ms\":{:.6f},"
+                "\"first_stroke_ms\":{:.6f},\"working_allocation_bytes\":{},\"working_storage_stable\":{},"
+                "\"history_peak_bytes\":{},\"history_limit_bytes\":{}}}\n",
+                resolution, changed_strokes, percentile(stroke_milliseconds, 0.50), percentile(stroke_milliseconds, 0.95),
+                percentile(stroke_milliseconds, 0.99), percentile(warmed_strokes, 0.50), percentile(warmed_strokes, 0.95),
+                percentile(warmed_strokes, 0.99), percentile(solver_milliseconds, 0.95), percentile(packet_milliseconds, 0.95),
+                percentile(commit_milliseconds, 0.95), first_stroke_ms, working_allocation_bytes, working_storage_stable,
+                history_peak_bytes, history->_limit_bytes);
+            Write(root / ("interactive-cpu-profile-" + std::to_string(resolution) + ".json"), report);
+            std::cout << "METRIC terrain_interactive_cpu resolution=" << resolution << " strokes=100 samples=100 p50_ms=" <<
+                percentile(stroke_milliseconds, 0.50) << " p95_ms=" << percentile(stroke_milliseconds, 0.95) <<
+                " p99_ms=" << percentile(stroke_milliseconds, 0.99) << " warm_p95_ms=" << percentile(warmed_strokes, 0.95) <<
+                " solver_p95_ms=" << percentile(solver_milliseconds, 0.95) << " packet_p95_ms=" << percentile(packet_milliseconds, 0.95) <<
+                " commit_p95_ms=" << percentile(commit_milliseconds, 0.95) << " first_ms=" << first_stroke_ms <<
+                " working_bytes=" << working_allocation_bytes << " history_peak_bytes=" << history_peak_bytes <<
+                " changed=" << changed_strokes << '\n';
+            manager.Clear();
+            Require(history->_used_bytes == 0u, "profile history releases all retained edit data on clear");
+        };
+        manager.Clear();
+        run_profile(1025u, "InteractiveProfile1025");
+        run_profile(2049u, "InteractiveProfile2049");
+    }
 }
 
 int main(int argc, char **argv)
@@ -767,12 +1115,15 @@ int main(int argc, char **argv)
     String failure;
     try
     {
+        CheckTerrainStrokeSampler();
         Write(root / "EngineRes/assetdb.alasset", "{\"assets\":[]}");
         StartResources(root);
         CheckTransactions(root);
+        CheckLayerConfigPersistence();
         CheckStrokeBatch(root);
         CheckLegacyMaskMigration(root);
         CheckDefaultBudget(root);
+        CheckInteractiveCpuProfile(root);
         CheckDiscard(root);
     }
     catch (const std::exception &exception)

@@ -183,23 +183,26 @@ namespace Ailu
                 entries.push_back(std::move(entry));
             }
 
-            AssetQuery query;
-            query._domain = domain;
             Vector<AssetRecord> assets;
-            for (const AssetRecord &record : AssetSystem::Get().Database().Query(query))
+            if (!is_searching && !asset_directory.empty())
             {
-                if (record._sub_asset)
+                assets = AssetSystem::Get().Database().QueryDirectoryAssets(domain, asset_directory, false);
+            }
+            else
+            {
+                AssetQuery query;
+                query._domain = domain;
+                if (!asset_directory.empty())
+                    query._uri_prefix = NormalizeLogicalDirectoryPath(asset_directory);
+                AssetSystem::Get().Database().VisitTopLevel(query, [&](const AssetRecord &record)
                 {
-                    continue;
-                }
-                const String asset_dir = ExtractLogicalAssetDirectory(record._uri);
-                if (!IsAssetInDirectory(asset_dir, asset_directory, is_searching))
-                    continue;
-                if (is_searching && !ContainsSearchText(record._name, search_text) && !ContainsSearchText(record._uri, search_text))
-                {
-                    continue;
-                }
-                assets.push_back(record);
+                    const String asset_dir = ExtractLogicalAssetDirectory(record._uri);
+                    if (!IsAssetInDirectory(asset_dir, asset_directory, is_searching))
+                        return;
+                    if (is_searching && !ContainsSearchText(record._name, search_text) && !ContainsSearchText(record._uri, search_text))
+                        return;
+                    assets.push_back(record);
+                });
             }
             std::sort(assets.begin(), assets.end(), [](const AssetRecord &left, const AssetRecord &right)
             {

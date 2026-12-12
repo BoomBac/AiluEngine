@@ -91,6 +91,21 @@ namespace Ailu
         static void Initialize();
         static void Shutdown();
         static constexpr bool IsEngineProfilerEnabled() { return AILU_ENABLE_ENGINE_PROFILER != 0; }
+        static inline bool IsCpuProfileBlockActive() noexcept
+        {
+#if AILU_ENABLE_ENGINE_PROFILER
+            return true;
+#elif defined(TRACY_ENABLE)
+#if defined(TRACY_ON_DEMAND)
+            return tracy::GetProfiler().IsConnected();
+#else
+            return true;
+#endif
+#else
+            return false;
+#endif
+        }
+        static bool IsGpuProfileBlockActive() noexcept;
 
         u32 StartGpuProfile(Render::RHICommandBuffer *cmdList, const String &name);
         void EndGpuProfile(Render::RHICommandBuffer *cmdList, u32 idx);
@@ -128,6 +143,8 @@ namespace Ailu
         void StopRecord() { _is_start_record = false; };
         HashMap<String, f32> GetPassGPUTime() const
         {
+            if constexpr (!IsEngineProfilerEnabled())
+                return {};
             std::lock_guard<std::mutex> lock(_gpu_mutex);
             return _gpu_time;
         }
@@ -196,16 +213,24 @@ namespace Ailu
     #endif
     };
 
-#if AILU_ENABLE_ENGINE_PROFILER || TRACY_ENABLE
-    #define PROFILE_BLOCK_GPU(cmd, block_name) GpuProfileBlock AL_CONCAT(gpb_,__LINE__)(cmd,block_name);
+#if AILU_ENABLE_ENGINE_PROFILER || defined(TRACY_ENABLE)
+    #define PROFILE_BLOCK_GPU(cmd, block_name) \
+        std::optional<::Ailu::GpuProfileBlock> AL_CONCAT(gpb_, __LINE__); \
+        if (::Ailu::Profiler::IsGpuProfileBlockActive()) \
+            AL_CONCAT(gpb_, __LINE__).emplace(cmd, block_name);
     #if defined(TRACY_ENABLE) && AILU_TRACY_PROFILE_CALLSITE_SOURCE_LOCATION
         #define PROFILE_BLOCK_CPU(block_name) \
-            static constexpr tracy::SourceLocationData AL_CONCAT(s_tracy_cpu_profile_location_,TracyLine) { \
+            static constexpr tracy::SourceLocationData AL_CONCAT(s_tracy_cpu_profile_location_, TracyLine){ \
                 nullptr, TracyFunction, TracyFile, (uint32_t)TracyLine, 0}; \
-            CPUProfileBlock AL_CONCAT(cpb_,__LINE__)( \
-                block_name, &AL_CONCAT(s_tracy_cpu_profile_location_,TracyLine));
+            std::optional<::Ailu::CPUProfileBlock> AL_CONCAT(cpb_, __LINE__); \
+            if (::Ailu::Profiler::IsCpuProfileBlockActive()) \
+                AL_CONCAT(cpb_, __LINE__).emplace( \
+                    block_name, &AL_CONCAT(s_tracy_cpu_profile_location_, TracyLine));
     #else
-        #define PROFILE_BLOCK_CPU(block_name) CPUProfileBlock AL_CONCAT(cpb_,__LINE__)(block_name);
+        #define PROFILE_BLOCK_CPU(block_name) \
+            std::optional<::Ailu::CPUProfileBlock> AL_CONCAT(cpb_, __LINE__); \
+            if (::Ailu::Profiler::IsCpuProfileBlockActive()) \
+                AL_CONCAT(cpb_, __LINE__).emplace(block_name);
     #endif
 #else
     #define PROFILE_BLOCK_GPU(cmd, block_name)

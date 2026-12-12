@@ -4,6 +4,8 @@
 #include "Automation/AutomationCommand.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/AssetSystem.h"
+#include "Dock/DockManager.h"
+#include "Editors/TerrainAssetEditor.h"
 #include "Physics/3D/Physics3DSystem.h"
 #include "Render/RenderPipeline.h"
 #include "Render/Renderer.h"
@@ -134,15 +136,28 @@ namespace Ailu::Editor
                     terrain->SetFixedLodDebug(value - 1);
             }
         };
-        auto *open = AddButtonRow(context._content, "Authoring", "Open Terrain Editor");
-        open->Name("Terrain.Component.OpenEditor");
-        open->SetInteractiveEnabled(!_asset_guid.IsEmpty());
-        open->OnMouseClick() += [context](UI::UIEvent &event)
+        auto *edit = AddButtonRow(context._content, "Authoring", "Edit Terrain");
+        edit->Name("Terrain.Component.EditTerrain");
+        edit->SetInteractiveEnabled(!_asset_guid.IsEmpty());
+        edit->OnMouseClick() += [context](UI::UIEvent &event)
         {
             if (context._is_current && !context._is_current())
                 return;
             if (const auto *terrain = context.GetComponent<ECS::TerrainComponent>())
-                AssetEditorRegistry::Get().Open(terrain->_terrain.GetGuid());
+            {
+                const Guid guid = terrain->_terrain.GetGuid();
+                if (AssetEditorRegistry::Get().Open(guid))
+                {
+                    auto *dock = DockManager::Get().FindDockWindow([&guid](DockWindow *window)
+                    {
+                        const auto *asset_editor = dynamic_cast<const AssetEditor *>(window);
+                        return asset_editor != nullptr && asset_editor->GetAssetGuid() == guid;
+                    });
+                    auto *editor = dynamic_cast<TerrainAssetEditor *>(dock);
+                    if (editor != nullptr && context._scene != nullptr)
+                        editor->EnterEditMode(*context._scene, context._entity);
+                }
+            }
             event._is_handled = true;
         };
         auto *unique = AddButtonRow(context._content, "Shared Asset", "Make Unique");
@@ -201,7 +216,7 @@ namespace Ailu::Editor
                 dynamic_cast<UI::CheckBox *>(element) || dynamic_cast<UI::Button *>(element))
             {
                 const auto &name = element->Name();
-                element->SetInteractiveEnabled(name == "Terrain.Component.OpenEditor" ? !_asset_guid.IsEmpty() :
+                element->SetInteractiveEnabled(name == "Terrain.Component.EditTerrain" ? !_asset_guid.IsEmpty() :
                     editing && (name != "Terrain.Component.MakeUnique" || !_asset_guid.IsEmpty()));
             }
             for (const auto &child : element->GetChildren())

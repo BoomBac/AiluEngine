@@ -112,6 +112,8 @@ namespace Ailu::Render
         _bind_textures_by_id = std::move(other._bind_textures_by_id);
         _bind_buffers_by_id = std::move(other._bind_buffers_by_id);
         _common_uint_property = std::move(other._common_uint_property);
+        _common_uint_cache.clear();
+        _common_uint_cache_dirty = true;
         _common_float_property = std::move(other._common_float_property);
         _common_vector_property = std::move(other._common_vector_property);
         _cull_mode = other._cull_mode;
@@ -159,6 +161,8 @@ namespace Ailu::Render
         _all_keywords = other._all_keywords;
         _property_values = other._property_values;
         _common_uint_property = other._common_uint_property;
+        _common_uint_cache.clear();
+        _common_uint_cache_dirty = true;
         _common_float_property = other._common_float_property;
         _common_vector_property = other._common_vector_property;
         _cull_mode = other._cull_mode;
@@ -215,6 +219,8 @@ namespace Ailu::Render
         _bind_textures_by_id = std::move(other._bind_textures_by_id);
         _bind_buffers_by_id = std::move(other._bind_buffers_by_id);
         _common_uint_property = std::move(other._common_uint_property);
+        _common_uint_cache.clear();
+        _common_uint_cache_dirty = true;
         _common_float_property = std::move(other._common_float_property);
         _common_vector_property = std::move(other._common_vector_property);
         _cull_mode = other._cull_mode;
@@ -419,7 +425,8 @@ namespace Ailu::Render
                                                  const ShaderGlobalResourceSnapshot &global_resources,
                                                  const Vector<ResolvedCommandBinding> *command_resources,
                                                  CommandRenderingStatesData *statistics,
-                                                 u32 variant_override_hash, u64 slot_epoch, bool persistent_upload)
+                                                 u32 variant_override_hash, u64 slot_epoch, bool persistent_upload,
+                                                 const ResolvedCommandBinding *direct_per_obj_override)
     {
         if (_p_active_shader == nullptr || pass_index >= _pass_variants.size())
             return {};
@@ -531,30 +538,33 @@ namespace Ailu::Render
         const BindState &state = cache._state;
         Array<const ResolvedCommandBinding *, 32u> command_overrides{};
         u16 max_bind_slot = state._max_bind_slot;
+        const auto apply_command_override = [&](const ResolvedCommandBinding &resolved)
+        {
+            if (!resolved._is_ok || resolved._binding._resource == nullptr)
+                return;
+            const u16 slot = static_cast<u16>(resolved._bind_slot);
+            if (slot >= 32u) throw std::invalid_argument("Material command binding slot exceeds snapshot capacity");
+            const auto declaration_type = static_cast<EBindResDescType>(resolved._layout_type);
+            const bool raw_constant_buffer = resolved._binding._resource_type == EBindResDescType::kConstBufferRaw;
+            if ((raw_constant_buffer && declaration_type != EBindResDescType::kConstBuffer) ||
+                (!raw_constant_buffer && !IsShaderResourceTypeCompatible(resolved._binding._resource, declaration_type)))
+                throw std::invalid_argument("Material command resource type does not match shader reflection");
+            if (state._bind_res_priority[slot] > PipelineResource::kPriorityCmd)
+                return;
+            if ((command_overrides[slot] != nullptr || state._bind_res[slot] != nullptr) && statistics != nullptr)
+                ++statistics->PipelineResourceOverrideCount;
+            command_overrides[slot] = &resolved;
+            max_bind_slot = std::max<u16>(max_bind_slot, slot);
+        };
         if (command_resources != nullptr && !command_resources->empty())
         {
             for (const auto &resolved: *command_resources)
-            {
-                if (!resolved._is_ok || resolved._binding._resource == nullptr)
-                    continue;
-                const u16 slot = static_cast<u16>(resolved._bind_slot);
-                if (slot >= 32u) throw std::invalid_argument("Material command binding slot exceeds snapshot capacity");
-                const auto declaration_type = static_cast<EBindResDescType>(resolved._layout_type);
-                const bool raw_constant_buffer = resolved._binding._resource_type == EBindResDescType::kConstBufferRaw;
-                if ((raw_constant_buffer && declaration_type != EBindResDescType::kConstBuffer) ||
-                    (!raw_constant_buffer && !IsShaderResourceTypeCompatible(resolved._binding._resource, declaration_type)))
-                    throw std::invalid_argument("Material command resource type does not match shader reflection");
-                if (state._bind_res_priority[slot] > PipelineResource::kPriorityCmd)
-                    continue;
-                if ((command_overrides[slot] != nullptr || state._bind_res[slot] != nullptr) && statistics != nullptr)
-                    ++statistics->PipelineResourceOverrideCount;
-                command_overrides[slot] = &resolved;
-                max_bind_slot = std::max<u16>(max_bind_slot, slot);
-            }
+                apply_command_override(resolved);
         }
+        if (direct_per_obj_override != nullptr)
+            apply_command_override(*direct_per_obj_override);
 
         const bool is_ready = state._is_ready || _p_active_shader->GetVariantState(pass_index, variant_hash) == EShaderVariantState::kReady;
-        const auto &pass_variant = _p_active_shader->_passes[pass_index]._variants.at(variant_hash);
         // 材质属性块走已有的帧缓存：同材质 + 同 pass + 同帧 + 属性版本未变化时
         // 复用 CPU block 与 GPU 上传，不再每个 Draw 重新分配并 memcpy。
         // has_mat_slot 语义与修复前保持一致：只由 shader 的 per-material cbuffer 槽位决定，
@@ -589,10 +599,24 @@ namespace Ailu::Render
         draw_state._pass_index = pass_index;
         draw_state._variant_hash = variant_hash;
         draw_state._is_ready = is_ready;
-        RasterizerState raster_state = _p_active_shader->PipelineRasterizerState(pass_index);
-        raster_state._cull_mode = _cull_mode;
-        raster_state.Hash(RasterizerState::_s_hash_obj.GenHash(raster_state));
-        draw_state._raster_state_hash = raster_state.Hash();
+        const RasterizerState &shader_raster_state = _p_active_shader->PipelineRasterizerState(pass_index);
+        const u64 base_raster_hash = shader_raster_state.Hash();
+        if (cache._cached_raster_state_hash == 0u || cache._cached_raster_shader_id != _p_active_shader->ID() ||
+            cache._cached_base_raster_hash != base_raster_hash || cache._cached_cull_mode != _cull_mode)
+        {
+            u64 resolved_raster_hash = base_raster_hash;
+            if (resolved_raster_hash == 0u || shader_raster_state._cull_mode != _cull_mode)
+            {
+                RasterizerState raster_state = shader_raster_state;
+                raster_state._cull_mode = _cull_mode;
+                resolved_raster_hash = RasterizerState::_s_hash_obj.GenHash(raster_state);
+            }
+            cache._cached_raster_state_hash = resolved_raster_hash;
+            cache._cached_base_raster_hash = base_raster_hash;
+            cache._cached_raster_shader_id = _p_active_shader->ID();
+            cache._cached_cull_mode = _cull_mode;
+        }
+        draw_state._raster_state_hash = cache._cached_raster_state_hash;
         draw_state._stencil_ref = _p_active_shader->PipelineDepthStencilState(pass_index)._stencil_ref_value;
         draw_state._material_version = PropertyVersion();
         draw_state._material_binding_invalid_reasons = material_binding_invalid_reasons;
@@ -786,6 +810,7 @@ namespace Ailu::Render
         if (name == kCullModeKey)
             SetCullMode(static_cast<ECullMode>(value));
         _common_uint_property[name] = value;
+        _common_uint_cache_dirty = true;
         SetInt(ShaderPropertyRegistry::Get().Intern(name), value);
     }
 
@@ -928,6 +953,7 @@ namespace Ailu::Render
     void Material::SetCullMode(ECullMode mode)
     {
         _common_uint_property[kCullModeKey] = (u32) mode;
+        _common_uint_cache_dirty = true;
         _cull_mode = mode;
     }
     ECullMode Material::GetCullMode() const
@@ -1637,6 +1663,8 @@ namespace Ailu::Render
         _shadow_variant_cache.clear();
         for (auto &cache : _frame_property_block_cache)
             cache = {};
+        _common_uint_cache.clear();
+        _common_uint_cache_dirty = true;
     }
 
     void Material::SyncPropertyValue(ShaderPropertyId property_id)
@@ -1719,14 +1747,24 @@ namespace Ailu::Render
             };
             for (const auto &[property_id, value] : _property_values)
                 copy_value(property_id, value._data.data(), static_cast<u32>(value._data.size()));
-            for (const auto &[name, value] : _common_uint_property)
-                copy_value(ShaderPropertyRegistry::Get().Intern(name), &value, sizeof(value));
+            if (_common_uint_cache_dirty)
+            {
+                _common_uint_cache.clear();
+                _common_uint_cache.reserve(_common_uint_property.size());
+                for (const auto &[name, value] : _common_uint_property)
+                    _common_uint_cache.push_back({ShaderPropertyRegistry::Get().Intern(name), value});
+                _common_uint_cache_dirty = false;
+            }
+            for (const auto &entry : _common_uint_cache)
+                copy_value(entry._property_id, &entry._value, sizeof(entry._value));
             if (_is_standard_lit)
             {
                 // Standard Lit derives these GPU values; serialized authoring values must not overwrite them.
                 const u32 material_id = _material_id == EMaterialID::kChecker ? static_cast<u32>(_material_id) : 0u;
-                copy_value(ShaderPropertyRegistry::Get().Intern("_MaterialID"), &material_id, sizeof(material_id));
-                copy_value(ShaderPropertyRegistry::Get().Intern("_SamplerMask"), &_sampler_mask, sizeof(_sampler_mask));
+                static const ShaderPropertyId s_material_id_prop = ShaderPropertyRegistry::Get().Intern("_MaterialID");
+                static const ShaderPropertyId s_sampler_mask_prop = ShaderPropertyRegistry::Get().Intern("_SamplerMask");
+                copy_value(s_material_id_prop, &material_id, sizeof(material_id));
+                copy_value(s_sampler_mask_prop, &_sampler_mask, sizeof(_sampler_mask));
                 struct SamplerPropertyIds { ShaderPropertyId _texture; ShaderPropertyId _index; };
                 static const SamplerPropertyIds s_sampler_properties[]{
                     {ShaderPropertyRegistry::Get().Intern("_AlbedoTex"), ShaderPropertyRegistry::Get().Intern("_AlbedoTexSamplerIndex")},
@@ -1940,6 +1978,7 @@ namespace Ailu::Render
             return;
         _material_id = value;
         _common_uint_property["_MaterialID"] = (u32) _material_id;
+        _common_uint_cache_dirty = true;
         if (_standard_pass_index != static_cast<u16>(-1))
         {
             u32 id = _material_id == EMaterialID::kChecker ? static_cast<u32>(_material_id) : 0u;
@@ -1986,6 +2025,7 @@ namespace Ailu::Render
             _all_keywords.erase("ALPHA_TEST");
         _surface = value;
         _common_uint_property[kSurfaceKey] = static_cast<u32>(_surface);
+        _common_uint_cache_dirty = true;
         Construct(false);
         if (value == ESurfaceType::kOpaque)
             _render_queue = Shader::kRenderQueueOpaque;

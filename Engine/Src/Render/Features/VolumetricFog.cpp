@@ -69,17 +69,132 @@ namespace Ailu
                 texture->Apply();
                 return texture;
             }
+
+            struct VolumetricFogPropertyIds
+            {
+                ShaderPropertyId _blue_noise = kInvalidShaderPropertyId;
+                ShaderPropertyId _local_fog_volumes = kInvalidShaderPropertyId;
+                ShaderPropertyId _local_fog_count = kInvalidShaderPropertyId;
+                ShaderPropertyId _matrix_iv = kInvalidShaderPropertyId;
+                ShaderPropertyId _matrix_ip = kInvalidShaderPropertyId;
+                ShaderPropertyId _matrix_pre_v = kInvalidShaderPropertyId;
+                ShaderPropertyId _matrix_pre_p = kInvalidShaderPropertyId;
+                ShaderPropertyId _cam_near = kInvalidShaderPropertyId;
+                ShaderPropertyId _cam_far = kInvalidShaderPropertyId;
+                ShaderPropertyId _prev_cam_near = kInvalidShaderPropertyId;
+                ShaderPropertyId _prev_cam_far = kInvalidShaderPropertyId;
+                ShaderPropertyId _temporal_reprojection = kInvalidShaderPropertyId;
+                ShaderPropertyId _has_main_light_shadow = kInvalidShaderPropertyId;
+                ShaderPropertyId _has_spot_light_shadow = kInvalidShaderPropertyId;
+                ShaderPropertyId _has_point_light_shadow = kInvalidShaderPropertyId;
+                ShaderPropertyId _point_light_shadow_maps = kInvalidShaderPropertyId;
+                ShaderPropertyId _add_light_shadow_maps = kInvalidShaderPropertyId;
+                ShaderPropertyId _main_light_shadow_map = kInvalidShaderPropertyId;
+                ShaderPropertyId _has_environment_sh = kInvalidShaderPropertyId;
+                ShaderPropertyId _environment_intensity = kInvalidShaderPropertyId;
+                ShaderPropertyId _cam_pos = kInvalidShaderPropertyId;
+                ShaderPropertyId _volumetric_light = kInvalidShaderPropertyId;
+                ShaderPropertyId _history_volumetric_light = kInvalidShaderPropertyId;
+                ShaderPropertyId _environment_sh = kInvalidShaderPropertyId;
+                ShaderPropertyId _fog_medium = kInvalidShaderPropertyId;
+                ShaderPropertyId _local_light_index = kInvalidShaderPropertyId;
+                ShaderPropertyId _local_light_type = kInvalidShaderPropertyId;
+                ShaderPropertyId _bounds_min = kInvalidShaderPropertyId;
+                ShaderPropertyId _bounds_size = kInvalidShaderPropertyId;
+                ShaderPropertyId _fog_accum = kInvalidShaderPropertyId;
+                ShaderPropertyId _grid_num = kInvalidShaderPropertyId;
+                ShaderPropertyId _debug_extinction = kInvalidShaderPropertyId;
+                ShaderPropertyId _voxel_src = kInvalidShaderPropertyId;
+                ShaderPropertyId _volumetric_fog_accum = kInvalidShaderPropertyId;
+                ShaderPropertyId _camera_depth_texture = kInvalidShaderPropertyId;
+                ShaderPropertyId _fog_far = kInvalidShaderPropertyId;
+                ShaderPropertyId _fog_density = kInvalidShaderPropertyId;
+                ShaderPropertyId _fog_height = kInvalidShaderPropertyId;
+                ShaderPropertyId _height_falloff = kInvalidShaderPropertyId;
+                ShaderPropertyId _temporal_current_weight = kInvalidShaderPropertyId;
+                ShaderPropertyId _intensity = kInvalidShaderPropertyId;
+                ShaderPropertyId _ambient_intensity = kInvalidShaderPropertyId;
+                ShaderPropertyId _g = kInvalidShaderPropertyId;
+                ShaderPropertyId _jitter_scale = kInvalidShaderPropertyId;
+                ShaderPropertyId _local_light_intensity = kInvalidShaderPropertyId;
+                ShaderPropertyId _local_light_supersampling = kInvalidShaderPropertyId;
+                ShaderPropertyId _medium_debug_mode = kInvalidShaderPropertyId;
+                ShaderPropertyId _local_lights_enabled = kInvalidShaderPropertyId;
+                ShaderPropertyId _local_light_shadows = kInvalidShaderPropertyId;
+
+                static const VolumetricFogPropertyIds &Get()
+                {
+                    static const VolumetricFogPropertyIds s_ids = []()
+                    {
+                        auto &registry = ShaderPropertyRegistry::Get();
+                        VolumetricFogPropertyIds ids;
+                        ids._blue_noise = registry.Intern("_BlueNoise");
+                        ids._local_fog_volumes = registry.Intern("_LocalFogVolumes");
+                        ids._local_fog_count = registry.Intern("_local_fog_count");
+                        ids._matrix_iv = registry.Intern("_matrix_iv");
+                        ids._matrix_ip = registry.Intern("_matrix_ip");
+                        ids._matrix_pre_v = registry.Intern("_matrix_pre_v");
+                        ids._matrix_pre_p = registry.Intern("_matrix_pre_p");
+                        ids._cam_near = registry.Intern("_cam_near");
+                        ids._cam_far = registry.Intern("_cam_far");
+                        ids._prev_cam_near = registry.Intern("_prev_cam_near");
+                        ids._prev_cam_far = registry.Intern("_prev_cam_far");
+                        ids._temporal_reprojection = registry.Intern("_temporal_reprojection");
+                        ids._has_main_light_shadow = registry.Intern("_has_main_light_shadow");
+                        ids._has_spot_light_shadow = registry.Intern("_has_spot_light_shadow");
+                        ids._has_point_light_shadow = registry.Intern("_has_point_light_shadow");
+                        ids._point_light_shadow_maps = registry.Intern("_PointLightShadowMaps");
+                        ids._add_light_shadow_maps = registry.Intern("_AddLightShadowMaps");
+                        ids._main_light_shadow_map = registry.Intern(RenderResourceName::kMainLightShadowMap);
+                        ids._has_environment_sh = registry.Intern("_has_environment_sh");
+                        ids._environment_intensity = registry.Intern("_environment_intensity");
+                        ids._cam_pos = registry.Intern("_cam_pos");
+                        ids._volumetric_light = registry.Intern("_VolumetricLight");
+                        ids._history_volumetric_light = registry.Intern("_History_VolumetricLight");
+                        ids._environment_sh = registry.Intern("g_environment_sh");
+                        ids._fog_medium = registry.Intern("_FogMedium");
+                        ids._local_light_index = registry.Intern("_local_light_index");
+                        ids._local_light_type = registry.Intern("_local_light_type");
+                        ids._bounds_min = registry.Intern("_bounds_min");
+                        ids._bounds_size = registry.Intern("_bounds_size");
+                        ids._fog_accum = registry.Intern("_FogAccum");
+                        ids._grid_num = registry.Intern("_GridNum");
+                        ids._debug_extinction = registry.Intern("_DebugExtinction");
+                        ids._voxel_src = registry.Intern("_VoxelSrc");
+                        ids._volumetric_fog_accum = registry.Intern("_VolumetricFogAccum");
+                        ids._camera_depth_texture = registry.Intern("_CameraDepthTexture");
+                        ids._fog_far = registry.Intern("_fog_far");
+                        ids._fog_density = registry.Intern("_FogDensity");
+                        ids._fog_height = registry.Intern("_fog_height");
+                        ids._height_falloff = registry.Intern("_height_falloff");
+                        ids._temporal_current_weight = registry.Intern("_temporal_current_weight");
+                        ids._intensity = registry.Intern("_intensity");
+                        ids._ambient_intensity = registry.Intern("_ambient_intensity");
+                        ids._g = registry.Intern("_g");
+                        ids._jitter_scale = registry.Intern("_jitter_scale");
+                        ids._local_light_intensity = registry.Intern("_local_light_intensity");
+                        ids._local_light_supersampling = registry.Intern("_local_light_supersampling");
+                        ids._medium_debug_mode = registry.Intern("_medium_debug_mode");
+                        ids._local_lights_enabled = registry.Intern("_local_lights_enabled");
+                        ids._local_light_shadows = registry.Intern("_local_light_shadows");
+                        return ids;
+                    }();
+                    return s_ids;
+                }
+            };
         }
 
         #pragma region VolumetricFogPass
         VolumetricFogPass::VolumetricFogPass()
         {
             _event = ERenderPassEvent::kAfterDeferedLighting;
+            const auto &props = VolumetricFogPropertyIds::Get();
+            _blue_noise_handle = AssetSystem::Get().GetHandle<Texture2D>(EnginePath::kEngineTexturePath + "blue_noise.alasset");
             _debug_material =
                     MakeRef<Material>(AssetSystem::Get().LoadSnapshot<Shader>("Shaders/hlsl/voxel_drawer.alasset").get(),
                                       "VolumeRayDebugLineMat");
-            _debug_material->SetVector("_GridNum", Vector4Int(8,8,8,0));
-            _debug_material->SetFloat("_DebugExtinction", 0.0f);
+            _debug_material->SetVector(props._grid_num, Vector4Int(8,8,8,0));
+            _debug_material->SetFloat(props._debug_extinction, 0.0f);
         }
         VolumetricFogPass::~VolumetricFogPass()
         {
@@ -131,14 +246,35 @@ namespace Ailu
                 auto *volumes = graph.Resolve<GPUBuffer>(volume_handle);
                 if (volumes == nullptr || !volumes->IsReady())
                     return;
-                auto blue_noise = AssetSystem::Get().GetHandle<Texture2D>(EnginePath::kEngineTexturePath + "blue_noise.alasset").ResolveMutableSnapshot();
+                if (!_blue_noise_handle.IsValid())
+                    _blue_noise_handle = AssetSystem::Get().GetHandle<Texture2D>(EnginePath::kEngineTexturePath + "blue_noise.alasset");
+                auto blue_noise = _blue_noise_handle.ResolveMutableSnapshot();
                 if (blue_noise == nullptr || !blue_noise->IsReady())
                     return;
-                volumetric_fog_snapshot->SetTexture(_light_injection_kernel, "_BlueNoise", blue_noise.get());
-                volumetric_fog_snapshot->SetBuffer(_light_injection_kernel, "_LocalFogVolumes", volumes);
-                volumetric_fog_snapshot->SetInt("_local_fog_count", _local_fog_count);
+                const auto &props = VolumetricFogPropertyIds::Get();
+                volumetric_fog_snapshot->SetTexture(_light_injection_kernel, props._blue_noise, blue_noise.get());
+                volumetric_fog_snapshot->SetBuffer(_light_injection_kernel, props._local_fog_volumes, volumes);
+                volumetric_fog_snapshot->SetInt(props._local_fog_count, _local_fog_count);
                 const Camera *cam = data._view._camera;
-                auto *scene_data = ConstantBuffer::As<CBufferPerSceneData>(data._view._p_per_scene_cbuf);
+                const auto *scene_data = ConstantBuffer::As<CBufferPerSceneData>(data._view._p_per_scene_cbuf);
+                // Copy active light slices out of write-combined upload memory once so hashing and froxel bounds read cached stack memory.
+                Vector4f active_light_count = Vector4f::kZero;
+                std::array<ShaderDirectionalAndPointLightData, kMaxPointLight> point_lights;
+                std::array<ShaderSpotlLightData, kMaxSpotLight> spot_lights;
+                u32 point_count = 0u;
+                u32 spot_count = 0u;
+                if (scene_data != nullptr)
+                {
+                    std::memcpy(&active_light_count, &scene_data->_ActiveLightCount, sizeof(active_light_count));
+                    point_count = std::min(static_cast<u32>(point_lights.size()), static_cast<u32>(active_light_count.y));
+                    spot_count = std::min(static_cast<u32>(spot_lights.size()), static_cast<u32>(active_light_count.z));
+                    if (point_count > 0u)
+                        std::memcpy(point_lights.data(), scene_data->_PointLights,
+                                    point_count * sizeof(ShaderDirectionalAndPointLightData));
+                    if (spot_count > 0u)
+                        std::memcpy(spot_lights.data(), scene_data->_SpotLights,
+                                    spot_count * sizeof(ShaderSpotlLightData));
+                }
                 u64 lighting_signature = Hash::kFnv1a64OffsetBasis;
                 const auto hash_bytes = [&lighting_signature](const void *value, size_t size)
                 {
@@ -148,14 +284,10 @@ namespace Ailu
                 hash_bytes(&_max_local_lights, sizeof(_max_local_lights));
                 if (scene_data != nullptr)
                 {
-                    const u32 point_count = std::min(static_cast<u32>(std::size(scene_data->_PointLights)),
-                                                     u32(scene_data->_ActiveLightCount.y));
-                    const u32 spot_count = std::min(static_cast<u32>(std::size(scene_data->_SpotLights)),
-                                                    u32(scene_data->_ActiveLightCount.z));
                     hash_bytes(&point_count, sizeof(point_count));
                     hash_bytes(&spot_count, sizeof(spot_count));
-                    hash_bytes(scene_data->_PointLights, point_count * sizeof(ShaderDirectionalAndPointLightData));
-                    hash_bytes(scene_data->_SpotLights, spot_count * sizeof(ShaderSpotlLightData));
+                    hash_bytes(point_lights.data(), point_count * sizeof(ShaderDirectionalAndPointLightData));
+                    hash_bytes(spot_lights.data(), spot_count * sizeof(ShaderSpotlLightData));
                     const bool overflow = _local_lights_enabled && point_count + spot_count > _max_local_lights;
                     if (overflow && !_local_light_overflow)
                         LOG_WARNING("[VolumetricFog] {} punctual lights exceed cap {}; truncating",
@@ -171,71 +303,70 @@ namespace Ailu
                                            ? graph.Resolve<GPUBuffer>(environment_sh_handle)
                                            : nullptr;
                 const f32 fog_far = std::max(cam->Near() * 1.001f, std::min(cam->Far(), _fog_distance));
-                volumetric_fog_snapshot->SetMatrix("_matrix_iv",MatrixInverse(cam->GetView()));
-                volumetric_fog_snapshot->SetMatrix("_matrix_ip",MatrixInverse(cam->GetProjNoJitter()));
+                volumetric_fog_snapshot->SetMatrix(props._matrix_iv, MatrixInverse(cam->GetView()));
+                volumetric_fog_snapshot->SetMatrix(props._matrix_ip, MatrixInverse(cam->GetProjNoJitter()));
                 const VolumetricFogHistory empty_history;
                 const auto &history = _history_state != nullptr ? *_history_state : empty_history;
-                volumetric_fog_snapshot->SetMatrix("_matrix_pre_v", history._prev_view);
-                volumetric_fog_snapshot->SetMatrix("_matrix_pre_p", history._prev_proj);
-                volumetric_fog_snapshot->SetFloat("_cam_near", cam->Near());
-                volumetric_fog_snapshot->SetFloat("_cam_far", fog_far);
-                volumetric_fog_snapshot->SetFloat("_prev_cam_near", history._prev_near);
-                volumetric_fog_snapshot->SetFloat("_prev_cam_far", history._prev_far);
-                volumetric_fog_snapshot->SetBool("_temporal_reprojection", _temporal_reprojection && _history_valid);
-                volumetric_fog_snapshot->SetBool("_has_main_light_shadow", shadow_handle.IsValid());
-                volumetric_fog_snapshot->SetBool("_has_spot_light_shadow", spot_shadow_handle.IsValid());
-                volumetric_fog_snapshot->SetBool("_has_point_light_shadow", point_shadow_handle.IsValid());
+                volumetric_fog_snapshot->SetMatrix(props._matrix_pre_v, history._prev_view);
+                volumetric_fog_snapshot->SetMatrix(props._matrix_pre_p, history._prev_proj);
+                volumetric_fog_snapshot->SetFloat(props._cam_near, cam->Near());
+                volumetric_fog_snapshot->SetFloat(props._cam_far, fog_far);
+                volumetric_fog_snapshot->SetFloat(props._prev_cam_near, history._prev_near);
+                volumetric_fog_snapshot->SetFloat(props._prev_cam_far, history._prev_far);
+                volumetric_fog_snapshot->SetBool(props._temporal_reprojection, _temporal_reprojection && _history_valid);
+                volumetric_fog_snapshot->SetBool(props._has_main_light_shadow, shadow_handle.IsValid());
+                volumetric_fog_snapshot->SetBool(props._has_spot_light_shadow, spot_shadow_handle.IsValid());
+                volumetric_fog_snapshot->SetBool(props._has_point_light_shadow, point_shadow_handle.IsValid());
                 if (point_shadow_handle.IsValid())
-                    volumetric_fog_snapshot->SetTexture(_light_injection_kernel, "_PointLightShadowMaps",
+                    volumetric_fog_snapshot->SetTexture(_light_injection_kernel, props._point_light_shadow_maps,
                         graph.Resolve<Texture>(point_shadow_handle));
                 if (spot_shadow_handle.IsValid())
-                    volumetric_fog_snapshot->SetTexture(_light_injection_kernel, "_AddLightShadowMaps",
+                    volumetric_fog_snapshot->SetTexture(_light_injection_kernel, props._add_light_shadow_maps,
                         graph.Resolve<Texture>(spot_shadow_handle));
-                volumetric_fog_snapshot->SetBool("_has_environment_sh", environment_sh != nullptr);
-                volumetric_fog_snapshot->SetFloat("_environment_intensity", _environment_intensity);
-                volumetric_fog_snapshot->SetVector("_cam_pos", cam->Position());
+                volumetric_fog_snapshot->SetBool(props._has_environment_sh, environment_sh != nullptr);
+                volumetric_fog_snapshot->SetFloat(props._environment_intensity, _environment_intensity);
+                volumetric_fog_snapshot->SetVector(props._cam_pos, cam->Position());
                 //_volumetric_fog->SetVector("_zmax_uv_scale", maxz_sample_uv_scale);
-                volumetric_fog_snapshot->SetTexture(_light_injection_kernel, "_VolumetricLight", cur_light);
-                volumetric_fog_snapshot->SetTexture(_light_injection_kernel, "_History_VolumetricLight", history_light);
+                volumetric_fog_snapshot->SetTexture(_light_injection_kernel, props._volumetric_light, cur_light);
+                volumetric_fog_snapshot->SetTexture(_light_injection_kernel, props._history_volumetric_light, history_light);
                 if (shadow_handle.IsValid())
-                    volumetric_fog_snapshot->SetTexture(_light_injection_kernel, RenderResourceName::kMainLightShadowMap,
+                    volumetric_fog_snapshot->SetTexture(_light_injection_kernel, props._main_light_shadow_map,
                                                  main_light_shadow_map);
                 if (environment_sh != nullptr)
-                    volumetric_fog_snapshot->SetBuffer(_light_injection_kernel, "g_environment_sh", environment_sh);
+                    volumetric_fog_snapshot->SetBuffer(_light_injection_kernel, props._environment_sh, environment_sh);
                 auto [x,y,z] = volumetric_fog_snapshot->CalculateDispatchNum(_light_injection_kernel, cur_light->Width(),
                                                                       cur_light->Height(), cur_light->Depth());
-                volumetric_fog_snapshot->SetTexture(_light_injection_kernel, "_FogMedium", medium_texture);
+                volumetric_fog_snapshot->SetTexture(_light_injection_kernel, props._fog_medium, medium_texture);
                 cmd->Dispatch(volumetric_fog_snapshot.get(), _light_injection_kernel, x, y, z);
                 cmd->UavBarrier(medium_texture);
                 cmd->UavBarrier(cur_light);
-                volumetric_fog_snapshot->SetTexture(_local_light_kernel, "_FogMedium", medium_texture);
-                volumetric_fog_snapshot->SetTexture(_local_light_kernel, "_VolumetricLight", cur_light);
-                volumetric_fog_snapshot->SetTexture(_local_light_kernel, "_BlueNoise",
-                    blue_noise.get());
+                volumetric_fog_snapshot->SetTexture(_local_light_kernel, props._fog_medium, medium_texture);
+                volumetric_fog_snapshot->SetTexture(_local_light_kernel, props._volumetric_light, cur_light);
+                volumetric_fog_snapshot->SetTexture(_local_light_kernel, props._blue_noise, blue_noise.get());
                 if (spot_shadow_handle.IsValid())
-                    volumetric_fog_snapshot->SetTexture(_local_light_kernel, "_AddLightShadowMaps",
+                    volumetric_fog_snapshot->SetTexture(_local_light_kernel, props._add_light_shadow_maps,
                         graph.Resolve<Texture>(spot_shadow_handle));
                 if (point_shadow_handle.IsValid())
-                    volumetric_fog_snapshot->SetTexture(_local_light_kernel, "_PointLightShadowMaps",
+                    volumetric_fog_snapshot->SetTexture(_local_light_kernel, props._point_light_shadow_maps,
                         graph.Resolve<Texture>(point_shadow_handle));
                 _local_light_count = 0u;
                 _local_light_froxel_count = 0u;
                 cmd->BeginProfiler("VolumetricFog_LocalLights");
                 if (_local_lights_enabled && scene_data != nullptr)
                 {
+                    Vector<i32> bounds_min_vec(4u, 0);
+                    Vector<i32> bounds_size_vec(4u, 0);
+                    const std::array<u32, 2> counts{point_count, spot_count};
                     for (u32 light_type = 0u; light_type < 2u; ++light_type)
                     {
-                        const u32 capacity = static_cast<u32>(light_type == 0u
-                            ? std::size(scene_data->_PointLights)
-                            : std::size(scene_data->_SpotLights));
-                        const u32 count = std::min(capacity, u32(scene_data->_ActiveLightCount[light_type + 1u]));
+                        const u32 count = counts[light_type];
                         for (u32 light_index = 0u; light_index < count && _local_light_count < _max_local_lights;
                              ++light_index)
                         {
-                            const auto position = light_type == 0u ? scene_data->_PointLights[light_index]._LightPos
-                                : scene_data->_SpotLights[light_index]._LightPos;
-                            const f32 range = light_type == 0u ? scene_data->_PointLights[light_index]._LightParam0
-                                : scene_data->_SpotLights[light_index]._Rdius;
+                            const auto position = light_type == 0u ? point_lights[light_index]._LightPos
+                                : spot_lights[light_index]._LightPos;
+                            const f32 range = light_type == 0u ? point_lights[light_index]._LightParam0
+                                : spot_lights[light_index]._Rdius;
                             const auto bounds = _bounded_local_lights
                                 ? CalculateFroxelBounds(position, range, cam->GetView(), cam->GetProjNoJitter(),
                                     cam->Near(), fog_far, _voxel_num)
@@ -245,11 +376,16 @@ namespace Ailu
                             if (bounds.IsEmpty())
                                 continue;
                             const auto size = bounds._max - bounds._min;
-                            volumetric_fog_snapshot->SetInt("_local_light_index", light_index);
-                            volumetric_fog_snapshot->SetInt("_local_light_type", light_type);
-                            volumetric_fog_snapshot->SetInts("_bounds_min",
-                                {i32(bounds._min.x), i32(bounds._min.y), i32(bounds._min.z), 0});
-                            volumetric_fog_snapshot->SetInts("_bounds_size", {i32(size.x), i32(size.y), i32(size.z), 0});
+                            bounds_min_vec[0] = static_cast<i32>(bounds._min.x);
+                            bounds_min_vec[1] = static_cast<i32>(bounds._min.y);
+                            bounds_min_vec[2] = static_cast<i32>(bounds._min.z);
+                            bounds_size_vec[0] = static_cast<i32>(size.x);
+                            bounds_size_vec[1] = static_cast<i32>(size.y);
+                            bounds_size_vec[2] = static_cast<i32>(size.z);
+                            volumetric_fog_snapshot->SetInt(props._local_light_index, light_index);
+                            volumetric_fog_snapshot->SetInt(props._local_light_type, light_type);
+                            volumetric_fog_snapshot->SetInts(props._bounds_min, bounds_min_vec);
+                            volumetric_fog_snapshot->SetInts(props._bounds_size, bounds_size_vec);
                             const auto [lx, ly, lz] = volumetric_fog_snapshot->CalculateDispatchNum(_local_light_kernel,
                                 size.x, size.y, size.z);
                             cmd->Dispatch(volumetric_fog_snapshot.get(), _local_light_kernel, lx, ly, lz);
@@ -262,8 +398,8 @@ namespace Ailu
                 if (_temporal_reprojection && _history_valid)
                 {
                     const auto volumetric_fog_snapshot = _volumetric_fog.Get();
-                    volumetric_fog_snapshot->SetTexture(_temporal_kernel, "_VolumetricLight", cur_light);
-                    volumetric_fog_snapshot->SetTexture(_temporal_kernel, "_History_VolumetricLight", history_light);
+                    volumetric_fog_snapshot->SetTexture(_temporal_kernel, props._volumetric_light, cur_light);
+                    volumetric_fog_snapshot->SetTexture(_temporal_kernel, props._history_volumetric_light, history_light);
                     const auto [tx, ty, tz] = volumetric_fog_snapshot->CalculateDispatchNum(_temporal_kernel,
                         _voxel_num.x, _voxel_num.y, _voxel_num.z);
                     cmd->Dispatch(volumetric_fog_snapshot.get(), _temporal_kernel, tx, ty, tz);
@@ -302,8 +438,9 @@ namespace Ailu
                 // _volumetric_fog->SetFloat("_cam_near", cam->Near());
                 // _volumetric_fog->SetFloat("_cam_far", cam->Far());
                 // _volumetric_fog->SetVector("_cam_pos", cam->Position());
-                volumetric_fog_snapshot->SetTexture(_light_integration_kernel, "_VolumetricLight", cur_light);
-                volumetric_fog_snapshot->SetTexture(_light_integration_kernel, "_FogAccum", accum_tex);
+                const auto &props = VolumetricFogPropertyIds::Get();
+                volumetric_fog_snapshot->SetTexture(_light_integration_kernel, props._volumetric_light, cur_light);
+                volumetric_fog_snapshot->SetTexture(_light_integration_kernel, props._fog_accum, accum_tex);
                 auto [x,y,z] = volumetric_fog_snapshot->CalculateDispatchNum(_light_integration_kernel, cur_light->Width(), cur_light->Height(), cur_light->Depth());
                 cmd->Dispatch(volumetric_fog_snapshot.get(), _light_integration_kernel, x, y, 1);
             });
@@ -325,9 +462,10 @@ namespace Ailu
                     auto w = cur_light->Width();
                     auto h = cur_light->Height();
                     auto d = cur_light->Depth();
-                    _debug_material->SetVector("_GridNum", Vector4Int(w,h,d,1));
-                    _debug_material->SetFloat("_DebugExtinction", _debug_extinction ? 1.0f : 0.0f);
-                    _debug_material->SetTexture("_VoxelSrc", cur_light);
+                    const auto &props = VolumetricFogPropertyIds::Get();
+                    _debug_material->SetVector(props._grid_num, Vector4Int(w,h,d,1));
+                    _debug_material->SetFloat(props._debug_extinction, _debug_extinction ? 1.0f : 0.0f);
+                    _debug_material->SetTexture(props._voxel_src, cur_light);
                     cmd->SetRenderTarget(data._rg_handles._color_target,data._rg_handles._depth_target);
                     cmd->DrawProcedural(_debug_material.get(), 1u, 2u,w*h*d);
                 });
@@ -360,10 +498,11 @@ namespace Ailu
                                                                              EResourceUsage::kWriteRTV);
             }, [this, fog_handle, depth_handle](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
             {
-                _composite_material->SetTexture("_VolumetricFogAccum", graph.Resolve<Texture>(fog_handle));
-                _composite_material->SetTexture("_CameraDepthTexture", graph.Resolve<Texture>(depth_handle));
+                const auto &props = VolumetricFogPropertyIds::Get();
+                _composite_material->SetTexture(props._volumetric_fog_accum, graph.Resolve<Texture>(fog_handle));
+                _composite_material->SetTexture(props._camera_depth_texture, graph.Resolve<Texture>(depth_handle));
                 const auto *cam = data._view._camera;
-                _composite_material->SetFloat("_fog_far", std::max(cam->Near() * 1.001f,
+                _composite_material->SetFloat(props._fog_far, std::max(cam->Near() * 1.001f,
                                                                   std::min(cam->Far(), _fog_distance)));
                 cmd->SetRenderTargetLoadAction(data._rg_handles._color_target, ELoadStoreAction::kLoad);
                 cmd->SetRenderTarget(data._rg_handles._color_target);
@@ -572,20 +711,21 @@ namespace Ailu
                     entry.second._valid = false;
                 _previous_fog_settings = fog_settings;
             }
+            const auto &props = VolumetricFogPropertyIds::Get();
             const auto volumetric_fog_cs_snapshot = _volumetric_fog_cs.Get();
-            volumetric_fog_cs_snapshot->SetFloat("_jitter_scale", _jitter_enabled ? .8f : 0.0f);
-            volumetric_fog_cs_snapshot->SetFloat("_local_light_intensity", _local_light_intensity);
-            volumetric_fog_cs_snapshot->SetBool("_local_light_supersampling", _local_light_supersampling);
-            volumetric_fog_cs_snapshot->SetFloat("_FogDensity", _fog_density);
-            volumetric_fog_cs_snapshot->SetFloat("_fog_height", _fog_height);
-            volumetric_fog_cs_snapshot->SetFloat("_height_falloff", _height_falloff);
-            volumetric_fog_cs_snapshot->SetFloat("_intensity", _intensity);
-            volumetric_fog_cs_snapshot->SetFloat("_ambient_intensity", _ambient_intensity);
-            volumetric_fog_cs_snapshot->SetFloat("_g", _g);
-            volumetric_fog_cs_snapshot->SetFloat("_temporal_current_weight", _blend_factor);
-            volumetric_fog_cs_snapshot->SetInt("_medium_debug_mode", _medium_debug_mode);
-            volumetric_fog_cs_snapshot->SetBool("_local_lights_enabled", _local_lights_enabled);
-            volumetric_fog_cs_snapshot->SetBool("_local_light_shadows", _local_light_shadows);
+            volumetric_fog_cs_snapshot->SetFloat(props._jitter_scale, _jitter_enabled ? .8f : 0.0f);
+            volumetric_fog_cs_snapshot->SetFloat(props._local_light_intensity, _local_light_intensity);
+            volumetric_fog_cs_snapshot->SetBool(props._local_light_supersampling, _local_light_supersampling);
+            volumetric_fog_cs_snapshot->SetFloat(props._fog_density, _fog_density);
+            volumetric_fog_cs_snapshot->SetFloat(props._fog_height, _fog_height);
+            volumetric_fog_cs_snapshot->SetFloat(props._height_falloff, _height_falloff);
+            volumetric_fog_cs_snapshot->SetFloat(props._intensity, _intensity);
+            volumetric_fog_cs_snapshot->SetFloat(props._ambient_intensity, _ambient_intensity);
+            volumetric_fog_cs_snapshot->SetFloat(props._g, _g);
+            volumetric_fog_cs_snapshot->SetFloat(props._temporal_current_weight, _blend_factor);
+            volumetric_fog_cs_snapshot->SetInt(props._medium_debug_mode, _medium_debug_mode);
+            volumetric_fog_cs_snapshot->SetBool(props._local_lights_enabled, _local_lights_enabled);
+            volumetric_fog_cs_snapshot->SetBool(props._local_light_shadows, _local_light_shadows);
             const u64 camera_hash = rendering_data._view._view_id;
             const u64 frame_index = rendering_data._frame._frame_index;
             std::erase_if(_histories, [frame_index](const auto &entry)
@@ -647,18 +787,27 @@ namespace Ailu
             if (_debug_local_light_bounds && rendering_data._view._p_per_scene_cbuf != nullptr)
             {
                 const auto *lights = ConstantBuffer::As<CBufferPerSceneData>(rendering_data._view._p_per_scene_cbuf);
+                Vector4f active_light_count = Vector4f::kZero;
+                std::memcpy(&active_light_count, &lights->_ActiveLightCount, sizeof(active_light_count));
+                const u32 point_count = std::min(static_cast<u32>(kMaxPointLight), static_cast<u32>(active_light_count.y));
+                const u32 spot_count = std::min(static_cast<u32>(kMaxSpotLight), static_cast<u32>(active_light_count.z));
+                std::array<ShaderDirectionalAndPointLightData, kMaxPointLight> point_lights;
+                std::array<ShaderSpotlLightData, kMaxSpotLight> spot_lights;
+                if (point_count > 0u)
+                    std::memcpy(point_lights.data(), lights->_PointLights,
+                                point_count * sizeof(ShaderDirectionalAndPointLightData));
+                if (spot_count > 0u)
+                    std::memcpy(spot_lights.data(), lights->_SpotLights, spot_count * sizeof(ShaderSpotlLightData));
+                const std::array<u32, 2> counts{point_count, spot_count};
                 for (u32 type = 0u; type < 2u; ++type)
                 {
-                    const u32 capacity = static_cast<u32>(type == 0u
-                        ? std::size(lights->_PointLights)
-                        : std::size(lights->_SpotLights));
-                    const u32 count = std::min(capacity, u32(lights->_ActiveLightCount[type + 1u]));
+                    const u32 count = counts[type];
                     for (u32 index = 0u; index < count; ++index)
                     {
-                        const Vector3f position = type == 0u ? lights->_PointLights[index]._LightPos
-                            : lights->_SpotLights[index]._LightPos;
-                        const f32 range = type == 0u ? lights->_PointLights[index]._LightParam0
-                            : lights->_SpotLights[index]._Rdius;
+                        const Vector3f position = type == 0u ? point_lights[index]._LightPos
+                            : spot_lights[index]._LightPos;
+                        const f32 range = type == 0u ? point_lights[index]._LightParam0
+                            : spot_lights[index]._Rdius;
                         const auto bounds = CalculateFroxelBounds(position, range, camera->GetView(),
                             camera->GetProjNoJitter(), camera->Near(), fog_far, _voxel_num);
                         if (bounds.IsEmpty())
@@ -711,30 +860,31 @@ namespace Ailu
 
         void VolumetricFog::OnPropertyChanged(const PropertyInfo &prop)
         {
+            const auto &props = VolumetricFogPropertyIds::Get();
             if(prop.Name() == "_fog_density")
             {
                 const auto volumetric_fog_cs_snapshot = _volumetric_fog_cs.Get();
-                volumetric_fog_cs_snapshot->SetFloat("_FogDensity", _fog_density);
+                volumetric_fog_cs_snapshot->SetFloat(props._fog_density, _fog_density);
             }
             else if (prop.Name() == "_fog_height")
             {
                 const auto volumetric_fog_cs_snapshot = _volumetric_fog_cs.Get();
-                volumetric_fog_cs_snapshot->SetFloat("_fog_height", _fog_height);
+                volumetric_fog_cs_snapshot->SetFloat(props._fog_height, _fog_height);
             }
             else if (prop.Name() == "_height_falloff")
             {
                 const auto volumetric_fog_cs_snapshot = _volumetric_fog_cs.Get();
-                volumetric_fog_cs_snapshot->SetFloat("_height_falloff", _height_falloff);
+                volumetric_fog_cs_snapshot->SetFloat(props._height_falloff, _height_falloff);
             }
             else if(prop.Name() == "_blend_factor")
             {
                 const auto volumetric_fog_cs_snapshot = _volumetric_fog_cs.Get();
-                volumetric_fog_cs_snapshot->SetFloat("_temporal_current_weight", _blend_factor);
+                volumetric_fog_cs_snapshot->SetFloat(props._temporal_current_weight, _blend_factor);
             }
             else if (prop.Name() == "_temporal_reprojection")
             {
                 const auto volumetric_fog_cs_snapshot = _volumetric_fog_cs.Get();
-                volumetric_fog_cs_snapshot->SetBool("_temporal_reprojection", _temporal_reprojection);
+                volumetric_fog_cs_snapshot->SetBool(props._temporal_reprojection, _temporal_reprojection);
                 if (!_temporal_reprojection)
                 {
                     for (auto &entry : _histories)
@@ -748,17 +898,17 @@ namespace Ailu
             else if (prop.Name() == "_g")
             {
                 const auto volumetric_fog_cs_snapshot = _volumetric_fog_cs.Get();
-                volumetric_fog_cs_snapshot->SetFloat("_g", _g);
+                volumetric_fog_cs_snapshot->SetFloat(props._g, _g);
             }
             else if (prop.Name() == "_intensity")
             {
                 const auto volumetric_fog_cs_snapshot = _volumetric_fog_cs.Get();
-                volumetric_fog_cs_snapshot->SetFloat("_intensity", _intensity);
+                volumetric_fog_cs_snapshot->SetFloat(props._intensity, _intensity);
             }
             else if (prop.Name() == "_ambient_intensity")
             {
                 const auto volumetric_fog_cs_snapshot = _volumetric_fog_cs.Get();
-                volumetric_fog_cs_snapshot->SetFloat("_ambient_intensity", _ambient_intensity);
+                volumetric_fog_cs_snapshot->SetFloat(props._ambient_intensity, _ambient_intensity);
             }
         }
         #pragma endregion

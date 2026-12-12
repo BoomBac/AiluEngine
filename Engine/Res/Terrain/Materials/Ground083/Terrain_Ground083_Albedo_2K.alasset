@@ -1,0 +1,18 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "a268a6d7-e3c2-4231-bc14-da7d8cdd995b",
+        "_asset_type": "Ailu::Render::Texture2D",
+        "_asset_name": "Terrain_Ground083_Albedo_2K"
+    },
+    "_file": "Ground083_2K-JPG_Color.jpg",
+    "_import_setting": {
+        "_content": "kColor",
+        "_is_srgb": true,
+        "_generate_mipmap": true,
+        "_is_readable": false,
+        "_max_size": "k2048x2048",
+        "_compression": "kAuto",
+        "_compression_quality": "kNormal"
+    }
+}

@@ -47,8 +47,14 @@ namespace Ailu
         CollectWatchedFiles(files);
 
         _known_files.clear();
+        _known_files.reserve(files.size());
         for (const auto &file: files)
-            _known_files[file] = fs::last_write_time(file);
+        {
+            std::error_code error;
+            const auto write_time = fs::last_write_time(file, error);
+            if (!error)
+                _known_files[PathUtils::FormatFilePath(file.wstring())] = write_time;
+        }
         _has_snapshot = true;
     }
 
@@ -60,17 +66,29 @@ namespace Ailu
 
         if (!_has_snapshot)
         {
+            _known_files.reserve(files.size());
             for (const auto &file: files)
-                _known_files[file] = fs::last_write_time(file);
+            {
+                std::error_code error;
+                const auto write_time = fs::last_write_time(file, error);
+                if (!error)
+                    _known_files[PathUtils::FormatFilePath(file.wstring())] = write_time;
+            }
             _has_snapshot = true;
             return events;
         }
 
-        HashMap<fs::path, fs::file_time_type> current_files;
+        HashMap<WString, fs::file_time_type> current_files;
+        current_files.reserve(files.size());
         for (const auto &file: files)
-            current_files[file] = fs::last_write_time(file);
+        {
+            std::error_code error;
+            const auto write_time = fs::last_write_time(file, error);
+            if (!error)
+                current_files[PathUtils::FormatFilePath(file.wstring())] = write_time;
+        }
 
-        Vector<fs::path> added_files;
+        Vector<WString> added_files;
         for (const auto &[file, last_write_time]: current_files)
         {
             auto it = _known_files.find(file);
@@ -80,34 +98,33 @@ namespace Ailu
                 continue;
             }
             if (it->second != last_write_time)
-                events.emplace_back(FileChangeEvent{FileChangeType::kModified, PathUtils::FormatFilePath((file).wstring()), L""});
+                events.emplace_back(FileChangeEvent{FileChangeType::kModified, file, L""});
         }
 
-        Vector<fs::path> removed_files;
+        Vector<WString> removed_files;
         for (const auto &[file, last_write_time]: _known_files)
         {
             if (!current_files.contains(file))
                 removed_files.emplace_back(file);
         }
 
-        for (const fs::path &added_file: added_files)
+        for (const WString &added_file: added_files)
         {
-            auto removed_it = std::find_if(removed_files.begin(), removed_files.end(), [&](const fs::path &removed_file) {
+            auto removed_it = std::find_if(removed_files.begin(), removed_files.end(), [&](const WString &removed_file) {
                 return _known_files.at(removed_file) == current_files.at(added_file);
             });
             if (removed_it == removed_files.end())
             {
-                events.emplace_back(FileChangeEvent{FileChangeType::kAdded, PathUtils::FormatFilePath((added_file).wstring()), L""});
+                events.emplace_back(FileChangeEvent{FileChangeType::kAdded, added_file, L""});
                 continue;
             }
 
-            events.emplace_back(FileChangeEvent{FileChangeType::kRenamed, PathUtils::FormatFilePath((added_file).wstring()),
-                                                PathUtils::FormatFilePath((*removed_it).wstring())});
+            events.emplace_back(FileChangeEvent{FileChangeType::kRenamed, added_file, *removed_it});
             removed_files.erase(removed_it);
         }
 
-        for (const fs::path &removed_file: removed_files)
-            events.emplace_back(FileChangeEvent{FileChangeType::kRemoved, PathUtils::FormatFilePath((removed_file).wstring()), L""});
+        for (const WString &removed_file: removed_files)
+            events.emplace_back(FileChangeEvent{FileChangeType::kRemoved, removed_file, L""});
 
         _known_files = std::move(current_files);
         return events;
@@ -115,24 +132,15 @@ namespace Ailu
 
     void FileWatchService::AcknowledgeWrite(const fs::path &path)
     {
-        if (!fs::exists(path))
+        std::error_code error;
+        if (!fs::exists(path, error) || error)
             return;
 
-        const WString normalized_input = PathUtils::FormatFilePath((path).wstring());
-        const fs::file_time_type write_time = fs::last_write_time(path);
+        const fs::file_time_type write_time = fs::last_write_time(path, error);
+        if (error)
+            return;
 
-        for (auto &[known_path, known_time]: _known_files)
-        {
-            if (PathUtils::FormatFilePath((known_path).wstring()) == normalized_input)
-            {
-                known_time = write_time;
-                return;
-            }
-        }
-
-        fs::path native_key = path;
-        native_key.make_preferred();
-        _known_files.emplace(std::move(native_key), write_time);
+        _known_files.insert_or_assign(PathUtils::FormatFilePath(path.wstring()), write_time);
     }
 
     void FileWatchService::CollectWatchedFiles(std::set<fs::path> &out_files) const

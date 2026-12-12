@@ -2,6 +2,7 @@
 
 #include "Terrain/TerrainAsset.h"
 #include <array>
+#include <map>
 #include <memory>
 #include <span>
 
@@ -91,6 +92,44 @@ namespace Ailu
         ETerrainMaskBlend _mask_blend = ETerrainMaskBlend::kSet;
     };
 
+    enum class ETerrainBrushTool : u8 { kSculpt, kSmooth, kFlatten, kPaint };
+    enum class ETerrainBrushProfile : u8 { kSoft, kHard, kSphere, kTip };
+    enum class ETerrainStrokeSampleFlag : u8 { kReverse = 1u };
+
+    struct TerrainBrushSettings
+    {
+        ETerrainBrushTool _tool = ETerrainBrushTool::kSculpt;
+        ETerrainBrushProfile _profile = ETerrainBrushProfile::kSoft;
+        f32 _radius = 8.0f;
+        f32 _strength = 0.35f;
+        f32 _hardness = 0.2f;
+        f32 _height_rate = 2.0f;
+        f32 _response_rate = 6.0f;
+        f32 _smooth_radius = 2.0f;
+        f32 _target_height = 0.0f;
+        Guid _layer = Guid::EmptyGuid();
+    };
+
+    struct TerrainStrokeSample
+    {
+        Math::Vector2f _position = Math::Vector2f::kZero;
+        f32 _duration = 0.0f;
+        u8 _flags = 0u;
+    };
+
+    struct TerrainBrushStroke
+    {
+        u32 _version = 1u;
+        TerrainBrushSettings _settings;
+        Vector<TerrainStrokeSample> _samples;
+    };
+
+    // Sparse float weights retain sub-UNorm8 Paint contributions across interactive batches and replay.
+    struct TerrainBrushAccumulator
+    {
+        std::map<std::pair<u32, u32>, Vector<f32>> _weight_blocks;
+    };
+
     struct TerrainEditBudget
     {
         bool _allow_protected = false; // Trusted owner policy only; never persisted as an operation.
@@ -109,10 +148,12 @@ namespace Ailu
         Vector<TerrainMaskEditBlock> _dirty_mask_blocks;
         u64 _changed_mask_texels = 0u;
         bool _mask_metadata_changed = false;
+        bool _layer_metadata_changed = false;
         u64 _changed_samples = 0u;
         u64 _changed_weight_texels = 0u;
         Vector<Math::Vector2UInt> _affected_tiles;
-        bool Changed() const { return _changed_samples != 0u || _changed_weight_texels != 0u || _changed_mask_texels != 0u || _mask_metadata_changed; }
+        bool Changed() const { return _changed_samples != 0u || _changed_weight_texels != 0u || _changed_mask_texels != 0u ||
+            _mask_metadata_changed || _layer_metadata_changed; }
     };
 
     struct TerrainRecipeV1
@@ -133,14 +174,19 @@ namespace Ailu
 
     struct TerrainRecipeRecord
     {
+        enum class EKind : u8 { kOperations, kBrushStroke, kLayerConfig };
         Guid _id = Guid::EmptyGuid();
         bool _enabled = true;
+        EKind _kind = EKind::kOperations;
         Vector<TerrainOperation> _operations;
+        TerrainBrushStroke _brush_stroke;
+        Guid _layer_guid = Guid::EmptyGuid();
+        TerrainLayer _layer_config;
     };
 
     struct TerrainRecipe
     {
-        u32 _version = 2u;
+        u32 _version = 3u;
         u32 _algorithm_version = kTerrainAuthoringVersion;
         std::shared_ptr<const TerrainRecipeBase> _base;
         Vector<std::shared_ptr<const TerrainRecipeRecord>> _records;
@@ -149,7 +195,10 @@ namespace Ailu
 
     AILU_API bool ValidateTerrainProtectedChanges(const TerrainData &before, const TerrainData &after, bool allow_protected, String *error = nullptr);
     AILU_API bool ValidateTerrainRegion(const TerrainRegion &region, String *error = nullptr);
+    AILU_API bool ValidateTerrainBrushSettings(const TerrainBrushSettings &settings, const TerrainData &data, String *error = nullptr);
+    AILU_API bool ValidateTerrainBrushStroke(const TerrainBrushStroke &stroke, const TerrainData &data, String *error = nullptr);
     AILU_API f32 TerrainRegionCoverage(const TerrainRegion &region, Math::Vector2f position);
+    AILU_API f32 EvaluateTerrainBrushWeight(f32 distance, const TerrainBrushSettings &settings);
     AILU_API u64 TerrainStampHash(const TerrainStamp &stamp);
     AILU_API u64 TerrainContentHash(const TerrainData &data);
     AILU_API bool QuantizeTerrainWeights(const std::array<f32, 4> &weights, u32 layer_count, std::array<u8, 4> &output);
@@ -159,9 +208,15 @@ namespace Ailu
     // In-place stroke transaction for already-validated working data. Any failure restores modified blocks and preserves result.
     AILU_API bool ApplyTerrainOperationsIncremental(TerrainData &working, std::span<const TerrainOperation> operations,
                                                    TerrainEditResult &result, String *error = nullptr, const TerrainEditBudget &budget = {});
+    AILU_API bool ApplyTerrainBrushSamplesIncremental(TerrainData &working, const TerrainBrushSettings &settings,
+                                                      std::span<const TerrainStrokeSample> samples,
+                                                      TerrainBrushAccumulator &accumulator, TerrainEditResult &result,
+                                                      String *error = nullptr, const TerrainEditBudget &budget = {});
+    AILU_API bool ApplyTerrainBrushStroke(const TerrainData &source, const TerrainBrushStroke &stroke, TerrainData &output,
+                                          TerrainEditResult &result, String *error = nullptr, const TerrainEditBudget &budget = {});
     AILU_API TerrainRecipe UpgradeTerrainRecipe(const TerrainRecipeV1 &legacy);
     AILU_API bool ExportTerrainRecipeV1(const TerrainRecipe &recipe, TerrainRecipeV1 &legacy, String *error = nullptr);
-    AILU_API Vector<TerrainOperation> FlattenTerrainRecipe(const TerrainRecipe &recipe);
+    AILU_API bool FlattenTerrainRecipe(const TerrainRecipe &recipe, Vector<TerrainOperation> &operations, String *error = nullptr);
     AILU_API bool ReplayTerrainRecipe(const TerrainRecipe &recipe, TerrainData &output, TerrainEditResult &result,
                                      String *error = nullptr, const TerrainEditBudget &budget = {});
     AILU_API bool ReplayTerrainRecipe(const TerrainRecipeV1 &recipe, TerrainData &output, TerrainEditResult &result,

@@ -2,6 +2,7 @@
 
 #include "Assets/AssetCommon.h"
 
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -82,6 +83,8 @@ namespace Ailu
         [[nodiscard]] std::optional<AssetRecord> Find(const Guid &guid) const;
         [[nodiscard]] std::optional<AssetRecord> Find(StringView uri) const;
         [[nodiscard]] Vector<AssetRecord> Query(const AssetQuery &query = {}) const;
+        [[nodiscard]] Vector<AssetRecord> QueryDirectoryAssets(EAssetDomain domain, StringView directory_uri, bool recursive = false) const;
+        void VisitTopLevel(const AssetQuery &query, const std::function<void(const AssetRecord &)> &visitor) const;
         [[nodiscard]] Guid CanonicalGuid(const Guid &guid) const;
         [[nodiscard]] Vector<Guid> Children(const Guid &owner_guid) const;
         [[nodiscard]] AssetDependencyQuery GetDependencies(const Guid &guid) const;

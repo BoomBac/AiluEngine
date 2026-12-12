@@ -63,28 +63,43 @@ namespace Ailu::Render
 
     bool IsShaderResourceTypeCompatible(const GpuResource *resource, EBindResDescType type)
     {
-        if (!resource) return false;
+        if (!resource)
+            return false;
+        const EGpuResType res_type = resource->GetResourceType();
         switch (type)
         {
-        case EBindResDescType::kConstBufferRaw: return true; // Exact frame-upload GPU address is carried by the legacy binding.
-        case EBindResDescType::kConstBuffer: return dynamic_cast<const ConstantBuffer *>(resource) != nullptr;
-        case EBindResDescType::kBuffer: case EBindResDescType::kRWBuffer: return dynamic_cast<const GPUBuffer *>(resource) != nullptr;
+        case EBindResDescType::kConstBufferRaw:
+            return true; // Exact frame-upload GPU address is carried by the legacy binding.
+        case EBindResDescType::kConstBuffer:
+            return res_type == EGpuResType::kConstBuffer;
+        case EBindResDescType::kBuffer:
+        case EBindResDescType::kRWBuffer:
+            return (res_type == EGpuResType::kBuffer || res_type == EGpuResType::kRWBuffer) &&
+                resource->CurrentBufferDataVersion() != nullptr;
         case EBindResDescType::kAccelerationStructure:
-            return dynamic_cast<const RayTracingScene *>(resource) != nullptr ||
-                (dynamic_cast<const GPUBuffer *>(resource) != nullptr &&
-                 RHI::HasAnyFlags(static_cast<const GPUBuffer *>(resource)->GetResourceDesc()._usage, RHI::EBufferUsage::kAccelerationStructure));
-        case EBindResDescType::kTexture2D: case EBindResDescType::kCubeMap: case EBindResDescType::kUAVTexture2D:
-        case EBindResDescType::kTexture3D: case EBindResDescType::kRWTexture3D:
+            return res_type == EGpuResType::kTopAS ||
+                ((res_type == EGpuResType::kBuffer || res_type == EGpuResType::kRWBuffer) &&
+                 resource->CurrentBufferDataVersion() != nullptr &&
+                 RHI::HasAnyFlags(static_cast<const GPUBuffer *>(resource)->GetResourceDesc()._usage,
+                                  RHI::EBufferUsage::kAccelerationStructure));
+        case EBindResDescType::kTexture2D:
+        case EBindResDescType::kCubeMap:
+        case EBindResDescType::kUAVTexture2D:
+        case EBindResDescType::kTexture3D:
+        case EBindResDescType::kRWTexture3D:
         {
-            const auto *texture = dynamic_cast<const Texture *>(resource);
-            if (!texture) return false;
+            if (res_type != EGpuResType::kTexture && res_type != EGpuResType::kRenderTexture)
+                return false;
+            const auto *texture = static_cast<const Texture *>(resource);
             const auto dimension = texture->Dimension();
             if (type == EBindResDescType::kTexture3D || type == EBindResDescType::kRWTexture3D)
-                return dimension == ETextureDimension::kTex3D && dynamic_cast<const Texture3D *>(texture) != nullptr;
-            if (type == EBindResDescType::kCubeMap) return dimension == ETextureDimension::kCube || dimension == ETextureDimension::kCubeArray;
+                return res_type == EGpuResType::kTexture && dimension == ETextureDimension::kTex3D;
+            if (type == EBindResDescType::kCubeMap)
+                return dimension == ETextureDimension::kCube || dimension == ETextureDimension::kCubeArray;
             return dimension != ETextureDimension::kTex3D;
         }
-        default: return false;
+        default:
+            return false;
         }
     }
     // 内置 property 名只在首次使用时 Intern 一次，之后热路径只读取已缓存的 id。

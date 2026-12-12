@@ -59,6 +59,7 @@ namespace Ailu
             bool RenameAsset(Guid asset, const String &new_name);
             bool RenameFolder(const fs::path &folder, const String &new_name);
             bool DeleteAsset(Guid asset);
+            bool DeleteAssets(const Vector<Guid> &assets);
             bool DeleteFolder(const fs::path &folder);
             bool CreateFolder(const fs::path &directory, const String &name);
             bool MoveAssets(const Vector<Guid> &assets, const fs::path &target_directory);

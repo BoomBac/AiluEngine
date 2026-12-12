@@ -598,10 +598,10 @@ namespace Ailu::RHI::DX12
     void D3DVertexBuffer::RequireStateSnapshot(RHICommandBuffer *rhi_cmd, EResourceState state,
                                               const VertexBufferBindingSnapshot &snapshot, u32 sub_res)
     {
-        static_cast<D3DCommandBuffer *>(rhi_cmd)->RetainGeometryBindings(snapshot._native_bindings);
-        auto *d3d_cmd = dynamic_cast<D3DCommandBuffer *>(rhi_cmd);
-        if (d3d_cmd == nullptr)
+        if (rhi_cmd == nullptr)
             return;
+        auto *d3d_cmd = static_cast<D3DCommandBuffer *>(rhi_cmd);
+        d3d_cmd->RetainGeometryBindings(snapshot._native_bindings);
         const auto &native = static_cast<const VertexNativeBindings &>(*snapshot._native_bindings);
         // GPU stream versions are selected per recording; never publish a command-local native allocation into shared view storage.
         for (u32 stream = 0u; stream < snapshot._streams.size(); ++stream)
@@ -620,8 +620,6 @@ namespace Ailu::RHI::DX12
                     GetResourceHeapType(native._resources[stream].Get()) : native._heap_types[stream];
                 if (heap_type != D3D12_HEAP_TYPE_UPLOAD)
                     d3d_cmd->RequireState(native._resources[stream], state, sub_res);
-                else
-                    d3d_cmd->RetainResource(native._resources[stream].Get());
             }
         }
     }

@@ -952,6 +952,10 @@ int main(int argc, char **argv)
                 const auto preview_update = make_preview_update(10001u, 0u, 1u, preview_data, preview_result);
                 application.SetMultiThreadRendering(true);
                 Check(terrain_feature && terrain_feature->QueuePreviewUpdate(preview_update), "M5 async frame preview packet queues with owning blocks");
+                TerrainRenderUpdate sequence_gap_preview = preview_update;
+                sequence_gap_preview._from_sequence = 2u;
+                sequence_gap_preview._sequence = 3u;
+                Check(!terrain_feature->QueuePreviewUpdate(sequence_gap_preview), "Terrain mailbox rejects a preview sequence gap");
                 Ref<TerrainCaptureFrame> m5_preview_frame;
                 u32 preview_instances = 0u;
                 for (u32 attempt = 0u; attempt < 4u && preview_instances < shared_instances; ++attempt)
@@ -985,6 +989,7 @@ int main(int argc, char **argv)
                         cancel_depth_differences += Pixel(*cancelled_frame->_images.at("Depth"), x, y) != Pixel(*sync_frame->_images.at("Depth"), x, y);
                 }
                 Check(cancel_depth_differences == 0u, "M5 async cancel restores the unchanged published Terrain generation");
+                Check(!terrain_feature->QueuePreviewUpdate(preview_update), "closed preview generation rejects a stale packet");
 
                 application.SetMultiThreadRendering(false);
                 const auto promote_update = make_preview_update(10002u, 0u, 1u, preview_data, preview_result);
@@ -1023,6 +1028,15 @@ int main(int argc, char **argv)
                               status._texture_generations == 1u && status._state == ETerrainDerivedState::kReady,
                               "M5 promote retains the exact GPU preview generation as the published generation");
                 }
+                const auto stale_revision_preview = make_preview_update(10003u, 0u, 1u, preview_data, preview_result);
+                Check(terrain_feature->QueuePreviewUpdate(stale_revision_preview),
+                      "Terrain mailbox accepts a well-formed candidate before owner revision validation");
+                phase("m5-stale-base-revision-preview", false);
+                bool stale_revision_active = false;
+                for (const auto &status : pipeline.GetRenderer()->GetTerrainRuntimeStatuses())
+                    stale_revision_active = stale_revision_active || (status._asset_guid == asset_ref.GetGuid() && status._preview_active &&
+                        status._preview_generation == 10003u);
+                Check(!stale_revision_active, "Terrain renderer rejects a preview based on a stale published revision");
                 std::ofstream(s_output / "m3-derived.json") << "{\"revision\":" << sync_revision << ",\"shared_instances\":" << shared_instances
                     << ",\"paint_revision\":" << paint_revision << ",\"undo_paint_revision\":" << undo_paint_revision
                     << ",\"single_thread_revision\":" << sync_revision << ",\"promote_revision\":" << promote_revision

@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __TERRAINASSETEDITOR_GEN_H__
 //Class TerrainAssetEditor begin...........................
-#define TERRAINASSETEDITOR_GEN_H_24_GENERATED_BODY \
+#define TERRAINASSETEDITOR_GEN_H_29_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_TerrainAssetEditor_Type();\
                                 static const Type* GetPrivateStaticClass();\

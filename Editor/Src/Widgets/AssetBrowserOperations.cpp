@@ -15,6 +15,7 @@
 #include "Animation/Clip.h"
 #include "Common/EditorPopup.h"
 #include "Framework/Common/FileManager.h"
+#include "Framework/Common/FileWatcher.h"
 #include "Framework/Common/Path.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Utils.h"
@@ -253,21 +254,59 @@ namespace Ailu
             return shaders;
         }
 
+        struct MaterialShaderOption
+        {
+            Guid _guid = Guid::EmptyGuid();
+            String _name;
+            Ref<Render::Shader> _loaded;
+        };
+
+        Vector<MaterialShaderOption> CollectMaterialShaderOptions()
+        {
+            Vector<MaterialShaderOption> options;
+            auto default_shader = EnsureDefaultMaterialShader();
+            Guid default_guid = Guid::EmptyGuid();
+            if (default_shader)
+            {
+                default_guid = AssetSystem::Get().GetAssetGuid(default_shader.get());
+                options.push_back({default_guid, default_shader->Name(), default_shader});
+            }
+
+            AssetQuery query;
+            query._type = Render::Shader::StaticType();
+            for (const auto &record : AssetSystem::Get().Database().Query(query))
+            {
+                if (record._sub_asset)
+                    continue;
+                auto loaded = AssetSystem::Get().GetHandle<Render::Shader>(record._guid).ResolveMutableSnapshot();
+                if (default_shader && (record._guid == default_guid || loaded.get() == default_shader.get()))
+                    continue;
+                const bool duplicate = std::any_of(options.begin(), options.end(), [&](const MaterialShaderOption &item)
+                {
+                    return (!record._guid.IsEmpty() && item._guid == record._guid) ||
+                           (loaded && item._loaded.get() == loaded.get());
+                });
+                if (!duplicate)
+                    options.push_back({record._guid, loaded ? loaded->Name() : record._name, std::move(loaded)});
+            }
+            return options;
+        }
+
         void ShowCreateMaterialDialog(Vector2f popup_pos, const fs::path &target_sys_path,
                                       std::function<void()> on_created)
         {
             AssetBrowserOperations operations;
             auto material_name = std::make_shared<String>(
                     operations.MakeUniqueEntryName(target_sys_path, "NewMaterial", ".alasset", false));
-            auto shaders = std::make_shared<Vector<Ref<Render::Shader>>>(CollectMaterialShaders());
+            auto shader_options = std::make_shared<Vector<MaterialShaderOption>>(CollectMaterialShaderOptions());
             auto shader_names = std::make_shared<Vector<String>>();
-            shader_names->reserve(shaders->size());
-            for (const auto &shader: *shaders)
-                shader_names->push_back(shader ? shader->Name() : String("null shader"));
+            shader_names->reserve(shader_options->size());
+            for (const auto &option : *shader_options)
+                shader_names->push_back(!option._name.empty() ? option._name : String("null shader"));
             if (shader_names->empty())
                 shader_names->push_back("Missing Shader");
 
-            auto selected_shader_index = std::make_shared<i32>(shaders->empty() ? -1 : 0);
+            auto selected_shader_index = std::make_shared<i32>(shader_options->empty() ? -1 : 0);
             UI::InputBlock *name_input = nullptr;
             UI::Dropdown *shader_dropdown = nullptr;
 
@@ -296,7 +335,7 @@ namespace Ailu
                                           shader_dropdown->SetSelectedIndex(*selected_shader_index);
                                       },
                                       {
-                                              {"OK", [target_sys_path, material_name, shaders, selected_shader_index, name_input,
+                                              {"OK", [target_sys_path, material_name, shader_options, selected_shader_index, name_input,
                                                        on_created]() -> std::optional<String>
                                                {
                                                    const String name = TrimNameCopy(*material_name);
@@ -306,10 +345,16 @@ namespace Ailu
                                                            name_input->RequestFocus();
                                                        return error;
                                                    }
-                                                   if (*selected_shader_index < 0 || *selected_shader_index >= static_cast<i32>(shaders->size()) || (*shaders)[*selected_shader_index] == nullptr)
+                                                   if (*selected_shader_index < 0 ||
+                                                       *selected_shader_index >= static_cast<i32>(shader_options->size()))
+                                                       return String("Shader is required.");
+                                                   auto &option = (*shader_options)[*selected_shader_index];
+                                                   if (!option._loaded && !option._guid.IsEmpty())
+                                                       option._loaded = AssetSystem::Get().LoadSnapshot<Render::Shader>(option._guid);
+                                                   if (option._loaded == nullptr)
                                                        return String("Shader is required.");
 
-                                                   if (!CreateMaterialAsset(target_sys_path, name, (*shaders)[*selected_shader_index].get()))
+                                                   if (!CreateMaterialAsset(target_sys_path, name, option._loaded.get()))
                                                        return String("Material already exists.");
                                                    if (on_created)
                                                        on_created();
@@ -688,6 +733,8 @@ return script
                     LOG_ERROR("AssetBrowser: could not remove failed script source {}: {}", PathUtils::ToUtf8(lua_sys_path), error.message());
                 return false;
             }
+            if (auto *watcher = AssetSystem::GetFileWatchService())
+                watcher->AcknowledgeWrite(lua_sys_path);
             auto script_asset = MakeRef<ScriptAsset>(PathUtils::ToUtf8(lua_sys_path));
             script_asset->Name(trimmed_name);
             const auto result = AssetSystem::Get().Authoring().CreateAndSave(asset_path, script_asset);
@@ -720,6 +767,11 @@ return script
         bool AssetBrowserOperations::DeleteAsset(Guid asset)
         {
             return AssetSystem::Get().Authoring().Delete(asset);
+        }
+
+        bool AssetBrowserOperations::DeleteAssets(const Vector<Guid> &assets)
+        {
+            return AssetSystem::Get().Authoring().Delete(assets);
         }
 
         bool AssetBrowserOperations::DeleteFolder(const fs::path &folder)

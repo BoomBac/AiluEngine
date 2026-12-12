@@ -37,7 +37,9 @@
 #include <cwctype>
 #include <unordered_set>
 #include <Ext/rapidjson/inc/document.h>
+#include <Ext/rapidjson/inc/memorystream.h>
 #include <Ext/rapidjson/inc/prettywriter.h>
+#include <Ext/rapidjson/inc/reader.h>
 #include <Ext/rapidjson/inc/stringbuffer.h>
 #include "AssetDocumentHelpers.h"
 
@@ -51,10 +53,9 @@ namespace Ailu
     {
         constexpr StringView kWindowsInvalidFileNameChars = "<>:\"/\\|?*";
 
-        Vector<AssetDependencyOrigin> ExtractDependencyOrigins(const Type *type, StringView document)
+        Vector<AssetDependencyOrigin> ExtractDependencyOrigins(const AssetReferenceExtraction &extracted)
         {
             Vector<AssetDependencyOrigin> origins;
-            const auto extracted = ExtractAssetDocumentReferences(AssetTypeName(type), document);
             origins.reserve(extracted._references.size());
             for (const auto &reference : extracted._references)
             {
@@ -139,19 +140,133 @@ namespace Ailu
             bool _written = false;
         };
 
+        class AuthoringSourceSaxHandler final : public rapidjson::BaseReaderHandler<rapidjson::UTF8<>, AuthoringSourceSaxHandler>
+        {
+        public:
+            bool StartObject()
+            {
+                if (_depth == 0u)
+                    _saw_root_object = true;
+                ++_depth;
+                _expect_source_key = ESourceKey::kNone;
+                return true;
+            }
+            bool EndObject(rapidjson::SizeType)
+            {
+                if (_depth > 0u)
+                    --_depth;
+                _expect_source_key = ESourceKey::kNone;
+                return true;
+            }
+            bool StartArray()
+            {
+                ++_depth;
+                _expect_source_key = ESourceKey::kNone;
+                return true;
+            }
+            bool EndArray(rapidjson::SizeType)
+            {
+                if (_depth > 0u)
+                    --_depth;
+                _expect_source_key = ESourceKey::kNone;
+                return true;
+            }
+            bool Key(const char *str, rapidjson::SizeType length, bool)
+            {
+                _expect_source_key = ESourceKey::kNone;
+                if (_depth == 1u)
+                {
+                    const StringView key(str, length);
+                    if (key == "_file")
+                        _expect_source_key = ESourceKey::kFile;
+                    else if (key == "_source_file")
+                        _expect_source_key = ESourceKey::kSourceFile;
+                }
+                return true;
+            }
+            bool String(const char *str, rapidjson::SizeType length, bool)
+            {
+                if (_expect_source_key == ESourceKey::kFile && !_has_file)
+                {
+                    _has_file = true;
+                    _file_value.assign(str, length);
+                }
+                else if (_expect_source_key == ESourceKey::kSourceFile && !_has_source_file)
+                {
+                    _has_source_file = true;
+                    _source_file_value.assign(str, length);
+                }
+                _expect_source_key = ESourceKey::kNone;
+                return true;
+            }
+            bool Default()
+            {
+                _expect_source_key = ESourceKey::kNone;
+                return true;
+            }
+
+            bool _saw_root_object = false;
+            bool _has_file = false;
+            bool _has_source_file = false;
+            Ailu::String _file_value;
+            Ailu::String _source_file_value;
+
+        private:
+            enum class ESourceKey : u8
+            {
+                kNone,
+                kFile,
+                kSourceFile,
+            };
+
+            u32 _depth = 0u;
+            ESourceKey _expect_source_key = ESourceKey::kNone;
+        };
+
+        bool ReadFileBytes(const Path &path, String &out_bytes)
+        {
+            std::ifstream input(path, std::ios::binary | std::ios::ate);
+            if (!input)
+                return false;
+            const std::streamoff size = input.tellg();
+            if (size < 0)
+                return false;
+            out_bytes.resize(static_cast<size_t>(size));
+            input.seekg(0, std::ios::beg);
+            if (size > 0 && !input.read(out_bytes.data(), size))
+                return false;
+            return !input.bad();
+        }
+
+        bool ReadAuthoringSourceUri(const AssetStorage &storage, const AssetRecord &record, String &reusable_bytes, String &out_source_uri)
+        {
+            out_source_uri.clear();
+            if (!ReadFileBytes(storage.ResolvePath(record._uri), reusable_bytes))
+                return false;
+            rapidjson::MemoryStream stream(reusable_bytes.data(), reusable_bytes.size());
+            rapidjson::Reader reader;
+            AuthoringSourceSaxHandler handler;
+            const rapidjson::ParseResult parsed = reader.Parse<rapidjson::kParseValidateEncodingFlag>(stream, handler);
+            if (parsed.IsError() || !handler._saw_root_object)
+                return false;
+            const String *source = nullptr;
+            if (handler._has_file)
+                source = &handler._file_value;
+            else if (handler._has_source_file)
+                source = &handler._source_file_value;
+            if (source == nullptr)
+                return true;
+            out_source_uri = ResolveAuthoringSource(storage, record._uri, *source);
+            return source->empty() || !out_source_uri.empty();
+        }
+
         bool ReadAuthoringDocument(const AssetStorage &storage, const AssetRecord &record, AuthoringDocumentMove &document)
         {
             document._before = record;
             document._after = record;
             document._before_path = storage.ResolvePath(record._uri);
             document._after_path = document._before_path;
-            std::ifstream input(document._before_path, std::ios::binary);
-            if (!input)
-            {
-                return false;
-            }
-            document._before_bytes.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
-            if (input.bad())
+            if (!ReadFileBytes(document._before_path, document._before_bytes))
             {
                 return false;
             }
@@ -286,42 +401,53 @@ namespace Ailu
         {
             return false;
         }
-        Vector<AssetRecord> records;
-        for (auto record : _system._database.Query(AssetQuery{domain}))
+        if (pending_asset != nullptr && (pending_asset->_domain != domain || pending_asset->_sub_asset))
         {
-            if (!record._sub_asset && (pending_asset == nullptr || record._guid != pending_asset->_guid) &&
-                std::find(excluded_guids.begin(), excluded_guids.end(), record._guid) == excluded_guids.end())
-                records.emplace_back(std::move(record));
+            return false;
         }
-        if (pending_asset != nullptr)
+        rapidjson::StringBuffer buffer;
+        rapidjson::PrettyWriter<rapidjson::StringBuffer> writer(buffer);
+        writer.SetFormatOptions(rapidjson::kFormatSingleLineArray);
+        writer.StartObject();
+        writer.Key("assets");
+        writer.StartArray();
+        const auto write_entry = [&writer](const Guid &guid, StringView uri, const Type *type)
         {
-            const auto record = *pending_asset;
+            writer.StartObject();
+            writer.Key("guid");
+            const String &guid_str = guid.ToString();
+            writer.String(guid_str.c_str(), static_cast<rapidjson::SizeType>(guid_str.size()));
+            writer.Key("path");
+            writer.String(uri.data(), static_cast<rapidjson::SizeType>(uri.size()));
+            writer.Key("type");
+            const String type_name = AssetTypeName(type);
+            writer.String(type_name.c_str(), static_cast<rapidjson::SizeType>(type_name.size()));
+            writer.EndObject();
+        };
+        bool pending_written = pending_asset == nullptr;
+        for (const auto &[uri, guid] : _system._database._uri_to_guid)
+        {
+            const auto record_it = _system._database._records.find(guid);
+            if (record_it == _system._database._records.end())
+                continue;
+            const auto &record = record_it->second;
             if (record._domain != domain || record._sub_asset)
-                return false;
-            records.push_back(record);
+                continue;
+            if ((pending_asset != nullptr && record._guid == pending_asset->_guid) ||
+                std::find(excluded_guids.begin(), excluded_guids.end(), record._guid) != excluded_guids.end())
+                continue;
+            if (!pending_written && pending_asset->_uri < record._uri)
+            {
+                write_entry(pending_asset->_guid, pending_asset->_uri, pending_asset->_type);
+                pending_written = true;
+            }
+            write_entry(record._guid, record._uri, record._type);
         }
-        std::sort(records.begin(), records.end(), [](const AssetRecord &left, const AssetRecord &right) { return left._uri < right._uri; });
-        JsonArchive archive;
-        archive.BeginObject("assets");
-        archive.BeginArray(records.size(), FStructedArchive::EStructedDataType::kStruct);
-        for (size_t index = 0u; index < records.size(); ++index)
-        {
-            const auto &record = records[index];
-            archive.BeginObject(std::to_string(index));
-            archive.BeginObject("guid");
-            archive.WriteString(record._guid.ToString());
-            archive.EndObject();
-            archive.BeginObject("path");
-            archive.WriteString(record._uri);
-            archive.EndObject();
-            archive.BeginObject("type");
-            archive.WriteString(AssetTypeName(record._type));
-            archive.EndObject();
-            archive.EndObject();
-        }
-        archive.EndArray();
-        archive.EndObject();
-        return SaveAssetArchiveAtomically(archive, mount->_database_path);
+        if (!pending_written)
+            write_entry(pending_asset->_guid, pending_asset->_uri, pending_asset->_type);
+        writer.EndArray();
+        writer.EndObject();
+        return SaveAssetTextAtomically(StringView(buffer.GetString(), buffer.GetSize()), mount->_database_path);
     }
     bool AssetEditor::MovePath(StringView source_uri, StringView target_uri, bool directory)
     {
@@ -524,75 +650,46 @@ namespace Ailu
         {
             uri.pop_back();
         }
+        if (!directory)
+        {
+            const auto record = _system._database.Find(uri);
+            return record && !record->_sub_asset && Delete(std::span(&record->_guid, 1u));
+        }
+
         const String prefix = uri + "/";
         Vector<Guid> removed_guids;
-        Vector<AuthoringDocumentMove> documents;
+        String reusable_bytes;
+        String source_ref_uri;
         for (const auto &record : _system._database.Query(AssetQuery{EAssetDomain::kProject}))
         {
             if (record._sub_asset)
-            {
                 continue;
-            }
-            const bool removing = directory ? record._uri.starts_with(prefix) : record._uri == uri;
-            if (removing)
+            if (record._uri.starts_with(prefix))
             {
                 removed_guids.push_back(record._guid);
+                continue;
             }
-            AuthoringDocumentMove document;
-            if (ReadAuthoringDocument(_system._storage, record, document))
-            {
-                documents.push_back(std::move(document));
-            }
-            else if (!removing && directory)
+            if (!ReadAuthoringSourceUri(_system._storage, record, reusable_bytes, source_ref_uri))
             {
                 LOG_WARNING("Asset delete cannot validate source references in {}", record._uri);
                 return false;
             }
-        }
-        if (!directory && removed_guids.size() != 1u)
-        {
-            return false;
-        }
-        Path sidecar;
-        for (const auto &document : documents)
-        {
-            const bool removing = std::find(removed_guids.begin(), removed_guids.end(), document._before._guid) != removed_guids.end();
-            if (!removing && directory && document._source_uri.starts_with(prefix))
+            if (source_ref_uri.starts_with(prefix))
             {
-                LOG_WARNING("Asset delete refused: {} still references source {}", document._before._uri, document._source_uri);
+                LOG_WARNING("Asset delete refused: {} still references source {}", record._uri, source_ref_uri);
                 return false;
             }
-            if (removing && !directory && document._source_uri == uri + ".almesh")
-            {
-                const bool shared = std::any_of(documents.begin(), documents.end(), [&](const auto &other)
-                {
-                    return other._before._guid != document._before._guid && other._source_uri == document._source_uri;
-                });
-                if (!shared)
-                {
-                    String checked;
-                    if (!ResolveWritablePath(document._source_uri, checked, sidecar, error))
-                    {
-                        return false;
-                    }
-                }
-            }
         }
+
         std::error_code fs_error;
         const bool exists = fs::exists(path, fs_error);
-        if (fs_error || (exists && (directory ? !fs::is_directory(path, fs_error) : !fs::is_regular_file(path, fs_error))) || fs_error)
+        if (fs_error || (exists && !fs::is_directory(path, fs_error)) || fs_error)
         {
             return false;
         }
         Path staged = path;
         staged += Path(".deleted-" + Guid::Generate().ToString());
-        Path staged_sidecar = sidecar;
-        if (!sidecar.empty())
-        {
-            staged_sidecar += Path(".deleted-" + Guid::Generate().ToString());
-        }
         bool staged_document = false;
-        bool staged_source = false;
         if (exists)
         {
             fs::rename(path, staged, fs_error);
@@ -602,56 +699,262 @@ namespace Ailu
             }
             staged_document = true;
         }
-        if (!sidecar.empty() && fs::exists(sidecar, fs_error) && !fs_error)
-        {
-            fs::rename(sidecar, staged_sidecar, fs_error);
-            staged_source = !fs_error;
-        }
-        const bool saved = !fs_error && SaveDatabase(EAssetDomain::kProject, nullptr, removed_guids);
+        const bool saved = SaveDatabase(EAssetDomain::kProject, nullptr, removed_guids);
         if (!saved)
         {
             bool restored = true;
-            if (staged_source)
-            {
-                fs::rename(staged_sidecar, sidecar, fs_error);
-                restored = !fs_error;
-            }
             if (staged_document)
             {
                 fs::rename(staged, path, fs_error);
-                restored = !fs_error && restored;
+                restored = !fs_error;
             }
             LOG_ERROR("Asset delete failed; rollback {}. source={}", restored ? "completed" : "INCOMPLETE", uri);
             return false;
         }
-        for (const Guid &guid : removed_guids)
+        if (!removed_guids.empty())
         {
-            _system.Unregister(guid, true);
-            _import_settings.erase(guid);
-            if (_system._storage.Cache() == nullptr || !_system._storage.Cache()->RemoveArtifacts(guid))
-                _system._pending_artifact_cleanup_guids.push(guid);
-        }
-        if (staged_source)
-        {
-            fs::remove(staged_sidecar, fs_error);
-            if (fs_error)
+            _system.UnregisterBatch(removed_guids, true);
+            for (const Guid &guid : removed_guids)
+                _import_settings.erase(guid);
+            if (_system._storage.Cache() == nullptr || !_system._storage.Cache()->RemoveArtifacts(removed_guids))
             {
-                LOG_ERROR("Asset delete committed; staged sidecar cleanup failed at {}: {}", PathUtils::ToUtf8(staged_sidecar), fs_error.message());
+                for (const Guid &guid : removed_guids)
+                    _system._pending_artifact_cleanup_guids.push(guid);
             }
         }
         if (staged_document)
         {
-            if (directory)
-            {
-                fs::remove_all(staged, fs_error);
-            }
-            else
-            {
-                fs::remove(staged, fs_error);
-            }
+            fs::remove_all(staged, fs_error);
             if (fs_error)
             {
                 LOG_ERROR("Asset delete committed; staged file cleanup failed at {}: {}", PathUtils::ToUtf8(staged), fs_error.message());
+            }
+        }
+        return true;
+    }
+
+    bool AssetEditor::Delete(std::span<const Guid> guids)
+    {
+        _system.RequireOwner();
+        if (_system._is_committing || _system._is_notifying || guids.empty())
+            return false;
+
+        struct DeleteTarget
+        {
+            AssetRecord _record;
+            String _uri;
+            Path _path;
+            Path _staged_path;
+            Path _sidecar_path;
+            Path _staged_sidecar_path;
+            String _source_uri;
+            bool _exists = false;
+            bool _staged_document = false;
+            bool _staged_sidecar = false;
+        };
+
+        Vector<DeleteTarget> targets;
+        targets.reserve(guids.size());
+        std::unordered_set<Guid, GuidHasher> seen_guids;
+        seen_guids.reserve(guids.size());
+        String reusable_bytes;
+        bool needs_sidecar_share_check = false;
+
+        for (const Guid &guid : guids)
+        {
+            const auto record = _system._database.Find(guid);
+            if (!record || record->_sub_asset || !seen_guids.insert(record->_guid).second)
+                continue;
+
+            String uri;
+            String error;
+            Path path;
+            if (!ResolveWritablePath(record->_uri, uri, path, error))
+            {
+                LOG_WARNING("Asset delete rejected: {}", error);
+                if (guids.size() == 1u)
+                    return false;
+                continue;
+            }
+            String canonical;
+            if (!PathUtils::NormalizeLogicalAssetUri(uri, canonical) || canonical == "project://")
+            {
+                if (guids.size() == 1u)
+                    return false;
+                continue;
+            }
+            uri = std::move(canonical);
+            while (uri.ends_with('/'))
+                uri.pop_back();
+
+            std::error_code fs_error;
+            const bool exists = fs::exists(path, fs_error);
+            if (fs_error || (exists && !fs::is_regular_file(path, fs_error)) || fs_error)
+            {
+                if (guids.size() == 1u)
+                    return false;
+                continue;
+            }
+
+            DeleteTarget target;
+            target._record = *record;
+            target._uri = std::move(uri);
+            target._path = std::move(path);
+            target._exists = exists;
+            if (exists)
+            {
+                if (!ReadAuthoringSourceUri(_system._storage, target._record, reusable_bytes, target._source_uri))
+                    target._source_uri.clear();
+                if (target._source_uri == target._uri + ".almesh")
+                    needs_sidecar_share_check = true;
+            }
+            targets.push_back(std::move(target));
+        }
+
+        if (targets.empty())
+            return false;
+
+        if (needs_sidecar_share_check)
+        {
+            std::unordered_set<String> removing_uris;
+            std::unordered_set<String> candidate_sidecars;
+            removing_uris.reserve(targets.size());
+            for (const auto &target : targets)
+            {
+                removing_uris.insert(target._uri);
+                if (target._source_uri == target._uri + ".almesh")
+                    candidate_sidecars.insert(target._source_uri);
+            }
+
+            std::unordered_set<String> shared_sidecars;
+            String other_source_uri;
+            for (const auto &record : _system._database.Query(AssetQuery{EAssetDomain::kProject}))
+            {
+                if (record._sub_asset || removing_uris.contains(record._uri))
+                    continue;
+                if (ReadAuthoringSourceUri(_system._storage, record, reusable_bytes, other_source_uri) &&
+                    candidate_sidecars.contains(other_source_uri))
+                {
+                    shared_sidecars.insert(other_source_uri);
+                    if (shared_sidecars.size() == candidate_sidecars.size())
+                        break;
+                }
+            }
+
+            std::unordered_set<String> claimed_sidecars;
+            for (auto &target : targets)
+            {
+                if (target._source_uri != target._uri + ".almesh" || shared_sidecars.contains(target._source_uri) ||
+                    !claimed_sidecars.insert(target._source_uri).second)
+                    continue;
+                String checked;
+                String error;
+                if (!ResolveWritablePath(target._source_uri, checked, target._sidecar_path, error))
+                {
+                    if (targets.size() == 1u)
+                        return false;
+                    target._sidecar_path.clear();
+                }
+            }
+        }
+
+        Vector<DeleteTarget> staged_targets;
+        staged_targets.reserve(targets.size());
+        Vector<Guid> removed_guids;
+        removed_guids.reserve(targets.size());
+        const String delete_suffix = ".deleted-" + Guid::Generate().ToString();
+
+        for (auto &target : targets)
+        {
+            std::error_code fs_error;
+            if (target._exists)
+            {
+                target._staged_path = target._path;
+                target._staged_path += Path(delete_suffix);
+                fs::rename(target._path, target._staged_path, fs_error);
+                if (fs_error)
+                {
+                    if (targets.size() == 1u)
+                        return false;
+                    continue;
+                }
+                target._staged_document = true;
+            }
+            if (!target._sidecar_path.empty() && fs::exists(target._sidecar_path, fs_error) && !fs_error)
+            {
+                target._staged_sidecar_path = target._sidecar_path;
+                target._staged_sidecar_path += Path(delete_suffix);
+                fs::rename(target._sidecar_path, target._staged_sidecar_path, fs_error);
+                if (fs_error)
+                {
+                    if (target._staged_document)
+                    {
+                        std::error_code ignored;
+                        fs::rename(target._staged_path, target._path, ignored);
+                    }
+                    if (targets.size() == 1u)
+                        return false;
+                    continue;
+                }
+                target._staged_sidecar = true;
+            }
+            removed_guids.push_back(target._record._guid);
+            staged_targets.push_back(std::move(target));
+        }
+
+        if (removed_guids.empty())
+            return false;
+
+        if (!SaveDatabase(EAssetDomain::kProject, nullptr, removed_guids))
+        {
+            bool restored = true;
+            for (const auto &target : staged_targets)
+            {
+                std::error_code fs_error;
+                if (target._staged_sidecar)
+                {
+                    fs::rename(target._staged_sidecar_path, target._sidecar_path, fs_error);
+                    restored = !fs_error && restored;
+                }
+                if (target._staged_document)
+                {
+                    fs::rename(target._staged_path, target._path, fs_error);
+                    restored = !fs_error && restored;
+                }
+            }
+            LOG_ERROR("Asset delete failed; rollback {}. count={}", restored ? "completed" : "INCOMPLETE", removed_guids.size());
+            return false;
+        }
+
+        _system.UnregisterBatch(removed_guids, true);
+        for (const Guid &guid : removed_guids)
+            _import_settings.erase(guid);
+        if (_system._storage.Cache() == nullptr || !_system._storage.Cache()->RemoveArtifacts(removed_guids))
+        {
+            for (const Guid &guid : removed_guids)
+                _system._pending_artifact_cleanup_guids.push(guid);
+        }
+
+        for (const auto &target : staged_targets)
+        {
+            std::error_code fs_error;
+            if (target._staged_sidecar)
+            {
+                fs::remove(target._staged_sidecar_path, fs_error);
+                if (fs_error)
+                {
+                    LOG_ERROR("Asset delete committed; staged sidecar cleanup failed at {}: {}",
+                              PathUtils::ToUtf8(target._staged_sidecar_path), fs_error.message());
+                }
+            }
+            if (target._staged_document)
+            {
+                fs::remove(target._staged_path, fs_error);
+                if (fs_error)
+                {
+                    LOG_ERROR("Asset delete committed; staged file cleanup failed at {}: {}",
+                              PathUtils::ToUtf8(target._staged_path), fs_error.message());
+                }
             }
         }
         return true;
@@ -848,11 +1151,13 @@ namespace Ailu
             published->_header._dependencies = description._dependencies;
             candidate._object = std::move(published);
         }
-        candidate._residency = _system.PrepareVersionResidency(record._guid, AssetTypeName(record._type), description._document, error);
+        const String type_name = AssetTypeName(record._type);
+        const auto extracted = ExtractAssetDocumentReferences(type_name, description._document);
+        candidate._residency = _system.PrepareVersionResidency(record._guid, type_name, extracted, error);
         if (!candidate._residency)
             return false;
         candidate._dependencies = description._dependencies;
-        candidate._dependency_origins = ExtractDependencyOrigins(record._type, description._document);
+        candidate._dependency_origins = ExtractDependencyOrigins(extracted);
         candidate._dependency_state = description._dependency_state;
         candidate._source_reference = description._mesh_sidecar ? record._uri + ".almesh" : description._source_reference;
         return true;
@@ -1006,12 +1311,14 @@ namespace Ailu
             candidate._object = std::move(published);
         }
         String residency_error;
-        candidate._residency = _system.PrepareVersionResidency(record._guid, AssetTypeName(record._type), saved._document, residency_error);
+        const String type_name = AssetTypeName(record._type);
+        const auto extracted = ExtractAssetDocumentReferences(type_name, saved._document);
+        candidate._residency = _system.PrepareVersionResidency(record._guid, type_name, extracted, residency_error);
         if (!candidate._residency)
             return false;
         candidate._residency = _system.SpecializeVersionResidency(candidate._object, candidate._residency);
         candidate._dependencies = saved._dependencies;
-        candidate._dependency_origins = ExtractDependencyOrigins(record._type, saved._document);
+        candidate._dependency_origins = ExtractDependencyOrigins(extracted);
         for (auto &origin : candidate._dependency_origins)
         {
             if (origin._guid.IsEmpty() && !origin._uri.empty())
@@ -1608,8 +1915,7 @@ namespace Ailu
     void AssetEditor::SaveAllDirty() { SaveAllUnsaved(); }
     bool AssetEditor::Delete(const Guid &guid)
     {
-        const auto record = _system._database.Find(guid);
-        return record && !record->_sub_asset && DeletePath(record->_uri, false);
+        return Delete(std::span(&guid, 1u));
     }
     bool AssetEditor::DeleteDirectory(StringView uri) { return DeletePath(uri, true); }
     bool AssetEditor::Move(const Guid &guid, const String &uri)

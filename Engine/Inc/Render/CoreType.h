@@ -107,7 +107,7 @@ namespace Ailu
 
         inline constexpr u32 kKnownResourceStateMask = (1u << 23) - 1u;
 
-        inline bool IsValidResourceState(EResourceState state)
+        AL_FORCE_INLINE bool IsValidResourceState(EResourceState state)
         {
             const u32 bits = static_cast<u32>(state);
             if ((bits & ~kKnownResourceStateMask) != 0u)
@@ -118,7 +118,7 @@ namespace Ailu
         }
 
         // Common and Present require an explicit transition; neither grants read capabilities.
-        inline bool IsReadOnlyResourceState(EResourceState state)
+        AL_FORCE_INLINE bool IsReadOnlyResourceState(EResourceState state)
         {
             const u32 bits = static_cast<u32>(state);
             return IsValidResourceState(state) && bits != 0u && state != EResourceState::kPresent && (bits & kWriteResourceStateMask) == 0u;
@@ -128,16 +128,19 @@ namespace Ailu
         // wider read state (e.g. kGenericRead) satisfies a narrower read requirement (e.g. kAllShaderResource,
         // kVertexAndConstantBuffer, kIndexBuffer, kIndirectArgument) without a transition.  The wider state is
         // kept as the tracked state: narrowing it just forces the mirrored transition on the next access.
-        inline bool IsResourceStateCompatible(EResourceState current_state, EResourceState required_state)
+        AL_FORCE_INLINE bool IsResourceStateCompatible(EResourceState current_state, EResourceState required_state)
         {
+            if (current_state == required_state)
+                return IsValidResourceState(current_state);
             if (!IsValidResourceState(current_state) || !IsValidResourceState(required_state))
                 return false;
-            if (current_state == required_state)
-                return true;
-            if (!IsReadOnlyResourceState(current_state) || !IsReadOnlyResourceState(required_state))
-                return false;
+            const u32 current_bits = static_cast<u32>(current_state);
             const u32 required_bits = static_cast<u32>(required_state);
-            return (static_cast<u32>(current_state) & required_bits) == required_bits;
+            if (current_bits == 0u || required_bits == 0u ||
+                current_state == EResourceState::kPresent || required_state == EResourceState::kPresent ||
+                ((current_bits | required_bits) & kWriteResourceStateMask) != 0u)
+                return false;
+            return (current_bits & required_bits) == required_bits;
         }
 
         enum class EGpuResType

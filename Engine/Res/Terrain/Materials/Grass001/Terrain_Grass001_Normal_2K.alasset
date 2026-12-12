@@ -1,0 +1,18 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "f3d3494b-64ed-4f56-a31a-6114c6035bde",
+        "_asset_type": "Ailu::Render::Texture2D",
+        "_asset_name": "Terrain_Grass001_Normal_2K"
+    },
+    "_file": "Grass001_2K-JPG_NormalGL.jpg",
+    "_import_setting": {
+        "_content": "kNormal",
+        "_is_srgb": false,
+        "_generate_mipmap": true,
+        "_is_readable": false,
+        "_max_size": "k2048x2048",
+        "_compression": "kAuto",
+        "_compression_quality": "kNormal"
+    }
+}
