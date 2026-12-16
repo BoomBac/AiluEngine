@@ -242,6 +242,16 @@ namespace Ailu
             auto &registry = scene->GetRegister();
             if (!info->_has_component(registry, entity))
                 return {false, AutomationErrors::kCommandFailed, "entity does not have the component"};
+            if (_component_type == ECS::StaticMeshComponent::StaticTypeName())
+            {
+                const auto lifetime = _mesh_scene_lifetime.lock();
+                if ((_static_mesh && (!lifetime || lifetime->_scene != scene || entity != _mesh_entity)) ||
+                    scene->AssetGuid() != _scene_guid || scene->IsEntityPendingDelete(entity))
+                    return {false, AutomationErrors::kSceneRevisionConflict, "the original static Mesh entity was replaced"};
+                _static_mesh = *registry.GetComponent<ECS::StaticMeshComponent>(entity);
+                _mesh_scene_lifetime = scene->LifetimeReference();
+                _mesh_entity = entity;
+            }
             if (_component_type == ECS::CSkeletonMesh::StaticTypeName())
             {
                 const auto lifetime = _mesh_scene_lifetime.lock();
@@ -285,6 +295,15 @@ namespace Ailu
             auto &registry = scene->GetRegister();
             if (info->_has_component(registry, entity))
                 return {false, AutomationErrors::kCommandFailed, "component was already restored or replaced"};
+            std::optional<ECS::StaticMeshComponent> restored_static_mesh;
+            if (_static_mesh)
+            {
+                const auto lifetime = _mesh_scene_lifetime.lock();
+                if (!lifetime || lifetime->_scene != scene || scene->AssetGuid() != _scene_guid ||
+                    entity != _mesh_entity || scene->IsEntityPendingDelete(entity))
+                    return {false, AutomationErrors::kSceneRevisionConflict, "the original static Mesh entity no longer exists"};
+                restored_static_mesh = *_static_mesh;
+            }
             std::optional<ECS::CSkeletonMesh> restored_mesh;
             if (_skeleton_mesh)
             {
@@ -297,7 +316,9 @@ namespace Ailu
                 restored_mesh = *_skeleton_mesh;
             }
             info->_add_component(registry, entity);
-            if (restored_mesh)
+            if (restored_static_mesh)
+                *registry.GetComponent<ECS::StaticMeshComponent>(entity) = std::move(*restored_static_mesh);
+            else if (restored_mesh)
             {
                 *registry.GetComponent<ECS::CSkeletonMesh>(entity) = std::move(*restored_mesh);
             }

@@ -118,6 +118,51 @@ namespace
         return mesh;
     }
 
+    void CheckHierarchyRestore(Scene &scene)
+    {
+        auto &registry = scene.GetRegister();
+        const auto old_parent = scene.AddObject("RestoreOldParent");
+        const auto previous = scene.AddObject("RestorePrevious");
+        const auto child = scene.AddObject("RestoreChild");
+        const auto next = scene.AddObject("RestoreNext");
+        const auto new_parent = scene.AddObject("RestoreNewParent");
+        Require(scene.Reparent(previous, old_parent, false) && scene.Reparent(child, old_parent, false) &&
+                        scene.Reparent(next, old_parent, false), "construct original sibling order");
+        auto *transform = registry.GetComponent<ECS::TransformComponent>(child);
+        Transform local = transform->_local_transform;
+        local._position = Vector3f(3, 4, 5);
+        transform->SetLocalTransform(local);
+        const auto before = *registry.GetComponent<ECS::CHierarchy>(child);
+        Require(before._prev_sibling == previous && before._next_sibling == next, "capture middle sibling insertion point");
+        Require(scene.Reparent(child, new_parent, false) && scene.Reparent(next, new_parent, false), "move child and next temporarily");
+        const auto pending = scene.AddObject("RestorePending");
+        Require(scene.Reparent(pending, old_parent, false) && scene.Reparent(next, old_parent, false), "insert pending sibling between live anchors");
+        scene.RemoveObject(pending);
+        Require(scene.IsEntityPendingDelete(pending) && registry.IsAlive(pending), "pending sibling remains linked until the safe point");
+        Transform changed = local;
+        changed._position = Vector3f(9, 8, 7);
+        registry.GetComponent<ECS::TransformComponent>(child)->SetLocalTransform(changed);
+        Require(scene.RestoreHierarchy(child, before, &local), "restore ignores pending sibling when checking live anchors");
+        const auto *links = registry.GetComponent<ECS::CHierarchy>(child);
+        const auto *pending_links = registry.GetComponent<ECS::CHierarchy>(pending);
+        Require(links->_parent == old_parent && links->_prev_sibling == previous && links->_next_sibling == pending &&
+                        pending_links->_next_sibling == next && registry.IsAlive(pending) && scene.IsEntityPendingDelete(pending) &&
+                        registry.GetComponent<ECS::TransformComponent>(child)->_local_transform._position == local._position,
+                "restore preserves pending links, live order and local transform");
+        Require(scene.Reparent(child, new_parent, false) && scene.Reparent(next, new_parent, false), "move the original live anchor");
+        const auto current = *registry.GetComponent<ECS::CHierarchy>(child);
+        const auto revision = scene.EditRevision();
+        const auto structure_revision = scene.StructureRevision();
+        Require(!scene.RestoreHierarchy(child, before, &local) && scene.EditRevision() == revision &&
+                        scene.StructureRevision() == structure_revision, "moved live anchor rejects restore without changing revisions");
+        links = registry.GetComponent<ECS::CHierarchy>(child);
+        Require(links->_parent == current._parent && links->_prev_sibling == current._prev_sibling && links->_next_sibling == current._next_sibling,
+                "failed restore leaves child links unchanged");
+        scene.RemoveObject(old_parent);
+        scene.RemoveObject(new_parent);
+        scene.FixedUpdate(0.0f);
+    }
+
     void Run()
     {
         auto &resources = AssetSystem::Get();
@@ -143,6 +188,7 @@ namespace
         Require(first && second && first->AssetGuid() == first_created._guid && second->AssetGuid() == second_created._guid,
                 "Scene fixtures use real normal document save and instance open handlers");
         Require(scenes.OpenScene(first_path).get() == first.get(), "normal SceneMgr OpenScene activates its owned authored instance");
+        CheckHierarchyRestore(*first);
 
         auto material = MakeRef<Render::Material>(nullptr, "PlacementFallback");
         const auto material_created = resources.Authoring().Create("project://Materials/PlacementFallback.alasset", material);
@@ -343,7 +389,11 @@ namespace
         for (int index = 1; index < argc; ++index)
         {
             const StringView argument(argv[index]);
-            if (argument == "--expected-tests" && expected.empty() && index + 1 < argc)
+            if (argument == "--output-root" && requested.empty() && index + 1 < argc)
+            {
+                requested = argv[++index];
+            }
+            else if (argument == "--expected-tests" && expected.empty() && index + 1 < argc)
             {
                 expected = argv[++index];
             }
@@ -353,17 +403,20 @@ namespace
             }
             else
             {
-                throw std::invalid_argument("usage: MeshPlacementAutomationSmoke <fresh-run> --expected-tests <manifest.tests>");
+                throw std::invalid_argument("usage: MeshPlacementAutomationSmoke <fresh-run> or --output-root <fresh-run>, with --expected-tests <manifest.tests>");
             }
         }
-        if (requested.empty() || !expected.is_absolute())
+        if (!requested.is_absolute() || !expected.is_absolute())
         {
             throw std::invalid_argument("explicit run and absolute task manifest.tests are required");
         }
-        const fs::path suite = fs::weakly_canonical("F:/AiluEngine/TestArtifacts/AssetSystemStreaming_MainMerge_20261206_01");
         const fs::path allowed = fs::weakly_canonical(expected);
-        const String task = allowed.lexically_relative(suite).generic_string();
-        if (task.empty() || task.front() < 'a' || task.front() > 'z' || task.size() > 40u || !fs::is_directory(allowed) ||
+        const fs::path legacy_suite = fs::weakly_canonical("F:/AiluEngine/TestArtifacts/AssetSystemStreaming_MainMerge_20261206_01");
+        const fs::path creation_suite = fs::weakly_canonical("F:/AiluEngine/TestArtifacts/game-creation-toolkit/m1");
+        const fs::path suite = allowed.parent_path();
+        const String task = allowed.filename().generic_string();
+        if ((suite != legacy_suite && suite != creation_suite) || task.empty() || task.front() < 'a' || task.front() > 'z' ||
+            task.size() > 40u || !fs::is_directory(allowed) ||
             !std::all_of(task.begin(), task.end(), [](char value) { return (value >= 'a' && value <= 'z') || (value >= '0' && value <= '9') || value == '-'; }))
         {
             throw std::invalid_argument("expected-tests must be the canonical suite/<single-task> root");

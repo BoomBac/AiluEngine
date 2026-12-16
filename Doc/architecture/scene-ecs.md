@@ -427,3 +427,9 @@ Scene Streaming is a native Dock panel with low-frequency value-only group snaps
 Actual host source and debug source override are separate. Host updates continue during freeze. Clearing the override resumes the current actual source; with neither source present, distance demand is absent. Override revision guards prevent an old panel/session from clearing a newer override. No source operation pauses AssetSystem or creates another scheduler.
 
 The active streaming coordinator remains SceneMgr-owned. Automation runtime operations check the Scene instance ObjectId and weak lifetime, not only its persistent asset GUID. Manual load requests remain independent demand; request unload releases only the caller's token. Await-ready is a nonblocking poll and reports ready only after actual group integration. Source/build/CPU evidence and native visual/GPU acceptance remain distinct in the active ExecPlan.
+
+### Hierarchy restoration across deferred removal
+
+`Scene::RestoreHierarchy` restores the captured local transform and surviving sibling position. Pending-delete siblings stay in the physical chain until the normal Scene deletion safe point;
+restoration ignores only those nodes when checking the original live neighbor relationship, then inserts without destroying or draining pending entities.
+A moved, replaced, missing or pending original anchor/parent is still a conflict. This supports reverse Undo of a transaction that creates and reparents several entities while retaining the existing GPU/resource lifetime boundary.

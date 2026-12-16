@@ -245,6 +245,22 @@ namespace Ailu
             if (resolved._scene != nullptr && !_target._scene_guid.IsValid())
                 _target._scene_guid = resolved._scene->AssetGuid();
 
+            if (_target._kind == EAutomationTargetKind::kComponent && resolved._stable_type == ECS::StaticMeshComponent::StaticTypeName() &&
+                (_property_path == "_mesh_guid" || _property_path == "_material_guids"))
+            {
+                const auto lifetime = _mesh_scene_lifetime.lock();
+                if ((_static_mesh_before && (!lifetime || lifetime->_scene != resolved._scene || resolved._entity != _mesh_entity)) ||
+                    !resolved._scene || resolved._scene->AssetGuid() != _target._scene_guid ||
+                    resolved._scene->IsEntityPendingDelete(resolved._entity))
+                    return {false, AutomationErrors::kSceneRevisionConflict, "the original static Mesh target is unavailable"};
+                if (!_static_mesh_before)
+                {
+                    _static_mesh_before = *static_cast<const ECS::StaticMeshComponent *>(resolved._instance);
+                    _mesh_scene_lifetime = resolved._scene->LifetimeReference();
+                    _mesh_entity = resolved._entity;
+                }
+            }
+
             if (_target._kind == EAutomationTargetKind::kComponent && resolved._stable_type == ECS::CSkeletonMesh::StaticTypeName() &&
                 (_property_path == "_mesh_guid" || _property_path == "_material_guids"))
             {
@@ -290,6 +306,33 @@ namespace Ailu
         {
             if (!_has_old_value)
                 return {false, AutomationErrors::kCommandFailed, "no old value recorded for undo"};
+            if (_static_mesh_before)
+            {
+                const auto resolved = ResolveTarget(context, _target);
+                const auto lifetime = _mesh_scene_lifetime.lock();
+                if (!resolved._scene || !lifetime || lifetime->_scene != resolved._scene ||
+                    resolved._scene->AssetGuid() != _target._scene_guid || resolved._entity != _mesh_entity ||
+                    !resolved._instance || resolved._stable_type != ECS::StaticMeshComponent::StaticTypeName() ||
+                    resolved._scene->IsEntityPendingDelete(resolved._entity))
+                    return {false, AutomationErrors::kSceneRevisionConflict, "the original static Mesh target no longer exists"};
+                auto &mesh = *static_cast<ECS::StaticMeshComponent *>(resolved._instance);
+                // Restore only fields owned by the edited property, retaining unrelated motion settings.
+                auto materials = _static_mesh_before->_p_mats;
+                auto material_guids = _static_mesh_before->_material_guids;
+                if (_property_path == "_mesh_guid")
+                {
+                    auto bounds = _static_mesh_before->_transformed_aabbs;
+                    mesh._p_mesh = _static_mesh_before->_p_mesh;
+                    mesh._mesh_guid = _static_mesh_before->_mesh_guid;
+                    mesh._transformed_aabbs = std::move(bounds);
+                    mesh._cached_bounds_mesh = _static_mesh_before->_cached_bounds_mesh;
+                }
+                mesh._p_mats = std::move(materials);
+                mesh._material_guids = std::move(material_guids);
+                resolved._scene->MarkEdited();
+                _last_was_undo = true;
+                return {true, "", ""};
+            }
             if (_mesh_before || _materials_before)
             {
                 const auto resolved = ResolveTarget(context, _target);
@@ -330,6 +373,41 @@ namespace Ailu
             const IAutomationTypeAdapter *adapter = AutomationAdapterRegistry::Get().Resolve(resolved._stable_type);
             if (adapter == nullptr)
                 return {false, AutomationErrors::kInvalidType, "no adapter for target type"};
+            if (_static_mesh_before && resolved._stable_type == ECS::StaticMeshComponent::StaticTypeName())
+            {
+                const auto lifetime = _mesh_scene_lifetime.lock();
+                if (!lifetime || lifetime->_scene != resolved._scene || resolved._entity != _mesh_entity ||
+                    SceneManagement::SceneMgr::Get().ActiveScene() != lifetime->_scene ||
+                    lifetime->_scene->AssetGuid() != _target._scene_guid || lifetime->_scene->IsEntityPendingDelete(_mesh_entity))
+                    return {false, AutomationErrors::kSceneRevisionConflict, "the original static Mesh target is unavailable"};
+                const u64 revision = lifetime->_scene->EditRevision();
+                const auto structure_revision = lifetime->_scene->StructureRevision();
+                // Loading may publish synchronously and invoke Editor listeners. Never pass an ECS pointer across that boundary.
+                auto candidate = *static_cast<const ECS::StaticMeshComponent *>(resolved._instance);
+                const AutomationResult write = adapter->WriteProperty(resolved._stable_type, &candidate, _property_path, value);
+                if (!write._success)
+                    return {false, write._error._code, write._error._message, write._error._details};
+                if (lifetime->_scene == nullptr || SceneManagement::SceneMgr::Get().ActiveScene() != lifetime->_scene ||
+                    lifetime->_scene->AssetGuid() != _target._scene_guid || lifetime->_scene->EditRevision() != revision ||
+                    lifetime->_scene->StructureRevision() != structure_revision || lifetime->_scene->IsEntityPendingDelete(_mesh_entity))
+                    return {false, AutomationErrors::kSceneRevisionConflict, "Scene changed during static Mesh loading"};
+                const auto current = ResolveTarget(context, _target);
+                if (!current._instance || current._scene != lifetime->_scene || current._entity != _mesh_entity ||
+                    current._instance != resolved._instance || current._stable_type != ECS::StaticMeshComponent::StaticTypeName())
+                    return {false, AutomationErrors::kSceneRevisionConflict, "static Mesh target changed during loading"};
+                auto &mesh = *static_cast<ECS::StaticMeshComponent *>(current._instance);
+                if (_property_path == "_mesh_guid")
+                {
+                    mesh._p_mesh = std::move(candidate._p_mesh);
+                    mesh._mesh_guid = std::move(candidate._mesh_guid);
+                    mesh._transformed_aabbs = std::move(candidate._transformed_aabbs);
+                    mesh._cached_bounds_mesh = candidate._cached_bounds_mesh;
+                }
+                mesh._p_mats = std::move(candidate._p_mats);
+                mesh._material_guids = std::move(candidate._material_guids);
+                current._scene->MarkEdited();
+                return {true, "", ""};
+            }
             const AutomationResult write = adapter->WriteProperty(resolved._stable_type, resolved._instance, _property_path, value);
             if (!write._success)
                 return {false, write._error._code, write._error._message, write._error._details};

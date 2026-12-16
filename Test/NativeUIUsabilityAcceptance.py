@@ -8,81 +8,48 @@ import copy
 import json
 import os
 from pathlib import Path
-import queue
 import shutil
 import subprocess
 import sys
-import threading
 import time
 import traceback
 import uuid
 
 sys.dont_write_bytecode = True
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'Tools/GameCreation'))
+from ailu.transport import McpTransport
 from NativeUIAuthoringAcceptance import Node, NormalizeChildReferences, StopOwnedEditor, Wait
 from WidgetAuthoringEditorAcceptance import NativeInput, SaveJson, Fingerprint
 from NativeUIObservationAcceptance import Assertion
 
 
 class McpClient:
-    """Each automation call uses MCP tools/call. No direct Editor pipe client is used."""
+    """Compatibility adapter using the Game Creation SDK's shared MCP transport."""
     def __init__(self, manifest, session, output):
-        self.session, self.output, self.records = session, output, []
+        self.session, self.output = session, output
         self.session_path = Path(manifest['project']) / '.ailu/editor_session.json'
-        self.lines = queue.Queue()
+        assert json.loads(self.session_path.read_text(encoding='utf-8-sig')) == session, 'Task session changed'
         self.stderr = (output / 'mcp.stderr.txt').open('wb')
-        self.process = subprocess.Popen(['dotnet', str(Path(manifest['binaries']) / 'mcp/AiluMcpServer.dll'),
-                                         '--project', manifest['project']], cwd=manifest['runtime'],
-                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.stderr,
-                                        text=True, encoding='utf-8', creationflags=subprocess.CREATE_NO_WINDOW)
-        def Read():
-            for line in self.process.stdout:
-                self.lines.put(line)
-            self.lines.put(None)
-        self.reader = threading.Thread(target=Read, daemon=True)
-        self.reader.start()
+        self.transport = McpTransport(
+            manifest['project'], ['dotnet', str(Path(manifest['binaries']) / 'mcp/AiluMcpServer.dll')],
+            timeout=60, trace_path=output / 'mcp.jsonl', stderr=self.stderr
+        )
         try:
-            self.initialized = self.Request('initialize', dict(protocolVersion='2024-11-05', capabilities={},
-                                           clientInfo=dict(name='S3NativeUIUsabilityM3', version='1')))
-            self.process.stdin.write(json.dumps(dict(jsonrpc='2.0', method='notifications/initialized')) + '\n')
-            self.process.stdin.flush()
-            self.tools = {item['name']: item for item in self.Request('tools/list', {})['tools']}
+            self.transport.__enter__()
+            self.tools = self.transport.tools
             required = {'ui.copy_template', 'ui.apply_style', 'ui.inspect_style', 'ui.inspect', 'ui.interact',
                         'ui.validate_layout', 'gameplay.start', 'gameplay.assert', 'asset.write_script'}
             assert required <= self.tools.keys(), required - self.tools.keys()
         except Exception:
-            try:
-                self.Close()
-            except Exception:
-                if self.process.poll() is None:
-                    self.process.kill()
-                    self.process.wait(timeout=15)
+            self.Close()
             raise
 
     def Request(self, method, parameters):
-        assert json.loads(self.session_path.read_text(encoding='utf-8-sig')) == self.session, 'Task session changed'
-        request = dict(jsonrpc='2.0', id=len(self.records) + 1, method=method, params=parameters)
-        record = dict(request=request, started_monotonic=time.monotonic())
-        self.records.append(record)
-        SaveJson(self.output / 'mcp.json', self.records)
-        try:
-            self.process.stdin.write(json.dumps(request, ensure_ascii=False) + '\n')
-            self.process.stdin.flush()
-            while True:
-                line = self.lines.get(timeout=60)
-                assert line is not None, ('MCP stdout closed', self.process.poll())
-                response = json.loads(line)
-                if 'id' not in response:
-                    record.setdefault('notifications', []).append(response)
-                    continue
-                assert response.get('id') == request['id'] and 'error' not in response, response
-                record['response'] = response
-                return response['result']
-        finally:
-            record['finished_monotonic'] = time.monotonic()
-            SaveJson(self.output / 'mcp.json', self.records)
+        return self.transport.Request(method, parameters)
 
     def Call(self, method, arguments=None, expect_success=True):
-        result = self.Request('tools/call', dict(name=method, arguments=arguments or {}))
+        result = self.transport.CallRaw(method, arguments)
         texts = [item['text'] for item in result.get('content', []) if item.get('type') == 'text']
         assert len(texts) == 1, result
         if expect_success:
@@ -92,17 +59,8 @@ class McpClient:
         return dict(code=texts[0].split(':', 1)[0], message=texts[0], mcp=result)
 
     def Close(self):
-        if self.process.poll() is None:
-            self.process.stdin.close()
-            try:
-                self.process.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                self.process.kill()  # Only this exact driver's sidecar PID.
-                self.process.wait(timeout=15)
-                raise
-        self.reader.join(timeout=2)
+        self.transport.Close()
         self.stderr.close()
-        assert self.process.returncode == 0, self.process.returncode
 
 
 def Inspect(client, identity):

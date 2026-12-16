@@ -20,9 +20,15 @@ namespace Ailu
         struct AutomationTransaction
         {
             Vector<AutomationTransactionOperation> _operations;
+            bool _has_expected_scene_guid = false;
+            Guid _expected_scene_guid;
             bool _has_expected_scene_revision = false;
             u64 _expected_scene_revision = 0u;
         };
+
+        // Shared guards for operations that mutate or save the active Scene.
+        bool ParseSceneGuard(const AutomationObject &arguments, AutomationTransaction &out, String &error);
+        EditorCommandResult CheckSceneGuard(const AutomationTransaction &transaction, const SceneManagement::Scene *scene);
 
         // Builds the concrete IEditorCommand for one transaction operation.
         using TransactionOperationBuilder = std::function<Scope<IEditorCommand>(const AutomationObject &arguments)>;

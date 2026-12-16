@@ -529,6 +529,7 @@ add_executable(Test
     "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationSession.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationPipeServer.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationCommand.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Terrain/TerrainEditSession.cpp"
 )
 set_target_properties(Test PROPERTIES OUTPUT_NAME "Test")
 ailu_configure_test_target(Test)
@@ -2193,6 +2194,7 @@ add_dependencies(ailu_test_targets TransactionRecoverySmoke)
 
 # Shared authored placement acceptance. Launch separately through the task Gpu wrapper with a fresh artifact directory.
 add_executable(MeshPlacementAutomationSmoke EXCLUDE_FROM_ALL MeshPlacementAutomationSmoke.cpp ${vfx_authoring_sources})
+target_sources(MeshPlacementAutomationSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditorHelpers.cpp")
 ailu_configure_test_target(MeshPlacementAutomationSmoke)
 add_custom_command(TARGET MeshPlacementAutomationSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:MeshPlacementAutomationSmoke>"

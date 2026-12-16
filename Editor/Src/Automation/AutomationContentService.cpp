@@ -1956,6 +1956,14 @@ return script
                 if (scene == nullptr)
                     return AutomationResult::Fail(AutomationErrors::kSceneNotOpen, "no scene is open");
 
+                AutomationTransaction scene_guard;
+                String guard_error;
+                if (!ParseSceneGuard(arguments, scene_guard, guard_error))
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, std::move(guard_error));
+                const auto guard = CheckSceneGuard(scene_guard, scene);
+                if (!guard._success)
+                    return CommandResultToAutomation(guard);
+
                 AutomationValue recipe_value = AutomationValue{};
                 if (const auto recipe_it = arguments.find("recipe"); recipe_it != arguments.end())
                 {
@@ -2080,7 +2088,7 @@ return script
                     return result;
                 }
 
-                AutomationTransaction transaction;
+                AutomationTransaction transaction = std::move(scene_guard);
                 if (!BuildRecipeTransaction(plan, transaction, error))
                 {
                     RollbackRecipeAssets(rollback_token, rollback_failures);
@@ -2089,20 +2097,6 @@ return script
                     AttachRecipeFailureStages(result, plan, "entity_transaction_plan", rollback_failures);
                     return result;
                 }
-                if (const auto revision_it = arguments.find("expected_scene_revision");
-                    revision_it != arguments.end())
-                {
-                    if (!revision_it->second.IsInt())
-                    {
-                        RollbackRecipeAssets(rollback_token, rollback_failures);
-                        auto result = AutomationResult::Fail(AutomationErrors::kInvalidArgument, "expected_scene_revision must be an integer");
-                        AttachRecipeFailureStages(result, plan, "entity_transaction_plan", rollback_failures);
-                        return result;
-                    }
-                    transaction._has_expected_scene_revision = true;
-                    transaction._expected_scene_revision = revision_it->second.AsUInt();
-                }
-
                 const EditorCommandResult command_result = EditorCommandManager::Get().ExecuteCommand(
                     MakeScope<TransactionCommand>(std::move(transaction), BuildDefaultTransactionBuilders()));
                 if (!command_result._success)
@@ -2230,6 +2224,7 @@ return script
                 desc._input_schema.AddParam("dry_run", "Plan only; identical to game.recipe.preview.", EAutomationValueType::kBool);
                 desc._input_schema.AddParam("overwrite_scripts", "Reserved; script replacement uses asset.write_script.",
                                             EAutomationValueType::kBool);
+                desc._input_schema.AddParam("expected_scene_guid", "Optional active Scene identity guard.", EAutomationValueType::kGuid);
                 desc._input_schema.AddParam("expected_scene_revision", "Optional scene revision guard.",
                                             EAutomationValueType::kInteger);
                 registry.Register("game.recipe.apply", std::move(desc), HandleRecipeApply);

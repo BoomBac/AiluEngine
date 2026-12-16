@@ -463,3 +463,27 @@ a private source copy with validated Registry identity, retaining the published 
 before reversing any property or reparent operation, checking full Entity generations, parents, Prefab membership/metadata and foreign descendants. Failure
 leaves Scene content/revisions and Undo/Redo stack membership unchanged; the user can restore/remove their conflicting edits and retry. This guarded path
 uses the existing command stack and owner deletion safe point. It adds no second Undo system and does not claim universal cross-file rollback atomicity.
+
+## Game Creation client (M1)
+
+`Tools/GameCreation/` 提供外部 Python 标准库 SDK / JSON CLI。它复用 `Tools/AiluMcpServer` 的 MCP stdio 和 Editor Automation owner，
+不进入 Engine/Player、不解释服务端 DSL，也不直接改写 Scene/Asset 权威 JSON。旧 Python UI 验收 client 通过 adapter 使用同一 transport。
+
+连接显式指定项目和 runner argv，核对 session descriptor 项目、PID、pipe 和 session id；串行 request id、输入/输出预算、deadline 和异常关闭防止未知结果自动重放。
+默认只读的客户端 opt-in 与 Editor host 的可信权限是独立门禁。会话替换或断连必须新建连接并先检查实际状态。
+
+内存 `Plan` 将创建、属性和层级组合成现有 `editor.preview_transaction` / `editor.apply_transaction`，绑定 Scene GUID 和 edit revision。
+local ID 只在本次 plan 内解析；持久化身份沿现有 command 的 requested GUID。跨块提交不自动执行；Recipe 保留 64 assets / 256 entities 上限。
+缓存仅复用同会话的精确 URI/type 和按需 schema；客户端写操作后清空，外部变更后必须显式 Refresh，因为现有接口没有统一的 registry/schema revision。
+
+`editor.preview_transaction`、`editor.apply_transaction`、`game.recipe.apply` 和 `scene.save` 接受 optional `expected_scene_guid`；保存也接受
+optional `expected_scene_revision`。原调用保持兼容。主线程实际 owner 在任何写入前检查 GUID/revision，避免同 revision 切换到其他 Scene 的请求误作用。
+Recipe guard 在资产创建之前执行，并传入其实体事务；失败保留现有 rollback 详情。preview 只证明 owner 返回的检查范围，不保证所有运行时 setter 成功。
+
+静态网格的公开组件描述器暴露 `_mesh_guid` / `_material_guids`，通过精确注册类型和当前 published snapshot 加载正常 Mesh/Material；
+初次空材料绑定沿现有放置 owner 选择 embedded/checker 默认值，替换网格保留已有槽。资产加载可能同步调用发布 listeners，
+因此 SetPropertyCommand 在 owning 副本中运行 writer，随后重检原 Scene lifetime、GUID、edit/structure revision 和完整 entity/pointer 再提交。
+Undo 保留原资源 Ref，恢复受影响字段；移除组件 Undo 保留完整值，拒绝替换的 Scene/entity。schema 可发现字段不代表资源已具备视觉 readiness。
+
+事务失败 details 保留原 code/message 和恢复信息，另外返回实际 `failed_operation_index`（零起始）、`operation`、`failed_stage`，
+以及可用的 `temporary_id` / `property_path`；索引由 owner 执行/校验循环产生，不由客户端从 rollback 结果猜测。

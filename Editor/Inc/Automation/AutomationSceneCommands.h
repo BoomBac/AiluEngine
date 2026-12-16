@@ -68,6 +68,7 @@ namespace Ailu
             String _component_type;
             std::optional<ECS::CRigidBody> _rigid_body;
             std::optional<ECS::CCollider> _collider;
+            std::optional<ECS::StaticMeshComponent> _static_mesh;
             std::optional<ECS::CSkeletonMesh> _skeleton_mesh;
             std::weak_ptr<SceneManagement::SceneLifetimeReference> _mesh_scene_lifetime;
             ECS::Entity _mesh_entity = ECS::kInvalidEntity;
