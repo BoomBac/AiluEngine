@@ -1,4 +1,7 @@
 #pragma once
+
+#include <thread>
+#include "Framework/Common/ThreadName.h"
 #ifndef __THREAD_POOL_H__
 #define __THREAD_POOL_H__
 
@@ -10,6 +13,7 @@
 #include <mutex>
 #include <queue>
 #include <Windows.h>
+#include <objbase.h>
 #include <format>
 #include <utility>
 
@@ -131,6 +135,9 @@ namespace Ailu
 					std::string thread_name = std::format("Worker_{0}", _s_global_thread_id++);
 					_threads.emplace_back([=, this]() {
 						SetThreadName(thread_name);
+                        const HRESULT com_result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+                        if (FAILED(com_result) && com_result != RPC_E_CHANGED_MODE)
+                            LOG_WARNING("ThreadPool worker COM initialization failed (HRESULT=0x{:08x})", static_cast<u32>(com_result));
 						while (true)
 						{
 							if (auto task = _tasks.Pop(); task.has_value() == true)
@@ -148,6 +155,8 @@ namespace Ailu
 								}
 							}
 						}
+                        if (SUCCEEDED(com_result))
+                            CoUninitialize();
 						});
 				}
 			}

@@ -1,4 +1,5 @@
 #include "RHI/Types/PipelineDesc.h"
+#include <algorithm>
 #include <iostream>
 #include <limits>
 #include <unordered_map>

@@ -6,34 +6,41 @@
 
 float3 GIReadMaterialAlbedo(MaterialData material, float2 uv)
 {
+    uv = ResolveMaterialUV(uv, material._base_color_uv, material._uv_transform_mask, 0u);
     float3 albedo = material._base_color;
     if (valid_bindless_handle(material._base_color_tex))
     {
         if (material._material_id == AL_MATERIAL_ID_CHECKER)
         {
-            const float checker = SampleMaterialTextureLevel(g_bindless_texture2d[NonUniformResourceIndex(material._base_color_tex)], material._base_color_sampler, uv * 10.0f, 0.0f, MATERIAL_MANUAL_MIP_BIAS).b;
+            const float checker = SampleMaterialTextureLevel(g_bindless_texture2d[NonUniformResourceIndex(material._base_color_tex)],
+                material._base_color_sampler, uv * 10.0f, 0.0f, MATERIAL_MANUAL_MIP_BIAS).b;
             return lerp(0.4f, 1.0f, checker).xxx;
         }
-        albedo *= SampleMaterialTextureLevel(g_bindless_texture2d[NonUniformResourceIndex(material._base_color_tex)], material._base_color_sampler, uv, 0.0f, MATERIAL_MANUAL_MIP_BIAS).rgb;
+        albedo *= SampleMaterialTextureLevel(g_bindless_texture2d[NonUniformResourceIndex(material._base_color_tex)],
+            material._base_color_sampler, uv, 0.0f, MATERIAL_MANUAL_MIP_BIAS).rgb;
     }
     return max(albedo, 0.0f.xxx);
 }
 
 float3 GIReadMaterialEmission(MaterialData material, float2 uv)
 {
+    uv = ResolveMaterialUV(uv, material._emission_uv, material._uv_transform_mask, 5u);
     float3 emission = material._emission;
     if (valid_bindless_handle(material._emission_tex))
     {
-        emission = SampleMaterialTextureLevel(g_bindless_texture2d[NonUniformResourceIndex(material._emission_tex)], material._emission_sampler, uv, 0.0f, MATERIAL_MANUAL_MIP_BIAS).rgb;
+        emission = SampleMaterialTextureLevel(g_bindless_texture2d[NonUniformResourceIndex(material._emission_tex)],
+            material._emission_sampler, uv, 0.0f, MATERIAL_MANUAL_MIP_BIAS).rgb;
     }
     return max(emission * material._emission_strength, 0.0f.xxx);
 }
 
 float GIReadMaterialMetallic(MaterialData material, float2 uv)
 {
+    uv = ResolveMaterialUV(uv, material._metallic_uv, material._uv_transform_mask, 3u);
     float metallic = material._metallic;
     if (valid_bindless_handle(material._metallic_tex))
-        metallic *= SampleMaterialTextureLevel(g_bindless_texture2d[NonUniformResourceIndex(material._metallic_tex)], material._metallic_sampler, uv, 0.0f, MATERIAL_MANUAL_MIP_BIAS).r;
+        metallic *= SampleMaterialTextureLevel(g_bindless_texture2d[NonUniformResourceIndex(material._metallic_tex)],
+            material._metallic_sampler, uv, 0.0f, MATERIAL_MANUAL_MIP_BIAS).r;
     return saturate(metallic);
 }
 

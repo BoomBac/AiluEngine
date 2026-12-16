@@ -5,11 +5,8 @@
 #include "Framework/Math/ALMath.hpp"
 #include "RenderConstants.h"
 #include "RHI/Types/Binding.h"
-#include <mutex>
 #include <set>
-#include <stdexcept>
 #include <unordered_map>
-#include <vector>
 #include "generated/CoreType.gen.h"
 
 
@@ -247,47 +244,9 @@ namespace Ailu
         };
         class GpuResource;
 
+        using ShaderVariantHash = u32;
         using ShaderPropertyId = u32;
         inline constexpr ShaderPropertyId kInvalidShaderPropertyId = 0u;
-
-        class AILU_API ShaderPropertyRegistry
-        {
-        public:
-            static ShaderPropertyRegistry &Get()
-            {
-                static ShaderPropertyRegistry s_registry;
-                return s_registry;
-            }
-
-            ShaderPropertyId Intern(const String &name)
-            {
-                std::lock_guard<std::mutex> lock(_mutex);
-                if (auto it = _name_to_id.find(name); it != _name_to_id.end())
-                    return it->second;
-                const auto id = static_cast<ShaderPropertyId>(_id_to_name.size());
-                _name_to_id[name] = id;
-                _id_to_name.emplace_back(name);
-                return id;
-            }
-
-            const String &GetName(ShaderPropertyId property_id) const
-            {
-                std::lock_guard<std::mutex> lock(_mutex);
-                if (property_id < _id_to_name.size())
-                    return _id_to_name[property_id];
-                return _id_to_name[kInvalidShaderPropertyId];
-            }
-
-        private:
-            ShaderPropertyRegistry()
-            {
-                _id_to_name.emplace_back("");
-            }
-
-            mutable std::mutex _mutex;
-            std::unordered_map<String, ShaderPropertyId> _name_to_id;
-            std::vector<String> _id_to_name;
-        };
 
         // 内置 shader property 名字在 shader 编译期就已经 Intern，运行热路径只需要读取缓存 id，
         // 避免每 draw 走 ShaderPropertyRegistry 的 mutex + 字符串哈希。
@@ -297,12 +256,7 @@ namespace Ailu
             {
                 ShaderPropertyId _id = kInvalidShaderPropertyId;
             };
-            static const ShaderPropertyId &Resolve(LazyId &cache, const String &name)
-            {
-                if (cache._id == kInvalidShaderPropertyId)
-                    cache._id = ShaderPropertyRegistry::Get().Intern(name);
-                return cache._id;
-            }
+            static const ShaderPropertyId &Resolve(LazyId &cache, const String &name);
             [[nodiscard]] static const ShaderPropertyId &PerObject();
             [[nodiscard]] static const ShaderPropertyId &PerCamera();
             [[nodiscard]] static const ShaderPropertyId &PerMaterial();
@@ -312,115 +266,7 @@ namespace Ailu
         using ComputeShaderKernelId = u16;
         inline constexpr ComputeShaderKernelId kInvalidComputeShaderKernelId = static_cast<ComputeShaderKernelId>(-1);
 
-        class AILU_API ComputeShaderKernelRegistry
-        {
-        public:
-            static ComputeShaderKernelRegistry &Get()
-            {
-                static ComputeShaderKernelRegistry s_registry;
-                return s_registry;
-            }
-
-            ComputeShaderKernelId Intern(const String &name)
-            {
-                std::lock_guard<std::mutex> lock(_mutex);
-                if (auto it = _name_to_id.find(name); it != _name_to_id.end())
-                    return it->second;
-                AL_ASSERT_MSG(_id_to_name.size() < kInvalidComputeShaderKernelId, "Too many compute shader kernels!");
-                const auto id = static_cast<ComputeShaderKernelId>(_id_to_name.size());
-                _name_to_id[name] = id;
-                _id_to_name.emplace_back(name);
-                return id;
-            }
-
-            ComputeShaderKernelId Find(const String &name) const
-            {
-                std::lock_guard<std::mutex> lock(_mutex);
-                if (auto it = _name_to_id.find(name); it != _name_to_id.end())
-                    return it->second;
-                return kInvalidComputeShaderKernelId;
-            }
-
-            const String &GetName(ComputeShaderKernelId kernel_id) const
-            {
-                std::lock_guard<std::mutex> lock(_mutex);
-                if (kernel_id < _id_to_name.size())
-                    return _id_to_name[kernel_id];
-                return _empty_name;
-            }
-
-        private:
-            mutable std::mutex _mutex;
-            std::unordered_map<String, ComputeShaderKernelId> _name_to_id;
-            std::vector<String> _id_to_name;
-            String _empty_name;
-        };
-
-        struct ShaderPropertyBinding
-        {
-            ShaderPropertyId _property_id = kInvalidShaderPropertyId;
-            EBindResDescType _resource_type = EBindResDescType::kUnknown;
-            i16 _bind_slot = -1;
-            u32 _buffer_offset = 0u;
-            u32 _buffer_size = 0u;
-            u16 _register_space = 0u;
-            u8 _bind_flag = 0u;
-            u16 _array_size = 1u;
-            u32 _constant_buffer_size = 0u;
-        };
-
-        enum class EShaderNativeBindingKind : u8
-        {
-            kRootConstantBuffer,
-            kDescriptorTable
-        };
-
-        struct ShaderNativeBinding
-        {
-            RHI::BindingDesc _binding;
-            u32 _root_slot = 0u;
-            EShaderNativeBindingKind _kind = EShaderNativeBindingKind::kDescriptorTable;
-        };
-
-        class AILU_API ShaderBindingLayout
-        {
-        public:
-            const RHI::BindingLayoutDesc &ResourceLayout() const { return _resource_layout; }
-            void ResourceLayout(RHI::BindingLayoutDesc layout) { _resource_layout = std::move(layout); }
-            const Vector<ShaderNativeBinding> &NativeBindings() const { return _native_bindings; }
-            void AddNativeBinding(const ShaderNativeBinding &binding) { _native_bindings.push_back(binding); }
-            u32 Version() const { return _version; }
-            void Version(u32 version) { _version = version; }
-
-            void Add(const ShaderPropertyBinding &binding)
-            {
-                if (binding._property_id == kInvalidShaderPropertyId)
-                    return;
-                _bindings[binding._property_id] = binding;
-            }
-
-            const ShaderPropertyBinding *Find(ShaderPropertyId property_id) const
-            {
-                const auto it = _bindings.find(property_id);
-                return it == _bindings.end() ? nullptr : &it->second;
-            }
-            const ShaderPropertyBinding *FindConstant(ShaderPropertyId property_id, u64 capacity) const
-            {
-                const auto *binding = Find(property_id);
-                if (binding == nullptr || !(binding->_resource_type & EBindResDescType::kCBufferAttribute)) return nullptr;
-                if (static_cast<u64>(binding->_buffer_offset) + binding->_buffer_size > capacity)
-                    throw std::out_of_range("Shader constant exceeds the legacy CPU shadow buffer; bind an external constant buffer");
-                return binding;
-            }
-
-            const std::unordered_map<ShaderPropertyId, ShaderPropertyBinding> &Bindings() const { return _bindings; }
-
-        private:
-            RHI::BindingLayoutDesc _resource_layout;
-            Vector<ShaderNativeBinding> _native_bindings;
-            u32 _version = 0u;
-            std::unordered_map<ShaderPropertyId, ShaderPropertyBinding> _bindings;
-        };
+        class ShaderBindingLayout;
 
         struct ShaderBindResourceInfo
         {
@@ -446,32 +292,11 @@ namespace Ailu
                     return kBindFlagInternal;
                 }
             }
-            inline const static std::set<String> s_reversed_res_name{
-                    "SceneObjectBuffer",
-                    "_MatrixWorld",
-                    "SceneMaterialBuffer",
-                    "SceneStatetBuffer",
-                    "_MatrixV",
-                    "_MatrixP",
-                    "_MatrixVP",
-                    "_CameraPos",
-                    "_DirectionalLights",
-                    "_PointLights",
-                    "_SpotLights",
-                    "padding",
-                    "padding0",
-                    "padding1"};
+            static AILU_API const std::set<String> s_reversed_res_name;
             inline static u16 GetVariableSize(const ShaderBindResourceInfo &info) { return info._cbuf_member_offset & 0XFFFF; }
             inline static u16 GetVariableOffset(const ShaderBindResourceInfo &info) { return info._cbuf_member_offset >> 16; }
             ShaderBindResourceInfo() = default;
-            ShaderBindResourceInfo(EBindResDescType res_type, u32 slot_or_offset, u8 bind_slot, const String &name)
-                : _res_type(res_type), _bind_slot(bind_slot), _name(name), _property_id(ShaderPropertyRegistry::Get().Intern(name))
-            {
-                if (res_type & EBindResDescType::kCBufferAttribute)
-                    _cbuf_member_offset = slot_or_offset;
-                else
-                    _res_slot = slot_or_offset;
-            }
+            AILU_API ShaderBindResourceInfo(EBindResDescType res_type, u32 slot_or_offset, u8 bind_slot, const String &name);
             bool operator==(const ShaderBindResourceInfo &other) const
             {
                 return _name == other._name;
@@ -576,11 +401,8 @@ namespace Ailu
             //目前用于标识hdr属性，x为1表示hdr，y为强度
             Vector4f _params;
             ShaderPropertyInfo() = default;
-            ShaderPropertyInfo(const String &value_name, const String &prop_name, EShaderPropertyType prop_type, const Vector4f &default_value)
-                : _value_name(value_name), _prop_name(prop_name), _property_id(ShaderPropertyRegistry::Get().Intern(value_name)),
-                  _type(prop_type), _default_value(default_value), _params(Vector4f::kZero)
-            {
-            }
+            AILU_API ShaderPropertyInfo(const String &value_name, const String &prop_name, EShaderPropertyType prop_type,
+                                        const Vector4f &default_value);
             template<typename T>
             T GetValue() const
             {

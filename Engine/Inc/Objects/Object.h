@@ -1,14 +1,11 @@
 #pragma warning(disable : 4251)
 #pragma once
 #include "Framework/Core/CoreMinimal.h"
-#include "Framework/Core/Containers/Map.h"
 #include "Framework/Core/ReflectionMacros.h"
 #include "Framework/Core/String.h"
 #include "Framework/Math/Guid.h"
-#include "Assets/AssetResidency.h"
-#include <mutex>
-#include <unordered_map>
-#include <unordered_set>
+#include <utility>
+#include <memory>
 #include "generated/Object.gen.h"
 
 namespace Ailu
@@ -18,6 +15,7 @@ namespace Ailu
 
     class Type;
     class PropertyInfo;
+    struct AssetVersionResidency;
     ACLASS()
     class AILU_API Object : public std::enable_shared_from_this<Object>
     {
@@ -59,6 +57,7 @@ namespace Ailu
     class AILU_API ObjectRegister
     {
     public:
+        ~ObjectRegister();
         static ObjectRegister &Get();
         void Register(Object *object);
         void Unregister(Object *object) noexcept;
@@ -66,10 +65,8 @@ namespace Ailu
         Object *Find(ObjectId id) const;
 
     private:
-        ObjectRegister() = default;
-        mutable std::mutex _mutex;
-        // Standard storage must remain independent of the engine allocator and its shutdown.
-        std::unordered_set<const Object *> _objects;
-        std::unordered_map<ObjectId, Object *> _id_to_object;
+        struct Impl;
+        ObjectRegister();
+        std::unique_ptr<Impl> _impl;
     };
 }// namespace Ailu

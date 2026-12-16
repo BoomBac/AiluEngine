@@ -1,7 +1,7 @@
 #include "Inspector/ComponentEditors/PersistentIdComponentEditor.h"
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Inspector/ComponentEditorHelpers.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
 
 #include "Platform/Clipboard.h"
 

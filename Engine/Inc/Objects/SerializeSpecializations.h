@@ -2,11 +2,16 @@
 #define AILU_SERIALIZE_SPECIALIZATIONS_H
 
 #include "Objects/Serialize.h"
+#include "Objects/SerializationDiagnostics.h"
 #include "Objects/JsonArchive.h"
 #include "Framework/Math/ALMath.hpp"
 #include "Framework/Math/Guid.h"
 #include "Framework/Math/Transform.h"
+#include <algorithm>
+#include <array>
 #include <deque>
+#include <format>
+#include <source_location>
 #include <list>
 #include <map>
 #include <set>
@@ -19,14 +24,14 @@ namespace Ailu
 #define DATA_CHECK_S(msg)                                                 \
     if (data == nullptr)                                                  \
     {                                                                     \
-        LOG_ERROR("SerializerWrapper<{}>::Serialize: data is null", #msg) \
+        AE_SERIALIZATION_ERROR("SerializerWrapper<{}>::Serialize: data is null", #msg) \
         return;                                                           \
     }
 
 #define DATA_CHECK_DS(msg)                                                  \
     if (data == nullptr)                                                    \
     {                                                                       \
-        LOG_ERROR("SerializerWrapper<{}>::Deserialize: data is null", #msg) \
+        AE_SERIALIZATION_ERROR("SerializerWrapper<{}>::Deserialize: data is null", #msg) \
         return;                                                             \
     }
 
@@ -38,12 +43,11 @@ namespace Ailu
         template<typename T>
         inline constexpr bool kAlwaysFalse = false;
 
+        AILU_API FStructedArchive *RequireStructedArchiveImpl(FArchive &ar, const char *action, const char *func_name, std::source_location location);
+
         inline FStructedArchive *RequireStructedArchive(FArchive &ar, const char *action)
         {
-            auto *sar = dynamic_cast<FStructedArchive *>(&ar);
-            if (sar == nullptr)
-                LOG_ERROR("SerializerWrapper container {} requires FStructedArchive", action)
-            return sar;
+            return RequireStructedArchiveImpl(ar, action, __FUNCTION__, std::source_location::current());
         }
 
         inline String MakeArrayWriteItemName(u64 index)
@@ -113,7 +117,7 @@ namespace Ailu
         {
             if (data == nullptr)
             {
-                LOG_ERROR("SerializerWrapper container Serialize: data is null");
+                AE_SERIALIZATION_ERROR("SerializerWrapper container Serialize: data is null");
                 return;
             }
 
@@ -143,7 +147,7 @@ namespace Ailu
         {
             if (data == nullptr)
             {
-                LOG_ERROR("SerializerWrapper container Deserialize: data is null");
+                AE_SERIALIZATION_ERROR("SerializerWrapper container Deserialize: data is null");
                 return;
             }
 
@@ -212,7 +216,7 @@ namespace Ailu
         {
             if (data == nullptr)
             {
-                LOG_ERROR("SerializerWrapper map Serialize: data is null");
+                AE_SERIALIZATION_ERROR("SerializerWrapper map Serialize: data is null");
                 return;
             }
 
@@ -242,7 +246,7 @@ namespace Ailu
         {
             if (data == nullptr)
             {
-                LOG_ERROR("SerializerWrapper map Deserialize: data is null");
+                AE_SERIALIZATION_ERROR("SerializerWrapper map Deserialize: data is null");
                 return;
             }
 
@@ -426,7 +430,7 @@ namespace Ailu
         {
             if (data == nullptr)
             {
-                LOG_ERROR("SerializerWrapper std::array Deserialize: data is null");
+                AE_SERIALIZATION_ERROR("SerializerWrapper std::array Deserialize: data is null");
                 return;
             }
 
@@ -462,7 +466,7 @@ namespace Ailu
             }
             if (arr_size != N)
             {
-                LOG_WARNING("SerializerWrapper<std::array>::Deserialize size mismatch, archive: {}, target: {}", arr_size, N)
+                AE_SERIALIZATION_WARNING("SerializerWrapper<std::array>::Deserialize size mismatch, archive: {}, target: {}", arr_size, N)
             }
 
             sar->EndArray();
@@ -521,7 +525,7 @@ namespace Ailu
         for (u32 i = read_count; i < N; ++i)
             value[i] = T{};
         if (count != N)
-            LOG_WARNING("DeserializeVectorND size mismatch, archive: {}, target: {}", count, N);
+            AE_SERIALIZATION_WARNING("DeserializeVectorND size mismatch, archive: {}, target: {}", count, N);
         sar->EndArray();
         if (name)
             sar->EndObject();
@@ -576,139 +580,29 @@ namespace Ailu
     template<>
     struct AILU_API SerializerWrapper<Matrix4x4f>
     {
-        static void Serialize(void *data, FArchive &ar, const String *name = nullptr)
-        {
-            DATA_CHECK_S(Matrix4x4f)
-            auto &value = *static_cast<Matrix4x4f *>(data);
-            Vector<f32> values;
-            values.reserve(16u);
-            for (u32 row = 0u; row < 4u; ++row)
-                for (u32 column = 0u; column < 4u; ++column)
-                    values.emplace_back(value[row][column]);
-            SerializerWrapper<Vector<f32>>::Serialize(&values, ar, name);
-        }
-
-        static void Deserialize(void *data, FArchive &ar, const String *name = nullptr)
-        {
-            DATA_CHECK_DS(Matrix4x4f)
-            auto &value = *static_cast<Matrix4x4f *>(data);
-            auto *sar = dynamic_cast<FStructedArchive *>(&ar);
-            if (sar == nullptr)
-                return;
-            if (name)
-                sar->BeginObject(*name);
-            FStructedArchive::EStructedDataType type{};
-            const u32 count = sar->BeginArray(type);
-            const u32 read_count = std::min<u32>(count, 16u);
-            auto *json_ar = dynamic_cast<JsonArchive *>(sar);
-            for (u32 index = 0u; index < read_count; ++index)
-            {
-                f32 component = 0.0f;
-                if (json_ar != nullptr)
-                {
-                    json_ar->BeginArrayElement(index);
-                    SerializerWrapper<f32>::Deserialize(&component, ar, nullptr);
-                    json_ar->EndArrayElement();
-                }
-                else
-                {
-                    const String item_name = Detail::MakeArrayReadItemName(index);
-                    SerializerWrapper<f32>::Deserialize(&component, ar, &item_name);
-                }
-                value[index / 4u][index % 4u] = component;
-            }
-            for (u32 index = read_count; index < 16u; ++index)
-                value[index / 4u][index % 4u] = 0.0f;
-            if (count != 16u)
-                LOG_ERROR("SerializerWrapper<Matrix4x4f>::Deserialize: expected 16 values, got {}", count);
-            sar->EndArray();
-            if (name)
-                sar->EndObject();
-        }
+        static void Serialize(void *data, FArchive &ar, const String *name = nullptr);
+        static void Deserialize(void *data, FArchive &ar, const String *name = nullptr);
     };
 
     template<>
     struct AILU_API SerializerWrapper<Color>
     {
-        static void Serialize(void *data, FArchive &ar, const String *name = nullptr)
-        {
-            DATA_CHECK_S(Color)
-            auto &value = *static_cast<Color *>(data);
-            if (dynamic_cast<JsonArchive *>(&ar) != nullptr)
-            {
-                Color srgb = value.ToSrgb();
-                SerializerWrapper<Vector4f>::Serialize(static_cast<Vector4f *>(&srgb), ar, name);
-                return;
-            }
-            SerializerWrapper<Vector4f>::Serialize(static_cast<Vector4f *>(&value), ar, name);
-        }
-
-        static void Deserialize(void *data, FArchive &ar, const String *name = nullptr)
-        {
-            DATA_CHECK_DS(Color)
-            auto &value = *static_cast<Color *>(data);
-            if (dynamic_cast<JsonArchive *>(&ar) != nullptr)
-            {
-                Vector4f srgb;
-                SerializerWrapper<Vector4f>::Deserialize(&srgb, ar, name);
-                value = Color::FromSrgb(Color(srgb));
-                return;
-            }
-            SerializerWrapper<Vector4f>::Deserialize(static_cast<Vector4f *>(&value), ar, name);
-        }
+        static void Serialize(void *data, FArchive &ar, const String *name = nullptr);
+        static void Deserialize(void *data, FArchive &ar, const String *name = nullptr);
     };
 
     template<>
     struct AILU_API SerializerWrapper<Quaternion>
     {
-        static void Serialize(void *data, FArchive &ar, const String *name = nullptr)
-        {
-            DATA_CHECK_S(Quaternion)
-            SerializerWrapper<Vector4D<f32>>::Serialize(&static_cast<Quaternion *>(data)->_quat, ar, name);
-        }
-        static void Deserialize(void *data, FArchive &ar, const String *name = nullptr)
-        {
-            DATA_CHECK_DS(Quaternion)
-            SerializerWrapper<Vector4D<f32>>::Deserialize(&static_cast<Quaternion *>(data)->_quat, ar, name);
-        }
+        static void Serialize(void *data, FArchive &ar, const String *name = nullptr);
+        static void Deserialize(void *data, FArchive &ar, const String *name = nullptr);
     };
 
     template<>
     struct AILU_API SerializerWrapper<Transform>
     {
-        static void Serialize(void *data, FArchive &ar, const String *name = nullptr)
-        {
-            DATA_CHECK_S(Transform)
-            auto *sar = dynamic_cast<FStructedArchive *>(&ar);
-            if (sar && name)
-                sar->BeginObject(*name);
-            auto &value = *static_cast<Transform *>(data);
-            static const String kPosition = "_position";
-            static const String kRotation = "_rotation";
-            static const String kScale = "_scale";
-            SerializerWrapper<Vector3f>::Serialize(&value._position, ar, &kPosition);
-            SerializerWrapper<Quaternion>::Serialize(&value._rotation, ar, &kRotation);
-            SerializerWrapper<Vector3f>::Serialize(&value._scale, ar, &kScale);
-            if (sar && name)
-                sar->EndObject();
-        }
-
-        static void Deserialize(void *data, FArchive &ar, const String *name = nullptr)
-        {
-            DATA_CHECK_DS(Transform)
-            auto *sar = dynamic_cast<FStructedArchive *>(&ar);
-            if (sar && name)
-                sar->BeginObject(*name);
-            auto &value = *static_cast<Transform *>(data);
-            static const String kPosition = "_position";
-            static const String kRotation = "_rotation";
-            static const String kScale = "_scale";
-            SerializerWrapper<Vector3f>::Deserialize(&value._position, ar, &kPosition);
-            SerializerWrapper<Quaternion>::Deserialize(&value._rotation, ar, &kRotation);
-            SerializerWrapper<Vector3f>::Deserialize(&value._scale, ar, &kScale);
-            if (sar && name)
-                sar->EndObject();
-        }
+        static void Serialize(void *data, FArchive &ar, const String *name = nullptr);
+        static void Deserialize(void *data, FArchive &ar, const String *name = nullptr);
     };
 
 }

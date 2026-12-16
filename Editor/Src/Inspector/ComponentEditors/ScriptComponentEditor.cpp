@@ -1,4 +1,7 @@
+#include "Framework/Common/StringUtils.h"
 #include "Inspector/ComponentEditors/ScriptComponentEditor.h"
+#include "Scene/Components/ScriptComponents.h"
+#include "Framework/Math/Guid.h"
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Framework/Script/ScriptSystem.h"

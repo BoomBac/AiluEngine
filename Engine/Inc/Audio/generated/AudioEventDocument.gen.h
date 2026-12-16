@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __AUDIOEVENTDOCUMENT_GEN_H__
 //Class AudioEventDocument begin...........................
-#define AUDIOEVENTDOCUMENT_GEN_H_14_GENERATED_BODY \
+#define AUDIOEVENTDOCUMENT_GEN_H_15_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_AudioEventDocument_Type();\
                                 static const Type* GetPrivateStaticClass();\

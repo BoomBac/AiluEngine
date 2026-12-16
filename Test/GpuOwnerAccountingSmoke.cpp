@@ -1,3 +1,4 @@
+#include "Render/GpuResourceRegistry.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/MemoryDebugService.h"

@@ -8,10 +8,16 @@
 #include "Framework/Math/Color.h"
 #include "Framework/Platform/Api.h"
 #include "Physics/2D/Physics2DTypes.h"
-#include "Scene/Entity.h"
+#include "Scene/EntityTypes.h"
+#include <set>
 
 namespace Ailu
 {
+    namespace ECS
+    {
+        class Register;
+    }
+
     class AILU_API Physics2DWorld
     {
     public:

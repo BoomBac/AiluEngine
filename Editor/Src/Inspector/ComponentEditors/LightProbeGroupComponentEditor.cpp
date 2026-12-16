@@ -1,7 +1,10 @@
 #include "Inspector/ComponentEditors/LightProbeGroupComponentEditor.h"
+#include "UI/ObjectAssetDropdown.h"
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Inspector/ComponentEditorHelpers.h"
-#include "Scene/Component.h"
+#include "Scene/Components/GIComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Guid.h"
 #include "Scene/RenderSystem.h"
 #include "Render/StaticDiffuseProbeData.h"
 

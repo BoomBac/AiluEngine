@@ -1,6 +1,7 @@
 #include "RHI/DX12/D3DFormat.h"
 #pragma once
 #include "RhiDescriptorValidation.h"
+#include "RHI/DX12/DescriptorManager.h"
 #if AILU_RHI_VALIDATE_IMGUI
 #include "Render/ImGuiRenderer.h"
 #include "RHI/DX12/D3DTexture.h"

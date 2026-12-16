@@ -1,4 +1,10 @@
+#include <algorithm>
 #include "Automation/AutomationAdapter.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Matrix.hpp"
+#include "Framework/Math/Quaternion.h"
+#include "Framework/Math/Geometry.h"
+#include "Framework/Math/Guid.h"
 #include "Automation/AutomationCommand.h"
 #include "Automation/AutomationJson.h"
 #include "Automation/AutomationPhysicsService.h"
@@ -11,6 +17,9 @@
 #include "Framework/Common/TimeMgr.h"
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Physics/2D/Physics2DComponents.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Scene/Components/Physics3DComponents.h"
 #include "Physics/3D/Physics3DAuthoring.h"
 #include "Physics/3D/Physics3DSystem.h"
 #include "Render/Mesh.h"
@@ -740,7 +749,7 @@ namespace
         EditorAutomationContext context;
         context._registry = &registry;
         context._policy = &all;
-        auto mesh = MakeRef<Mesh>("StaticBatchCpuBounds");
+        auto mesh = MakeRef<Ailu::Render::Mesh>("StaticBatchCpuBounds");
         const std::array<AABB, 1> bounds{AABB(Vector3f(-3, -1, 2), Vector3f(1, 5, 4))};
         mesh->SetBounds(bounds);
         std::array<Entity, 2> entities;
@@ -936,7 +945,7 @@ namespace
         std::cout << "PASS group=typed_creation_capacity_current_configuration_identity_and_repair\n";
 
         const Entity mesh_entity = scene->AddObject("AxisBounds", Guid::Generate(), false);
-        auto mesh = MakeRef<Mesh>("AxisCpuBounds");
+        auto mesh = MakeRef<Ailu::Render::Mesh>("AxisCpuBounds");
         const std::array<AABB, 1> bounds{AABB(Vector3f(-1), Vector3f(1))};
         mesh->SetBounds(bounds);
         r.AddComponent<StaticMeshComponent>(mesh_entity)._p_mesh = mesh;
@@ -981,7 +990,7 @@ namespace
         const auto invoke = [&](StringView method, const AutomationObject &arguments) { return registry.Invoke(method, context, arguments); };
         Check(ComponentDescriptorRegistry::Get().Find("Ailu.ECS.RigidBody2DComponent") != nullptr, "Lost 2D descriptor");
         const Entity entity = scene->AddObject("OffsetMesh", Guid::Generate(), false);
-        auto mesh = MakeRef<Mesh>("CpuLocalBounds");
+        auto mesh = MakeRef<Ailu::Render::Mesh>("CpuLocalBounds");
         const std::array<AABB, 1> bounds{AABB(Vector3f(-3, -1, 2), Vector3f(1, 5, 4))};
         mesh->SetBounds(bounds);
         r.AddComponent<StaticMeshComponent>(entity)._p_mesh = mesh;

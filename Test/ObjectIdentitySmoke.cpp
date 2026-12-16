@@ -3,6 +3,7 @@
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
 #include "Objects/JsonArchive.h"
+#include "Objects/Type.h"
 #include "Objects/Object.h"
 #include "Objects/Serialize.h"
 #include "Objects/SerializeSpecializations.h"

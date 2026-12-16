@@ -9,6 +9,7 @@
 #include "Render/CommandBuffer.h"
 #include "Render/Material.h"
 #include "Render/Mesh.h"
+#include "Render/Texture.h"
 #include "Render/ResourcePool.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"

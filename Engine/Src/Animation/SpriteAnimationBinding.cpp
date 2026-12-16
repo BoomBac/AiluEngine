@@ -2,7 +2,7 @@
 
 #include "Framework/Common/AssetSystem.h"
 #include "Render/2D/Sprite.h"
-#include "Scene/Component.h"
+#include "Scene/Components/SpriteComponents.h"
 
 namespace Ailu
 {

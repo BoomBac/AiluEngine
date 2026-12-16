@@ -8,7 +8,7 @@
 
 - `Engine/Inc/Scene/Scene.h`
 - `Engine/Inc/Scene/Entity.h`
-- `Engine/Inc/Scene/Component.h`
+- `Engine/Inc/Scene/Components/`（领域定义）和 `Engine/Inc/Scene/Component.h`（兼容入口）
 - `Engine/Inc/Scene/TransformSystem.h`
 - `Engine/Inc/Scene/EntityReference.h`
 - `Engine/Inc/Scene/PrefabSystem.h`
@@ -48,7 +48,19 @@ ECS::Entity
 persistent Guid
 ```
 
-`ECS::Entity` 是运行时 handle/id。
+`ECS::Entity` 是运行时 handle/id。`Scene/EntityTypes.h` 保存实体/组件 ID、常量和原有 index/generation packing helper，
+不依赖 Register 或 ComponentManager。System、Register 和模板实现仍由 `Entity.h` 提供，SystemView 借用原系统数组并返回 span。
+Scene 的 streaming budget/settings/group 值合同由 `Scene/SceneStreamingTypes.h` 提供，不要求包含完整 AssetDocument。
+
+`Scene/ComponentTypes.h` 保存组件注册声明、稳定名称/FNV 标识和 `DECLARE_COMPONENT`，复用 EntityTypes 的运行时 ID 类型，
+不包含默认组件。Physics2DComponents 只包含这份注册合同及自身值类型，保持现有目录。
+默认组件定义位于 `Scene/Components/` 的 13 个领域头：Core、Mesh、Camera、Light、Environment、GI、Animation、Physics3D、Script、Audio、Terrain、Vfx、Sprite。
+`Scene/Component.h` 只聚合这些族和 ID 合同，并保留原全局 Render 类型 using 供兼容；内部消费者直接包含实际需要的族，公共头不依赖聚合入口。
+各族不相互包含。Mesh/SkeletonMesh/RenderTexture 的组件引用使用前置声明，资源实现消费者显式包含对应资源头。
+Camera、PostprocessSettings 等按值成员保留完整定义；AssetDocument 的跨领域值成员和 inline 方法仍显式依赖所需族及其真实资源值合同。
+组件实现及唯一运行时组件注册表仍归 Component.cpp，不因头拆分增加注册或改变首次使用分配协议。
+`Scene.h` 不包含默认组件聚合；`GetAllStaticRenderable() const` 在 Scene.cpp 中返回 `Vector<StaticMeshComponent>` 副本，
+保持原有按值查询语义。调用方实际消费返回的 vector 时应包含 `Scene/Components/MeshComponents.h`（旧聚合入口亦保持兼容）。
 
 渲染提取在 `ScenePrimitive::_entity_identity` 保留完整的 64-bit ECS handle（index + generation）；
 原 `_entity_id` 仍为部分 GPU/skinning 路径使用的 32-bit index，不能作为跨帧对象身份。
@@ -116,6 +128,17 @@ _dirty
 - edit revision：用户可观察编辑变化；
 - dirty：需要保存或重新处理的状态。
 
+Document ownership and software acceleration invalidation are separate. `MarkDocumentEdited()` increments the edit
+revision and marks only an explicitly owned editing instance's linked asset modified. `InvalidateGeometry()` requests
+software triangle/BLAS packing and TLAS maintenance; `InvalidateTlas()` requests only TLAS maintenance. Legacy
+`MarkEdited()` / `MarkDirty()` remain conservative and request geometry invalidation as well. `_dirty` is the software
+packing flag, while `_has_document_edits` and saved/edit revisions describe unsaved authoring state.
+
+Mutation scopes accumulate document, edit, structure, software geometry and TLAS effects independently. Successful
+ordinary commits merge edit revision once; streaming commits preserve actual render invalidation and streaming/structure
+revision without marking the editing document. `EndEntityMutation(false)` requires the caller to have restored actual
+ECS state first: it discards pending effects, not entity/component changes. It is not an automatic rollback operation.
+
 新增缓存或 read model 时，应选择正确的 revision，而不是默认每帧 rebuild。
 
 ## Update responsibilities
@@ -162,6 +185,21 @@ triangle offsets
 - render subsystem；
 
 而不是默认成为 `Scene` 新成员。
+
+`UpdateBounds()` still inspects active StaticMesh membership, mesh/submesh identities, render transform versions and
+world bounds each preparation. Local geometry packing is independent of transforms and material/light/camera values.
+The renderable snapshot also tracks Mesh `GeometryRevision()` so same-pointer positions/normals/UV0/indices or derived
+data publication cannot retain stale software data. Changed geometry forces bounds refresh even when count/transform
+versions match; transformed AABB changes alone invalidate TLAS. Inverse transform caches continue updating separately.
+Mesh source owners remain responsible for `SetBounds()`; the runtime revision does not recalculate imported/skinned bounds.
+This revision is runtime metadata and is not serialized or used as an asset revision. DXR and raster material extraction
+remain separate consumers; software packing flags do not disable their normal updates.
+
+`SceneRenderPreparation` preserves stable material-table indices and requests GPU capacity for the complete accumulated CPU table,
+including its default entry. Each fenced `FrameResource` slot grows its material buffer geometrically from the legacy 512-entry
+initial capacity, before extraction publishes bindings/recording begins. Growth creates a replacement buffer owner rather than
+resizing an older native version; existing recorded/native ownership retains earlier versions through their normal completion.
+The frontend upload byte limit is checked before allocation/casting, and `GPUBuffer::SetData` continues rejecting out-of-range writes.
 
 ## SceneMgr
 
@@ -224,8 +262,8 @@ Scene 的持久化表示通过 asset document 体系完成。
 
 `SceneCameraComponentDocument` persists the legacy `_fov_h` field alongside the reflected
 `PhysicalCameraSettings` value. Missing physical-camera data keeps the settings defaults (`LegacyFov` and
-`LegacyManual`), so older scenes preserve their projection and exposure behavior. Camera's standalone text archive
-also appends a versioned optional physical-settings section after the legacy fields. The reflected settings value
+`LegacyManual`), so older scenes preserve their projection and exposure behavior. Camera persistence uses the
+`SceneCameraComponentDocument` JSON/FArchive path; old documents omit new fields and retain defaults. The reflected settings value
 serializes its mode enums as their underlying byte values so scene document serialization does not depend on the
 runtime enum registry having initialized first.
 
@@ -361,6 +399,14 @@ and Play cannot clone a partial instance while disabling streaming is still drai
 Prefab restoration bundles are associated with actual live entity handles in the existing Scene ownership collection. Refresh replaces these consumer entries;
 shared group ownership survives Unpack or reparenting until every relevant actual consumer is destroyed. Temporary restore probes borrow the prepared union
 without becoming Scene-lifetime demand. Failed partial Refresh may conservatively retain its latest current+incoming union until another refresh/deletion.
+
+`Scene::RetainAssets` may associate an explicit nonempty owner channel with each live entity. Replacement and null-bundle release affect only
+that entity/channel pair, preserving other component or GUID-only prepared bundles. The empty channel preserves ordinary per-entity replacement;
+empty owners with an empty channel retain the existing Scene-global append behavior. Nonempty channels require explicit live consumers.
+Channel strings and destination capacity are prepared before ownership replacement. Entity destruction, rollback and Scene clear release every
+channel only after the associated components are destroyed. Channels are runtime ownership metadata, not serialized scene state or a new pin authority.
+An unloadable plugin creates escaping prepared bundles through Engine's exported `CreateResolvedAssetSet` factory; their shared control-block
+destructor must outlive the plugin. `RetainAssets` still keeps that same prepared owner and does not clone streaming preparation/acknowledgement state.
 
 Asset preparation uses the single EngineRuntime-owned AssetSystem. Noncreating typed handles resolve exact retained versions; synchronous Load returns explicit residency demand.
 Scene/Prefab bundles keep their existing owner-group pins and exact versions independently of the diagnostics UI/Agent. Metadata diagnostics and unloaded inspection never

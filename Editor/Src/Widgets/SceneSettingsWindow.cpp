@@ -1,14 +1,16 @@
+#include "Framework/Common/StringUtils.h"
 #include "Widgets/SceneSettingsWindow.h"
+#include "UI/Style/UITheme.h"
 
 #include "Common/SceneStreamingAuthoring.h"
 #include "Common/Selection.h"
 #include "Common/Undo.h"
 #include "Framework/Common/AssetSystem.h"
-#include "Framework/Common/Utils.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Scene/Scene.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"
+#include "UI/Widget.h"
 #include "UI/Element/UITableElement.h"
 #include "UI/UIFramework.h"
 

@@ -2,9 +2,14 @@
 
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Core/String.h"
-#include "Render/Texture.h"
+#include "Render/TextureTypes.h"
+#include "Render/CoreType.h"
+#include "Render/AlgFormat.h"
+#include "Framework/Core/SmartPtr.h"
 
 #include <functional>
+#include <array>
+#include <optional>
 
 namespace Ailu::Render
 {
@@ -45,6 +50,17 @@ struct ImageCaptureSequenceDesc
     std::function<void(Ref<const ImageCaptureCpuImage>, u64)> _memory_sink;
 };
 
+// Copied at RenderGraph recording time; no Camera or frame-owned borrows cross the readback boundary.
+struct ImageCaptureViewState
+{
+    u64 _view_id = 0u;
+    u64 _camera_id = 0u;
+    std::array<f32, 3u> _position{};
+    std::array<f32, 16u> _vp_stable{};
+    std::array<f32, 16u> _vp_render{};
+    std::array<f32, 16u> _projection_stable{};
+};
+
 struct ImageCaptureTextureDesc
 {
     String _debug_name;
@@ -55,6 +71,7 @@ struct ImageCaptureTextureDesc
     u32 _array_slice_count = 1u;
     bool _has_explicit_restore_state = false;
     EResourceState _restore_state = EResourceState::kCommon;
+    std::optional<ImageCaptureViewState> _view_state;
 };
 
 struct ImageCaptureSourceSignature
@@ -131,6 +148,7 @@ struct ImageCaptureReadbackData
     ImageCaptureReadbackId _readback_id = 0u;
     u32 _capture_index = 0u;
     u64 _engine_frame_index = 0u;
+    std::optional<ImageCaptureViewState> _view_state;
     ImageCaptureSourceSignature _source;
     u32 _captured_mip_count = 1u;
     u32 _captured_array_size = 1u;

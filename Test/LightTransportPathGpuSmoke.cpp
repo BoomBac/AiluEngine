@@ -1,6 +1,5 @@
 #include "Render/ShaderArtifact.h"
 #include "Render/LightTransport/PathIntegrator.h"
-#include "Framework/Common/Utils.h"
 
 #include <Windows.h>
 #include <d3d12.h>

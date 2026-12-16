@@ -1,4 +1,5 @@
 #include "Framework/Common/Application.h"
+#include "Framework/Math/Vector.hpp"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Profiler.h"
 #include "Physics/3D/Physics3DRuntime.h"
@@ -8,7 +9,8 @@
 #include "Render/GraphicsContext.h"
 #include "Render/GraphicsPipelineStateObject.h"
 #include "Render/RenderPipeline.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/Physics3DComponents.h"
 #include "Scene/Scene.h"
 #include <atomic>
 #include <chrono>

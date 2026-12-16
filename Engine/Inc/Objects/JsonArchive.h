@@ -6,6 +6,8 @@
 #include <limits>
 #include <stdexcept>
 #include "Serialize.h"
+#include "Framework/Core/Containers/Vector.h"
+#include "Framework/Core/Containers/Map.h"
 namespace Ailu
 {
     class AILU_API JsonArchive : public FStructedArchive
@@ -131,8 +133,7 @@ namespace Ailu
             else if constexpr (requires(ValueType &value) { value.GetType(); })
             {
                 ValueType &value = const_cast<ValueType &>(obj);
-                for (const auto &property: value.GetType()->GetProperties())
-                    property.Serialize(&value, *this);
+                SerializeReflectedProperties(value.GetType(), &value, *this);
                 return *this;
             }
             else
@@ -179,8 +180,7 @@ namespace Ailu
             }
             else if constexpr (requires(ValueType &value) { value.GetType(); })
             {
-                for (const auto &property: obj.GetType()->GetProperties())
-                    property.Deserialize(&obj, *this);
+                DeserializeReflectedProperties(obj.GetType(), &obj, *this);
                 return *this;
             }
             else
@@ -197,21 +197,7 @@ namespace Ailu
         FArchive &operator<<(const i16 &obj) final { return *this << (i64) obj; }
         FArchive &operator<<(const i32 &obj) final { return *this << (i64) obj; }
         FArchive &operator<<(const f32 &obj) final { return *this << (f64) obj; }
-        FArchive &operator<<(Object &obj) final 
-        {
-            if (auto sob = dynamic_cast<SerializeObject *>(&obj); sob != nullptr)
-            {
-                sob->Serialize(*this);
-            }
-            else
-            {
-                for (const auto &p: obj.GetType()->GetProperties())
-                {
-                    p.Serialize(&obj, *this);
-                }
-            }
-            return *this;
-        }
+        FArchive &operator<<(Object &obj) final;
         IMPL_LEFT_OP(u64)
         IMPL_LEFT_OP(i64)
         IMPL_LEFT_OP(f64)
@@ -268,22 +254,7 @@ namespace Ailu
             obj = static_cast<f32>(tmp);
             return *this;
         }
-        FArchive &operator>>(Object &obj) final
-        {
-            if (auto sob = dynamic_cast<SerializeObject *>(&obj); sob != nullptr)
-            {
-                sob->Deserialize(*this);
-                sob->PostDeserialize();
-            }
-            else
-            {
-                for (const auto &p: obj.GetType()->GetProperties())
-                {
-                    p.Deserialize(&obj, *this);
-                }
-            }
-            return *this;
-        }
+        FArchive &operator>>(Object &obj) final;
         IMPL_RIGHT_OP(u64)
         IMPL_RIGHT_OP(i64)
         IMPL_RIGHT_OP(f64)

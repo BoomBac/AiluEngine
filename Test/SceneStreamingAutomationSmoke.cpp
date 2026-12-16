@@ -1,4 +1,11 @@
-#include "Assets/AssetDocument.h"
+#include "Objects/JsonArchive.h"
+#include "Objects/Type.h"
+#include "Scene/SceneStreamingTypes.h"
+#include "Assets/Documents/SceneDocuments.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Geometry.h"
+#include "Framework/Math/Guid.h"
+#include "Assets/AssetEditor.h"
 #include "Automation/AutomationCommand.h"
 #include "Automation/AutomationSceneStreamingService.h"
 #include "Automation/AutomationRegistry.h"
@@ -11,6 +18,7 @@
 #include "Framework/Common/TimeMgr.h"
 #include "Render/Mesh.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/MeshComponents.h"
 #include "Scene/SceneStreamingSystem.h"
 
 #include <algorithm>

@@ -1,16 +1,25 @@
+#include "Render/Shader.h"
+#include "Framework/Common/Log.h"
+#include "Render/RenderingData.h"
+#include "Render/Texture.h"
 #include "Framework/Core/FnvHash.h"
 #include "Render/Features/RayTraceGI.h"
 #include "Render/ShaderInterop.h"
 #include "Framework/Common/AssetSystem.h"
+#include "Framework/Interface/ImportSettings.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Material.h"
+#include "Render/Mesh.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Scene/Components/LightComponents.h"
 #include "Render/Renderer.h"
 #include "Render/CommandBuffer.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Animation/SkinningSystem.h"
 #include <type_traits>
+#include <mutex>
 
 namespace Ailu
 {

@@ -1,4 +1,9 @@
+#include "Render/Shader.h"
 #include "Framework/Common/Allocator.hpp"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Color.h"
+#include "Framework/Math/Guid.h"
+#include "Render/ShaderNameRegistry.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
@@ -10,6 +15,8 @@
 #include "Render/Texture.h"
 #include "Render/RenderingData.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/MeshComponents.h"
 #include "Scene/TransformSystem.h"
 
 #include <cmath>
@@ -136,6 +143,33 @@ namespace
         Require(snapshot._mips.size() == 2u, "imported explicit mip payload count changed");
         CheckColor(snapshot._mips[0]._texels[3], {1.0f, 0.0f, 0.0f, 128.0f / 255.0f}, "imported mip0 explicit range differs");
         CheckColor(snapshot._mips[1]._texels[0], {0.0f, 1.0f, 0.0f, 64.0f / 255.0f}, "imported mip1 explicit range differs");
+        Require(imported.GetPixelData(0u) == imported.ImportedPixelData().data() + 4u &&
+                    imported.GetPixelData(1u) == imported.ImportedPixelData().data() + 20u,
+                "raw imported mip access must select the same canonical upload bytes and explicit offsets");
+        const auto sampled = imported.GetPixel(1u, 1u);
+        CheckColor({sampled.r, sampled.g, sampled.b, sampled.a}, {1.0f, 0.0f, 0.0f, 128.0f / 255.0f},
+                   "direct imported pixel sampling must read source bytes rather than the constructor shadow");
+        imported.SetPixel(0u, 0u, {0.0f, 0.0f, 1.0f, 1.0f}, 0u);
+        std::array<u8, 8u> replacement{9u, 8u, 7u, 6u, 255u, 255u, 0u, 255u};
+        imported.SetPixelData(replacement.data(), 1u, 4u);
+        Require(LT::BuildCpuTextureSnapshot(imported, snapshot, error), error.c_str());
+        CheckColor(snapshot._mips[0]._texels[0], {0.0f, 0.0f, 1.0f, 1.0f}, "SetPixel must update the imported upload backing");
+        CheckColor(snapshot._mips[1]._texels[0], {1.0f, 1.0f, 0.0f, 1.0f}, "SetPixelData must update the selected imported mip");
+        Require(imported.ImportedPixelData()[0] == 42u && imported.ImportedPixelData()[3] == 45u,
+                "imported pixel writes must not change bytes outside explicit subresource ranges");
+        imported.ReCreate(MakeDesc(2u, 2u, EALGFormat::kALGFormatR8G8B8A8_UNORM, 2u));
+        Require(LT::BuildCpuTextureSnapshot(imported, snapshot, error), error.c_str());
+        CheckColor(snapshot._mips[0]._texels[0], {0.0f, 0.0f, 1.0f, 1.0f}, "ReCreate must retain modified canonical imported mip zero");
+        CheckColor(snapshot._mips[1]._texels[0], {1.0f, 1.0f, 0.0f, 1.0f}, "ReCreate must retain the complete imported mip chain");
+
+        Texture2D large(MakeDesc(256u, 256u, EALGFormat::kALGFormatR8G8B8A8_UNORM, 2u));
+        constexpr size_t kBaseBytes = 256u * 256u * 4u, kMipBytes = 128u * 128u * 4u;
+        HeapVector<u8, EMemoryTag::kResource> large_bytes(kBaseBytes + kMipBytes, 127u);
+        large.SetImportedPixelData(std::move(large_bytes), {{0u, kBaseBytes}, {kBaseBytes, kMipBytes}});
+        const auto cpu_payload = large.GetCpuPayloadUsage();
+        Require(!large.Readble() && cpu_payload._available && cpu_payload._used_bytes >= kBaseBytes + kMipBytes &&
+                    cpu_payload._used_bytes < kBaseBytes + kMipBytes + 1024u,
+                "unreadable imported texture retains one canonical CPU payload plus bounded bookkeeping, without duplicate mip shadows");
 
         Texture2D bc1(MakeDesc(4u, 4u, EALGFormat::kALGFormatBC1_UNORM));
         bc1.SetImportedPixelData({0x00u, 0xf8u, 0xe0u, 0x07u, 0u, 0u, 0u, 0u}, {{0u, 8u}});
@@ -143,6 +177,16 @@ namespace
         Require(snapshot._mips[0]._texels.size() == 16u, "BC1 snapshot did not decode the full 4x4 block");
         for (const auto &texel : snapshot._mips[0]._texels)
             CheckColor(texel, {1.0f, 0.0f, 0.0f, 1.0f}, "BC1 565 red endpoint oracle differs");
+        bool compressed_write_rejected = false;
+        try
+        {
+            bc1.SetPixel(0u, 0u, {1.0f, 1.0f, 1.0f, 1.0f}, 0u);
+        }
+        catch (const std::invalid_argument &)
+        {
+            compressed_write_rejected = true;
+        }
+        Require(compressed_write_rejected, "compressed imported backing must reject per-pixel writes");
         Texture2D bc5(MakeDesc(4u, 4u, EALGFormat::kALGFormatBC5_UNORM));
         bc5.SetImportedPixelData({128u, 128u, 0u, 0u, 0u, 0u, 0u, 0u, 64u, 64u, 0u, 0u, 0u, 0u, 0u, 0u}, {{0u, 16u}});
         Require(LT::BuildCpuTextureSnapshot(bc5, snapshot, error), error.c_str());
@@ -349,7 +393,8 @@ namespace
         Scene scene("LightTransportM6TexturedScene", false);
         auto shader = MakeRef<FixtureStandardShader>();
         auto material = MakeRef<EngineMaterial>(shader.get(), "M6TexturedMaterial");
-        Texture2D color(MakeDesc(2u, 2u, EALGFormat::kALGFormatR8G8B8A8_UNORM));
+        auto color_owner = MakeRef<Texture2D>(MakeDesc(2u, 2u, EALGFormat::kALGFormatR8G8B8A8_UNORM));
+        Texture2D &color = *color_owner;
         FillMip(color, 0u, {1.0f, 0.0f, 0.0f, 1.0f});
         color.SetPixel(1u, 0u, {0.0f, 1.0f, 0.0f, 1.0f}, 0u);
         const auto albedo_property = ShaderPropertyRegistry::Get().Intern(StandardMaterialProperty::kAlbedo._tex_name);

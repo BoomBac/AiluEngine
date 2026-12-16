@@ -1,4 +1,5 @@
 #include "Assets/WidgetAsset.h"
+#include "Assets/AssetEditor.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/AssetSystem.h"

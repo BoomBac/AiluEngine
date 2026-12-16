@@ -1,25 +1,33 @@
 #pragma once
 
-#include "Assets/AssetDatabase.h"
+#include "Assets/AssetCatalogTypes.h"
 #include "Assets/AssetDiagnostics.h"
-#include "Assets/AssetLoader.h"
-#include "Assets/AssetEditor.h"
+#include "Assets/AssetLoadTypes.h"
+#include "Assets/AssetPublicationTypes.h"
 #include "Assets/AssetRef.h"
-#include "Assets/AssetRegistry.h"
-#include "Assets/AssetStorage.h"
+#include "Assets/AssetStorageTypes.h"
 #include "Framework/Common/NonCopyable.h"
-#include "Framework/Common/TaskGroup.h"
-#include "Framework/Core/Containers/Queue.h"
-#include "Framework/Interface/IParser.h"
+#include "Framework/Core/Containers/Array.h"
+#include "Framework/Core/Containers/List.h"
+#include "Framework/Core/SmartPtr.h"
 
-#include <chrono>
 #include <functional>
+#include <optional>
 #include <set>
 #include <span>
-#include <stdexcept>
 
 namespace Ailu
 {
+    class AssetDatabase;
+    class AssetRegistry;
+    class AssetStorage;
+    class AssetEditor;
+    class AssetLoader;
+    class IAssetHandler;
+    struct ImportSetting;
+    struct MeshImportSetting;
+    struct TextureImportSetting;
+    struct AssetOperationResult;
     struct CpuAssetPayloadStats;
     struct AssetReferenceExtraction;
     class FileWatchService;
@@ -28,6 +36,11 @@ namespace Ailu
     namespace Build { struct PackageManifest; }
     namespace Render
     {
+        class Mesh;
+        class SkeletonMesh;
+        class Texture;
+        class Texture2D;
+        class Texture3D;
         class Material;
         class Shader;
         class ComputeShader;
@@ -49,11 +62,11 @@ namespace Ailu
         using ResourceTask = std::function<bool()>;
         using AssetReloadedCallback = std::function<void(const Guid &)>;
         template<typename T> using OnLoadTaskCompleted = std::function<void(Ref<T>)>;
-        inline const static std::set<String> kLDRImageExt = {".png", ".PNG", ".tga", ".TGA", ".jpg", ".JPG", ".JPEG"};
-        inline const static std::set<String> kHDRImageExt = {".exr", ".EXR", ".hdr", ".HDR"};
-        inline const static std::set<String> kMeshExt = {".obj", ".OBJ", ".fbx", ".FBX", ".gltf", ".GLTF"};
-        inline const static std::set<String> kAudioExt = {".wav", ".WAV", ".mp3", ".MP3", ".flac", ".FLAC", ".ogg", ".OGG"};
-        inline const static Array<String, 3> kPathScheme = {"engine://", "editor://", "project://"};
+        static const std::set<String> kLDRImageExt;
+        static const std::set<String> kHDRImageExt;
+        static const std::set<String> kMeshExt;
+        static const std::set<String> kAudioExt;
+        static const Array<String, 3> kPathScheme;
 
         static void Init();
         static void Shutdown();
@@ -71,30 +84,29 @@ namespace Ailu
         void Finalize();
         void Tick(f32 delta_time);
 
-        const AssetDatabase &Database() const { return _database; }
-        const AssetStorage &Storage() const { return _storage; }
-        AssetEditor &Authoring() { return _editor; }
-        const AssetEditor &Authoring() const { return _editor; }
-        const AssetRegistry &GetAssetRegistry() const { return _asset_registry; }
-        u64 AssetNum() const { return _database.Size(); }
-        u64 HandlerLoadCount() const { return _handler_load_count; }
-        bool IsCpuOnly() const { return _cpu_only; }
+        const AssetDatabase &Database() const;
+        const AssetStorage &Storage() const;
+        AssetEditor &Authoring();
+        const AssetEditor &Authoring() const;
+        const AssetRegistry &GetAssetRegistry() const;
+        u64 AssetNum() const;
+        u64 HandlerLoadCount() const;
+        bool IsCpuOnly() const;
         bool HasMountedDomain(EAssetDomain domain) const;
         AssetDependencyQuery GetAssetDependencies(const Guid &guid);
         bool GetRuntimeCookedPayload(const Guid &guid, RuntimeCookedPayload &payload) const;
         void CaptureCpuAssetPayloadStats(CpuAssetPayloadStats &stats, u32 max_objects = 0u);
         AssetDiagnosticSnapshot GetAssetDiagnostics(bool include_payload = true) const;
-        u64 AddPublishedListener(AssetRegistry::PublishedListener listener) { return _asset_registry.AddPublishedListener(std::move(listener)); }
-        void RemovePublishedListener(u64 id) { _asset_registry.RemovePublishedListener(id); }
-        u64 AddPublishedGroupListener(AssetRegistry::PublishedGroupListener listener)
-        { return _asset_registry.AddPublishedGroupListener(std::move(listener)); }
-        void RemovePublishedGroupListener(u64 id) { _asset_registry.RemovePublishedGroupListener(id); }
+        u64 AddPublishedListener(AssetPublishedListener listener);
+        void RemovePublishedListener(u64 id);
+        u64 AddPublishedGroupListener(AssetPublishedGroupListener listener);
+        void RemovePublishedGroupListener(u64 id);
 
-        static const Path &EngineResRootPath() { return Get()._storage.Root(EAssetDomain::kEngine); }
-        static const Path &EditorResRootPath() { return Get()._storage.Root(EAssetDomain::kEditor); }
-        static const Path &ProjectRootPath() { return Get()._storage.ProjectRoot(); }
-        static const Path &ProjectLibraryRootPath() { return Get()._storage.ProjectLibraryRoot(); }
-        static bool HasRuntimeManifest() { return !Get()._storage.ManifestPath().empty(); }
+        static const Path &EngineResRootPath();
+        static const Path &EditorResRootPath();
+        static const Path &ProjectRootPath();
+        static const Path &ProjectLibraryRootPath();
+        static bool HasRuntimeManifest();
         static Path GetResSysPath(const String &uri);
         static Path GetResSysPath(EAssetDomain domain, const String &relative);
         static String GetAssetUri(const Path &path);
@@ -108,34 +120,30 @@ namespace Ailu
 
         template<typename T> AssetHandle<T> GetHandle(const Guid &guid) const
         {
-            const auto record = _database.IsOwnerThread() ? _database.Find(guid) : std::optional<AssetRecord>{};
-            return AssetHandle<T>(_asset_registry.FindHandle(record ? record->_guid : guid));
+            return AssetHandle<T>(FindHandleInternal(guid));
         }
         template<typename T> AssetHandle<T> GetHandle(const String &uri) const
         {
-            if (!_database.IsOwnerThread())
-                return {};
-            const auto record = _database.Find(NormalizeAssetPath(uri));
-            return record ? GetHandle<T>(record->_guid) : AssetHandle<T>{};
+            return AssetHandle<T>(FindHandleInternal(uri));
         }
         template<typename T> AssetHandle<T> GetHandle(ObjectId object_id) const
         {
-            return GetHandle<T>(_asset_registry.FindCurrent(object_id)._guid);
+            return AssetHandle<T>(FindHandleInternal(object_id));
         }
         Ref<Object> Load(const String &uri, const ImportSetting *setting, const Type *type);
         template<typename T> AssetRef<T> Load(const String &uri, const ImportSetting *setting = nullptr)
         {
             auto object = LoadSnapshot<T>(uri, setting);
-            const auto record = _database.Find(NormalizeAssetPath(uri));
-            return record && object ? AssetRef<T>::FromBinding(BindAssetReference(record->_guid)) : AssetRef<T>{};
+            return AssetRef<T>::FromBinding(BindLoadedUriInternal(uri, static_cast<bool>(object)));
         }
         template<typename T> AssetRef<T> Load(const Guid &guid, const ImportSetting *setting = nullptr)
         {
-            RequireOwner();
-            const auto record = _database.Find(guid);
-            if (!record || !LoadSnapshot<T>(record->_guid, setting))
+            const auto canonical_guid = FindLoadGuidInternal(guid);
+            if (!canonical_guid || !LoadSnapshot<T>(*canonical_guid, setting))
+            {
                 return {};
-            return AssetRef<T>::FromBinding(BindAssetReference(record->_guid));
+            }
+            return AssetRef<T>::FromBinding(BindAssetReference(*canonical_guid));
         }
         // Explicit exact-version load for instance snapshots and short-lived owner preparation; no implicit residency demand.
         template<typename T> Ref<T> LoadSnapshot(const String &uri, const ImportSetting *setting = nullptr)
@@ -144,15 +152,10 @@ namespace Ailu
         }
         template<typename T> Ref<T> LoadSnapshot(const Guid &guid, const ImportSetting *setting = nullptr)
         {
-            const auto record = _database.Find(guid);
-            if (!record)
-                return nullptr;
-            if (record->_sub_asset)
-                return std::dynamic_pointer_cast<T>(LoadSubAsset(record->_guid, T::StaticType()));
-            return LoadSnapshot<T>(record->_uri, setting);
+            return std::dynamic_pointer_cast<T>(LoadSnapshotInternal(guid, setting, T::StaticType()));
         }
-        AssetLoadTicket RequestLoad(const Guid &guid, const Type *type, AssetLoadOptions options = {}, AssetLoader::Completion callback = {});
-        AssetLoadTicket RequestLoad(const String &uri, const Type *type, AssetLoadOptions options = {}, AssetLoader::Completion callback = {});
+        AssetLoadTicket RequestLoad(const Guid &guid, const Type *type, AssetLoadOptions options = {}, AssetLoadCompletion callback = {});
+        AssetLoadTicket RequestLoad(const String &uri, const Type *type, AssetLoadOptions options = {}, AssetLoadCompletion callback = {});
         AssetLoadTicket RequestReload(const Guid &guid, bool force_reimport = false,
                                       EAssetUpdateReason reason = EAssetUpdateReason::kSourceChanged);
         AssetLoadStatus QueryLoad(AssetLoadTicket ticket) const;
@@ -163,36 +166,23 @@ namespace Ailu
         AssetLoadDiagnostics LoadDiagnostics() const;
         template<typename T> void LoadAsync(const String &uri, const ImportSetting *setting = nullptr, OnLoadTaskCompleted<T> callback = {})
         {
-            RequireOwner();
-            String error;
-            const auto record = ResolveLoadRecord(uri, T::StaticType(), error);
-            const auto completed = [callback = std::move(callback)](const AssetLoadStatus &status)
+            LoadAsyncInternal(uri, setting, T::StaticType(), [callback = std::move(callback)](const AssetLoadStatus &status)
             {
                 if (callback)
+                {
                     callback(std::dynamic_pointer_cast<T>(status._object));
-            };
-            if (!record)
-            {
-                _loader->Reject({}, error, completed, true);
-                return;
-            }
-            AssetLoadOptions options;
-            if (const auto *shader_setting = dynamic_cast<const ShaderImportSetting *>(setting))
-                options._defer_shader_compile = shader_setting->_defer_compile;
-            _loader->Request(record->_guid, T::StaticType(), options, completed, setting && setting->_is_reimport,
-                             setting && setting->_is_reimport, EAssetUpdateReason::kInitialLoad, true);
+                }
+            });
         }
         template<typename T> void LoadAsync(const Guid &guid, const ImportSetting *setting = nullptr, OnLoadTaskCompleted<T> callback = {})
         {
-            RequireOwner();
-            AssetLoadOptions options;
-            if (const auto *shader_setting = dynamic_cast<const ShaderImportSetting *>(setting))
-                options._defer_shader_compile = shader_setting->_defer_compile;
-            _loader->Request(guid, T::StaticType(), options, [callback = std::move(callback)](const AssetLoadStatus &status)
+            LoadAsyncInternal(guid, setting, T::StaticType(), [callback = std::move(callback)](const AssetLoadStatus &status)
             {
                 if (callback)
+                {
                     callback(std::dynamic_pointer_cast<T>(status._object));
-            }, setting && setting->_is_reimport, setting && setting->_is_reimport, EAssetUpdateReason::kInitialLoad, true);
+                }
+            });
         }
         bool ReloadAsset(const Guid &guid);
         void MarkAssetForReload(const Guid &guid, EAssetUpdateReason reason = EAssetUpdateReason::kSourceChanged);
@@ -203,13 +193,12 @@ namespace Ailu
         AssetReferenceBinding BindAssetReference(const Guid &guid, EAssetPinReason reason = EAssetPinReason::kConsumer);
         template<typename T> AssetRef<T> Acquire(const Guid &guid, AssetLoadOptions options = {}, EAssetPinReason reason = EAssetPinReason::kConsumer)
         {
-            RequireOwner();
-            const auto record = _database.Find(guid);
-            if (!record || !IsTypeCompatible(T::StaticType(), record->_type))
-                return {};
-            auto reference = AssetRef<T>::FromBinding(BindAssetReference(record->_guid, reason));
+            auto preparation = PrepareAcquireInternal(guid, T::StaticType(), reason);
+            auto reference = AssetRef<T>::FromBinding(std::move(preparation._binding));
             if (reference.IsAssigned())
-                _loader->Request(record->_guid, T::StaticType(), options, {}, false, false, EAssetUpdateReason::kInitialLoad, true);
+            {
+                RequestAcquireInternal(preparation._canonical_guid, T::StaticType(), options);
+            }
             return reference;
         }
         void SetResidencyBudget(AssetResidencyBudget budget);
@@ -225,6 +214,12 @@ namespace Ailu
         List<Ref<Mesh>> LoadExternalMesh(const Path &path, const MeshImportSetting &setting, List<Ref<AnimationClip>> &clips,
                                          Ref<SkeletonAsset> *skeleton = nullptr);
         Ref<Texture2D> LoadExternalTexture(const Path &path, const ImportSetting &setting);
+        ExternalTexturePrepareTicket RequestExternalTexturePrepare(const Path &path, const TextureImportSetting &setting,
+                                                                    String expected_source_hash, u32 max_dimension = 0u);
+        ExternalTexturePrepareStatus QueryExternalTexturePrepare(ExternalTexturePrepareTicket ticket) const;
+        void CancelExternalTexturePrepare(ExternalTexturePrepareTicket ticket);
+        void ReleaseExternalTexturePrepare(ExternalTexturePrepareTicket ticket);
+        ExternalTexturePrepareDiagnostics ExternalTexturePreparationDiagnostics() const;
         Ref<Shader> LoadExternalShader(const Path &path);
         Ref<ComputeShader> LoadExternalComputeShader(const Path &path);
         Vector<SubAssetLoadResult> BuildEmbeddedMaterialCandidates(const AssetRecord &owner, const Ref<Mesh> &mesh,
@@ -254,50 +249,31 @@ namespace Ailu
                                               Vector<AssetPublishedEvent> *deferred_events = nullptr);
         bool ReadDocumentRecord(const String &uri, AssetRecord &record, String &error) const;
         std::optional<AssetRecord> ResolveLoadRecord(const String &uri, const Type *type, String &error);
-        bool IndexSubAssets(const AssetRecord &owner, const Path &path, bool register_owner = false);
-        void LoadAssetDB(const AssetMount &mount);
+        bool IndexSubAssets(const AssetRecord &owner, const Path &path, bool register_owner = false, bool *document_identity_verified = nullptr);
+        bool LoadAssetDB(const AssetMount &mount);
         void LoadRuntimeManifest(const Path &path);
         void RegisterRuntimeManifest(const Build::PackageManifest &manifest, const Path &data_root);
         void CommitAssetDependencies(const Guid &guid, Vector<AssetDependency> dependencies, EAssetDependencyState state, String error = {},
                                      Vector<AssetDependencyOrigin> origins = {});
         void NotifyPublishedGroup(std::span<const AssetPublishedEvent> events);
         static bool IsTypeCompatible(const Type *requested, const Type *actual);
-        struct PendingAssetReload
+        struct AcquirePreparation
         {
-            EAssetUpdateReason _reason = EAssetUpdateReason::kSourceChanged;
-            std::chrono::steady_clock::time_point _last_dirty = std::chrono::steady_clock::now();
+            Guid _canonical_guid = Guid::EmptyGuid();
+            AssetReferenceBinding _binding;
         };
-        AssetDatabase _database;
-        AssetRegistry _asset_registry;
-        AssetStorage _storage;
-        AssetEditor _editor;
-        Scope<AssetLoader> _loader;
-        Map<const Type *, Scope<IAssetHandler>> _handlers;
-        Queue<std::function<void()>> _sync_tasks;
-        Queue<Guid> _pending_artifact_cleanup_guids;
-        HashMap<Guid, PendingAssetReload, GuidHasher> _pending_reload_requests;
-        Map<u64, AssetReloadedCallback> _reload_listeners;
-        u64 _next_reload_listener_id = 0u;
-        u64 _handler_load_count = 0u;
-        AssetResidencyBudget _residency_budget;
-        HashMap<Guid, AssetResidencyPin, GuidHasher> _dirty_pins;
-        HashMap<Guid, std::chrono::steady_clock::time_point, GuidHasher> _unused_since;
-        u64 _observed_residency_epoch = UINT64_MAX;
-        u64 _observed_catalog_revision = UINT64_MAX;
-        std::chrono::steady_clock::time_point _earliest_unused_observation = std::chrono::steady_clock::time_point::max();
-        u64 _trim_scan_count = 0u;
-        Vector<Weak<Object>> _retired_versions;
-        u64 _evicted_groups = 0u;
-        u64 _retirement_tracking_failures = 0u;
-        u64 _dirty_pin_failures = 0u;
-        bool _is_trimming = false;
-        bool _unmounting_project = false;
-        bool _is_shutting_down = false;
-        bool _is_committing = false;
-        bool _is_notifying = false;
-        bool _cpu_only = false;
-        bool _read_only = false;
-        bool _project_mounted = false;
+        AssetHandleBase FindHandleInternal(const Guid &guid) const;
+        AssetHandleBase FindHandleInternal(const String &uri) const;
+        AssetHandleBase FindHandleInternal(ObjectId object_id) const;
+        Ref<Object> LoadSnapshotInternal(const Guid &guid, const ImportSetting *setting, const Type *type);
+        AssetReferenceBinding BindLoadedUriInternal(const String &uri, bool loaded);
+        std::optional<Guid> FindLoadGuidInternal(const Guid &guid);
+        AcquirePreparation PrepareAcquireInternal(const Guid &guid, const Type *type, EAssetPinReason reason);
+        void RequestAcquireInternal(const Guid &canonical_guid, const Type *type, AssetLoadOptions options);
+        void LoadAsyncInternal(const String &uri, const ImportSetting *setting, const Type *type, AssetLoadCompletion callback);
+        void LoadAsyncInternal(const Guid &guid, const ImportSetting *setting, const Type *type, AssetLoadCompletion callback);
+        struct Impl;
+        Scope<Impl> _impl;
         inline static FileWatchService *s_p_file_watch_service = nullptr;
     };
 }

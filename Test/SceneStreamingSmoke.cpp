@@ -1,4 +1,12 @@
-#include "Assets/AssetDocument.h"
+#include "Scene/SceneStreamingTypes.h"
+#include "Objects/JsonArchive.h"
+#include "Objects/Type.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Geometry.h"
+#include "Framework/Math/Guid.h"
+#include "Assets/Documents/SceneDocuments.h"
+#include "Assets/AssetEditor.h"
+#include "Assets/AssetRegistry.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Log.h"
@@ -9,6 +17,9 @@
 #include "Render/Mesh.h"
 #include "Graph/GraphAsset.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Scene/Components/AudioComponents.h"
 #include "Scene/SceneStreamingSystem.h"
 
 #include <algorithm>

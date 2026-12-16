@@ -1,5 +1,16 @@
+#include <thread>
+#include <algorithm>
+#include "Framework/Common/StringConversion.h"
+#include "Framework/Common/ThreadName.h"
+#include "Framework/Common/LogAppender.h"
 #include "Render/RenderingStates.h"
 #include "Framework/Common/Application.h"
+#include "Scene/Scene.h"
+#include "Framework/Events/LayerStack.h"
+#include "Framework/Events/WindowEvent.h"
+#include "Framework/Events/KeyEvent.h"
+#include "Framework/Events/MouseEvent.h"
+#include "Input/InputSystem.h"
 #include "Audio/Audio.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/EngineConfig.h"
@@ -8,6 +19,9 @@
 #include "Framework/Common/KeyCode.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/AssetSystem.h"
+#include <chrono>
+#include <mutex>
+#include <stdexcept>
 #include "Framework/Script/ScriptSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #ifdef DEAR_IMGUI
@@ -666,6 +680,7 @@ namespace Ailu
     }
     void Application::WaitForRender()
     {
+        CpuDiagnosticScope diagnostic_scope("application.wait_for_render");
         PROFILE_BLOCK_CPU("Application::WaitForRender")
         // Compatibility entrypoint only; ordinary production uses frame credit or explicit-ID/finite drain operations.
         // The facade selects a pending legacy lifecycle before a prior normal frame's already-completed identity.
@@ -675,6 +690,8 @@ namespace Ailu
 
     void Application::WaitForPendingRenderFrame()
     {
+        CpuDiagnosticScope diagnostic_scope("application.wait_pending_render");
+        PROFILE_BLOCK_CPU("application.wait_pending_render");
         auto *context = g_pGfxContext;
         if (context == nullptr || context->HasProducingFrame())
             return;
@@ -1147,12 +1164,14 @@ namespace Ailu
 
     void Application::UpdateResources(f32 delta_time)
     {
+        CpuDiagnosticScope diagnostic_scope("application.update_resources");
         PROFILE_BLOCK_CPU("Application::Resources")
         AssetSystem::Get().Tick(delta_time);
     }
 
     void Application::UpdateLayers(f32 delta_time)
     {
+        CpuDiagnosticScope diagnostic_scope("application.update_layers");
         PROFILE_BLOCK_CPU("Application::Layers")
 #if defined(TRACY_ENABLE)
         ZoneScopedN("LayerUpdate");
@@ -1165,6 +1184,7 @@ namespace Ailu
 
     void Application::UpdateScenes(f32 delta_time)
     {
+        CpuDiagnosticScope diagnostic_scope("application.update_scenes");
         PROFILE_BLOCK_CPU("Application::Scenes")
 #if defined(TRACY_ENABLE)
         ZoneScopedN("SceneTick");
@@ -1195,6 +1215,7 @@ namespace Ailu
 
     void Application::PrepareRender()
     {
+        CpuDiagnosticScope diagnostic_scope("application.prepare_render");
         PROFILE_BLOCK_CPU("Application::PreRender")
         _before_render_delegate.Invoke();
         // Game UI follows any pre-render camera/view changes (for example automation captures).
@@ -1207,6 +1228,7 @@ namespace Ailu
 
     void Application::RenderFrame()
     {
+        CpuDiagnosticScope diagnostic_scope("application.render_frame");
         PROFILE_BLOCK_CPU("Application::Render")
 #if defined(TRACY_ENABLE)
         ZoneScopedN("RenderScene");
@@ -1217,6 +1239,8 @@ namespace Ailu
 
     void Application::RenderEditor()
     {
+        CpuDiagnosticScope diagnostic_scope("application.render_editor");
+        PROFILE_BLOCK_CPU("application.render_editor");
 #ifdef DEAR_IMGUI
         PROFILE_BLOCK_CPU("Application::EditorRender")
 #if defined(TRACY_ENABLE)
@@ -1235,6 +1259,7 @@ namespace Ailu
 
     void Application::PresentFrame()
     {
+        CpuDiagnosticScope diagnostic_scope("application.present_frame");
         PROFILE_BLOCK_CPU("Application::Present")
         if (IsCpuOnly())
             return;
@@ -1249,6 +1274,7 @@ namespace Ailu
 
     void Application::EndFrame()
     {
+        CpuDiagnosticScope diagnostic_scope("application.end_frame");
         PROFILE_BLOCK_CPU("Application::EndFrame")
         _after_update_delegate.Invoke();
 

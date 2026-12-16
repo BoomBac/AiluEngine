@@ -1,3 +1,8 @@
+#include "Framework/Common/JobSystem.h"
+#include <thread>
+#include <chrono>
+#include "Render/GpuResourceRegistry.h"
+#include "Render/RenderTexturePool.h"
 #include "pch.h"
 #include "Render/GpuCommandWorker.h"
 
@@ -5,7 +10,6 @@
 #include "Framework/Common/Assert.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Profiler.h"
-#include "Framework/Common/Utils.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GfxCommand.h"
 #include "Render/FrameResource.h"

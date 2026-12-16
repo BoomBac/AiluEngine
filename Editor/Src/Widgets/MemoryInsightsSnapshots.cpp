@@ -1,4 +1,5 @@
 #include "Widgets/MemoryInsightsSnapshots.h"
+#include "UI/Style/UITheme.h"
 #include "Widgets/MemorySnapshotTreemap.h"
 
 #include "Automation/AutomationJson.h"

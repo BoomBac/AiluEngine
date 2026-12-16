@@ -1,4 +1,6 @@
-#include "Assets/AssetDocument.h"
+#include "Assets/Documents/SceneDocuments.h"
+#include "Objects/Object.h"
+#include "Assets/AssetEditor.h"
 #include "Assets/WidgetAsset.h"
 #include "Automation/AutomationCommand.h"
 #include "Automation/AutomationJson.h"

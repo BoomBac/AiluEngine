@@ -1,9 +1,11 @@
 #pragma once
 
+#include "Render/Shader.h"
 #include "FrameResourceValidation.h"
 #include "RhiBindingRasterValidation.h"
 #include "Render/Material.h"
 #include "Render/Mesh.h"
+#include "Render/Buffer.h"
 
 namespace Ailu::Tests
 {

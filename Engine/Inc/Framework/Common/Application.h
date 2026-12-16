@@ -1,27 +1,54 @@
 #pragma once
 #ifndef __APPLICATION_H__
 #define __APPLICATION_H__
-#include "Framework/Common/Window.h"
-#include "Framework/Events/Event.h"
 #include "Framework/Core/Delegate.h"
-#include "Framework/Events/LayerStack.h"
-#include "Framework/Events/WindowEvent.h"
-#include "Framework/Events/KeyEvent.h"
-#include "Framework/Events/MouseEvent.h"
 #include "Framework/Core/CoreMinimal.h"
-#include "Render/RenderPipeline.h"
+#include "Framework/Core/Containers/Array.h"
+#include "Framework/Core/String.h"
+#include "Framework/Math/Vector.hpp"
 #include <thread>
 #include <atomic>
 #include <exception>
 #include <functional>
+#include <future>
+#include <memory>
+#include <mutex>
+#include <queue>
+#include <type_traits>
+#include <utility>
 #include "Framework/Common/Container.hpp"
 #include "Framework/Common/RawEventQueue.h"
-#include "Input/InputSystem.h"
 #include "Platform/WinInputBackend.h"
 #include "generated/Application.gen.h"
 
 namespace Ailu
 {
+    using Math::Vector2f;
+    class Window;
+    class Event;
+    class Layer;
+    class LayerStack;
+    class InputSystem;
+    class WindowCloseEvent;
+    class WindowFocusEvent;
+    class WindowLostFocusEvent;
+    class WindowMinimizeEvent;
+    class WindowResizeEvent;
+    class WindowMovedEvent;
+    class DragFileEvent;
+    class MouseButtonPressedEvent;
+    class MouseButtonReleasedEvent;
+    class MouseMovedEvent;
+    class MouseScrollEvent;
+    class MouseSetCursorEvent;
+    class KeyPressedEvent;
+    class KeyReleasedEvent;
+    class TextInputEvent;
+    namespace Render
+    {
+        class RenderPipeline;
+    }
+
     namespace Build
     {
         struct PackageManifest;

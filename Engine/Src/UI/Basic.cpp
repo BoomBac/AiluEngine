@@ -1,5 +1,10 @@
+#include "Framework/Common/Log.h"
+#include <algorithm>
 #include "pch.h"
 #include "UI/Basic.h"
+#include "UI/Style/UITheme.h"
+#include "Render/Font.h"
+#include "Render/FontRasterCache.h"
 #include "UI/UIFramework.h"
 #include "UI/UIRenderer.h"
 #include "UI/TextRenderer.h"
@@ -7,6 +12,8 @@
 #include "UI/Menu.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/AssetSystem.h"
+#include "Objects/Type.h"
+#include "Render/Texture.h"
 #include "Framework/Common/Input.h"
 
 #include "Platform/Clipboard.h"

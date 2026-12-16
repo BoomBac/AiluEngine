@@ -6,6 +6,7 @@
 #include "UI/Basic.h"
 #include "UI/Container.h"
 #include "UI/UIFramework.h"
+#include "UI/Widget.h"
 
 #include <algorithm>
 #include <format>

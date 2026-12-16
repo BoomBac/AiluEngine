@@ -1011,7 +1011,8 @@ namespace Ailu::RHI::DX12
         GpuMemorySnapshot snapshot;
         snapshot._available = true;
         snapshot._details_included = include_details;
-        snapshot._coverage_note = "Managed dispatcher natives and standalone allocations; direct staging/upload/readback, swapchain and external natives excluded. "
+        snapshot._coverage_note = "Managed dispatcher natives, standalone allocations and tagged 2D initial-upload staging; "
+            "unregistered staging/upload/readback, swapchain and external natives excluded. "
             "Creating reservations are included in held/live. DXGI residency is separate. Owner tags unavailable for unregistered native versions. "
             "Create counters cover allocator creation and committed-registration requests; direct native calls/failures before registration are excluded.";
         std::lock_guard inbox_lock(_state->_inbox->_mutex);

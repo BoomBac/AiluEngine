@@ -12,6 +12,8 @@ namespace Ailu
     class Event;
     namespace Editor
     {
+        using Math::Vector2f;
+        using Math::Vector4f;
         AENUM()
         enum class EDockArea
         {

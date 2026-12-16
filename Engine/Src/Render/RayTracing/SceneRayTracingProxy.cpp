@@ -1,3 +1,7 @@
+#include "Framework/Common/Log.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Scene/Components/LightComponents.h"
 #include "Render/RayTracing/SceneRayTracingProxy.h"
 #include "Render/ShaderInterop.h"
 #include "Scene/LightUnits.h"
@@ -5,11 +9,13 @@
 #include "Framework/Math/MathHash.hpp"
 #include "Animation/SkinningSystem.h"
 #include "Render/Mesh.h"
+#include "Render/Buffer.h"
 #include "Render/Material.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/Texture.h"
 #include "Render/LightTransport/LightSelection.h"
 #include "Render/LightTransport/EmissiveTriangleSelection.h"
+#include "../../../Res/Shaders/hlsl/material_uv.hlsli"
 #include "pch.h"
 
 #include <cmath>
@@ -60,6 +66,7 @@ namespace Ailu::Render
             u64 _texture_hash = 0u;
             EALGFormat _texture_format = EALGFormat::kALGFormatUNKOWN;
             Vector3f _emission = Vector3f::kZero;
+            Vector4f _emission_uv = Vector4f(1.0f, 1.0f, 0.0f, 0.0f);
 
             bool operator==(const EmissiveTriangleCacheKey &other) const
             {
@@ -69,7 +76,7 @@ namespace Ailu::Render
                        _texture_height == other._texture_height &&
                        _texture_hash == other._texture_hash &&
                        _texture_format == other._texture_format &&
-                       _emission == other._emission;
+                       _emission == other._emission && _emission_uv == other._emission_uv;
             }
         };
 
@@ -83,7 +90,8 @@ namespace Ailu::Render
                 hash = ALHash::HashCombineStable(hash, std::hash<u16>{}(key._texture_height));
                 hash = ALHash::HashCombineStable(hash, std::hash<u64>{}(key._texture_hash));
                 hash = ALHash::HashCombineStable(hash, std::hash<int>{}(static_cast<int>(key._texture_format)));
-                return ALHash::HashCombineStable(hash, ALHash::Vector3fHash{}(key._emission));
+                hash = ALHash::HashCombineStable(hash, ALHash::Vector3fHash{}(key._emission));
+                return ALHash::HashCombineStable(hash, ALHash::Vector4fHash{}(key._emission_uv));
             }
         };
 
@@ -121,6 +129,7 @@ namespace Ailu::Render
             cache_key._texture_hash = emission_texture ? emission_texture->ID() : 0u;
             cache_key._texture_format = emission_texture ? emission_texture->PixelFormat() : EALGFormat::kALGFormatUNKOWN;
             cache_key._emission = emission_radiance;
+            cache_key._emission_uv = material.GetTextureUVTransform(ETextureUsage::kEmission);
 
             if (auto cache_it = s_emissive_triangle_cache.find(cache_key); cache_it != s_emissive_triangle_cache.end())
                 return cache_it->second;
@@ -157,7 +166,8 @@ namespace Ailu::Render
                     break;
                 }
 
-                if (TriangleHasEmissiveContribution(*emission_texture, emission_radiance, uvs[i0], uvs[i1], uvs[i2]))
+                if (TriangleHasEmissiveContribution(*emission_texture, emission_radiance, ApplyMaterialUV(uvs[i0], cache_key._emission_uv),
+                    ApplyMaterialUV(uvs[i1], cache_key._emission_uv), ApplyMaterialUV(uvs[i2], cache_key._emission_uv)))
                     triangle_indices.push_back(tri_index);
             }
 

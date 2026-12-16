@@ -1,3 +1,4 @@
+#include "Framework/Common/LogAppender.h"
 #include "Automation/PluginAutomationHost.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Plugin/PluginManager.h"

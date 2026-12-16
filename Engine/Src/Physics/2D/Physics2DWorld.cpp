@@ -1,9 +1,15 @@
+#include "Framework/Common/Log.h"
+#include <set>
+#include <limits>
+#include "Scene/Entity.h"
+#include <algorithm>
+#include <ranges>
 #include "pch.h"
 #include "Framework/Common/Profiler.h"
 #include "Physics/2D/Physics2DComponents.h"
 #include "Physics/2D/Physics2DWorld.h"
 #include "Render/Gizmo.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
 
 #include <atomic>
 #include <box2d/box2d.h>

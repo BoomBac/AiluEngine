@@ -1,10 +1,13 @@
+#include "Framework/Common/Log.h"
+#include <limits>
 #include "pch.h"
 
 #include "Render/StaticDiffuseProbeSystem.h"
 #include "Render/ShaderFeatureInterop.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Render/RenderConstants.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/GIComponents.h"
 #include "Scene/Scene.h"
 
 namespace Ailu::Render

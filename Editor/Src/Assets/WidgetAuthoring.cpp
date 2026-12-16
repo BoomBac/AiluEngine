@@ -1,9 +1,12 @@
 #include "Assets/WidgetAuthoring.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetEditor.h"
 
 #include "Assets/WidgetAsset.h"
 #include "UI/WidgetEditing.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Objects/JsonArchive.h"
+#include "Objects/Type.h"
 
 #include <Ext/rapidjson/inc/document.h>
 #include <filesystem>

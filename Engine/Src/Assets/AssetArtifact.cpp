@@ -3,7 +3,7 @@
 #include "Assets/AssetArtifact.h"
 
 #include "Framework/Common/FileManager.h"
-#include "Framework/Interface/IParser.h"
+#include "Framework/Interface/ImportSettings.h"
 #include "pch.h"
 
 #include <algorithm>

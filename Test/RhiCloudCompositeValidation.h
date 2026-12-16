@@ -1,10 +1,12 @@
 #pragma once
 
+#include "Render/Shader.h"
 #include "FrameResourceValidation.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Render/Material.h"
 #include "Render/Mesh.h"
+#include "Render/Buffer.h"
 #include "Render/RenderConstants.h"
 #include "RhiFramePoolValidation.h"
 #include <array>

@@ -1,4 +1,6 @@
 #pragma once
+#include "Render/Camera.h"
+#include "Render/Texture.h"
 
 #include "Render/Features/RayTraceGI.h"
 #include "Render/ImageCapture/Adapters/RenderGraphImageCaptureBridge.h"
@@ -7,7 +9,7 @@
 class TaaRtgiAcceptance final : public RenderFeature, public RenderPass
 {
 public:
-    TaaRtgiAcceptance(const WString &output, Camera &camera, Renderer &renderer)
+    TaaRtgiAcceptance(const WString &output, Ailu::Render::Camera &camera, Renderer &renderer)
         : RenderFeature("M7Acceptance"), RenderPass("M7Capture"), _output(output), _camera(camera)
     {
         _event = static_cast<ERenderPassEvent>(551u);
@@ -89,7 +91,7 @@ public:
         world_desc._is_random_access = true;
         world_desc._fixed_size = true;
         if (!_world || _world->Width() != data._view._width || _world->Height() != data._view._height)
-            _world = RenderTexture::Create(world_desc, "M7WorldReconstruction");
+            _world = Ailu::Render::RenderTexture::Create(world_desc, "M7WorldReconstruction");
         const auto world = graph.Import(_world.get());
         auto world_output = std::make_shared<RDG::RGHandle>();
         graph.AddPass("M7Reconstruct", RDG::PassDesc(RDG::EPassType::kCompute),
@@ -200,11 +202,11 @@ private:
     }
 
     WString _output;
-    Camera &_camera;
+    Ailu::Render::Camera &_camera;
     TemporalAA *_taa = nullptr;
     RayTraceGI *_rtgi = nullptr;
     Ref<ComputeShader> _reconstruction;
-    Ref<RenderTexture> _world;
+    Ref<Ailu::Render::RenderTexture> _world;
     ComputeShaderKernelId _reconstruction_kernel = kInvalidComputeShaderKernelId;
     std::ofstream _observations;
     std::ofstream _graph;

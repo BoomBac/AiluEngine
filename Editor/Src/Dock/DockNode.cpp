@@ -1,3 +1,4 @@
+#include "Framework/Common/Log.h"
 #include "DockManagerInternal.h"
 
 namespace Ailu

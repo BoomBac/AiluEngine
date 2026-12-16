@@ -1,10 +1,21 @@
+#include "Framework/Common/Log.h"
+#include "Framework/Common/StringConversion.h"
 #include "Animation/AnimationSystem.h"
+#include "Animation/SkinningSystem.h"
+#include "Animation/Clip.h"
+#include "Render/Mesh.h"
+#include "Objects/Object.h"
 
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/AssetSystem.h"
-#include "Scene/Component.h"
+#include "Assets/AssetEditor.h"
+#include "Assets/AssetRegistry.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Scene/Components/AnimationComponents.h"
+#include "Scene/Components/SpriteComponents.h"
 #include "pch.h"
 
 #include <algorithm>
@@ -13,6 +24,19 @@
 
 namespace Ailu::ECS
 {
+    AnimationSystem::AnimationSystem() : _skinning_system(MakeScope<SkinningSystem>()) {}
+
+    AnimationSystem::~AnimationSystem() = default;
+    AnimationSystem::AnimationSystem(AnimationSystem &&other) = default;
+    AnimationSystem &AnimationSystem::operator=(AnimationSystem &&other) = default;
+
+    Ref<System> AnimationSystem::Clone()
+    {
+        auto copy = MakeRef<AnimationSystem>();
+        copy->_entities = _entities;
+        return copy;
+    }
+
     namespace
     {
         constexpr f32 kBindPoseMatrixTolerance = 1e-4f;

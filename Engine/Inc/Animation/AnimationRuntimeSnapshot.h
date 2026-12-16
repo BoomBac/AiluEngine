@@ -2,7 +2,7 @@
 
 #include "Animation/AnimationControllerAsset.h"
 #include "Animation/AnimationEvaluation.h"
-#include "Scene/Entity.h"
+#include "Scene/EntityTypes.h"
 
 namespace Ailu
 {

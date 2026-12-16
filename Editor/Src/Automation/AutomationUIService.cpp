@@ -1,4 +1,7 @@
 #include "Automation/AutomationUIService.h"
+#include "Objects/Object.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetEditor.h"
 
 #include "Assets/WidgetAsset.h"
 #include "Automation/AutomationCommand.h"

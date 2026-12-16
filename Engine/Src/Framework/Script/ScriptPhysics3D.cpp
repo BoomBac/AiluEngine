@@ -1,6 +1,9 @@
+#include "Scene/Components/Physics3DComponents.h"
+#include "Scene/Components/ScriptComponents.h"
 #include "Framework/Script/ScriptPhysics3D.h"
 #include "Framework/Script/ScriptEntity.h"
 #include "Framework/Script/ScriptSystem.h"
+#include "ScriptSystemImpl.h"
 #include "Physics/3D/Physics3D.h"
 #include "Scene/Scene.h"
 #include <stdexcept>
@@ -187,8 +190,11 @@ namespace Ailu
 
     ScriptSubscriptionHandle ScriptSystem::BindPhysics3DContact(SceneManagement::Scene &scene, ECS::Entity entity, sol::protected_function callback)
     {
-        if (!_is_initialized || !_currently_invoking_instance || !callback.valid()) return 0;
-        const auto owner = FindInstanceKey(_currently_invoking_instance);
+        if (!_is_initialized || !_impl->_currently_invoking_instance || !callback.valid())
+        {
+            return 0;
+        }
+        const auto owner = FindInstanceKey(_impl->_currently_invoking_instance);
         const auto weak_scene = scene.LifetimeReference();
         if (!owner || weak_scene.expired() || owner->_scene != &scene) return 0;
         uint64_t token = 0;
@@ -199,10 +205,13 @@ namespace Ailu
             auto *live_scene = reference ? reference->_scene : nullptr;
             if (!_is_initialized || !live_scene || !live_scene->IsValidEntity(owner._entity)) return;
             auto *component = live_scene->GetRegister().GetComponent<ECS::ScriptComponent>(owner._entity);
-            auto instance = _instances.find(owner);
-            if (!component || instance == _instances.end() || component->_script_asset != instance->second._script_asset ||
+            auto instance = _impl->_instances.find(owner);
+            if (!component || instance == _impl->_instances.end() || component->_script_asset != instance->second._script_asset ||
                 !live_scene->GetRegister().IsComponentEnabled<ECS::ScriptComponent>(owner._entity) ||
-                !live_scene->IsEntityEnabled(owner._entity) || instance->second._faulted || !instance->second._is_enabled) return;
+                !live_scene->IsEntityEnabled(owner._entity) || instance->second._faulted || !instance->second._is_enabled)
+            {
+                return;
+            }
             const ScriptPhysics3DBody other{weak_scene, contact._other};
             const char *type = contact._type == EPhysics3DContactType::kBegin ? "begin" : contact._type == EPhysics3DContactType::kStay ? "stay" : "end";
             InvokeLuaCallback(instance->second, callback, type, other, contact._normal, contact._point, contact._is_trigger);

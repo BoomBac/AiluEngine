@@ -1,3 +1,5 @@
+#include "Framework/Common/Log.h"
+#include "Render/GpuResourceRegistry.h"
 #include "pch.h"
 #include "Render/Buffer.h"
 #include "Framework/Common/MemoryTelemetryTypes.h"
@@ -16,6 +18,12 @@
 
 namespace Ailu::Render
 {
+    Ref<GpuResource> BufferDataVersion::PinUploadOwner() const
+    {
+        return _persistent_upload && _upload._owner != nullptr
+            ? std::dynamic_pointer_cast<GpuResource>(_upload._owner->SharedFromThis()) : Ref<GpuResource>{};
+    }
+
     FrameUploadAllocation AllocPersistentUpload(u32 size, u32 alignment, Ref<GpuResource> &owner, const String &name)
     {
         if (size == 0u || alignment == 0u || (alignment & (alignment - 1u)) != 0u)
@@ -264,12 +272,15 @@ namespace Ailu::Render
                 if (!persistent && FrameResourceManager::IsFrontendUploadPhaseOpen())
                         upload_ticket = FrameResourceManager::Get().GetActiveFrameTicket();
                 persistent = persistent || !upload_ticket.IsValid();
-                {
                 auto metadata_lock = LockMetadata();
                 // Before native creation, the initial bytes may outlive the current frame-upload slot.
                 persistent = persistent || !IsPhysicalResourceCreated();
                 if ((data == nullptr && size != 0u) || size > _resource_desc._size)
-                        throw std::invalid_argument("Buffer upload exceeds requested bytes or has null source");
+                        throw std::invalid_argument(std::format(
+                            "Buffer upload exceeds requested bytes or has null source: name='{}' requested_bytes={} source_bytes={} "
+                            "source_null={} offset=0 stride={} memory={} usage={} persistent={}",
+                            _name, _resource_desc._size, size, data == nullptr, _upload_stride, static_cast<u32>(_resource_desc._memory),
+                            static_cast<u32>(_resource_desc._usage), persistent));
                 if (_resource_desc._memory == RHI::EMemoryUsage::kCpuReadback ||
                     (_resource_desc._memory == RHI::EMemoryUsage::kGpuOnly && !RHI::HasAnyFlags(_resource_desc._usage, RHI::EBufferUsage::kCopyDestination)))
                         throw std::invalid_argument("Buffer memory/usage does not permit data uploads");
@@ -291,37 +302,27 @@ namespace Ailu::Render
                         size = requested;
                 }
 
-                if (_resource_desc._memory != RHI::EMemoryUsage::kCpuUpload && !IsPhysicalResourceCreated())
-                {
-                        if (_initial_data != nullptr)
-                                AL_FREE(_initial_data);
-                        _initial_data = nullptr;
-                        _initial_data_size = size;
-                        if (size != 0u)
-                        {
-                                _initial_data = reinterpret_cast<u8 *>(AL_ALLOC(u8, size));
-                                memcpy(_initial_data, data, size);
-                        }
-                }
-                }
-
                 FrameUploadAllocation upload;
+                Ref<GpuResource> upload_owner;
                 if (persistent && size != 0u)
                 {
-                        upload = AllocPersistentUpload(size, 16u, _persistent_upload, std::format("{}_persistent_upload", Name()));
+                        upload = AllocPersistentUpload(size, 16u, upload_owner, std::format("{}_persistent_upload", _name));
                 }
                 else
                 {
-                        _persistent_upload.reset();
                         if (size != 0u)
                                 upload = FrameResourceManager::Get().AllocFrameUpload(upload_ticket, size, 16u);
                 }
                 if (size != 0u)
                         memcpy(upload._cpu_ptr, data, size);
-                _current_data_version._upload = upload;
-                _current_data_version._persistent_upload = persistent && size != 0u;
-                _current_data_version._generation = ++_data_generation;
-                _current_data_version._size = size;
+                BufferDataVersion version;
+                version._upload = upload;
+                version._persistent_upload = persistent && size != 0u;
+                version._generation = ++_data_generation;
+                version._size = size;
+                // Upload() takes the same metadata lock. Publish a fully populated immutable source and its strong owner together.
+                _persistent_upload = std::move(upload_owner);
+                _current_data_version = version;
         }
 
         #pragma region GPUBuffer

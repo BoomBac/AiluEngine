@@ -1,7 +1,12 @@
+#include "Framework/Common/Log.h"
+#include "Render/Shader.h"
+#include "Render/RenderingData.h"
 #include "Scene/RenderSystem.h"
+#include "Scene/Scene.h"
 #include "Render/Material.h"
 #include "Render/CommandBuffer.h"
 #include "Render/StaticDiffuseProbeData.h"
+#include "Render/Features/CommonPasses.h"
 #include "Render/Texture.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include <cmath>
@@ -12,7 +17,12 @@
 #endif
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/AssetSystem.h"
-#include "Scene/Component.h"
+#include "Assets/AssetEditor.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Render/Camera.h"
+#include "Scene/Components/CameraComponents.h"
+#include "Scene/Components/LightComponents.h"
+#include "Scene/Components/GIComponents.h"
 #include "pch.h"
 #include <Render/Gizmo.h>
 #include <Render/GraphicsContext.h>

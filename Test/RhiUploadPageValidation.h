@@ -2,6 +2,7 @@
 
 #include "FrameResourceValidation.h"
 #include "RHI/DX12/D3DBuffer.h"
+#include "RHI/DX12/D3DBufferFactory.h"
 #include "RHI/DX12/GPUResourceManager.h"
 #include "RhiBaselineValidation.h"
 #include <cstring>
@@ -112,6 +113,144 @@ RWByteAddressBuffer output_buffer : register(u0);
             ++checks;
             RequirePool(valid, message);
         };
+        struct LargeUploadEvidence
+        {
+            u64 _current_retire_released_bytes = 0u, _completed_released_bytes = 0u, _payload_bytes_checked = 0u, _payload_cases = 0u;
+            bool _open_retained = false, _closed_retained = false, _inflight_retained = false, _idle_released = false;
+            bool _cancel_released = false, _started_retained = false, _drained_retained = false, _small_preserved = false;
+        } large_evidence;
+        std::ofstream large_payloads(directory / "page-large-payloads.csv");
+        large_payloads << "case,bytes,seed,expected_fnv64,actual_fnv64,first_word,last_word\n";
+        u32 transfer_identity = 0u;
+        const auto transfer_buffer = [&](u32 bytes, RHI::EMemoryUsage memory)
+        {
+            Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+            const auto usage = RHI::EBufferUsage::kCopyDestination | (memory == RHI::EMemoryUsage::kGpuOnly
+                ? RHI::EBufferUsage::kCopySource : RHI::EBufferUsage::kNone);
+            check(static_cast<bool>(CreateCommittedBuffer(device, RHI::BufferDesc{bytes, usage, memory}, resource.GetAddressOf())),
+                  "PAGE-08 transfer fixture native creation");
+            return resource;
+        };
+        const auto transfer_target = [&](u32 bytes)
+        {
+            D3DResource resource(transfer_buffer(bytes, RHI::EMemoryUsage::kGpuOnly));
+            resource._state_id = {0xE8000000u + transfer_identity++, 1u};
+            return resource;
+        };
+        const auto transfer_words = [](u32 bytes, u32 identity)
+        {
+            std::vector<u32> words(bytes / sizeof(u32));
+            for (u32 index = 0u; index < words.size(); ++index)
+                words[index] = identity ^ (index * 997u);
+            return words;
+        };
+        const auto check_transfer = [&](ID3D12Resource *readback, const std::vector<u32> &expected, const char *label, u32 identity)
+        {
+            const u32 bytes = static_cast<u32>(expected.size() * sizeof(u32));
+            const D3D12_RANGE read{0u, bytes}, no_write{};
+            void *mapped = nullptr;
+            check(SUCCEEDED(readback->Map(0u, &read, &mapped)), "PAGE-08 full payload readback map");
+            const bool equal = std::memcmp(mapped, expected.data(), bytes) == 0;
+            const auto hash = [bytes](const void *data)
+            {
+                u64 value = 14695981039346656037ull;
+                const auto *source = static_cast<const u8 *>(data);
+                for (u32 index = 0u; index < bytes; ++index)
+                    value = (value ^ source[index]) * 1099511628211ull;
+                return value;
+            };
+            large_payloads << label << ',' << bytes << ',' << identity << ',' << hash(expected.data()) << ',' << hash(mapped) << ','
+                           << static_cast<const u32 *>(mapped)[0] << ',' << static_cast<const u32 *>(mapped)[expected.size() - 1u] << '\n';
+            readback->Unmap(0u, &no_write);
+            check(equal, "PAGE-08 every uploaded byte survives completion and page retirement");
+            large_evidence._payload_bytes_checked += bytes;
+            ++large_evidence._payload_cases;
+        };
+        const auto record_readback = [](D3DCommandBuffer *command, const D3DResource &target, ID3D12Resource *readback, u32 bytes)
+        {
+            command->RequireState(target, EResourceState::kCopySource);
+            command->RetainResource(readback);
+            command->NativeCmdList()->CopyBufferRegion(readback, 0u, target.Get(), 0u, bytes);
+        };
+        {
+            // The generic owner can have both the previous Reset epoch and current large pages. Retire only after actual copies complete.
+            UploadBuffer pages("PAGE-08 explicit completed owner");
+            (void)pages.Allocate(256u, 256u);
+            const auto small_capacity = pages.CaptureStats()._page_pool_capacity_bytes;
+            for (const u32 bytes : {3u * 1024u * 1024u, 3u * 1024u * 1024u + 256u})
+            {
+                const auto expected = transfer_words(bytes, bytes);
+                auto allocation = pages.Allocate(bytes, 256u);
+                allocation.SetData(expected.data(), bytes);
+                auto target = transfer_target(bytes);
+                auto readback = transfer_buffer(bytes, RHI::EMemoryUsage::kCpuReadback);
+                auto recording = RHICommandBufferPool::Get("PAGE-08 completed current and retire page copy");
+                auto *command = static_cast<D3DCommandBuffer *>(recording.get());
+                command->RequireState(target, EResourceState::kCopyDest);
+                command->NativeCmdList()->CopyBufferRegion(target.Get(), 0u, allocation._page_res, allocation._offset, bytes);
+                record_readback(command, target, readback.Get(), bytes);
+                context.WaitForFence(context.ExecuteRHICommandBuffers({recording.get()}));
+                RHICommandBufferPool::Release(recording);
+                check_transfer(readback.Get(), expected, bytes == 3u * 1024u * 1024u ? "generic_current_a" : "generic_current_b", bytes);
+                if (bytes == 3u * 1024u * 1024u)
+                    pages.Reset();
+            }
+            const auto before = pages.CaptureStats();
+            check(before._large_page_count == 1u && before._retire_page_count == 1u, "PAGE-08 fixture covers current and retired large epochs");
+            pages.ReleaseCompletedPages();
+            const auto after = pages.CaptureStats();
+            large_evidence._current_retire_released_bytes = before._large_page_capacity_bytes + before._retire_page_bytes;
+            large_evidence._small_preserved = after._page_pool_capacity_bytes == small_capacity;
+            check(after._large_page_count == 0u && after._retire_page_count == 0u
+                  && after._page_pool_capacity_bytes == small_capacity, "PAGE-08 completed release drops both large epochs but preserves small hot capacity");
+        }
+        {
+            constexpr u32 kBytes = 3u * 1024u * 1024u + 512u;
+            auto expected = transfer_words(kBytes, 0xC0810000u);
+            auto target = transfer_target(kBytes);
+            auto readback = transfer_buffer(kBytes, RHI::EMemoryUsage::kCpuReadback);
+            auto recording = RHICommandBufferPool::Get("PAGE-08 command-owned large page");
+            auto *command = static_cast<D3DCommandBuffer *>(recording.get());
+            command->UploadDataToBuffer(expected.data(), kBytes, target, "PAGE-08 exact large owner");
+            record_readback(command, target, readback.Get(), kBytes);
+            recording->ReleaseTrackedResources();
+            large_evidence._open_retained = command->GetCompletionFenceValue() == 0u && command->CaptureUploadStats()._large_page_count == 1u;
+            check(large_evidence._open_retained,
+                  "PAGE-08 open fence-zero recording retains its upload source");
+            {
+                QueueGate gate(device, native.GetValidationQueue());
+                const auto submitted = context.ExecuteRHICommandBuffers({recording.get()});
+                RHICommandBufferPool::Release(recording);
+                recording->ReleaseTrackedResources();
+                large_evidence._inflight_retained = context.GetFenceValueGPU() < submitted && command->CaptureUploadStats()._large_page_count == 1u;
+                check(large_evidence._inflight_retained,
+                      "PAGE-08 incomplete submitted command retains exact native copy source");
+                gate.Release();
+                context.WaitForFence(submitted);
+                check(!gate.Expired(), "PAGE-08 actual completion did not use gate watchdog");
+            }
+            recording->ReleaseTrackedResources();
+            auto completed = command->CaptureUploadStats();
+            large_evidence._idle_released = completed._large_page_count == 0u && completed._retire_page_count == 0u;
+            large_evidence._completed_released_bytes = kBytes;
+            check(large_evidence._idle_released,
+                  "PAGE-08 idle completed command releases large upload without another Clear or Reset");
+            check_transfer(readback.Get(), expected, "command_completed", 0xC0810000u);
+            auto canceled = RHICommandBufferPool::Get("PAGE-08 closed but not yet abandoned source");
+            auto *canceled_command = static_cast<D3DCommandBuffer *>(canceled.get());
+            canceled_command->UploadDataToBuffer(expected.data(), kBytes, target, "PAGE-08 cancel owner");
+            canceled_command->FinishValidationRecording();
+            canceled->ReleaseTrackedResources();
+            large_evidence._closed_retained = canceled_command->CaptureUploadStats()._large_page_count == 1u
+                && canceled_command->StateTracker().States().at(target._state_id)._resource.Get() == target.Get();
+            check(large_evidence._closed_retained,
+                  "PAGE-08 closed unsubmitted command is not completion or abandonment");
+            RHICommandBufferPool::Release(canceled);
+            large_evidence._cancel_released = canceled_command->CaptureUploadStats()._large_page_count == 0u
+                && canceled_command->CaptureUploadStats()._retire_page_count == 0u;
+            check(large_evidence._cancel_released,
+                  "PAGE-08 explicit cancellation immediately retires never-submitted source");
+        }
         {
             GpuResourceManager manager(device);
             auto first = manager.Allocate(257u), second = manager.Allocate(511u);
@@ -440,6 +579,13 @@ RWByteAddressBuffer output_buffer : register(u0);
             FillPageWords(allocation._cpu_ptr, 0xB2008000u);
             const auto address = allocation._gpu_ptr;
             auto failed = RecordPageDispatch(program, device, dispatch_id++, [&](auto *command) { bind_slice(command, allocation); });
+            constexpr u32 kUnfencedBytes = 3u * 1024u * 1024u;
+            auto unfenced_words = transfer_words(kUnfencedBytes, 0xC0820000u);
+            auto unfenced_target = transfer_target(kUnfencedBytes);
+            auto unfenced_readback = transfer_buffer(kUnfencedBytes, RHI::EMemoryUsage::kCpuReadback);
+            auto *failed_command = static_cast<D3DCommandBuffer *>(failed._command.get());
+            failed_command->UploadDataToBuffer(unfenced_words.data(), kUnfencedBytes, unfenced_target, "PAGE-08 started not stamped owner");
+            record_readback(failed_command, unfenced_target, unfenced_readback.Get(), kUnfencedBytes);
             unfenced_lease = allocation.Lease();
             allocation.Reset();
             native.SetValidationSubmissionFault(D3DContext::EValidationSubmissionFault::kAfterExecute);
@@ -454,25 +600,46 @@ RWByteAddressBuffer output_buffer : register(u0);
             }
             RHICommandBufferPool::Release(failed._command);
             RHICommandBufferPool::ReleaseCompletedTrackedResources();
+            failed._command->ReleaseTrackedResources();
             check(rejected && native.ValidationSubmissionStopped() && !failed._command->IsReady() && !unfenced_lease.expired() && manager.ReleaseSpace() == 0u,
                   "PAGE-06 executed unsignaled slice was released");
+            large_evidence._started_retained = failed_command->GetCompletionFenceValue() == 0u && failed_command->CaptureUploadStats()._large_page_count == 1u;
+            check(large_evidence._started_retained,
+                  "PAGE-08 started but unstamped command retains its fence-zero large source");
             auto replacement = manager.Allocate(GpuResourceManager::kPerPageSize);
             FillPageWords(replacement._cpu_ptr, 0xB2009000u);
             check(replacement._gpu_ptr != address, "PAGE-06 fail-stop reused old slice");
             context.WaitForGpu();
             CheckPageWords(failed._readback.Get(), 0xB2008000u, "after_execute_failure", samples);
+            check_transfer(unfenced_readback.Get(), unfenced_words, "started_unfenced", 0xC0820000u);
             RHICommandBufferPool::ReleaseCompletedTrackedResources();
             check(!unfenced_lease.expired() && !failed._command->IsReady(), "PAGE-06 explicit drain incorrectly unpinned unsignaled recording");
+            large_evidence._drained_retained = failed_command->CaptureUploadStats()._large_page_count == 1u;
+            check(large_evidence._drained_retained,
+                  "PAGE-08 external drain does not invent a submitted completion identity");
         }
         samples.flush();
+        large_payloads.flush();
+        check(large_payloads.good(), "PAGE-08 full payload evidence write failed");
         check(samples.good(), "PAGE GPU CSV write failed");
         std::ofstream(directory / "page-summary.json")
-                << "{\"status\":\"PASS\",\"checks\":" << checks << ",\"cases\":7,\"guard_allocations\":" << guard_allocations
+                << "{\"status\":\"PASS\",\"checks\":" << checks << ",\"cases\":8,\"guard_allocations\":" << guard_allocations
                 << ",\"concurrent_allocations\":" << concurrent_allocations << ",\"peak_guard_pages\":" << peak_pages
                 << ",\"released_large_bytes\":" << released_large_bytes << ",\"gpu_words\":384,\"gated_first\":" << gated_first
                 << ",\"gated_last\":" << gated_last << ",\"blocked_completed\":" << blocked_completed
                 << ",\"reused_after_completion\":" << (reused_after_completion ? "true" : "false")
-                << ",\"unfenced_pinned_before_shutdown\":" << (!unfenced_lease.expired() ? "true" : "false") << ",\"injected_allocation_failures\":3}\n";
+                << ",\"unfenced_pinned_before_shutdown\":" << (!unfenced_lease.expired() ? "true" : "false") << ",\"injected_allocation_failures\":3"
+                << ",\"large_upload\":{\"current_retire_released_bytes\":" << large_evidence._current_retire_released_bytes
+                << ",\"completed_released_bytes\":" << large_evidence._completed_released_bytes << ",\"payload_bytes_checked\":" << large_evidence._payload_bytes_checked
+                << ",\"payload_cases\":" << large_evidence._payload_cases
+                << ",\"open_retained\":" << (large_evidence._open_retained ? "true" : "false")
+                << ",\"closed_retained\":" << (large_evidence._closed_retained ? "true" : "false")
+                << ",\"inflight_retained\":" << (large_evidence._inflight_retained ? "true" : "false")
+                << ",\"idle_released\":" << (large_evidence._idle_released ? "true" : "false")
+                << ",\"cancel_released\":" << (large_evidence._cancel_released ? "true" : "false")
+                << ",\"started_retained\":" << (large_evidence._started_retained ? "true" : "false")
+                << ",\"drained_retained\":" << (large_evidence._drained_retained ? "true" : "false")
+                << ",\"small_preserved\":" << (large_evidence._small_preserved ? "true" : "false") << "}}\n";
         return unfenced_lease;
 #else
         throw std::runtime_error("UPLOAD-PAGE requires a Debug build");

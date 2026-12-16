@@ -44,3 +44,9 @@ def recv_packet(sock):
 
 WORLD_UPSERT = 26
 WORLD_FEATURE = "world_environment_v1"
+
+# Optional owner-thread control; legacy explicit senders need not negotiate this feature.
+MANUAL_CONTROL_FEATURE = "manual_control_v1"
+CONTROL_REQUEST, ANALYSIS_BEGIN, ANALYSIS_CHUNK, ANALYSIS_END, CONTROL_RESULT = 40, 41, 42, 43, 44
+
+SYNC_MODES_FEATURE = "sync_modes_v1"

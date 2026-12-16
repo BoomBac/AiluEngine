@@ -1,3 +1,5 @@
+#include <optional>
+#include <fstream>
 #include "Automation/EditorTestHarness.h"
 #include "Common/CameraControllers.h"
 #include "EditorApp.h"

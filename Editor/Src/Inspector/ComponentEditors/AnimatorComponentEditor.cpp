@@ -1,10 +1,13 @@
 #include "Inspector/ComponentEditors/AnimatorComponentEditor.h"
+#include "UI/ObjectAssetDropdown.h"
 
 #include "Animation/AnimationControllerAsset.h"
 #include "Animation/Clip.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/AnimationComponents.h"
+#include "Framework/Math/Guid.h"
 
 #include <algorithm>
 #include <format>

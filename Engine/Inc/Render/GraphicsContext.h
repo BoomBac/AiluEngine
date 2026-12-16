@@ -7,8 +7,9 @@
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Common/MemoryTelemetryTypes.h"
 #include "RHI/Types/Sampler.h"
-#include "Render/RenderingData.h"
+#include "Render/RenderFrameContext.h"
 #include <functional>
+#include <optional>
 
 namespace Ailu::RHI { class RHIDevice; class RHIQueue; class RHISwapchain; }
 
@@ -77,9 +78,11 @@ namespace Ailu
             virtual void UnRegisterWindow(Window* window) = 0;
             virtual u64 GetFenceValueGPU() = 0;
             virtual u64 GetFenceValueCPU() const = 0;
+            // Diagnostic only; callers release pool/descriptor locks before invoking backend device-removal reporting.
+            virtual void ReportDeviceRemoval(const char *operation);
             virtual void SetSubmissionGpuTimingEnabled(bool enabled);
             virtual void CollectSubmissionGpuTimings(bool wait_for_pending = false);
-            /// @brief 提交命令，帧结束时执行或者渲染线程异步执行
+            /// @brief 帧内异步提交；主线程帧外的独立非上传命令即时录制并提交，不等待 GPU 完成。
             /// @param cmd
             virtual void ExecuteCommandBuffer(Ref<CommandBuffer> &cmd);
             /// @brief 在主线程执行立即命令

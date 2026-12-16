@@ -1,3 +1,5 @@
+#include "Framework/Common/Log.h"
+#include "Render/RenderingData.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/RenderGraph/DebugTexturePreviewTypes.h"
 #include "Render/ImageCapture/Adapters/RenderGraphImageCaptureBridge.h"
@@ -134,6 +136,121 @@ namespace Ailu
                 }
                 return true;
             }
+        }
+
+        void RenderGraphBuilder::Read(RGHandle handle, ResourceAccess accessor)
+        {
+            if (auto node = _graph->GetResourceNode(handle); node != nullptr)
+            {
+                if (handle._version >= node->_versions.size())
+                {
+                    LOG_ERROR("RenderGraphBuilder::Read: invalid version!");
+                    return;
+                }
+
+                auto& ver = node->_versions[handle._version];
+                ver._consumers.push_back(_pass);
+
+                _pass->Read(handle);
+                _pass->_input_access_records.push_back({handle, accessor});
+                return;
+            }
+            LOG_ERROR("RenderGraphBuilder::Read: Attempted to read from a resource that does not exist in the graph.");
+        }
+
+        RGHandle RenderGraphBuilder::Write(RGHandle handle, ResourceAccess accessor)
+        {
+            if (auto node = _graph->GetResourceNode(handle); node != nullptr)
+            {
+                u32 new_version = ++node->_handle_ptr->_version;
+                RGHandle new_handle = *node->_handle_ptr;
+                node->_versions.emplace_back();
+                auto& ver = node->_versions.back();
+                ver._handle = new_handle;
+                ver._producer = _pass;
+                _pass->Write(new_handle);
+                _pass->_output_access_records.push_back({new_handle, accessor});
+                return new_handle;
+            }
+            LOG_ERROR("RenderGraphBuilder::Write: Attempted to write to a resource that does not exist in the graph.");
+            return RGHandle(0u);
+        }
+
+        RGHandle RenderGraphBuilder::WriteAfter(RGHandle handle, ResourceAccess accessor)
+        {
+            if (auto node = _graph->GetResourceNode(handle); node != nullptr)
+            {
+                if (handle._version >= node->_versions.size())
+                {
+                    LOG_ERROR("RenderGraphBuilder::WriteAfter: invalid version!");
+                    return RGHandle(0u);
+                }
+
+                node->_versions[handle._version]._consumers.push_back(_pass);
+                return Write(handle, accessor);
+            }
+            LOG_ERROR("RenderGraphBuilder::WriteAfter: Attempted to write to a resource that does not exist in the graph.");
+            return RGHandle(0u);
+        }
+
+        void RenderGraphBuilder::Read(RGHandle handle, EResourceUsage usage)
+        {
+            ResourceAccess accessor;
+            accessor._usage = usage;
+            Read(handle, accessor);
+        }
+
+        void RenderGraphBuilder::ReadRange(RGHandle handle, EResourceUsage usage, u32 mip_level, u32 mip_count, u32 array_slice, u32 array_slice_count)
+        {
+            Read(handle, ResourceAccess::MipRange(usage, mip_level, mip_count, array_slice, array_slice_count));
+        }
+
+        RGHandle RenderGraphBuilder::Write(RGHandle handle, EResourceUsage usage)
+        {
+            ResourceAccess accessor;
+            accessor._usage = usage;
+            return Write(handle, accessor);
+        }
+
+        RGHandle RenderGraphBuilder::WriteAfter(RGHandle handle, EResourceUsage usage)
+        {
+            ResourceAccess accessor;
+            accessor._usage = usage;
+            return WriteAfter(handle, accessor);
+        }
+
+        RGHandle RenderGraphBuilder::WriteRange(RGHandle handle, EResourceUsage usage, u32 mip_level, u32 mip_count,
+                                          u32 array_slice, u32 array_slice_count)
+        {
+            return Write(handle, ResourceAccess::MipRange(usage, mip_level, mip_count, array_slice, array_slice_count));
+        }
+
+        RGHandle RenderGraphBuilder::AllocTexture(const TextureDesc &desc, const String &name)
+        {
+            return _graph->CreateResource(desc, name);
+        }
+
+        RGHandle RenderGraphBuilder::AllocBuffer(const BufferDesc &desc, const String &name)
+        {
+            return _graph->CreateResource(desc, name);
+        }
+
+        RGHandle RenderGraphBuilder::AllocTexture(const TextureCreateDesc &desc, const String &name)
+        { return _graph->CreateResource(desc, name); }
+
+        RGHandle RenderGraphBuilder::AllocBuffer(const BufferCreateDesc &desc, const String &name)
+        { return _graph->CreateResource(desc, name); }
+
+        RGHandle RenderGraphBuilder::ReadGlobalTexture(ShaderPropertyId property_id, EResourceUsage usage)
+        {
+            const RGHandle handle = _graph->ReadGlobalTexture(property_id);
+            if (!handle.IsValid())
+            {
+                LOG_ERROR("RenderGraphBuilder::ReadGlobalTexture: global texture property={} is not available", property_id);
+                return {};
+            }
+            Read(handle, usage);
+            return handle;
         }
 
         RenderGraph::RenderGraph()
@@ -1225,7 +1342,7 @@ namespace Ailu
                     {
                         cmd->RequireState(Resolve<GpuResource>(usage._handle), usage._required_state, usage._sub_resource);
                     }
-                    RenderGraphImageCaptureBridge::TryCaptureActivePassInputs(*this, compiled_pass, *cmd, view_id, data._frame._frame_index);
+                    RenderGraphImageCaptureBridge::TryCaptureActivePassInputs(*this, compiled_pass, *cmd, view_id, data._frame._frame_index, &data._view);
 #if AILU_ENABLE_FRAME_DEBUGGER
                     if (capture_snapshot)
                         FrameDebugger::CapturedTextureCapture::RecordPass(*capture_session, *this, compiled_pass, *cmd, *capture_snapshot, false);
@@ -1238,7 +1355,7 @@ namespace Ailu
                         s_executing_pass = nullptr;
                         s_executing_graph = nullptr;
                     }
-                    RenderGraphImageCaptureBridge::TryCaptureActivePassOutputs(*this, compiled_pass, *cmd, view_id, data._frame._frame_index);
+                    RenderGraphImageCaptureBridge::TryCaptureActivePassOutputs(*this, compiled_pass, *cmd, view_id, data._frame._frame_index, &data._view);
 #if AILU_ENABLE_FRAME_DEBUGGER
                     if (capture_snapshot)
                         FrameDebugger::CapturedTextureCapture::RecordPass(*capture_session, *this, compiled_pass, *cmd, *capture_snapshot, true);

@@ -3,6 +3,7 @@
 #include "Framework/Common/AssetSystem.h"
 #include "Render/CommandBuffer.h"
 #include "Render/Material.h"
+#include "Render/Shader.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/RenderingData.h"
 

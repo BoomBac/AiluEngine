@@ -6,7 +6,7 @@
 #include "Framework/Events/Event.h"
 #include "Render/EditorDebugFeature.h"
 #include "Render/PickPass.h"
-#include "Scene/Entity.h"
+#include "Scene/EntityTypes.h"
 #include "Dock/DockManager.h"
 #include <filesystem>
 

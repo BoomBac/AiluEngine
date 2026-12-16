@@ -4,17 +4,14 @@
 
 #include "Framework/Common/Application.h"
 #include "Framework/Common/FileWatcher.h"
+#include "Framework/Common/Path.h"
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/String.h"
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Math/Color.h"
 #include "Framework/Math/Vector.hpp"
-#include "Widgets/EditorLayer.h"
 #include "Common/EditorProgressService.h"
-#include "Common/EditorLogService.h"
-#include "Common/EditorTaskService.h"
-#include "Common/ConsoleCommandRegistry.h"
-#include "Framework/Common/JobSystem.h"
+#include "Framework/Common/JobGroup.h"
 #include "Automation/AutomationTypes.h"
 #include "Launcher/ProjectBrowser.h"
 #include "Project/ProjectTemplate.h"
@@ -23,6 +20,7 @@
 #include <optional>
 #include <atomic>
 #include <mutex>
+#include <thread>
 #include "generated/EditorApp.gen.h"
 
 namespace Ailu
@@ -34,9 +32,11 @@ namespace Ailu
         class Dropdown;
         class Text;
         class VerticalBox;
+        class Widget;
     }
     class PluginManager;
     class GameplayRunSession;
+    using Math::Color;
     using Math::Vector2f;
     using Math::Vector2UInt;
     using Math::Vector3f;
@@ -49,6 +49,10 @@ namespace Ailu
     namespace Editor
     {
         class GraphicsAnalyzerPreviewState;
+        class EditorLayer;
+        class EditorLogService;
+        class ConsoleCommandRegistry;
+        class EditorTaskService;
         ASTRUCT()
         struct EditorConfig
         {
@@ -188,7 +192,7 @@ namespace Ailu
             // Explicit M1/live-plugin load after Automation setup; ignored in batch mode.
             void SetStartupPluginPath(const WString &path) { _startup_plugin_path = path; }
             FirstPersonCameraController &GetSceneCameraController() { return *_camera_controller; }
-            Camera *GetSceneCamera() { return _p_scene_camera; }
+            Render::Camera *GetSceneCamera() { return _p_scene_camera; }
             EditorAutomationService *GetAutomationService() { return _automation_service.get(); }
             EditorProgressService &GetProgressService() { return _progress_service; }
             EditorLogService *GetLogService() { return _log_service.get(); }
@@ -270,7 +274,7 @@ namespace Ailu
             ApplicationDesc _desc;
             ApplicationDesc _handoff_desc;
             ApplicationInitContext _init_ctx;
-            Camera *_p_scene_camera = nullptr;
+            Render::Camera *_p_scene_camera = nullptr;
             String _opened_scene_path;
             EditorConfig _editor_config;
             WString _startup_dock_layout_path;

@@ -6,6 +6,7 @@
 
 #include "D3DResource.h"
 #include "D3DResourceStateTracker.h"
+#include "Framework/Common/Log.h"
 #include "RHI/Types/CommandTypes.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GpuResource.h"
@@ -255,7 +256,9 @@ namespace Ailu
                 _external_gpu_waits.push_back({fence, value});
             }
             const Vector<ExternalGpuSignalRequest> &ExternalGpuWaits() const { return _external_gpu_waits; }
-            void UploadDataToBuffer(void *src, u64 src_size, const D3DResource &resource);
+            AILU_API void UploadDataToBuffer(void *src, u64 src_size, const D3DResource &resource, const String &source_owner = {});
+            AILU_API UploadBuffer::Stats CaptureUploadStats() const;
+            void InitializeBufferVersion(class D3DGPUBuffer *buffer, const Render::BufferDataVersion &version);
             // Per-resource upload result, reset before every Upload call; unclassified backends conservatively require submission.
             void BeginResourceUpload() { _resource_upload_has_gpu_work = true; }
             void MarkResourceUploadCpuOnly() { _resource_upload_has_gpu_work = false; }
@@ -639,6 +642,7 @@ namespace Ailu
             ComPtr<ID3D12GraphicsCommandList4> _p_cmd;
             ComPtr<ID3D12CommandAllocator> _p_alloc;
             Scope<UploadBuffer> _upload_buf;
+            bool _recording_abandoned = false;
             //存储用于管线资源的uploadbuffer，需要名字来绑定
             HashMap<String, UploadBuffer::Allocation> _allocations;
             //存储临时buffer，不需要名称，即刻返回

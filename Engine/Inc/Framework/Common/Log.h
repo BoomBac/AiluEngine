@@ -3,22 +3,15 @@
 #define __LOG_H__
 #pragma warning(disable:4251)
 
-//#include <Windows.h>
-#include <chrono>
+#include "Framework/Platform/Api.h"
+#include "Framework/Core/String.h"
+#include "Framework/Core/Types.h"
 #include <atomic>
 #include <format>
 #include <mutex>
-#include <string>
-#include <thread>
-
-#include <fstream>
-#include <iostream>
-#include <string>
+#include <source_location>
 #include <type_traits>
 #include <vector>
-
-#include "Utils.h"
-#include <source_location>
 
 namespace Ailu
 {
@@ -78,82 +71,8 @@ namespace Ailu
         kEditor
     };
 
-    class AILU_API LogMessage
-    {
-    public:
-        static String LogLevelToString(ELogLevel level)
-        {
-            switch (level)
-            {
-                case ELogLevel::kInfo:
-                    return "INFO";
-                case ELogLevel::kWarning:
-                    return "WARNING";
-                case ELogLevel::kError:
-                    return "ERROR";
-                case ELogLevel::kFatal:
-                    return "FATAL";
-                default:
-                    return "UNKNOWN";
-            }
-        }
-        LogMessage(ELogLevel level, const std::string &message, const std::string &file, int line,
-                   const std::string &function, ELogModule module = ELogModule::kGeneral);
-        LogMessage(ELogLevel level, const std::wstring &message, const std::string &file, int line,
-                   const std::string &function, ELogModule module = ELogModule::kGeneral);
-        /// @brief 只包含线程名称，日志级别和内容
-        /// @return 
-        String ToString() const;
-        /// @brief 包含时间，线程名称，日志级别，文件名，行号，函数名和内容
-        String ToDetailString() const;
-    public:
-        ELogLevel _level;
-        String _message;
-        std::string _file;
-        int _line;
-        std::string _function;
-        ELogModule _module;
-        std::thread::id _thread_id;
-        std::string _time_str;
-        std::string _thread_name;
-        const std::chrono::system_clock::time_point &Timestamp() const { return _timestamp; }
-    private:
-        std::chrono::system_clock::time_point _timestamp;
-    };
-
-    class AILU_API IAppender
-    {
-    public:
-        virtual ~IAppender() = default;
-        virtual void Print(const LogMessage &log_msg) = 0;
-        virtual void Flush() {}
-    };
-
-    AILU_API String ANSIColorful(const LogMessage &log_msg);
-    class AILU_API ConsoleAppender : public IAppender
-    {
-    public:
-        void Print(const LogMessage &log_msg) override;
-    };
-    class AILU_API FileAppender : public IAppender
-    {
-    public:
-        inline static const String &s_out_path = "FileAppender_log.txt";
-        FileAppender();
-        ~FileAppender() override;
-        void Print(const LogMessage &log_msg) override;
-        void Flush() override;
-    private:
-        static std::mutex s_output_mutex;
-        std::ofstream _output;
-    };
-    class OutputAppender : public IAppender
-    {
-    public:
-        OutputAppender() = default;
-        void Print(const LogMessage &log_msg) override;
-    };
-
+    class LogMessage;
+    class IAppender;
 
     class AILU_API LogMgr
     {
@@ -178,65 +97,86 @@ namespace Ailu
         TraceLevle GetTraceLevel() const;
         const std::vector<IAppender *> &GetAppenders() const { return _appenders; };
         template<typename... Args, std::enable_if_t<!ContainsWString<Args...>(), bool> = true>
-        void LogMsg(ELogLevel level,const std::source_location &loc,const std::string& func_name,const std::string& msg, Args &&...args)
+        void LogMsg(ELogLevel level, const std::source_location &loc, const std::string &func_name,
+                    const std::string &msg, Args &&...args)
         {
-            if (!IsEnabled(level)) { return; }
+            if (!IsEnabled(level))
+                return;
             try
             {
-                LogMsgImpl(LogMessage(level, format_str(msg, args...), loc.file_name(), loc.line(), func_name,
-                                      ELogModule::kGeneral));
+                LogFormattedMessageImpl(ELogModule::kGeneral, level, loc, func_name, FormatMessage(msg, args...));
             }
             catch (const std::format_error &error)
             {
-                LogMsgImpl(LogMessage(level, std::string("[format error: ") + error.what() + "] " + msg,
-                                      loc.file_name(), loc.line(), func_name, ELogModule::kGeneral));
+                LogFormatErrorImpl(ELogModule::kGeneral, level, loc, func_name, msg, error);
             }
         }
         template<typename... Args, std::enable_if_t<!ContainsString<Args...>(), bool> = true>
-        void LogMsg(ELogLevel level,const std::source_location &loc,const std::string& func_name,const std::wstring& msg, Args &&...args)
+        void LogMsg(ELogLevel level, const std::source_location &loc, const std::string &func_name,
+                    const std::wstring &msg, Args &&...args)
         {
-            if (!IsEnabled(level)) { return; }
+            if (!IsEnabled(level))
+                return;
             try
             {
-                LogMsgImpl(LogMessage(level, format_str(msg, args...), loc.file_name(), loc.line(), func_name,
-                                      ELogModule::kGeneral));
+                LogFormattedMessageImpl(ELogModule::kGeneral, level, loc, func_name, FormatMessage(msg, args...));
             }
             catch (const std::format_error &error)
             {
-                LogMsgImpl(LogMessage(level, L"[format error: " + ToWChar(error.what()) + L"] " + msg,
-                                      loc.file_name(), loc.line(), func_name, ELogModule::kGeneral));
+                LogFormatErrorImpl(ELogModule::kGeneral, level, loc, func_name, msg, error);
             }
         }
         template<typename... Args, std::enable_if_t<!ContainsWString<Args...>(), bool> = true>
-        void LogMsgModule(ELogModule module, ELogLevel level, const std::source_location &loc,
-                          const std::string &func_name, const std::string &msg, Args &&...args)
+        void LogMsgModule(ELogModule module, ELogLevel level, const std::source_location &loc, const std::string &func_name,
+                    const std::string &msg, Args &&...args)
         {
-            if (!IsEnabled(level, module)) { return; }
+            if (!IsEnabled(level, module))
+                return;
             try
             {
-                LogMsgImpl(LogMessage(level, format_str(msg, args...), loc.file_name(), loc.line(), func_name, module));
+                LogFormattedMessageImpl(module, level, loc, func_name, FormatMessage(msg, args...));
             }
             catch (const std::format_error &error)
             {
-                LogMsgImpl(LogMessage(level, std::string("[format error: ") + error.what() + "] " + msg,
-                                      loc.file_name(), loc.line(), func_name, module));
+                LogFormatErrorImpl(module, level, loc, func_name, msg, error);
             }
         }
         template<typename... Args, std::enable_if_t<!ContainsString<Args...>(), bool> = true>
-        void LogMsgModule(ELogModule module, ELogLevel level, const std::source_location &loc,
-                          const std::string &func_name, const std::wstring &msg, Args &&...args)
+        void LogMsgModule(ELogModule module, ELogLevel level, const std::source_location &loc, const std::string &func_name,
+                    const std::wstring &msg, Args &&...args)
         {
-            if (!IsEnabled(level, module)) { return; }
+            if (!IsEnabled(level, module))
+                return;
             try
             {
-                LogMsgImpl(LogMessage(level, format_str(msg, args...), loc.file_name(), loc.line(), func_name, module));
+                LogFormattedMessageImpl(module, level, loc, func_name, FormatMessage(msg, args...));
             }
             catch (const std::format_error &error)
             {
-                LogMsgImpl(LogMessage(level, L"[format error: " + ToWChar(error.what()) + L"] " + msg,
-                                      loc.file_name(), loc.line(), func_name, module));
+                LogFormatErrorImpl(module, level, loc, func_name, msg, error);
             }
         }
+    private:
+        template<typename... Args>
+        static std::string FormatMessage(std::string_view msg, Args... args)
+        {
+            return FormatMessageImpl(msg, std::make_format_args(args...));
+        }
+        static std::string FormatMessageImpl(std::string_view msg, std::format_args args);
+        void LogFormattedMessageImpl(ELogModule module, ELogLevel level, const std::source_location &loc, const std::string &func_name,
+                                     const std::string &message);
+        void LogFormatErrorImpl(ELogModule module, ELogLevel level, const std::source_location &loc, const std::string &func_name,
+                                const std::string &msg, const std::format_error &error);
+        template<typename... Args>
+        static std::wstring FormatMessage(std::wstring_view msg, Args... args)
+        {
+            return FormatMessageImpl(msg, std::make_wformat_args(args...));
+        }
+        static std::wstring FormatMessageImpl(std::wstring_view msg, std::wformat_args args);
+        void LogFormattedMessageImpl(ELogModule module, ELogLevel level, const std::source_location &loc, const std::string &func_name,
+                                     const std::wstring &message);
+        void LogFormatErrorImpl(ELogModule module, ELogLevel level, const std::source_location &loc, const std::string &func_name,
+                                const std::wstring &msg, const std::format_error &error);
     private:
         void LogMsgImpl(const LogMessage& log_msg);
     private:

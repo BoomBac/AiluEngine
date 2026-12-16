@@ -1,4 +1,6 @@
+#include "Framework/Common/Log.h"
 #include "Common/EditorTheme.h"
+#include "Framework/Interface/ImportSettings.h"
 #include "Common/EditorStyle.h"
 #include "EditorApp.h"
 #include "Framework/Common/FileManager.h"

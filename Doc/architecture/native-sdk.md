@@ -8,6 +8,18 @@ library. AssetSystem's public header includes importer interfaces/settings; conc
 includes. FBX is still a runtime dependency of the current all-in-one Engine DLL. This change does not produce a stripped
 runtime or a relocatable, versioned binary SDK distribution.
 
+RHI Binding/Pipeline value types remain backend-independent, but their non-template normalization, validation, canonical
+hashing and byte serialization are exported Engine algorithms rather than header-only definitions. A native consumer
+using these algorithms links the matching Engine library. Standalone value tests that intentionally do not link Engine
+compile the corresponding `Engine/Src/RHI/Types` implementations explicitly; Pipeline also requires FormatInfo.cpp.
+Lua event-template consumers opt into `Framework/Script/ScriptSystemLua.h`; the ordinary ScriptSystem declaration does not
+provide those template bodies or full sol2 types. See [C++ compilation boundaries](cpp-build-boundaries.md).
+
+Vector float/double ToString formatting helpers are exported by Engine as well as supplied by the standalone Math static library.
+The native SDK continues to require only the matching Engine import library for these calls; it does not rely on inheriting the repository's
+Engine→AiluMath CMake dependency. VectorFormatEngineSmoke links the raw Engine import library to check this boundary, while VectorFormatSmoke
+links Ailu::Math directly. Public Vector signatures, precision and generic formatting fallback remain unchanged.
+
 ## Runtime ownership and initialization
 
 Initialize LogMgr before Application. Set `Application::SetAppCachePath` and explicit resource/user roots before initialization.
@@ -86,3 +98,7 @@ An owning-reference reader also runs concurrently with 200 registration/release 
 the persistent pool lookup tables. Legacy reference-returning identity getters retain their owning-thread/registration-lifetime contract.
 Audio additionally checks persistent single-registration playback, real 3D transient voice playback, stop/reopen and missing-source failure.
 These checks do not constitute independent listening, spatial localization, visual or performance acceptance.
+
+`Framework/Parser/AssetParser.h` declares the exported CreateMeshParser factory using only IParser/ImportSettings. Concrete Fbx/Gltf construction
+belongs to Engine/Src/Framework/Parser/AssetParser.cpp; native header consumers do not need SDK implementation headers for this declaration.
+The factory retains the existing supported enum mapping and unique_ptr/virtual-destructor ownership contract.

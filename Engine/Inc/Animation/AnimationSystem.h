@@ -10,21 +10,37 @@
 #include "Animation/BlendSpace.h"
 #include "Animation/SkeletonAsset.h"
 #include "Animation/Skeleton/SkeletonAnimationBinding.h"
-#include "Animation/SkinningSystem.h"
+#include "Animation/SkinningTypes.h"
 #include "Animation/SpriteAnimationBinding.h"
 #include "Scene/Entity.h"
+#include "Render/CullingTypes.h"
+#include "Render/RenderGraph/RenderGraphFwd.h"
+#include <span>
 
 namespace Ailu
 {
+    namespace Render
+    {
+        struct RenderPassContext;
+    }
+
     namespace ECS
     {
         struct AnimatorComponent;
+        class SkinningSystem;
 
         class AILU_API AnimationSystem : public System
         {
             DECLARE_SYSTEM(AnimationSystem)
 
         public:
+            AnimationSystem();
+            ~AnimationSystem() override;
+            AnimationSystem(const AnimationSystem &) = delete;
+            AnimationSystem &operator=(const AnimationSystem &) = delete;
+            AnimationSystem(AnimationSystem &&other);
+            AnimationSystem &operator=(AnimationSystem &&other);
+
             inline static u32 s_vertex_num_per_skin_task = 2000u;
 
             void Update(Register &r, f32 delta_time) final;
@@ -35,12 +51,7 @@ namespace Ailu
             EventObserver::EventView ObserveEvents() { return _on_observed_events.GetEventView(); }
             ESystemPhase GetPhase() const final { return ESystemPhase::kAnimation; }
             void OnPushEntity(Entity entity) final;
-            Ref<System> Clone() final
-            {
-                auto copy = MakeRef<AnimationSystem>();
-                copy->_entities = _entities;
-                return copy;
-            }
+            Ref<System> Clone() final;
             void WaitFor() const final;
 
             void SetFloat(Entity entity, AnimationParameterId id, f32 value);
@@ -145,7 +156,7 @@ namespace Ailu
             Map<Entity, Map<Guid, u64>> _blend_space_revisions;
             Map<Entity, Vector<ParameterCommand>> _pending_commands;
             AnimationInstancePool _animation_instances;
-            Scope<SkinningSystem> _skinning_system = MakeScope<SkinningSystem>();
+            Scope<SkinningSystem> _skinning_system;
             AnimationEventQueue _event_queue;
             EventObserver _on_observed_events;
             u64 _update_serial = 0u;

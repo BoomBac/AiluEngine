@@ -3,7 +3,7 @@
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Project/ProjectManager.h"
 #include "Scene/Scene.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
 
 namespace Ailu::Editor
 {

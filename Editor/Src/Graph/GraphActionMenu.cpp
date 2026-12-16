@@ -1,4 +1,4 @@
-#include "Framework/Common/Utils.h"
+#include "Framework/Common/StringUtils.h"
 #include "UI/Icon.h"
 #include "Graph/GraphActionMenu.h"
 

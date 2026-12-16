@@ -7,6 +7,10 @@
 
 namespace Ailu::UI
 {
+    using Math::Color;
+    using Math::Vector2f;
+    using Math::Vector4f;
+
     namespace
     {
         f64 Ease(f64 t, EUIEase ease)

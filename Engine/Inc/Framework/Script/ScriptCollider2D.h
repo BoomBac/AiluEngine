@@ -3,7 +3,7 @@
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/Delegate.h"
 #include "Framework/Script/ScriptContact2D.h"
-#include "Scene/Entity.h"
+#include "Scene/EntityTypes.h"
 
 #include "generated/ScriptCollider2D.gen.h"
 

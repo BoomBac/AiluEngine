@@ -1,4 +1,8 @@
 #include "Automation/AutomationAnimationService.h"
+#include "Animation/Clip.h"
+#include "Objects/Object.h"
+#include "Framework/Interface/ImportSettings.h"
+#include "Assets/AssetDatabase.h"
 #include "Animation/AnimationAuthoring.h"
 #include "Animation/AnimationClipTrim.h"
 #include "Animation/AnimationSystem.h"
@@ -17,13 +21,18 @@
 #include "Framework/Common/Application.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Path.h"
-#include "Scene/Component.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Guid.h"
+#include "Scene/Components/AnimationComponents.h"
 
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>
 #include <limits>
 #include <stdexcept>
+
+using Ailu::Render::Mesh;
 
 namespace Ailu::Editor
 {

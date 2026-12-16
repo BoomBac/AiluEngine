@@ -21,7 +21,7 @@ namespace Ailu
         struct PlaceActorSpawnContext
         {
             SceneManagement::Scene *_scene = nullptr;
-            Vector3f _position = Vector3f::kZero;
+            Math::Vector3f _position = Math::Vector3f::kZero;
         };
 
         using PlaceActorSpawnFunc = std::function<ECS::Entity(const PlaceActorSpawnContext &)>;

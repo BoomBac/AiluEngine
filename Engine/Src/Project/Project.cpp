@@ -6,6 +6,7 @@
 #include "Framework/Common/Path.h"
 #include "Objects/JsonArchive.h"
 #include "Objects/Serialize.h"
+#include "Objects/Type.h"
 
 namespace Ailu
 {

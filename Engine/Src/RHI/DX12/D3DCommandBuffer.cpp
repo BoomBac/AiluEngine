@@ -1,3 +1,8 @@
+#include "Framework/Common/Log.h"
+#include <algorithm>
+#include "Render/ShaderBindingLayout.h"
+#include "Render/GpuResourceRegistry.h"
+#include "Render/RenderTexturePool.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "Ext/pix/Include/WinPixEventRuntime/pix3.h"
 #include "Framework/Common/RenderDebugConfig.h"
@@ -5,6 +10,7 @@
 #include "RHI/DX12/D3DBuffer.h"
 #include "RHI/DX12/D3DCommandAccess.h"
 #include "RHI/DX12/D3DContext.h"
+#include <d3dx12.h>
 #include "RHI/DX12/D3DTexture.h"
 #include "RHI/DX12/dxhelper.h"
 #include "Render/Gizmo.h"
@@ -14,6 +20,9 @@
 #include "Render/FrameDebugger/FrameCaptureWriter.h"
 #endif
 #include "pch.h"
+#include <cstdlib>
+#include <string_view>
+#include <stdexcept>
 
 using namespace Ailu::Render;
 
@@ -121,10 +130,37 @@ namespace Ailu::RHI::DX12
     D3DCommandBuffer::D3DCommandBuffer(String name,ECommandBufferType type) : RHICommandBuffer(name,type)
     {
         _dx_cmd_type = (D3D12_COMMAND_LIST_TYPE)type;
-        auto dev = dynamic_cast<D3DContext*>(g_pGfxContext)->GetDevice();
-        ThrowIfFailed(dev->CreateCommandAllocator(_dx_cmd_type, IID_PPV_ARGS(_p_alloc.GetAddressOf())));
-        ThrowIfFailed(dev->CreateCommandList(0, _dx_cmd_type, _p_alloc.Get(), nullptr,
-                                             IID_PPV_ARGS(_p_cmd.GetAddressOf())));
+        auto &context = *static_cast<D3DContext *>(g_pGfxContext);
+        auto *dev = context.GetDevice();
+        const char *diagnostics = std::getenv("AILU_DX12_UPLOAD_DIAGNOSTICS");
+        const bool diagnostics_enabled = diagnostics != nullptr && std::string_view(diagnostics) == "1";
+        const auto before_create = [&](const char *operation)
+        {
+            if (!diagnostics_enabled)
+                return;
+            const auto budget = context.QueryDxgiVideoMemoryStats();
+            auto *fence = context.SubmissionFence();
+            LOG_INFO("[DX12CommandCreate] operation={} owner='{}' command_id={} type={} fence_available={} completed_fence={} cpu_fence={} "
+                     "removed_reason=0x{:08X} dxgi_available={} local_usage={} local_budget={} nonlocal_usage={} nonlocal_budget={}",
+                     operation, name, ID(), static_cast<u32>(type), fence != nullptr, fence ? fence->GetCompletedValue() : 0u,
+                     context.GetFenceValueCPU(), static_cast<u32>(dev->GetDeviceRemovedReason()), budget._available,
+                     budget._local_current_usage_bytes, budget._local_budget_bytes,
+                     budget._non_local_current_usage_bytes, budget._non_local_budget_bytes);
+        };
+        const auto check_creation = [&](HRESULT result, const char *operation)
+        {
+            if (FAILED(result))
+            {
+                // Pool creation may hold its mutex. Capture the reason now; the pool reports DRED only after unlocking.
+                LOG_ERROR("[DX12CommandCreateFailed] operation={} owner='{}' command_id={} hr=0x{:08X} removed_reason=0x{:08X}",
+                          operation, name, ID(), static_cast<u32>(result), static_cast<u32>(dev->GetDeviceRemovedReason()));
+                ThrowIfFailed(result);
+            }
+        };
+        before_create("CreateCommandAllocator");
+        check_creation(dev->CreateCommandAllocator(_dx_cmd_type, IID_PPV_ARGS(_p_alloc.GetAddressOf())), "CreateCommandAllocator");
+        before_create("CreateCommandList");
+        check_creation(dev->CreateCommandList(0, _dx_cmd_type, _p_alloc.Get(), nullptr, IID_PPV_ARGS(_p_cmd.GetAddressOf())), "CreateCommandList");
         ThrowIfFailed(_p_cmd->Close());
         _is_cmd_closed = true;
         _is_submitted = false;
@@ -138,12 +174,18 @@ namespace Ailu::RHI::DX12
     void D3DCommandBuffer::Clear()
     {
         AL_ASSERT(IsReady());
+        if (!_is_submitted)
+        {
+            Close();
+            _recording_abandoned = true;
+        }
         ReleaseTrackedResources();
         RHICommandBuffer::Clear();
         ThrowIfFailed(_p_alloc->Reset());
         ThrowIfFailed(_p_cmd->Reset(_p_alloc.Get(), nullptr));
         _cur_cbv_heap_id = -1;
         _is_cmd_closed = false;
+        _recording_abandoned = false;
         _submission_gpu_ticket = {};
         _submission_gpu_explicit = false;
         _submission_gpu_terminal = false;
@@ -199,6 +241,7 @@ namespace Ailu::RHI::DX12
             return;
         }
         Close();
+        _recording_abandoned = true;
         for (auto &[allocator, recording] : _descriptor_recordings) allocator->CancelRecording(recording);
         _descriptor_recordings.clear();
         for (auto handle: _released_temp_rts) g_pRenderTexturePool->CancelUnsubmittedRT(handle);
@@ -211,6 +254,8 @@ namespace Ailu::RHI::DX12
 
     void D3DCommandBuffer::MarkSubmissionStarted()
     {
+        if (_recording_abandoned)
+            throw std::logic_error("Cannot submit an explicitly abandoned command recording");
         if (_submission_started) throw std::logic_error("Command list has already entered queue execution");
         for (auto &[allocator, recording] : _descriptor_recordings) allocator->MarkExecuting(recording);
         for (auto handle : _released_temp_rts)
@@ -220,7 +265,8 @@ namespace Ailu::RHI::DX12
 
     void D3DCommandBuffer::ReleaseTrackedResources()
     {
-        if (!IsReady()) return;
+        if (!IsReady() || (!_is_submitted && !_recording_abandoned))
+            return;
         for (auto &[allocator, recording] : _descriptor_recordings) allocator->CancelRecording(recording);
         _descriptor_recordings.clear();
         if (_default_descriptor_recording) _default_descriptor_recording->_resources.clear();
@@ -233,6 +279,12 @@ namespace Ailu::RHI::DX12
         _submission_owners.clear();
         _upload_version_resources.clear();
         _uploaded_buffer_versions.clear();
+        if (_is_submitted || _recording_abandoned)
+        {
+            _allocations.clear();
+            _temp_allocs.clear();
+            _upload_buf->ReleaseCompletedPages();
+        }
     }
 
     void D3DCommandBuffer::Close()
@@ -551,7 +603,12 @@ namespace Ailu::RHI::DX12
         RequireState(resource, state, sub_res);
     }
 
-    void D3DCommandBuffer::UploadDataToBuffer(void *src, u64 src_size, const D3DResource &resource)
+    UploadBuffer::Stats D3DCommandBuffer::CaptureUploadStats() const
+    {
+        return _upload_buf->CaptureStats();
+    }
+
+    void D3DCommandBuffer::UploadDataToBuffer(void *src, u64 src_size, const D3DResource &resource, const String &source_owner)
     {
         if (src == nullptr || src_size == 0u || !resource)
             return;
@@ -560,10 +617,30 @@ namespace Ailu::RHI::DX12
         if (resource->GetDesc().Dimension != D3D12_RESOURCE_DIMENSION_BUFFER || src_size > resource->GetDesc().Width ||
             heap.Type != D3D12_HEAP_TYPE_DEFAULT)
             throw std::invalid_argument("Buffer copy upload requires a GPUOnly destination and an in-bounds byte range");
+        const char *diagnostics = std::getenv("AILU_DX12_UPLOAD_DIAGNOSTICS");
+        if (diagnostics != nullptr && std::string_view(diagnostics) == "1" && src_size > _upload_buf->GetPageSize())
+        {
+            const auto stats = CaptureUploadStats();
+            LOG_INFO("[DX12BufferCopyUpload] owner='{}' command='{}' command_id={} requested_bytes={} destination_bytes={} "
+                     "completion_fence={} completed_fence={} small_pages={} small_bytes={} large_pages={} large_bytes={} retire_pages={} retire_bytes={}",
+                     source_owner, Name(), ID(), src_size, resource->GetDesc().Width, GetCompletionFenceValue(),
+                     GraphicsContext::Get().GetFenceValueGPU(), stats._page_pool_count, stats._page_pool_capacity_bytes,
+                     stats._large_page_count, stats._large_page_capacity_bytes, stats._retire_page_count, stats._retire_page_bytes);
+        }
         auto alloc = _upload_buf->Allocate(src_size,256);
         alloc.SetData(src,src_size);
         RequireAccess(resource, {EAccessType::kCopyWrite, EPipelineStage::kCopy});
         _p_cmd->CopyBufferRegion(resource.Get(), 0u, alloc._page_res, alloc._offset, src_size);
+    }
+
+    void D3DCommandBuffer::InitializeBufferVersion(D3DGPUBuffer *buffer, const BufferDataVersion &version)
+    {
+        if (buffer == nullptr)
+            throw std::invalid_argument("Buffer initialization requires its owner");
+        // Native recreation changes the destination even when the handle and source generation did not change.
+        std::erase_if(_uploaded_buffer_versions, [buffer](const auto &entry) { return entry.first == buffer->Handle(); });
+        _active_vb = nullptr;
+        EnsureBufferVersion(buffer, version);
     }
 
     bool D3DCommandBuffer::EnsureBufferVersion(D3DGPUBuffer *buffer, const BufferDataVersion &version)

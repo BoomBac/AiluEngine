@@ -7,7 +7,7 @@ from pathlib import Path
 
 import bpy
 import numpy as np
-from . import protocol
+from . import diagnostics, protocol
 
 
 class PngEncoder:
@@ -37,6 +37,7 @@ class PngEncoder:
         self._pending = []
         self._submit_ms = 0.0
         self._wait_ms = 0.0
+        diagnostics.Count("png_worker_pid", self._process.pid)
 
     def _WorkerError(self, message):
         try:
@@ -48,6 +49,7 @@ class PngEncoder:
             detail = str(error)
         return RuntimeError(f"{message} (exit_code={self._process.poll()}, log={self._log_path})\n{detail}")
 
+    @diagnostics.Timed("png_submit_wait")
     def SendPixels(self, path, pixels):
         started = time.perf_counter()
         if self._process.poll() is not None:
@@ -68,13 +70,28 @@ class PngEncoder:
                 pass
             raise self._WorkerError(f"PNG submission failed for {path}: {error}") from error
         self._paths.add(path)
+        diagnostics.Count("png_jobs")
+        diagnostics.Count("png_input_bytes", rgba.nbytes)
         self._submit_ms += (time.perf_counter() - started) * 1000
         return path
 
     def QueueMaterial(self, value, link):
         self._pending.append((value, link))
+        run = diagnostics.Current()
+        if run:
+            run.counters["png_material_queue_highwater"] = max(run.counters.get("png_material_queue_highwater", 0), len(self._pending))
         self.Drain()
 
+    def WaitPaths(self, value):
+        """Only completed atomic publications can seed a reusable payload proof."""
+        paths = [path for name, path in value.items() if name.endswith("_path") and path in self._paths]
+        deadline = time.monotonic() + 120
+        while not all(os.path.isfile(path + ".done") for path in paths):
+            if self._process.poll() is not None or time.monotonic() >= deadline:
+                raise self._WorkerError("PNG cache proof wait failed or timed out")
+            time.sleep(0.001)
+
+    @diagnostics.Timed("png_drain_wait")
     def Drain(self, wait=False):
         started = time.perf_counter()
         deadline = time.monotonic() + 120

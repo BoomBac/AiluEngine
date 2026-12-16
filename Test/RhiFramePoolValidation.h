@@ -6,6 +6,7 @@
 #include "Render/CommandBuffer.h"
 #include "Render/FrameResource.h"
 #include "Render/RenderPipeline.h"
+#include "Render/Renderer.h"
 #include <atomic>
 #include <chrono>
 #include <condition_variable>

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Assets/AssetCommon.h"
-#include "Assets/AssetRegistry.h"
+#include "Assets/AssetHandle.h"
 
 #include <optional>
 

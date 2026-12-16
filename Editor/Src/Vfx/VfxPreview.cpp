@@ -9,7 +9,12 @@
 #include "Render/Mesh.h"
 #include "Render/Texture.h"
 #include "Render/Vfx/VfxRenderData.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Quaternion.h"
+#include "Framework/Math/Matrix.hpp"
+#include "Framework/Math/Guid.h"
+#include "Scene/Components/VfxComponents.h"
 #include "Scene/Scene.h"
 
 #include <algorithm>

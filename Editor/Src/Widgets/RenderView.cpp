@@ -1,10 +1,17 @@
+#include "Framework/Common/Log.h"
+#include "Framework/Common/StringUtils.h"
 #include "Widgets/RenderView.h"
+#include "Render/Mesh.h"
+#include "Render/Buffer.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetEditor.h"
 #include "Editors/TerrainAssetEditor.h"
 #include "Terrain/TerrainInstanceQuery.h"
 #include "Common/EditorIconButton.h"
 #include "Dock/DockManager.h"
 #include "Framework/Common/Allocator.hpp"
 #include "UI/Basic.h"
+#include "UI/Widget.h"
 #include "UI/Container.h"
 #include "UI/GameUI.h"
 #include "Render/Camera.h"
@@ -13,6 +20,7 @@
 #include "Render/Renderer.h"
 #include "Render/Texture.h"
 #include "EditorApp.h"
+#include "Framework/Events/LayerStack.h"
 #include "Common/EditorTheme.h"
 #include "Widgets/EditorLayer.h"
 #include "Widgets/PlaceActor.h"
@@ -22,9 +30,19 @@
 #include "Framework/Common/AssetSystem.h"
 #include "PlaceActor/PlaceActorRegistry.h"
 #include "Common/Undo.h"
+#include "Objects/Type.h"
 #include "Common/TransformGizmo.h"
 #include "Assets/PrefabAsset.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Quaternion.h"
+#include "Framework/Math/Guid.h"
+#include "Framework/Math/Geometry.h"
+#include "Framework/Math/Color.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Scene/Components/CameraComponents.h"
+#include "Scene/Components/TerrainComponents.h"
 #include "Scene/PrefabSystem.h"
 #include "Terrain/TerrainQuery.h"
 #include "UI/DragDrop.h"
@@ -46,6 +64,7 @@ namespace Ailu
     Render::Renderer *s_renderer = nullptr;
     namespace Editor
     {
+        using Render::Camera;
         using SceneManagement::SceneMgr;
         namespace
         {

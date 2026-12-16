@@ -5,12 +5,17 @@
 #ifndef AILU_UISLOT_H
 #define AILU_UISLOT_H
 
-#include "Framework/Math/ALMath.hpp"
-#include "Objects/Serialize.h"
+#include "Framework/Math/Vector.hpp"
+#include "Objects/SerializeObject.h"
+#include <format>
 #include "generated/UISlot.gen.h"
 
 namespace Ailu
 {
+    class PropertyInfo;
+    using Math::Vector2f;
+    using Math::Vector4f;
+
     namespace UI
     {
         class UIElement;
@@ -52,17 +57,8 @@ namespace Ailu
                 return _l == other._l && _t == other._t && _r == other._r && _b == other._b;
             }
             bool operator!=(const Padding &other) const { return !(*this == other); }
-            void Serialize(FArchive &ar)
-            {
-                Vector4f v{_l, _t, _r, _b};
-                SerializePrimitive<Vector4f>(&v, ar);
-            };
-            void Deserialize(FArchive &ar)
-            {
-                Vector4f v;
-                DeserializePrimitive<Vector4f>(&v, ar);
-                memcpy(this, &v, sizeof(Padding));
-            };
+            AILU_API void Serialize(FArchive &ar);
+            AILU_API void Deserialize(FArchive &ar);
             String ToString() const
             {
                 return std::format("{},{},{},{}", _l, _t, _r, _b);

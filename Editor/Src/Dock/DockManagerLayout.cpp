@@ -1,3 +1,7 @@
+#include "Framework/Common/Log.h"
+#include <chrono>
+#include <algorithm>
+#include "Framework/Common/StringConversion.h"
 #include "DockManagerInternal.h"
 
 namespace Ailu

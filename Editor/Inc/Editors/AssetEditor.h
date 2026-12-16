@@ -1,8 +1,10 @@
 #pragma once
 
 #include "Dock/DockWindow.h"
-#include "Assets/AssetEditor.h"
-#include "Framework/Interface/IParser.h"
+#include "Assets/AssetCatalogTypes.h"
+#include "Assets/AssetEditSession.h"
+#include "Assets/AssetHandle.h"
+#include "Framework/Interface/ImportSettings.h"
 
 #include <variant>
 

@@ -42,11 +42,16 @@
 - Tick budget 保留 32ms 默认（增量 4ms，实际以源码为准）；它是命令间 yield，单个重操作仍可能超出。记录 owner safe-boundary wait、mutation 次数、delta 数、Apply 数、budget overshoot、预览帧 latency，A/B 后才默认启用。禁止为合批改变协议顺序、无限吞包、阻塞 UI。
 
 ## Validation / Acceptance Criteria
+2026-12-12状态：IMPLEMENTED / BOUNDED VALIDATION PASS / FULL ACCEPTANCE OPEN。以下完整gate不因部分scope通过而全部勾选。详见progress与`Doc/performance/2026/2026-12-12-blender-link-m2-scene-invalidation.md`。
 - [ ] 小 fixture 建立初始稳定帧；逐项 Material factor、texture replacement、Light、Camera、rename、world 改动：文档 dirty/save/reopen 正确，软件 TLAS/packing rebuild count 不因这些操作增加（若确有其它实际变化单独归因）；渲染效果可见。
 - [ ] transform、reparent、geometry replacement、同指针几何更新、enabled/visibility、add/delete、shared mesh instances：正确刷新 bounds、TLAS/triangle ranges，路径追踪/软件 tracing 和 raster 既有结果不失效；无遗漏结构 delta。
 - [ ] edit/play/preview/streaming mutation 行为测试，错误/断连/Begin fail/partial apply 不造成 false success、stale data、丢失合法 delta。若做 Tick batch，验证不增加不合理的 main/render wait 与 UI 饥饿，禁止跨帧 mutation。
-- [ ] 一次整合 Debug build；真实 The Shed 同流 replay 对照 M0/M1（同 packets/纹理、renderer 设置），记录 rebuild 次数/bytes、maintenance wall 与完整性；若有 native 模式行为差异需额外验证。
-- [ ] 不以降低渲染质量或关闭维护换取收益。更新 progress 后方可进入 M3。
+- [x] 一次整合 Debug build；同一The Shed真实来源双对象完整录制流before/after replay、相同纹理路径/hash与renderer，40项独立完整性/绑定/像素检查通过。软件packing/BVH均5→1、累计triangle/BLAS bytes减半；单次Apply1.014→1.045s不宣称速度提升。不是原全景/失败大前缀。
+- [x] 不以降低渲染质量或关闭维护换取收益；2048/AUTO/完整持久化/Trim保留。progress/性能笔记更新，停留M2未进入M3。
+
+已完成的部分：SceneInvalidation CPU139项、SceneAssetSeparation156项、SceneStreaming351项、EditorSceneStreaming36项、实际Scene CPU射线/StandardSurface13项回归；native22步/66counter断言、初始155项binding、Material factor三帧GBuffer ROI PASS。doc-only更新TLAS/packing0，transform仅TLAS，geometry/visibility正确更新，keep-world reparent保留delta，noop/stale edit及rebuild全0。Material consumer/durable GUID正确性异常已仅在Session补修并原生复验，未禁用Trim。
+
+尚未覆盖的完整gate：production GPU软件/路径追踪图像与same-pointer真实GPU tracing、Light/Camera/World逐项最终光照/相机图像及native save/reopen、全部错误/断连/partialApply负向native。CPU rollback/streaming/所有权与native状态/counter/raster证据分别保留，不将其互相替代。M2.2测量不支持新增Tick batch，明确跳过；没有跨帧scope或新同步等待。
 
 ## Known Follow-ups / Outcomes / Resume Protocol
 全局 GPU Scene 增量更新、UI 节流、复杂 dirty bit framework 不在本阶段。记录已验证的调用点与未迁移的保守路径。失败时先恢复正确性，再看性能。

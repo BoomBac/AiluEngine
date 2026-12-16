@@ -2,7 +2,8 @@
 #ifndef __ENTITY_SERIALIZER_H__
 #define __ENTITY_SERIALIZER_H__
 
-#include "Scene/Entity.h"
+#include "Scene/EntityTypes.h"
+#include "Framework/Core/Containers/Map.h"
 #include "Assets/AssetCommon.h"
 #include "Assets/AssetRef.h"
 #include <span>
@@ -55,6 +56,9 @@ namespace Ailu::SceneManagement
             return std::find(_allowed_unresolved.begin(), _allowed_unresolved.end(), guid) != _allowed_unresolved.end();
         }
     };
+
+    // Engine owns the shared control block/destructor when prepared resources escape an unloadable plugin.
+    [[nodiscard]] AILU_API Ref<ResolvedAssetSet> CreateResolvedAssetSet();
 
     struct EntityLoadContext
     {

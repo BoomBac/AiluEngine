@@ -1,9 +1,16 @@
+#include <optional>
+#include "Framework/Common/StringUtils.h"
+#include "Framework/Common/StringConversion.h"
+#include <set>
+#include <numeric>
+#include "Render/Mesh.h"
+#include "Animation/Clip.h"
+#include "Render/Texture.h"
 #include "Framework/Parser/GltfParser.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Path.h"
-#include "Framework/Common/Utils.h"
 #include "pch.h"
 
 #include <Ext/rapidjson/inc/document.h>

@@ -1,7 +1,9 @@
 #include "Render/Features/RTXDI.h"
+#include "Objects/Type.h"
 
 #include "Framework/Common/AssetSystem.h"
 #include "Render/CommandBuffer.h"
+#include "Render/Shader.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/Renderer.h"
 #include "Scene/Scene.h"

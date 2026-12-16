@@ -1,20 +1,180 @@
+#include <thread>
+#include <chrono>
+#include <optional>
+#include "Framework/Common/Profiler.h"
 #include "pch.h"
 #include "Render/Texture.h"
+#include "Render/RenderTexturePool.h"
+#include "Framework/Common/Allocator.hpp"
+#include "Framework/Common/Log.h"
+#include "Framework/Common/ThreadPool.h"
 #include "Framework/Common/MemoryTelemetryTypes.h"
 #include "Render/GraphicsContext.h"
 #include "Framework/Common/Application.h"
-#include "Framework/Parser/AssetParser.h"
 #include "RHI/DX12/D3DTexture.h"
 #include "Render/Renderer.h"
 #include "Render/FrameResource.h"
 #include "Objects/Object.h"
 #include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <future>
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "Ext/stb/stb_image_write.h"
 
 namespace Ailu::Render
 {
+    HashMap<u64, RenderTexture *> RenderTexture::s_window_backbuffers{};
+    std::mutex RenderTexture::s_window_backbuffers_mtx{};
+
+    RenderTexture *RenderTexture::WindowBackBuffer(Window *w)
+    {
+        std::lock_guard<std::mutex> lock(s_window_backbuffers_mtx);
+        const u64 id = reinterpret_cast<u64>(w);
+        if (s_window_backbuffers.contains(id))
+            return s_window_backbuffers[id];
+        return nullptr;
+    }
+
+    Vector<RenderTexture *> RenderTexture::WindowBackBuffersSnapshot()
+    {
+        std::lock_guard<std::mutex> lock(s_window_backbuffers_mtx);
+        Vector<RenderTexture *> backbuffers;
+        backbuffers.reserve(s_window_backbuffers.size());
+        for (auto &it : s_window_backbuffers)
+            backbuffers.push_back(it.second);
+        return backbuffers;
+    }
+
+    void RenderTexture::RegisterWindowBackBuffer(Window *w, RenderTexture *rt)
+    {
+        std::lock_guard<std::mutex> lock(s_window_backbuffers_mtx);
+        s_window_backbuffers[reinterpret_cast<u64>(w)] = rt;
+    }
+
+    void RenderTexture::UnregisterWindowBackBuffer(Window *w, RenderTexture *expected)
+    {
+        std::lock_guard<std::mutex> lock(s_window_backbuffers_mtx);
+        const auto it = s_window_backbuffers.find(reinterpret_cast<u64>(w));
+        // A retired swapchain can be destroyed after a new native host reuses the Window address.
+        if (it != s_window_backbuffers.end() && (expected == nullptr || it->second == expected))
+            s_window_backbuffers.erase(it);
+    }
+
+    TextureDesc::TextureDesc()
+        : _width(4u), _height(4u), _depth(1u), _format(EALGFormat::kALGFormatUNKOWN), _dimension(ETextureDimension::kTex2D),
+          _mip_num(1u), _array_size(0u), _flags(0u), _load(ELoadStoreAction::kClear), _store(ELoadStoreAction::kStore)
+    {
+    }
+
+    TextureDesc::TextureDesc(u16 width, u16 height, ERenderTargetFormat format, ETextureDimension dimension)
+        : _width(width), _height(height), _depth(1u), _format(ConvertRenderTextureFormatToPixelFormat(format)), _dimension(dimension),
+          _mip_num(1u), _array_size(0u), _flags(0u), _load(ELoadStoreAction::kClear), _store(ELoadStoreAction::kStore)
+    {
+        _is_depth_target = IsDepthFormat(format);
+        _is_color_target = ~_is_depth_target;
+        _fixed_size = true;
+    }
+
+    namespace TextureUtils
+    {
+        u8 *ExpandImageDataToFourChannel(u8 *p_data, std::size_t size, u8 channel, u8 alpha)
+        {
+            u8 *new_data = AL_ALLOC_TAG(EMemoryTag::kTemporary, u8, size / channel * 4);
+            auto pixel_num = size / channel;
+            for (size_t i = 0; i < pixel_num; i++)
+            {
+                memcpy(new_data + i * 4, p_data + i * channel, channel);
+                new_data[i * 4 + channel] = alpha;
+            }
+            return new_data;
+        }
+
+        u8 *DownSample(u8 *image, int width, int height, int channels, bool is_srgb)
+        {
+            constexpr static int kSubTaskBlockSize = 128;
+            constexpr static bool kUseMultithread = false;
+            int row_size = channels * width;
+            int new_width = std::max(1, width >> 1);
+            int new_height = std::max(1, height >> 1);
+            int new_img_size = new_width * new_height * channels;
+            u8 *new_image = AL_ALLOC_TAG(EMemoryTag::kTemporary, u8, new_img_size);
+            auto downsample_sub_task = [&](int xbegin, int xend, int ybegin, int yend, int new_width) -> bool
+            {
+                u8 blend_color[4]{};
+                for (int i = ybegin; i < yend; ++i)
+                {
+                    for (int j = xbegin; j < xend; ++j)
+                    {
+                        int a_i = i * 2;
+                        int a_j = j * 2;
+                        u8 *a = &image[a_i * row_size + a_j * channels];
+                        int next_i = std::min(a_i + 1, height - 1);
+                        int next_j = std::min(a_j + 1, width - 1);
+                        u8 *b = &image[a_i * row_size + next_j * channels];
+                        u8 *c = &image[next_i * row_size + a_j * channels];
+                        u8 *d = &image[next_i * row_size + next_j * channels];
+                        for (int k = 0; k < channels; ++k)
+                        {
+                            if (is_srgb && k < 3)
+                            {
+                                const auto to_linear = [](f32 value)
+                                {
+                                    return value <= 0.04045f ? value / 12.92f
+                                        : std::pow((value + 0.055f) / 1.055f, 2.4f);
+                                };
+                                const auto to_srgb = [](f32 value)
+                                {
+                                    return value <= 0.0031308f ? value * 12.92f
+                                        : 1.055f * std::pow(std::max(value, 0.0f), 1.0f / 2.4f) - 0.055f;
+                                };
+                                const f32 average = (to_linear(a[k] / 255.0f) + to_linear(b[k] / 255.0f) +
+                                                     to_linear(c[k] / 255.0f) + to_linear(d[k] / 255.0f)) * 0.25f;
+                                blend_color[k] = static_cast<u8>(std::clamp(to_srgb(average) * 255.0f + 0.5f, 0.0f, 255.0f));
+                            }
+                            else
+                            {
+                                blend_color[k] = static_cast<u8>((static_cast<u32>(a[k]) + b[k] + c[k] + d[k]) / 4u);
+                            }
+                        }
+                        int new_index = i * new_width * channels + j * channels;
+                        memcpy(new_image + new_index, blend_color, sizeof(blend_color));
+                    }
+                }
+                return true;
+            };
+            if (kUseMultithread)
+            {
+                int task_num = new_width / kSubTaskBlockSize;
+                task_num = task_num == 0 ? 1 : task_num;
+                if (task_num == 1)
+                    downsample_sub_task(0, new_width, 0, new_height, new_width);
+                else
+                {
+                    Vector<std::future<bool>> task_status{};
+                    for (int i = 0; i < task_num; i++)
+                    {
+                        for (int j = 0; j < task_num; j++)
+                        {
+                            task_status.emplace_back(Core::ThreadPool::Get().Enqueue(downsample_sub_task, j * kSubTaskBlockSize, (j + 1) * kSubTaskBlockSize,
+                                                                            i * kSubTaskBlockSize, (i + 1) * kSubTaskBlockSize, new_width));
+                            //downsample_sub_task(j * kSubTaskBlockSize, (j + 1) * kSubTaskBlockSize,
+                            //                    i * kSubTaskBlockSize, (i + 1) * kSubTaskBlockSize, new_width);
+                        }
+                    }
+                    for (auto &complete: task_status)
+                    {
+                        complete.get();
+                    }
+                }
+            }
+            else
+                downsample_sub_task(0, new_width, 0, new_height, new_width);
+            return new_image;
+        }
+    }// namespace TextureUtils
+
     namespace
     {
         bool IsAmbiguousArrayViewShape(const RHI::TextureDesc &resource) noexcept
@@ -517,7 +677,7 @@ namespace Ailu::Render
     {
         auto usage = Texture::GetCpuPayloadUsage();
         if (!usage._available) return usage;
-        usage._coverage_note = "Texture CPU allocations/bookkeeping plus independently retained imported pixel and subresource vectors; excludes GPU/views";
+        usage._coverage_note = "Procedural mip allocations or canonical imported bytes plus texture/mip bookkeeping; excludes GPU/views";
         usage.AddVector(_imported_pixel_data);
         usage.AddVector(_imported_subresources);
         return usage;
@@ -745,12 +905,12 @@ namespace Ailu::Render
 
     bool Texture2D::TryGetPixel(u16 x, u16 y, Color &color) const
     {
-        if (_pixel_data.empty() || _pixel_data[0] == nullptr || _pixel_size == 0u || x >= _width || y >= _height)
+        if (_pixel_size == 0u || x >= _width || y >= _height)
             return false;
-        if (!_is_data_filled.empty() && !_is_data_filled[0])
+        const auto bytes = TryGetCpuMipData(0u);
+        if (bytes.empty())
             return false;
-
-        const u8 *pixel_data = _pixel_data[0] + (static_cast<u32>(y) * _width + x) * _pixel_size;
+        const u8 *pixel_data = bytes.data() + (static_cast<u32>(y) * _width + x) * _pixel_size;
         return DecodeTexture2DPixel(*this, pixel_data, color);
     }
 
@@ -814,6 +974,11 @@ namespace Ailu::Render
 
     Ptr Texture2D::GetPixelData(u16 mipmap)
     {
+        if (!_imported_subresources.empty())
+        {
+            const auto bytes = TryGetCpuMipData(mipmap);
+            return bytes.empty() ? nullptr : const_cast<u8 *>(bytes.data());
+        }
         if (IsValidMipmap(mipmap))
             return _pixel_data[mipmap];
         return nullptr;
@@ -822,11 +987,14 @@ namespace Ailu::Render
     void Texture2D::SetPixel(u16 x, u16 y, Color color, u16 mipmap)
     {
         auto metadata_lock = LockMetadata();
-        if (mipmap >= _mipmap_count || mipmap >= _pixel_data.size() || _pixel_data[mipmap] == nullptr)
+        if (_pixel_size == 0u)
+            throw std::invalid_argument("Block-compressed CPU data requires an explicit imported subresource layout");
+        auto *pixel_data = static_cast<u8 *>(GetPixelData(mipmap));
+        if (mipmap >= _mipmap_count || pixel_data == nullptr)
             throw std::out_of_range("Texture2D SetPixel mip is outside available CPU pixel data");
         auto [w, h] = CalculateMipSize(_width, _height, mipmap);
         if (x >= w || y >= h) throw std::out_of_range("Texture2D SetPixel coordinates exceed the mip extent");
-        EncodeTexturePixel(_pixel_format, color, _pixel_data[mipmap] + (static_cast<u64>(y) * w + x) * _pixel_size);
+        EncodeTexturePixel(_pixel_format, color, pixel_data + (static_cast<u64>(y) * w + x) * _pixel_size);
         _is_data_filled[mipmap] = true;
     }
 
@@ -846,10 +1014,12 @@ namespace Ailu::Render
     {
         auto metadata_lock = LockMetadata();
         if (_pixel_size == 0) throw std::invalid_argument("Block-compressed CPU data requires an explicit imported subresource layout");
-        AL_ASSERT(mipmap < _mipmap_count);
+        auto *pixel_data = static_cast<u8 *>(GetPixelData(mipmap));
+        if (mipmap >= _mipmap_count || pixel_data == nullptr)
+            throw std::out_of_range("Texture2D SetPixelData mip is outside available CPU pixel data");
         _is_data_filled[mipmap] = true;
         auto [w, h] = CalculateMipSize(_width, _height, mipmap);
-        memcpy(_pixel_data[mipmap], data + offset, w * h * _pixel_size);
+        memcpy(pixel_data, data + offset, w * h * _pixel_size);
     }
 
     void Texture2D::UpdateRegion(u16 mipmap, u16 x, u16 y, u16 width, u16 height, std::span<const u8> bytes, u32 source_row_pitch)
@@ -864,8 +1034,8 @@ namespace Ailu::Render
             throw std::invalid_argument("Texture2D region upload source layout is too small");
         {
             auto metadata_lock = LockMetadata();
-            if (mipmap >= _mipmap_count || mipmap >= _pixel_data.size() || _pixel_data[mipmap] == nullptr ||
-                mipmap >= _is_data_filled.size())
+            auto *pixel_data = static_cast<u8 *>(GetPixelData(mipmap));
+            if (mipmap >= _mipmap_count || pixel_data == nullptr || mipmap >= _is_data_filled.size())
                 throw std::out_of_range("Texture2D region upload mip has no CPU backing");
             const auto [mip_width, mip_height] = CalculateMipSize(_width, _height, mipmap);
             if (x > mip_width || width > mip_width - x || y > mip_height || height > mip_height - y)
@@ -873,7 +1043,7 @@ namespace Ailu::Render
             for (u16 row = 0u; row < height; ++row)
             {
                 const auto *source = bytes.data() + static_cast<u64>(row) * source_row_pitch;
-                auto *destination = _pixel_data[mipmap] + (static_cast<u64>(y + row) * mip_width + x) * _pixel_size;
+                auto *destination = pixel_data + (static_cast<u64>(y + row) * mip_width + x) * _pixel_size;
                 memcpy(destination, source, static_cast<size_t>(row_bytes));
             }
             _is_data_filled[mipmap] = true;
@@ -893,6 +1063,8 @@ namespace Ailu::Render
     void Texture2D::SetImportedPixelData(HeapVector<u8, EMemoryTag::kResource> pixel_data,
                                        HeapVector<TextureSubresourceData, EMemoryTag::kResource> subresources)
     {
+        CpuDiagnosticScope diagnostic_scope("texture.cpu_staging");
+        PROFILE_BLOCK_CPU("texture.cpu_staging");
         auto metadata_lock = LockMetadata();
         if (UploadRevision() != 0) throw std::invalid_argument("Imported texture layout must be set before the first GPU upload");
         SetImportedPixelDataInternal(std::move(pixel_data), std::move(subresources));
@@ -919,21 +1091,31 @@ namespace Ailu::Render
             imported_size += footprint._total_bytes;
         }
         const auto mip_count = static_cast<u16>(subresources.size());
-        for (size_t mip = mip_count; mip < _pixel_data.size(); ++mip) AL_FREE(_pixel_data[mip]);
-        _pixel_data.resize(mip_count, nullptr);
-        _pixel_allocation_sizes.resize(mip_count, 0u);
+        HeapVector<u8 *, EMemoryTag::kResource> empty_shadow(mip_count, nullptr);
+        HeapVector<u64, EMemoryTag::kResource> empty_sizes(mip_count, 0u);
+        HeapVector<bool, EMemoryTag::kResource> filled(mip_count, true);
+        // Imported bytes are the canonical CPU/upload backing; the constructor's zero-filled shadows have no separate contents.
+        for (auto *pixels : _pixel_data)
+            AL_FREE(pixels);
+        _pixel_data = std::move(empty_shadow);
+        _pixel_allocation_sizes = std::move(empty_sizes);
         _mipmap_count = mip_count;
         _pool_key._resource._mip_levels = mip_count;
         _mem_size = imported_size;
         _imported_pixel_data = std::move(pixel_data);
         _imported_subresources = std::move(subresources);
-        _is_data_filled.assign(_mipmap_count, true);
+        _is_data_filled = std::move(filled);
     }
 
     void Texture2D::EncodeToPng(const Path &path)
     {
+        if (_pixel_format != EALGFormat::kALGFormatR8G8B8A8_UNORM && _pixel_format != EALGFormat::kALGFormatR8G8B8A8_UNORM_SRGB)
+            throw std::invalid_argument("PNG encoding requires RGBA8 UNORM or sRGB CPU pixel data");
+        const auto *pixel_data = static_cast<const u8 *>(GetPixelData(0u));
+        if (pixel_data == nullptr || _is_data_filled.empty())
+            throw std::invalid_argument("PNG encoding requires filled CPU pixel data");
         AL_ASSERT(_is_data_filled[0]);
-        stbi_write_png(path.string().c_str(), _width, _height, 4, _pixel_data[0], _width * 4);
+        stbi_write_png(path.string().c_str(), _width, _height, 4, pixel_data, _width * 4);
     }
 #pragma endregion
     //-----------------------------------------------------------------------Texture2DNew----------------------------------------------------------------------------------

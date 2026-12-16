@@ -1,3 +1,5 @@
+#include "Framework/Common/Log.h"
+#include <algorithm>
 #include "pch.h"
 #include "Framework/Common/EngineRuntime.h"
 #include "Framework/Common/Application.h"
@@ -14,6 +16,7 @@
 #include "Render/Material.h"
 #include "Render/Mesh.h"
 #include "Render/Buffer.h"
+#include <chrono>
 #include "Render/RenderingData.h"
 #include "Render/ShaderInterop.h"
 #include <stdexcept>

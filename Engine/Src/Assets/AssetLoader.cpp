@@ -1,29 +1,80 @@
+#include <optional>
 #include "Assets/AssetLoader.h"
-#include "Assets/AssetDocument.h"
+#include "Assets/AssetResidency.h"
+#include "Assets/AssetDocumentHeader.h"
+#include "Assets/Documents/SceneDocuments.h"
 #include "Assets/AssetReferences.h"
 #include "Assets/DerivedDataCache.h"
 #include "Assets/ScriptAsset.h"
+#include "Assets/TextureImporter.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/AssetSystem.h"
+#include "AssetSystemImpl.h"
+#include "AssetBatchPersistence.h"
 #include "Framework/Common/TaskGroup.h"
+#include "Framework/Interface/ImportSettings.h"
 #include "Framework/Script/ScriptAssetValue.h"
 #include "Objects/Type.h"
 #include "Render/Buffer.h"
 #include "Render/GpuResource.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Material.h"
+#include "Render/Mesh.h"
 #include "Render/RayTracing/RayTracingShader.h"
 #include "Render/Shader.h"
+#include "Render/Texture.h"
 #include <Ext/rapidjson/inc/document.h>
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <map>
+#include <mutex>
 #include <set>
+#include <limits>
+#include <objbase.h>
+
+using Ailu::Render::Mesh;
 
 namespace Ailu
 {
+    namespace
+    {
+        constexpr u32 kExternalPrepareConcurrency = 4u;
+        constexpr size_t kExternalPrepareTickets = 128u;
+        constexpr u64 kExternalPrepareBudget = 256u * 1024u * 1024u;
+        constexpr u64 kExternalPrepareExclusiveLimit = 2ull * 1024u * 1024u * 1024u;
+
+        struct ExternalSourceLease
+        {
+            HANDLE _file = INVALID_HANDLE_VALUE;
+            explicit ExternalSourceLease(const Path &path)
+                : _file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)) {}
+            ~ExternalSourceLease()
+            {
+                if (_file != INVALID_HANDLE_VALUE)
+                    CloseHandle(_file);
+            }
+            ExternalSourceLease(const ExternalSourceLease &) = delete;
+            ExternalSourceLease &operator=(const ExternalSourceLease &) = delete;
+            bool Hash(String &digest) const
+            {
+                LARGE_INTEGER start{};
+                if (_file == INVALID_HANDLE_VALUE || !SetFilePointerEx(_file, start, nullptr, FILE_BEGIN))
+                    return false;
+                AssetBatchInternal::CryptoProvider provider;
+                AssetBatchInternal::Sha256 hash(provider);
+                std::array<u8, 64u * 1024u> bytes{};
+                DWORD count = 0u;
+                do
+                {
+                    if (!ReadFile(_file, bytes.data(), static_cast<DWORD>(bytes.size()), &count, nullptr) || !hash.Add(bytes.data(), count))
+                        return false;
+                } while (count != 0u);
+                return hash.Finish(digest);
+            }
+        };
+    }
+
     struct AssetLoader::Impl
     {
         struct Waiter
@@ -72,6 +123,23 @@ namespace Ailu
             Ref<AssetPreparedData> _prepared;
             AssetReferenceExtraction _extracted;
         };
+        struct ExternalPrepare
+        {
+            Path _path;
+            TextureImportSetting _settings;
+            String _expected_hash;
+            u64 _epoch = 0u;
+            u32 _max_dimension = 0u;
+            u64 _estimate = 0u;
+            bool _running = false, _released = false;
+            ExternalTexturePrepareStatus _status;
+        };
+        struct ExternalCompleted
+        {
+            u64 _id = 0u, _epoch = 0u;
+            Ref<const TextureArtifact> _artifact;
+            String _hash, _error;
+        };
         AssetSystem &_system;
         TaskGroup _tasks;
         std::map<Guid, Ref<Flight>> _flights;
@@ -79,19 +147,183 @@ namespace Ailu
         std::mutex _completion_mutex;
         std::condition_variable _completion_ready;
         Vector<Completed> _completed;
+        std::map<u64, ExternalPrepare> _external_prepares;
+        Vector<ExternalCompleted> _external_completed;
+        ExternalTexturePrepareDiagnostics _external_diagnostics;
+        u64 _next_external_id = 0u;
         AssetLoadBudget _budget;
         AssetLoadDiagnostics _diagnostics;
         u64 _next_request_id = 0u, _next_sequence = 0u;
         bool _stopping = false, _pumping = false, _render_boundary_deferred = false;
         explicit Impl(AssetSystem &system) : _system(system) {}
 
+        void ReleaseExternalReservation(ExternalPrepare &request)
+        {
+            _external_diagnostics._reserved_bytes -= request._status._reserved_bytes;
+            request._status._reserved_bytes = 0u;
+            request._status._artifact.reset();
+        }
+        void CancelExternal(ExternalPrepare &request)
+        {
+            request._status._state = EAssetRequestState::kCancelled;
+            request._status._error = "External texture preparation cancelled";
+            if (!request._running)
+                ReleaseExternalReservation(request);
+        }
+        void CancelAllExternal()
+        {
+            for (auto &[id, request] : _external_prepares)
+                CancelExternal(request);
+        }
+        void CollectExternal()
+        {
+            Vector<ExternalCompleted> completed;
+            {
+                std::lock_guard lock(_completion_mutex);
+                completed.swap(_external_completed);
+            }
+            for (auto &result : completed)
+            {
+                --_external_diagnostics._running;
+                const auto found = _external_prepares.find(result._id);
+                if (found == _external_prepares.end())
+                {
+                    ++_external_diagnostics._discarded_completions;
+                    continue;
+                }
+                auto &request = found->second;
+                request._running = false;
+                if (request._released || request._status._state == EAssetRequestState::kCancelled || result._epoch != request._epoch ||
+                    request._epoch != _system._impl->_storage.MountEpoch() || _stopping)
+                {
+                    CancelExternal(request);
+                    ++_external_diagnostics._discarded_completions;
+                    if (request._released)
+                        _external_prepares.erase(found);
+                }
+                else if (!result._error.empty() || !result._artifact)
+                {
+                    ReleaseExternalReservation(request);
+                    request._status._state = EAssetRequestState::kFailed;
+                    request._status._error = result._error.empty() ? "External texture preparation produced no artifact" : std::move(result._error);
+                }
+                else
+                {
+                    request._status._state = EAssetRequestState::kReady;
+                    request._status._artifact = std::move(result._artifact);
+                    request._status._source_hash = std::move(result._hash);
+                }
+            }
+            for (auto &[id, request] : _external_prepares)
+                if (request._epoch != _system._impl->_storage.MountEpoch())
+                    CancelExternal(request);
+        }
+        void DispatchExternal()
+        {
+            if (_stopping)
+                return;
+            for (auto &[id, request] : _external_prepares)
+            {
+                if (_external_diagnostics._running >= kExternalPrepareConcurrency)
+                    break;
+                if (request._status._state != EAssetRequestState::kQueued)
+                    continue;
+                const u64 reserved = _external_diagnostics._reserved_bytes;
+                // A large, known image may run alone. Its reservation survives Ready until Release/Cancel.
+                if (request._estimate > kExternalPrepareBudget ? reserved != 0u :
+                    reserved > kExternalPrepareBudget || request._estimate > kExternalPrepareBudget - reserved)
+                    continue;
+                const auto path = request._path;
+                const auto settings = request._settings;
+                const auto expected = request._expected_hash;
+                const auto epoch = request._epoch;
+                const auto estimate = request._estimate;
+                const auto max_dimension = request._max_dimension;
+                const bool submitted = _tasks.Dispatch([this, id, path, settings, expected, epoch, estimate, max_dimension]
+                {
+                    ExternalCompleted result;
+                    result._id = id;
+                    result._epoch = epoch;
+                    const char *stage = "COM initialization";
+                    try
+                    {
+                        // DecodeExternal can use DirectXTex's WIC mip generator after the source decoder returns.
+                        // Keep the worker apartment alive for the complete preparation, not just header/base-image decode.
+                        const HRESULT com_result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+                        if (FAILED(com_result) && com_result != RPC_E_CHANGED_MODE)
+                            throw std::runtime_error("External texture worker could not initialize COM");
+                        struct ComScope
+                        {
+                            bool _initialized;
+                            ~ComScope()
+                            {
+                                if (_initialized)
+                                    CoUninitialize();
+                            }
+                        } com_scope{SUCCEEDED(com_result)};
+                        stage = "source read lease";
+                        ExternalSourceLease source(path);
+                        AssetBatchInternal::FileStamp before{}, after{};
+                        String after_hash;
+                        if (!AssetBatchInternal::FileStamp::Read(source._file, before))
+                            throw std::runtime_error("External texture source cannot acquire a stable file identity");
+                        stage = "initial source SHA-256";
+                        if (!source.Hash(result._hash) || result._hash != expected)
+                            throw std::runtime_error("External texture source SHA-256 differs from the requested snapshot");
+                        stage = "decode memory estimate";
+                        u64 current_estimate = 0u;
+                        if (!TextureImporter::EstimateExternalDecodeMemory(path.wstring(), settings, max_dimension, current_estimate) ||
+                            current_estimate > estimate)
+                            throw std::runtime_error("External texture source shape changed or exceeds its preparation reservation");
+                        auto artifact = MakeRef<TextureArtifact>();
+                        stage = max_dimension == 0u ? "original CPU decode/mips" : "preview CPU decode/resize/mips";
+                        const bool decoded = max_dimension == 0u ? TextureImporter::DecodeExternal(path.wstring(), settings, *artifact) :
+                            TextureImporter::DecodeExternalPreview(path.wstring(), settings, max_dimension, *artifact);
+                        if (!decoded)
+                            throw std::runtime_error("External texture CPU decode failed");
+                        stage = "final source SHA-256/file identity";
+                        if (!AssetBatchInternal::FileStamp::Read(source._file, after) || before != after || !source.Hash(after_hash) || after_hash != expected)
+                            throw std::runtime_error("External texture source changed during CPU preparation");
+                        result._artifact = std::move(artifact);
+                    }
+                    catch (const std::exception &error)
+                    {
+                        result._error = String(stage) + ": " + error.what();
+                    }
+                    catch (...)
+                    {
+                        result._error = String(stage) + ": unknown external texture preparation exception";
+                    }
+                    {
+                        std::lock_guard lock(_completion_mutex);
+                        _external_completed.push_back(std::move(result));
+                    }
+                    _completion_ready.notify_all();
+                });
+                if (!submitted)
+                {
+                    request._status._state = EAssetRequestState::kFailed;
+                    request._status._error = "Background external texture dispatch failed";
+                    ++_external_diagnostics._rejected;
+                    continue;
+                }
+                request._running = true;
+                request._status._state = EAssetRequestState::kLoading;
+                request._status._reserved_bytes = estimate;
+                _external_diagnostics._reserved_bytes += estimate;
+                _external_diagnostics._peak_reserved_bytes = std::max(_external_diagnostics._peak_reserved_bytes, _external_diagnostics._reserved_bytes);
+                ++_external_diagnostics._running;
+                _external_diagnostics._peak_running = std::max(_external_diagnostics._peak_running, _external_diagnostics._running);
+            }
+        }
+
         void StartAttempt(const Ref<Flight> &flight, EAssetUpdateReason reason)
         {
             flight->_accepted_at = std::chrono::steady_clock::now();
             flight->_load_reason = reason;
             flight->_cancelled_duration_ms.reset();
-            if (!_system._is_notifying)
-                _system._asset_registry.BeginLoadMetrics(flight->_handle, flight->_requested_revision, reason);
+            if (!_system._impl->_is_notifying)
+                _system._impl->_asset_registry.BeginLoadMetrics(flight->_handle, flight->_requested_revision, reason);
         }
         Ref<Flight> Ensure(const AssetRecord &record, i32 priority, EAssetUpdateReason reason = EAssetUpdateReason::kInitialLoad)
         {
@@ -109,10 +341,10 @@ namespace Ailu
                     flight->_payload_prepared = false;
                     flight->_error.clear();
                     flight->_record = record;
-                    flight->_handle = _system._asset_registry.FindHandle(record._guid);
+                    flight->_handle = _system._impl->_asset_registry.FindHandle(record._guid);
                     flight->_base_revision = flight->_handle.GetRevision();
-                    flight->_requested_revision = _system._is_notifying ? 0u : _system._asset_registry.MarkUpdating(flight->_handle);
-                    flight->_epoch = _system._storage.MountEpoch();
+                    flight->_requested_revision = _system._impl->_is_notifying ? 0u : _system._impl->_asset_registry.MarkUpdating(flight->_handle);
+                    flight->_epoch = _system._impl->_storage.MountEpoch();
                     StartAttempt(flight, reason);
                 }
                 return flight;
@@ -120,10 +352,10 @@ namespace Ailu
             auto flight = std::make_shared<Flight>();
             flight->_record = record;
             flight->_in_flight_pin = _system.PinAsset(record._guid, EAssetPinReason::kInFlight);
-            flight->_handle = _system._asset_registry.FindHandle(record._guid);
+            flight->_handle = _system._impl->_asset_registry.FindHandle(record._guid);
             flight->_base_revision = flight->_handle.GetRevision();
-            flight->_requested_revision = _system._is_notifying ? 0u : _system._asset_registry.MarkUpdating(flight->_handle);
-            flight->_epoch = _system._storage.MountEpoch();
+            flight->_requested_revision = _system._impl->_is_notifying ? 0u : _system._impl->_asset_registry.MarkUpdating(flight->_handle);
+            flight->_epoch = _system._impl->_storage.MountEpoch();
             flight->_priority = priority;
             flight->_sequence = ++_next_sequence;
             StartAttempt(flight, reason);
@@ -160,19 +392,19 @@ namespace Ailu
             ++flight->_generation;
             flight->_prepared.reset();
             flight->_candidate = {};
-            if (!_system._is_notifying)
+            if (!_system._impl->_is_notifying)
             {
-                _system._asset_registry.MarkLoadCancelled(flight->_handle, flight->_requested_revision);
-                _system._asset_registry.FinishLoadMetrics(flight->_handle, flight->_requested_revision, *flight->_cancelled_duration_ms);
+                _system._impl->_asset_registry.MarkLoadCancelled(flight->_handle, flight->_requested_revision);
+                _system._impl->_asset_registry.FinishLoadMetrics(flight->_handle, flight->_requested_revision, *flight->_cancelled_duration_ms);
             }
             DropDependencies(flight);
         }
         void Finish(const Ref<Flight> &flight, String error = {})
         {
             if (!error.empty())
-                _system._asset_registry.MarkUpdateFailed(flight->_handle, error, flight->_requested_revision);
+                _system._impl->_asset_registry.MarkUpdateFailed(flight->_handle, error, flight->_requested_revision);
             const auto duration_ms = std::chrono::duration<f64, std::milli>(std::chrono::steady_clock::now() - flight->_accepted_at).count();
-            _system._asset_registry.FinishLoadMetrics(flight->_handle, flight->_requested_revision, duration_ms);
+            _system._impl->_asset_registry.FinishLoadMetrics(flight->_handle, flight->_requested_revision, duration_ms);
             for (const auto id: flight->_waiters)
             {
                 const auto found = _waiters.find(id);
@@ -183,7 +415,7 @@ namespace Ailu
                 waiter._status._state = error.empty() ? EAssetRequestState::kReady : EAssetRequestState::kFailed;
                 if (error.empty())
                 {
-                    auto handle = _system._asset_registry.FindHandle(waiter._target);
+                    auto handle = _system._impl->_asset_registry.FindHandle(waiter._target);
                     waiter._status._object = handle.ResolveMutableSnapshot();
                     waiter._status._revision = handle.GetRevision();
                     if (!waiter._status._object || !AssetSystem::IsTypeCompatible(waiter._type, waiter._status._object->GetType()))
@@ -221,14 +453,14 @@ namespace Ailu
         }
         bool Validate(const Ref<Flight> &flight) const
         {
-            const auto record = _system._database.Find(flight->_record._guid);
+            const auto record = _system._impl->_database.Find(flight->_record._guid);
             const auto state = flight->_handle.ReadState();
             return !_stopping && !flight->_abandoned && record && record->_uri == flight->_record._uri && record->_type == flight->_record._type &&
-                   flight->_epoch == _system._storage.MountEpoch() && flight->_handle.IsValid() && state._requested_revision == flight->_requested_revision &&
+                   flight->_epoch == _system._impl->_storage.MountEpoch() && flight->_handle.IsValid() && state._requested_revision == flight->_requested_revision &&
                    state._revision == flight->_base_revision &&
-                   (!flight->_discard_edits || (_system._editor.EditState(record->_guid)._revision == flight->_discard_edit_state._revision &&
-                                               _system._editor.EditState(record->_guid)._saved_revision == flight->_discard_edit_state._saved_revision &&
-                                               _system._editor.EditState(record->_guid)._next_revision == flight->_discard_edit_state._next_revision));
+                   (!flight->_discard_edits || (_system._impl->_editor.EditState(record->_guid)._revision == flight->_discard_edit_state._revision &&
+                                               _system._impl->_editor.EditState(record->_guid)._saved_revision == flight->_discard_edit_state._saved_revision &&
+                                               _system._impl->_editor.EditState(record->_guid)._next_revision == flight->_discard_edit_state._next_revision));
         }
         void ResolveReferences(const Ref<Flight> &flight, Vector<AssetReference> references)
         {
@@ -249,7 +481,7 @@ namespace Ailu
                 document.Parse(flight->_prepared->_document_text.c_str());
                 const auto add_registered = [&](const String &uri, const char *origin, const Type *expected)
                 {
-                    const auto record = _system._database.Find(uri);
+                    const auto record = _system._impl->_database.Find(uri);
                     if (record && AssetSystem::IsTypeCompatible(expected, record->_type))
                     {
                         AssetReference reference;
@@ -279,7 +511,7 @@ namespace Ailu
             flight->_record._dependencies.clear();
             for (auto &reference: references)
             {
-                const auto record = reference._guid.IsEmpty() ? _system._database.Find(reference._uri) : _system._database.Find(reference._guid);
+                const auto record = reference._guid.IsEmpty() ? _system._impl->_database.Find(reference._uri) : _system._impl->_database.Find(reference._guid);
                 if (!record)
                 {
                     const bool source_declaration = flight->_record._type == ScriptAsset::StaticType() && !reference._expected_type.empty();
@@ -317,10 +549,10 @@ namespace Ailu
                     bool valid_identity = true;
                     if (script_declaration)
                     {
-                        const auto owner = record->_sub_asset ? _system._database.Find(record->_sub_asset->_owner_guid) : record;
+                        const auto owner = record->_sub_asset ? _system._impl->_database.Find(record->_sub_asset->_owner_guid) : record;
                         AssetDocumentHeader header;
                         valid_identity = record->_domain != EAssetDomain::kEditor && owner &&
-                                         LoadAssetDocumentHeader(_system._storage.ResolvePath(owner->_uri).wstring(), header) &&
+                                         LoadAssetDocumentHeader(_system._impl->_storage.ResolvePath(owner->_uri).wstring(), header) &&
                                          Guid(header._guid) == owner->_guid && FindAssetType(header._asset_type) == owner->_type;
                     }
                     if (!compatible || !valid_identity)
@@ -349,15 +581,15 @@ namespace Ailu
                     continue;
                 if (!flight->_dependency_pins.contains(reference._owner_guid))
                     flight->_dependency_pins.emplace(reference._owner_guid, _system.PinAsset(reference._owner_guid, EAssetPinReason::kDependency));
-                if (!_system._asset_registry.FindHandle(record->_guid).Resolve())
+                if (!_system._impl->_asset_registry.FindHandle(record->_guid).Resolve())
                 {
-                    const auto owner = _system._database.Find(reference._owner_guid);
+                    const auto owner = _system._impl->_database.Find(reference._owner_guid);
                     if (!owner)
                     {
                         flight->_error = "Missing canonical owner at " + reference._origin_field;
                         continue;
                     }
-                    const auto dependency_state = _system._asset_registry.FindHandle(owner->_guid).ReadState();
+                    const auto dependency_state = _system._impl->_asset_registry.FindHandle(owner->_guid).ReadState();
                     if (dependency_state._state == EAssetLoadState::kFailed && !_flights.contains(owner->_guid))
                     {
                         if (!reference._allow_unresolved)
@@ -404,15 +636,15 @@ namespace Ailu
             {
                 if (flight->_abandoned)
                 {
-                    _system._asset_registry.MarkLoadCancelled(flight->_handle, flight->_requested_revision);
+                    _system._impl->_asset_registry.MarkLoadCancelled(flight->_handle, flight->_requested_revision);
                     if (flight->_cancelled_duration_ms)
-                        _system._asset_registry.FinishLoadMetrics(flight->_handle, flight->_requested_revision, *flight->_cancelled_duration_ms);
+                        _system._impl->_asset_registry.FinishLoadMetrics(flight->_handle, flight->_requested_revision, *flight->_cancelled_duration_ms);
                 }
                 else if (!flight->_requested_revision && !_stopping)
                 {
                     flight->_base_revision = flight->_handle.GetRevision();
-                    flight->_requested_revision = _system._asset_registry.MarkUpdating(flight->_handle);
-                    _system._asset_registry.BeginLoadMetrics(flight->_handle, flight->_requested_revision, flight->_load_reason);
+                    flight->_requested_revision = _system._impl->_asset_registry.MarkUpdating(flight->_handle);
+                    _system._impl->_asset_registry.BeginLoadMetrics(flight->_handle, flight->_requested_revision, flight->_load_reason);
                     if (!flight->_requested_revision)
                         flight->_error = "Queued asset identity was invalidated before dispatch";
                 }
@@ -440,13 +672,13 @@ namespace Ailu
                     if (flight->_abandoned || !HasDemand(*flight))
                     {
                         // A deleted identity must not leave an artifact written after authoring's earlier cleanup.
-                        if (!_system._database.Find(result._owner) && _system._storage.Cache() && !_system._storage.Cache()->RemoveArtifacts(result._owner))
-                            _system._pending_artifact_cleanup_guids.push(result._owner);
+                        if (!_system._impl->_database.Find(result._owner) && _system._impl->_storage.Cache() && !_system._impl->_storage.Cache()->RemoveArtifacts(result._owner))
+                            _system._impl->_pending_artifact_cleanup_guids.push(result._owner);
                         _flights.erase(result._owner);
                     }
-                    else if (flight->_epoch != _system._storage.MountEpoch() && flight->_record._domain != EAssetDomain::kProject)
+                    else if (flight->_epoch != _system._impl->_storage.MountEpoch() && flight->_record._domain != EAssetDomain::kProject)
                     {
-                        flight->_epoch = _system._storage.MountEpoch();
+                        flight->_epoch = _system._impl->_storage.MountEpoch();
                         ++flight->_generation;
                         flight->_prepared.reset();
                         flight->_candidate = {};
@@ -460,7 +692,7 @@ namespace Ailu
                 flight->_prepared = std::move(result._prepared);
                 flight->_payload_prepared = result._payload;
                 if (flight->_prepared)
-                    _system._asset_registry.RecordArtifactLookup(flight->_handle, flight->_requested_revision, flight->_prepared->_artifact_lookup);
+                    _system._impl->_asset_registry.RecordArtifactLookup(flight->_handle, flight->_requested_revision, flight->_prepared->_artifact_lookup);
                 if (!flight->_prepared)
                     flight->_error = "Handler produced no preparation result";
                 else if (!flight->_prepared->_error.empty())
@@ -483,7 +715,7 @@ namespace Ailu
                         ResolveReferences(flight, std::move(result._extracted._references));
                 }
             }
-            if (_diagnostics._running == 0u)
+            if (_diagnostics._running == 0u && _external_diagnostics._running == 0u)
                 _tasks.Wait();
         }
         void DetectCycles()
@@ -528,8 +760,8 @@ namespace Ailu
             {
                 if (reference._kind != EAssetReferenceKind::kRuntimeRequired || reference._owner_guid == flight->_record._guid)
                     continue;
-                const auto record = _system._database.Find(reference._guid);
-                auto snapshot = record ? _system._asset_registry.FindHandle(record->_guid).ResolveMutableSnapshot() : Ref<Object>{};
+                const auto record = _system._impl->_database.Find(reference._guid);
+                auto snapshot = record ? _system._impl->_asset_registry.FindHandle(record->_guid).ResolveMutableSnapshot() : Ref<Object>{};
                 if (!snapshot)
                 {
                     if (reference._allow_unresolved && (!record || !_flights.contains(reference._owner_guid)))
@@ -538,7 +770,7 @@ namespace Ailu
                         flight->_error = "Required dependency unavailable at " + reference._origin_field;
                     return false;
                 }
-                flight->_required_identities.push_back({reference._guid, record->_guid, _system._asset_registry.FindHandle(record->_guid)});
+                flight->_required_identities.push_back({reference._guid, record->_guid, _system._impl->_asset_registry.FindHandle(record->_guid)});
                 flight->_dependencies.push_back({reference._guid, snapshot});
                 if (reference._guid != record->_guid)
                     flight->_dependencies.push_back({record->_guid, std::move(snapshot)});
@@ -558,7 +790,7 @@ namespace Ailu
             {
                 if (_diagnostics._running >= _budget._max_concurrent_loads)
                     break;
-                if (_system._cpu_only && RequiresGraphics(flight->_record._type))
+                if (_system._impl->_cpu_only && RequiresGraphics(flight->_record._type))
                 {
                     flight->_error = "Asset dependency requires graphics unavailable in this CPU-only runtime";
                     continue;
@@ -575,13 +807,13 @@ namespace Ailu
                     continue;
                 }
                 AssetPrepareContext context;
-                context._system_path = _system._storage.ResolvePath(flight->_record._uri);
-                context._derived_data_cache = _system._storage.Cache();
+                context._system_path = _system._impl->_storage.ResolvePath(flight->_record._uri);
+                context._derived_data_cache = _system._impl->_storage.Cache();
                 context._force_reimport = flight->_force_reimport;
-                for (const auto &mount: _system._storage.Mounts())
+                for (const auto &mount: _system._impl->_storage.Mounts())
                     context._mount_roots.emplace_back(mount._scheme, mount._asset_root);
                 RuntimeCookedPayload payload;
-                if (_system._storage.FindCookedPayload(flight->_record._guid, payload))
+                if (_system._impl->_storage.FindCookedPayload(flight->_record._guid, payload))
                 {
                     context._has_runtime_payload = true;
                     context._runtime_payload_path = payload._path;
@@ -643,7 +875,7 @@ namespace Ailu
                     continue;
                 }
                 flight->_running = true;
-                _system._asset_registry.MarkLoading(flight->_handle, flight->_requested_revision);
+                _system._impl->_asset_registry.MarkLoading(flight->_handle, flight->_requested_revision);
                 ++_diagnostics._prepare_count;
                 ++_diagnostics._running;
                 _diagnostics._peak_running = std::max(_diagnostics._peak_running, _diagnostics._running);
@@ -669,7 +901,7 @@ namespace Ailu
                 const auto status = found->second._status;
                 const auto auto_release = found->second._auto_release;
                 found->second._notified = true;
-                _system._is_notifying = true;
+                _system._impl->_is_notifying = true;
                 try
                 {
                     if (callback)
@@ -683,7 +915,7 @@ namespace Ailu
                 {
                     LOG_ERROR("Asset completion observer failed");
                 }
-                _system._is_notifying = false;
+                _system._impl->_is_notifying = false;
                 if (auto_release)
                     _waiters.erase(id);
             }
@@ -712,7 +944,7 @@ namespace Ailu
         {
             for (const auto &dependency: flight->_required_identities)
             {
-                const auto record = _system._database.Find(dependency._authored);
+                const auto record = _system._impl->_database.Find(dependency._authored);
                 if (!record || record->_guid != dependency._canonical || !dependency._handle.IsValid() || !dependency._handle.Resolve())
                 {
                     Finish(flight, "Required dependency identity invalidated before publication: " + dependency._authored.ToString());
@@ -744,7 +976,7 @@ namespace Ailu
             for (const auto &dependency : flight->_dependencies)
                 if (dependency._object && snapshots.insert(dependency._object->ID()).second)
                 {
-                    const auto record = _system._database.Find(dependency._guid);
+                    const auto record = _system._impl->_database.Find(dependency._guid);
                     residency->_snapshots.push_back(dependency._object);
                     residency->_snapshot_owners.push_back(record && record->_sub_asset ? record->_sub_asset->_owner_guid : dependency._guid);
                 }
@@ -761,7 +993,7 @@ namespace Ailu
                     auto restored = flight->_discard_edit_state;
                     restored.MarkModified();
                     restored.MarkSaved(restored._revision);
-                    _system._database.SetEditState(flight->_record._guid, restored);
+                    _system._impl->_database.SetEditState(flight->_record._guid, restored);
                     _system.RefreshDirtyResidency(flight->_record._guid);
                 }
                 ++_diagnostics._commit_count;
@@ -799,13 +1031,14 @@ namespace Ailu
             } guard{_pumping};
             _pumping = true;
             _render_boundary_deferred = false;
+            CollectExternal();
             Collect();
             std::erase_if(_flights, [](const auto &entry) { return entry.second->_abandoned && !entry.second->_running; });
             for (auto &[guid, flight]: _flights)
             {
-                if (flight->_epoch != _system._storage.MountEpoch() && flight->_record._domain != EAssetDomain::kProject && !flight->_running)
+                if (flight->_epoch != _system._impl->_storage.MountEpoch() && flight->_record._domain != EAssetDomain::kProject && !flight->_running)
                 {
-                    flight->_epoch = _system._storage.MountEpoch();
+                    flight->_epoch = _system._impl->_storage.MountEpoch();
                     ++flight->_generation;
                     flight->_prepared.reset();
                     flight->_payload_prepared = false;
@@ -879,26 +1112,26 @@ namespace Ailu
                         throw std::runtime_error("Prepared document identity/type conflicts with Catalog");
                     AssetLoadContext context;
                     context._record = &flight->_record;
-                    context._storage = &_system._storage;
+                    context._storage = &_system._impl->_storage;
                     context._resource_mgr = &_system;
                     context._prepared = flight->_prepared;
                     context._dependencies = flight->_dependencies;
-                    context._system_path = _system._storage.ResolvePath(flight->_record._uri);
+                    context._system_path = _system._impl->_storage.ResolvePath(flight->_record._uri);
                     context._force_reimport = flight->_force_reimport;
-                    context._derived_data_cache = _system._storage.Cache();
+                    context._derived_data_cache = _system._impl->_storage.Cache();
                     ShaderImportSetting shader_setting;
                     shader_setting._defer_compile = flight->_defer_shader_compile;
                     context._import_setting = &shader_setting;
                     RuntimeCookedPayload payload;
-                    if (_system._storage.FindCookedPayload(flight->_record._guid, payload))
+                    if (_system._impl->_storage.FindCookedPayload(flight->_record._guid, payload))
                     {
                         context._has_runtime_payload = true;
                         context._runtime_payload_path = payload._path;
                         context._runtime_artifact_key = payload._artifact_key;
                     }
-                    ++_system._handler_load_count;
+                    ++_system._impl->_handler_load_count;
                     auto candidate = _system.FindAssetHandler(flight->_record._type)->Load(context);
-                    _system._asset_registry.RecordArtifactLookup(flight->_handle, flight->_requested_revision, candidate._artifact_lookup);
+                    _system._impl->_asset_registry.RecordArtifactLookup(flight->_handle, flight->_requested_revision, candidate._artifact_lookup);
                     ++_diagnostics._integrate_count;
                     if (!candidate)
                         throw std::runtime_error(candidate._error.empty() ? "Asset integration returned no candidate" : candidate._error);
@@ -921,6 +1154,7 @@ namespace Ailu
                     ++_diagnostics._integration_overruns;
             }
             Dispatch();
+            DispatchExternal();
             Notify();
         }
     };
@@ -930,6 +1164,86 @@ namespace Ailu
     {
         BeginShutdown();
         Drain();
+    }
+    ExternalTexturePrepareTicket AssetLoader::RequestExternalTexturePrepare(const Path &path, const TextureImportSetting &setting,
+                                                                             String expected_source_hash, u32 max_dimension)
+    {
+        auto &state = *_impl;
+        state._system.RequireOwner();
+        if (state._external_prepares.size() >= kExternalPrepareTickets || state._next_external_id == std::numeric_limits<u64>::max())
+        {
+            ++state._external_diagnostics._rejected;
+            return {};
+        }
+        const auto id = ++state._next_external_id;
+        auto &request = state._external_prepares[id];
+        request._epoch = state._system._impl->_storage.MountEpoch();
+        request._settings = setting;
+        request._max_dimension = max_dimension;
+        for (auto &character : expected_source_hash)
+            if (character >= 'A' && character <= 'F')
+                character = static_cast<char>(character + ('a' - 'A'));
+        request._expected_hash = std::move(expected_source_hash);
+        try
+        {
+            if (state._stopping || state._system._impl->_is_shutting_down)
+                throw std::runtime_error("Asset loader is stopping");
+            if (path.empty() || path.native().find(L'\0') != WString::npos || max_dimension > 16384u)
+                throw std::runtime_error("Invalid external texture path or preview dimension");
+            if (request._expected_hash.size() != 64u || !std::all_of(request._expected_hash.begin(), request._expected_hash.end(),
+                [](char value) { return (value >= '0' && value <= '9') || (value >= 'a' && value <= 'f'); }))
+                throw std::runtime_error("External texture preparation requires an exact SHA-256 source snapshot");
+            request._path = std::filesystem::absolute(path).lexically_normal();
+            if (!TextureImporter::EstimateExternalDecodeMemory(request._path.wstring(), setting, max_dimension, request._estimate) ||
+                request._estimate == 0u || request._estimate > kExternalPrepareExclusiveLimit)
+                throw std::runtime_error("External texture header is unsupported or its estimated CPU workspace exceeds the 2 GiB single-image limit");
+        }
+        catch (const std::exception &error)
+        {
+            request._status._state = EAssetRequestState::kFailed;
+            request._status._error = error.what();
+            ++state._external_diagnostics._rejected;
+        }
+        return {id};
+    }
+    ExternalTexturePrepareStatus AssetLoader::QueryExternalTexturePrepare(ExternalTexturePrepareTicket ticket) const
+    {
+        _impl->_system.RequireOwner();
+        const auto found = _impl->_external_prepares.find(ticket._request_id);
+        if (found == _impl->_external_prepares.end() || found->second._released)
+            return {._state = EAssetRequestState::kCancelled, ._error = "Unknown, rejected-capacity or released external texture preparation ticket"};
+        if (found->second._epoch != _impl->_system._impl->_storage.MountEpoch())
+            return {._state = EAssetRequestState::kCancelled, ._error = "External texture preparation mount epoch changed"};
+        return found->second._status;
+    }
+    void AssetLoader::CancelExternalTexturePrepare(ExternalTexturePrepareTicket ticket)
+    {
+        _impl->_system.RequireOwner();
+        const auto found = _impl->_external_prepares.find(ticket._request_id);
+        if (found != _impl->_external_prepares.end())
+            _impl->CancelExternal(found->second);
+    }
+    void AssetLoader::ReleaseExternalTexturePrepare(ExternalTexturePrepareTicket ticket)
+    {
+        CancelExternalTexturePrepare(ticket);
+        const auto found = _impl->_external_prepares.find(ticket._request_id);
+        if (found == _impl->_external_prepares.end())
+            return;
+        if (found->second._running)
+            found->second._released = true;
+        else
+            _impl->_external_prepares.erase(found);
+    }
+    ExternalTexturePrepareDiagnostics AssetLoader::ExternalTexturePreparationDiagnostics() const
+    {
+        _impl->_system.RequireOwner();
+        auto diagnostics = _impl->_external_diagnostics;
+        diagnostics._queued = 0u;
+        diagnostics._retained = static_cast<u32>(_impl->_external_prepares.size());
+        for (const auto &[id, request] : _impl->_external_prepares)
+            if (request._status._state == EAssetRequestState::kQueued)
+                ++diagnostics._queued;
+        return diagnostics;
     }
     AssetLoadTicket AssetLoader::Reject(const Guid &guid, String error, Completion callback, bool auto_release)
     {
@@ -962,18 +1276,18 @@ namespace Ailu
     {
         auto &state = *_impl;
         state._system.RequireOwner();
-        const auto record = state._system._database.Find(guid);
-        if (state._stopping || state._system._is_shutting_down || !record || !type || !AssetSystem::IsTypeCompatible(type, record->_type))
+        const auto record = state._system._impl->_database.Find(guid);
+        if (state._stopping || state._system._impl->_is_shutting_down || !record || !type || !AssetSystem::IsTypeCompatible(type, record->_type))
             return Reject(guid, "Asset request rejected: shutdown, missing identity or incompatible type", std::move(callback), auto_release);
-        const auto owner = record->_sub_asset ? state._system._database.Find(record->_sub_asset->_owner_guid) : record;
+        const auto owner = record->_sub_asset ? state._system._impl->_database.Find(record->_sub_asset->_owner_guid) : record;
         if (!owner)
             return Reject(guid, "Canonical asset owner is missing", std::move(callback), auto_release);
-        const auto residency = state._system._asset_registry.QueryResidency(state._system._asset_registry.FindHandle(owner->_guid));
-        const auto edit_state = state._system._editor.EditState(owner->_guid);
-        const auto owner_handle = state._system._asset_registry.FindHandle(owner->_guid);
-        if (discard_session && (record->_sub_asset || state._pumping || state._system._is_committing || state._system._is_notifying ||
-                                state._system._storage.IsReadOnly(owner->_domain) || state._flights.contains(owner->_guid) ||
-                                !state._system._database.GetEditState(owner->_guid).has_value() ||
+        const auto residency = state._system._impl->_asset_registry.QueryResidency(state._system._impl->_asset_registry.FindHandle(owner->_guid));
+        const auto edit_state = state._system._impl->_editor.EditState(owner->_guid);
+        const auto owner_handle = state._system._impl->_asset_registry.FindHandle(owner->_guid);
+        if (discard_session && (record->_sub_asset || state._pumping || state._system._impl->_is_committing || state._system._impl->_is_notifying ||
+                                state._system._impl->_storage.IsReadOnly(owner->_domain) || state._flights.contains(owner->_guid) ||
+                                !state._system._impl->_database.GetEditState(owner->_guid).has_value() ||
                                 !discard_session->_residency_pin || discard_session->_publishing ||
                                 discard_session->_slot_generation != owner_handle._slot_generation ||
                                 discard_session->_snapshot_revision != owner_handle.GetRevision() ||
@@ -985,7 +1299,7 @@ namespace Ailu
             LOG_WARNING("ASSET_RELOAD_CONFLICT asset={} reason=dirty_or_active_edit_session", owner->_uri);
             return Reject(guid, "Reload conflicts with unsaved asset edits or an active edit session", std::move(callback), auto_release);
         }
-        if (state._system._cpu_only && state.RequiresGraphics(owner->_type))
+        if (state._system._impl->_cpu_only && state.RequiresGraphics(owner->_type))
             return Reject(guid, "Asset requires graphics unavailable in CPU-only runtime", std::move(callback), auto_release);
         const auto id = ++state._next_request_id;
         Impl::Waiter waiter;
@@ -994,18 +1308,18 @@ namespace Ailu
         waiter._type = type;
         waiter._callback = std::move(callback);
         waiter._auto_release = auto_release;
-        const auto handle = state._system._asset_registry.FindHandle(record->_guid);
+        const auto handle = state._system._impl->_asset_registry.FindHandle(record->_guid);
         if (auto current = handle.ResolveMutableSnapshot(); current && !reload)
         {
             waiter._status._state = EAssetRequestState::kReady;
             waiter._status._object = std::move(current);
             waiter._status._revision = handle.GetRevision();
         }
-        else if (!reload && state._system._asset_registry.FindHandle(owner->_guid).ReadState()._state == EAssetLoadState::kFailed &&
+        else if (!reload && state._system._impl->_asset_registry.FindHandle(owner->_guid).ReadState()._state == EAssetLoadState::kFailed &&
                  !state._flights.contains(owner->_guid))
         {
             waiter._status._state = EAssetRequestState::kFailed;
-            waiter._status._error = state._system._asset_registry.FindHandle(owner->_guid).ReadState()._last_error;
+            waiter._status._error = state._system._impl->_asset_registry.FindHandle(owner->_guid).ReadState()._last_error;
         }
         else
         {
@@ -1018,7 +1332,7 @@ namespace Ailu
                 flight->_candidate = {};
                 flight->_error.clear();
                 state.DropDependencies(flight);
-                flight->_requested_revision = state._system._is_notifying ? 0u : state._system._asset_registry.MarkUpdating(flight->_handle);
+                flight->_requested_revision = state._system._impl->_is_notifying ? 0u : state._system._impl->_asset_registry.MarkUpdating(flight->_handle);
                 flight->_base_revision = flight->_handle.GetRevision();
                 state.StartAttempt(flight, reason);
             }
@@ -1065,7 +1379,7 @@ namespace Ailu
     {
         auto &state = *_impl;
         state._system.RequireOwner();
-        if (state._pumping || state._system._is_notifying || state._system._is_committing)
+        if (state._pumping || state._system._impl->_is_notifying || state._system._impl->_is_committing)
             throw std::logic_error("Blocking asset Load cannot pump from integration/notification/streaming tick");
         while (!Query(ticket).IsTerminal())
         {
@@ -1111,6 +1425,7 @@ namespace Ailu
     }
     void AssetLoader::UnmountProject()
     {
+        _impl->CancelAllExternal();
         Vector<Guid> owners;
         for (const auto &[guid, flight]: _impl->_flights)
             if (flight->_record._domain == EAssetDomain::kProject)
@@ -1118,6 +1433,7 @@ namespace Ailu
         for (const auto &guid: owners)
             Invalidate(guid);
         _impl->_tasks.Wait();
+        _impl->CollectExternal();
         _impl->Collect();
     }
     void AssetLoader::BeginShutdown()
@@ -1127,6 +1443,7 @@ namespace Ailu
         if (state._stopping)
             return;
         state._stopping = true;
+        state.CancelAllExternal();
         state._tasks.Close();
         Vector<Guid> owners;
         for (const auto &[guid, flight]: state._flights)
@@ -1145,8 +1462,10 @@ namespace Ailu
     {
         auto &state = *_impl;
         state._system.RequireOwner();
-        if (state._pumping || state._system._is_notifying || state._system._is_committing)
+        if (state._pumping || state._system._impl->_is_notifying || state._system._impl->_is_committing)
             throw std::logic_error("Asset drain requires an owner stable point outside callbacks/integration");
+        // External preparation is caller-owned scratch work. A lifecycle drain revokes it before replacing mount inputs.
+        state.CancelAllExternal();
         if (!state._stopping)
         {
             while (!state._flights.empty())
@@ -1165,9 +1484,13 @@ namespace Ailu
             }
         }
         state._tasks.Wait();
+        state.CollectExternal();
         state.Collect();
         if (state._stopping)
+        {
             state._flights.clear();
+            state._external_prepares.clear();
+        }
     }
     void AssetLoader::SetBudget(AssetLoadBudget budget)
     {

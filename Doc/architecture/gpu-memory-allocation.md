@@ -26,7 +26,10 @@ flowchart TD
 
 The DEFAULT classes are Buffer, non-RTDS Texture and RTDS, each using Tier1-compatible heap flags. Default block size is64MiB, large threshold32MiB;
 resources at/above the large threshold or above half a block, MSAA and disabled standalone allocations use committed resources. Production RTDS/MSAA/AS/CPU upload/readback stay committed.
-Swapchain and direct committed staging/vendor resources retain their existing paths and are outside the managed ledger. Unsupported vendor/DXR execution
+Texture2D initial full-upload staging retains its direct committed UPLOAD allocation and command/fence lifetime, but registers the exact native with the existing
+allocator ledger as committed/fallback-upload, using the Texture's resource ObjectId and frozen AllocationOwnerId. Native destruction notifies the existing inbox;
+this adds attribution, without changing upload ownership or reducing memory. These CPU-UPLOAD requirements are backing bytes, not VRAM residency.
+Other unregistered staging (including region/cube/3D paths), swapchain and vendor resources remain outside the managed ledger. Unsupported vendor/DXR execution
 must not be inferred from ordinary-resource tests. Factories preserve validation, formats, views, initial states and upload footprints.
 
 ## Core ranges
@@ -52,9 +55,12 @@ Upload and native-creation helpers freeze ownership; later streams, counters and
 Repeated committed tagging is idempotent only with the same immutable identity and native requirements; it cannot reassign an existing native allocation.
 
 Logical inventory exposes wrapper ObjectId and AllocationOwnerId; its primary NativeResource remains just a primary-resource inspection view.
+Automation GPU-resource rows export `object_id`/`allocation_owner_id`, and managed native-allocation rows export `resource_object_id`/`owner_object_id`,
+as decimal strings. These identify process-local objects exactly without JavaScript number rounding; they are not durable Asset GUIDs.
 `MemoryDebugService::AggregateGpuAllocations` uses the complete detailed ledger, including every stream/version and retiring allocation, deduplicating
 AllocationId. Conflicting duplicate identities are excluded and reported Partial. Owner 0 remains an explicit unowned subtotal. Live/retiring and
-placed/committed subtotals use allocation requirements, never Heap Capacity. External/staging/swapchain and shared ConstantBuffer/Upload Page backing
+placed/committed subtotals use allocation requirements, never Heap Capacity. Tagged Texture2D initial-upload helper natives share their logical Texture identity
+with an independent AllocationId and fallback-upload reason; the primary Texture native and helper allocations remain distinct. Other external/unregistered staging/swapchain and shared ConstantBuffer/Upload Page backing
 are outside per-object managed attribution; neither logical bytes nor residency estimates fill those gaps.
 
 Submission gathers only touched exact natives when an atomic pending-activation count is nonzero. Each inactive placed resource receives a null-to-native alias

@@ -2,6 +2,7 @@
 
 #include "RHI/Types/CommandTypes.h"
 #include "RHI/DX12/D3DFormat.h"
+#include <d3d12.h>
 
 namespace Ailu::RHI::DX12
 {

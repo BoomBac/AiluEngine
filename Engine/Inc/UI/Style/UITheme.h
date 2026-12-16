@@ -1,4 +1,5 @@
 #pragma once
+#include "Framework/Core/Containers/Map.h"
 #include "Objects/Serialize.h"
 #include "UIStyles.h"
 #include "UI/Table/UITableStyle.h"
@@ -8,8 +9,6 @@ namespace Ailu
 {
     namespace UI
     {
-        using UIStyleId = String;
-
         ACLASS()
         class AILU_API UITheme : public SerializeObject
         {

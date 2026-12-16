@@ -108,7 +108,18 @@ namespace
         void UnRegisterWindow(Window *) override {}
         u64 GetFenceValueGPU() override { return _fence_cpu.load(std::memory_order_acquire); }
         u64 GetFenceValueCPU() const override { return _fence_cpu.load(std::memory_order_acquire); }
-        void ExecuteCommandBufferSync(Ref<CommandBuffer> &) override {}
+        void ExecuteCommandBufferSync(Ref<CommandBuffer> &commands) override
+        {
+            auto pause = PauseSubmission();
+            MockRHICommandBuffer recording{commands->Name()};
+            recording.RecordingContext().AccumulateRenderingStatesData(commands->TakeRenderingStatesData());
+            for (auto *command : commands->GetCommands())
+            {
+                ProcessGpuCommand(command, &recording);
+            }
+            ExecuteRHICommandBuffer(&recording);
+            ++_immediate_submission_count;
+        }
         void WaitForGpu() override {}
         void WaitForFence(u64) override {}
         u64 GetFrameCount() const override { return _frame_count.load(std::memory_order_acquire); }
@@ -396,6 +407,7 @@ namespace
         std::atomic<bool> _multi_thread{false};
         std::atomic<bool> _exit_requested{false};
         std::atomic<bool> _inject_submit_failure{false};
+        std::atomic<u32> _immediate_submission_count{0u};
         std::atomic<u64> _fence_cpu{0u};
         std::atomic<u64> _frame_count{0u};
         std::atomic<u32> _terminal_executed_count{0u};
@@ -2634,6 +2646,169 @@ namespace
                     "Reentrant Flush/RunSync was admitted, damaged the outer pump, or duplicated work");
         }
     }
+    void TestCommandBufferSubmissionRouting()
+    {
+        for (const bool asynchronous : {false, true})
+        {
+            MockGraphicsContext ctx;
+            struct GlobalContextRestore
+            {
+                GraphicsContext *_previous = g_pGfxContext;
+                ~GlobalContextRestore() { g_pGfxContext = _previous; }
+            } restore;
+            g_pGfxContext = &ctx;
+            FlushGate failure_release, stop_entered, stop_release, stop_requested;
+            std::jthread stopper;
+            ProtocolCleanup cleanup{ctx, {&failure_release, &stop_release}};
+            ctx._multi_thread.store(asynchronous);
+            if (asynchronous)
+            {
+                ctx.SetMultiThreadRendering(true);
+            }
+            auto make_commands = [](u64 token)
+            {
+                auto commands = MakeRef<CommandBuffer>("SubmissionRouting");
+                commands->RecordNativeCallback([token](RHICommandBuffer *recording)
+                {
+                    static_cast<MockRHICommandBuffer *>(recording)->_tokens.push_back(token);
+                });
+                return commands;
+            };
+
+            auto bootstrap = make_commands(1u);
+            ctx.ExecuteCommandBuffer(bootstrap);
+            Require(bootstrap->GetCommands().empty() && ctx._immediate_submission_count.load() == 1u,
+                    "Bootstrap standalone submission was not consumed through the immediate boundary");
+            const u64 first = ctx.ReserveSubmissionFrame();
+            ctx.BeginSubmissionFrame(first);
+            auto body = make_commands(2u);
+            auto stale = make_commands(90u);
+            auto late = make_commands(91u);
+            Require(body->SubmissionFrameId() == first, "Routing fixture did not capture the producing frame");
+            ctx.ExecuteCommandBuffer(body);
+            Require(body->GetCommands().empty() && ctx._immediate_submission_count.load() == 1u,
+                    "Normal frame submission switched to immediate recording");
+            ctx.PushTerminalForTest();
+            RequireRejected([&] { ctx.ExecuteCommandBuffer(late); }, "Terminal-following body was accepted through automatic fallback");
+            ctx.SealSubmissionFrame();
+            ctx.WaitForSubmissionFrame(first);
+            RequireRejected([&] { ctx.ExecuteCommandBuffer(stale); }, "Stale frame packet was accepted through automatic fallback");
+
+            auto payload = std::make_shared<u32>(3u);
+            std::weak_ptr<u32> weak = payload;
+            auto standalone = MakeRef<CommandBuffer>("StandaloneOwnerRouting");
+            standalone->RecordNativeCallback([payload](RHICommandBuffer *recording)
+            {
+                static_cast<MockRHICommandBuffer *>(recording)->_tokens.push_back(*payload);
+            });
+            payload.reset();
+            ctx.ExecuteCommandBuffer(standalone);
+            Require(weak.expired() && standalone->GetCommands().empty() && ctx._immediate_submission_count.load() == 2u &&
+                        ctx.SnapshotSubmittedTokens() == Vector<u64>{1u, 2u, 3u} && ctx.GetFrameCount() == 1u,
+                    "Standalone fallback lost ordering/owners, replayed commands or fabricated a frame completion");
+            standalone->RecordNativeCallback([](RHICommandBuffer *recording)
+            {
+                static_cast<MockRHICommandBuffer *>(recording)->_tokens.push_back(4u);
+            });
+            ctx.ExecuteCommandBuffer(standalone);
+            Require(standalone->GetCommands().empty() && ctx.SnapshotSubmittedTokens() == Vector<u64>{1u, 2u, 3u, 4u},
+                    "Reusing a consumed standalone frontend replayed old commands");
+
+            auto foreign = make_commands(92u);
+            bool foreign_rejected = false;
+            std::jthread producer([&]
+            {
+                try
+                {
+                    ctx.ExecuteCommandBuffer(foreign);
+                }
+                catch (const std::logic_error &)
+                {
+                    foreign_rejected = true;
+                }
+            });
+            producer.join();
+            Require(foreign_rejected && ctx._immediate_submission_count.load() == 3u,
+                    "Foreign standalone producer entered owner-only immediate recording");
+
+            auto failed_immediate = make_commands(93u);
+            ctx._inject_submit_failure.store(true);
+            RequireRejected([&] { ctx.ExecuteCommandBuffer(failed_immediate); }, "Immediate submission failure was swallowed");
+            Require(!failed_immediate->GetCommands().empty(), "Failed immediate submission was reported as consumed success");
+
+            const u64 reserved = ctx.ReserveSubmissionFrame();
+            auto setup_draw = make_commands(94u);
+            RequireRejected([&] { ctx.ExecuteCommandBuffer(setup_draw); }, "Reserved setup accepted a frame draw through fallback");
+            ctx.CancelSubmissionFrameReservation(reserved);
+            auto empty = MakeRef<CommandBuffer>("EmptyResourcePrelude");
+            ctx.ExecuteCommandBuffer(empty);
+            ctx.PushGroup({CommandPool::Get().Alloc<CommandGpuResourceUpload>()}, SubmitParams{"Routing resource Prelude"});
+            ctx.FlushPendingCommands();
+            Require(ctx._immediate_submission_count.load() == 3u && ctx.SnapshotSubmittedTokens().back() == MockGraphicsContext::_upload_token,
+                    "Legal resource Prelude switched to immediate recording or failed to drain");
+
+            const u64 failed_frame = ctx.ReserveSubmissionFrame();
+            ctx.BeginSubmissionFrame(failed_frame);
+            auto failing_body = MakeRef<CommandBuffer>("RoutingWorkerFailure");
+            failing_body->RecordNativeCallback([&](RHICommandBuffer *)
+            {
+                if (asynchronous)
+                {
+                    failure_release.Wait();
+                }
+                throw std::runtime_error("Injected routing worker failure");
+            });
+            ctx.ExecuteCommandBuffer(failing_body);
+            ctx.PushTerminalForTest();
+            if (asynchronous)
+            {
+                ctx.SealSubmissionFrame();
+                failure_release.Open();
+            }
+            else
+            {
+                RequireRejected([&] { ctx.SealSubmissionFrame(); }, "Synchronous Seal swallowed the Worker fixture failure");
+            }
+            RequireRejected([&] { ctx.WaitForSubmissionFrame(failed_frame); }, "Worker fixture failure was swallowed");
+            auto after_failure = make_commands(95u);
+            RequireRejected([&] { ctx.ExecuteCommandBuffer(after_failure); }, "Automatic fallback bypassed sticky Worker failure");
+            Require(ctx._immediate_submission_count.load() == 3u && !after_failure->GetCommands().empty(),
+                    "Worker failure executed or consumed a standalone packet");
+            ctx.AbortForTest();
+            ctx.ExecuteCommandBuffer(after_failure);
+            Require(ctx._immediate_submission_count.load() == 4u && after_failure->GetCommands().empty(),
+                    "Explicit Stop/reset did not restore legal standalone synchronous submission");
+            if (asynchronous)
+            {
+                ctx.SetMultiThreadRendering(true);
+                const u64 stopping_frame = ctx.ReserveSubmissionFrame();
+                ctx.BeginSubmissionFrame(stopping_frame);
+                auto blocked = MakeRef<CommandBuffer>("RoutingStopGate");
+                blocked->RecordNativeCallback([&](RHICommandBuffer *)
+                {
+                    stop_entered.Open();
+                    stop_release.Wait();
+                });
+                ctx.ExecuteCommandBuffer(blocked);
+                ctx.PushTerminalForTest();
+                ctx.SealSubmissionFrame();
+                stop_entered.Wait();
+                auto during_stop = make_commands(96u);
+                ctx._on_worker_wake = [&] { stop_requested.Open(); };
+                stopper = std::jthread([&] { ctx.AbortForTest(); });
+                stop_requested.Wait();
+                RequireRejected([&] { ctx.ExecuteCommandBuffer(during_stop); }, "Automatic fallback bypassed an in-progress Worker Stop");
+                Require(ctx._immediate_submission_count.load() == 4u && !during_stop->GetCommands().empty(),
+                        "In-progress Stop executed or consumed a standalone packet");
+                stop_release.Open();
+                stopper.join();
+                ctx._on_worker_wake = {};
+            }
+        }
+        Require(!ProtocolCaseTrace::s_cleanup_failed.load(), "Submission routing fixture cleanup failed");
+        std::cout << "PASS CommandBuffer submission routing: standalone ordering/ownership/reuse, normal frames, resource Prelude, "
+                     "terminal/stale/reserved/foreign rejection, immediate failure, Worker failure/reset and in-progress Stop (sync + async)" << std::endl;
+    }
     template<typename action_t>
     void RunLegacyCase(const char *name, action_t &&action)
     {
@@ -2650,7 +2825,7 @@ namespace
         std::cout << "PASS LEGACY " << name << std::endl;
     }} // namespace
 
-int main()
+int main(int argc, char **argv)
 {
     Ailu::Allocator::Init();
     Ailu::TimeMgr::Init();
@@ -2661,47 +2836,51 @@ int main()
     int result = 0;
     try
     {
-        RunLegacyCase("TestExplicitFrameIdentity", [&] { TestExplicitFrameIdentity(); });
-        MockGraphicsContext ctx;
-        RunLegacyCase("TestMpscOrderingAndBatching", [&] { TestMpscOrderingAndBatching(ctx); });
-        const char *defer = std::getenv("AILU_RENDER_SUBMISSION_DEFER_UNTIL_SEAL");
-        const bool deferred = defer != nullptr && defer[0] == '1' && defer[1] == '\0';
-        if (deferred)
+        TestCommandBufferSubmissionRouting();
+        if (argc < 2 || String(argv[1]) != "--submission-routing-only")
         {
-            RunLegacyCase("TestDeferredConsumption", [&] { TestDeferredConsumption(ctx); });
+            RunLegacyCase("TestExplicitFrameIdentity", [&] { TestExplicitFrameIdentity(); });
+            MockGraphicsContext ctx;
+            RunLegacyCase("TestMpscOrderingAndBatching", [&] { TestMpscOrderingAndBatching(ctx); });
+            const char *defer = std::getenv("AILU_RENDER_SUBMISSION_DEFER_UNTIL_SEAL");
+            const bool deferred = defer != nullptr && defer[0] == '1' && defer[1] == '\0';
+            if (deferred)
+            {
+                RunLegacyCase("TestDeferredConsumption", [&] { TestDeferredConsumption(ctx); });
+            }
+            else
+            {
+                RunLegacyCase("TestStreamingFrameProtocol", [&] { TestStreamingFrameProtocol(ctx); });
+                RunLegacyCase("TestStreamingSyncAndJobsOff", [&] { TestStreamingSyncAndJobsOff(ctx); });
+                RunLegacyCase("TestStreamingAdmissionCredits", [&] { TestStreamingAdmissionCredits(ctx); });
+                TestBoundedFrameOrderAndTelemetry();
+                TestExactFrameOutcomesAndReservation();
+                TestBoundedFrameCredit();
+                TestBoundedGroupHighLowWatermarks();
+                TestBoundedPreludeAllowance();
+                TestBoundedPauseAcrossFrames();
+                TestBoundedFailureAndStopWaiters();
+                TestPendingLegacyWaitAfterExplicitFrame();
+                TestNormalAdmissionDuringCompletionHook();
+                TestLegacyTerminalSuffixCreditRetirement();
+            }
+            TestSubmissionCapacityGuards(deferred);
+            RunLegacyCase("TestStreamingSyncAdmissionAndPause", [&] { TestStreamingSyncAdmissionAndPause(ctx); });
+            RunLegacyCase("TestContiguousReadyPrefixAndBlockedMiddle", [&] { TestContiguousReadyPrefixAndBlockedMiddle(ctx); });
+            RunLegacyCase("TestUploadBoundaryAndWindowCap", [&] { TestUploadBoundaryAndWindowCap(ctx); });
+            RunLegacyCase("TestExceptionAndSubmitFailurePreservesPrefix", [&] { TestExceptionAndSubmitFailurePreservesPrefix(ctx); });
+            RunLegacyCase("TestOrderedFlushWhileWorkerWaitsForMain", [&] { TestOrderedFlushWhileWorkerWaitsForMain(ctx); });
+            RunLegacyCase("TestOrderedFlushFailuresAndOwner", [&] { TestOrderedFlushFailuresAndOwner(ctx); });
+            RunLegacyCase("TestStopCancelsOrderedFlush", [&] { TestStopCancelsOrderedFlush(ctx); });
+            RunLegacyCase("TestCanceledPrefixFlushAfterStop", [&] { TestCanceledPrefixFlushAfterStop(ctx); });
+            RunLegacyCase("TestOwnerPumpRejectsReentrantFlushAndRunSync", [&] { TestOwnerPumpRejectsReentrantFlushAndRunSync(ctx); });
+            RunLegacyCase("TestOwnerTerminalFallback", [&] { TestOwnerTerminalFallback(); });
+            RunLegacyCase("TestRestartCycles200", [&] { TestRestartCycles200(ctx); });
+            Require(!ProtocolCaseTrace::s_cleanup_failed.load(), "A protocol fixture cleanup failed; no PASS may be reported");
+            std::cout << "PASS GpuCommandWorkerSmoke: MPSC, selected streaming/deferred Begin/Seal/Complete, terminal wait, stop/restart, "
+                         "dynamic batching, contiguous prefix, boundaries, failures, owner-terminal fallback, bounded cap2/exact outcomes/credits, "
+                         "legacy priority, 200 restarts" << std::endl;
         }
-        else
-        {
-            RunLegacyCase("TestStreamingFrameProtocol", [&] { TestStreamingFrameProtocol(ctx); });
-            RunLegacyCase("TestStreamingSyncAndJobsOff", [&] { TestStreamingSyncAndJobsOff(ctx); });
-            RunLegacyCase("TestStreamingAdmissionCredits", [&] { TestStreamingAdmissionCredits(ctx); });
-            TestBoundedFrameOrderAndTelemetry();
-            TestExactFrameOutcomesAndReservation();
-            TestBoundedFrameCredit();
-            TestBoundedGroupHighLowWatermarks();
-            TestBoundedPreludeAllowance();
-            TestBoundedPauseAcrossFrames();
-            TestBoundedFailureAndStopWaiters();
-            TestPendingLegacyWaitAfterExplicitFrame();
-            TestNormalAdmissionDuringCompletionHook();
-            TestLegacyTerminalSuffixCreditRetirement();
-        }
-        TestSubmissionCapacityGuards(deferred);
-        RunLegacyCase("TestStreamingSyncAdmissionAndPause", [&] { TestStreamingSyncAdmissionAndPause(ctx); });
-        RunLegacyCase("TestContiguousReadyPrefixAndBlockedMiddle", [&] { TestContiguousReadyPrefixAndBlockedMiddle(ctx); });
-        RunLegacyCase("TestUploadBoundaryAndWindowCap", [&] { TestUploadBoundaryAndWindowCap(ctx); });
-        RunLegacyCase("TestExceptionAndSubmitFailurePreservesPrefix", [&] { TestExceptionAndSubmitFailurePreservesPrefix(ctx); });
-        RunLegacyCase("TestOrderedFlushWhileWorkerWaitsForMain", [&] { TestOrderedFlushWhileWorkerWaitsForMain(ctx); });
-        RunLegacyCase("TestOrderedFlushFailuresAndOwner", [&] { TestOrderedFlushFailuresAndOwner(ctx); });
-        RunLegacyCase("TestStopCancelsOrderedFlush", [&] { TestStopCancelsOrderedFlush(ctx); });
-        RunLegacyCase("TestCanceledPrefixFlushAfterStop", [&] { TestCanceledPrefixFlushAfterStop(ctx); });
-        RunLegacyCase("TestOwnerPumpRejectsReentrantFlushAndRunSync", [&] { TestOwnerPumpRejectsReentrantFlushAndRunSync(ctx); });
-        RunLegacyCase("TestOwnerTerminalFallback", [&] { TestOwnerTerminalFallback(); });
-        RunLegacyCase("TestRestartCycles200", [&] { TestRestartCycles200(ctx); });
-        Require(!ProtocolCaseTrace::s_cleanup_failed.load(), "A protocol fixture cleanup failed; no PASS may be reported");
-        std::cout << "PASS GpuCommandWorkerSmoke: MPSC, selected streaming/deferred Begin/Seal/Complete, terminal wait, stop/restart, dynamic batching, "
-                     "contiguous prefix, boundaries, failures, owner-terminal fallback, bounded cap2/exact outcomes/credits, legacy priority, 200 restarts"
-                  << std::endl;
     }
     catch (const std::exception &ex)
     {

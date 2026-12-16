@@ -1,4 +1,10 @@
-#include "Assets/AssetDocument.h"
+#include "Assets/Documents/MeshDocuments.h"
+#include "Assets/Documents/SceneDocuments.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Geometry.h"
+#include "Framework/Math/Guid.h"
+#include "Assets/AssetStorage.h"
+#include "Assets/AssetEditor.h"
 #include "Assets/AssetDatabase.h"
 #include "Automation/AutomationCommand.h"
 #include "Automation/AutomationJson.h"
@@ -15,7 +21,10 @@
 #include "Render/Mesh.h"
 #include "Render/RenderPipeline.h"
 #include "Objects/JsonArchive.h"
+#include "Objects/Type.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/MeshComponents.h"
 
 #include <algorithm>
 #include <array>

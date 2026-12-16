@@ -1,3 +1,5 @@
+#include "Render/Shader.h"
+#include "Render/ShaderBindingLayout.h"
 #include "Render/Vfx/VfxRenderPass.h"
 
 #include "Framework/Common/AssetSystem.h"
@@ -15,6 +17,7 @@
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/RenderingData.h"
 #include "Render/Texture.h"
+#include <mutex>
 #include "Scene/Scene.h"
 #include "Vfx/VfxSystem.h"
 

@@ -2,9 +2,11 @@
 // Created by 22292 on 2024/10/24.
 //
 
+#include "Framework/Common/StringConversion.h"
 #include "Render/Font.h"
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/AssetSystem.h"
+#include "Framework/Common/Log.h"
 #include <fstream>
 #include <Ext/rapidjson/inc/document.h>
 #include <Ext/rapidjson/inc/istreamwrapper.h>

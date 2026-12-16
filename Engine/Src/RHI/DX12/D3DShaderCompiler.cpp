@@ -1,3 +1,8 @@
+#include "Framework/Common/StringUtils.h"
+#include "Framework/Common/StringConversion.h"
+#include <fstream>
+#include <set>
+#include <cstring>
 #include "pch.h"
 
 #include <d3d12.h>
@@ -8,7 +13,6 @@
 #include "Framework/Common/Application.h"
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/Utils.h"
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/Containers/Vector.h"
 #include "RHI/DX12/D3DShaderCompiler.h"

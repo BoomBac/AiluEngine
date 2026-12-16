@@ -1,12 +1,17 @@
+#include "Animation/AnimationEvent.h"
+#include "Animation/BlendSpace.h"
+#include "Animation/Clip.h"
+#include "Animation/AnimationControllerAsset.h"
 #include "Animation/AnimationAuthoring.h"
 #include "AnimationEventOrderingSmoke.h"
 #include "Animation/AnimationController.h"
 #include "Assets/AnimationClipArtifact.h"
-#include "Assets/AssetDocument.h"
+#include "Assets/Documents/AnimationDocuments.h"
 #include "Assets/AssetRegistry.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
 #include "Objects/JsonArchive.h"
+#include "Objects/Type.h"
 #include "Render/2D/Sprite.h"
 
 #include <algorithm>

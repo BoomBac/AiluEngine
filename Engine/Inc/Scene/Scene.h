@@ -1,21 +1,24 @@
 #pragma once
 #ifndef __SCENE_H__
 #define __SCENE_H__
+#include "Assets/AssetResidency.h"
 #include <deque>
 #include <unordered_set>
-#include "Component.h"
 #include "Entity.h"
 #include "Framework/Math/Geometry.h"
 #include "Framework/Math/Guid.h"
+#include "Framework/Math/Transform.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/BVHNode.h"
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/Containers/Map.h"
 #include "Framework/Common/NonCopyable.h"
 #include "Framework/Common/CpuPayload.h"
-#include "Objects/Serialize.h"
+#include "Objects/Object.h"
 #include "Scene/PrefabTypes.h"
 #include "Scene/SceneLifetimeReference.h"
 #include "Physics/3D/Physics3DCharacterTypes.h"
-#include "Assets/AssetDocument.h"
+#include "Scene/SceneStreamingTypes.h"
 #include "generated/Scene.gen.h"
 
 
@@ -24,9 +27,17 @@ namespace Ailu
     class ScriptSystem;
     class SceneAssetDocument;
     class Physics3DRuntime;
+    namespace Render
+    {
+        class Mesh;
+        class Material;
+        class GPUBuffer;
+        class Camera;
+    }
     namespace ECS
     {
         class Physics3DSystem;
+        struct StaticMeshComponent;
     }
     namespace SceneManagement
     {
@@ -64,8 +75,8 @@ namespace Ailu
             std::weak_ptr<SceneLifetimeReference> LifetimeReference() const;
             void Shutdown(SceneShutdownContext &context);
             ECS::Entity AddObject(String name = "");
-            ECS::Entity AddObject(Ref<Mesh> mesh, Ref<Material> mat);
-            ECS::Entity AddObject(Ref<Mesh> mesh, const Vector<Ref<Material>>& mats);
+            ECS::Entity AddObject(Ref<Render::Mesh> mesh, Ref<Render::Material> mat);
+            ECS::Entity AddObject(Ref<Render::Mesh> mesh, const Vector<Ref<Render::Material>>& mats);
             ECS::Entity AddObject(String name, const Guid &requested_guid, bool attach_to_scene_root = true);
             ECS::Entity DuplicateEntity(ECS::Entity e);
             void RemoveObject(ECS::Entity entity);
@@ -79,7 +90,8 @@ namespace Ailu
             // Streaming integration already owns the stable point and batches actual destruction with creation.
             void FlushStreamingDeletions();
             void RollbackCreatedEntities(std::span<const ECS::Entity> entities);
-            void RetainAssets(Ref<const ResolvedAssetSet> assets, std::span<const ECS::Entity> owners = {});
+            // Nonempty channels replace only their own consumer bundle; null assets release that channel.
+            void RetainAssets(Ref<const ResolvedAssetSet> assets, std::span<const ECS::Entity> owners = {}, String owner_key = {});
             bool HasUnsavedEdits() const { return _has_document_edits || _edit_revision != _saved_edit_revision; }
 
             // --- Hierarchy API (new) ---
@@ -103,7 +115,13 @@ namespace Ailu
             // --- Edit revision ---
             // 任意用户可观察修改（属性编辑）时递增；结构修改由 TouchStructure 同时递增。
             u64 EditRevision() const { return _edit_revision; }
-            void MarkEdited() { ++_edit_revision; MarkDirty(); }
+            void MarkEdited();
+            // Known document/property edits do not invalidate software geometry or its TLAS.
+            void MarkDocumentEdited();
+            void InvalidateGeometry();
+            void InvalidateTlas();
+            bool GeometryDirty() const { return _dirty; }
+            bool TlasDirty() const { return _tlas_dirty; }
             // 结构级修改（组件增删等）：Structure Revision + Edit Revision + Dirty。
             void MarkStructureChanged() { TouchStructure(); }
             // 供事务整体调整：整组只算一次 Edit Revision（方案第 21 节）。
@@ -155,7 +173,7 @@ namespace Ailu
             ECS::Entity Pick(const Ray &ray);
             Render::Camera *FindMainCamera();
             LightingData _light_data;
-            auto GetAllStaticRenderable() const { return _register.View<ECS::StaticMeshComponent>(); };
+            Vector<ECS::StaticMeshComponent> GetAllStaticRenderable() const;
             const ECS::Register &GetRegister() const { return _register; }
             ECS::Register &GetRegister() { return _register; }
             // Owner-thread authored value. Runtime Lua matrix overrides are not written back here.
@@ -184,20 +202,21 @@ namespace Ailu
                 }
                 return 0;
             };
-            Vector2UInt GetBVHNodeRange(ECS::Entity entity, u16 submesh_index) const
+            Math::Vector2UInt GetBVHNodeRange(ECS::Entity entity, u16 submesh_index) const
             {
                 const u64 key = (static_cast<u64>(entity) << 32u) | static_cast<u64>(submesh_index);
                 if (_bvh_nodes_range.contains(key))
                 {
                     return _bvh_nodes_range.at(key);
                 }
-                return Vector2UInt::kZero;
+                return Math::Vector2UInt::kZero;
             };
-            [[nodiscard]] std::span<const BVHNode> GetBVHNodes() const { return _tlas_nodes; };
+            [[nodiscard]] std::span<const BVHNode> GetBVHNodes() const { return {_tlas_nodes.data(), _tlas_nodes.size()}; };
             Render::GPUBuffer *GetBLASBuffer() const { return _blas_buffer.get(); };
             Render::GPUBuffer *GetTLASBuffer() const { return _tlas_buffer.get(); };
             u32 GetTLASNodeCount() const { return (u32) _tlas_nodes.size(); };
             u64 TlasRebuildCount() const { return _tlas_rebuild_count; }
+            u64 SoftwareGeometryRebuildCount() const { return _software_geometry_rebuild_count; }
             u64 TlasSkippedRebuildCount() const { return _tlas_skipped_rebuild_count; }
             u32 GetBLASNodeCount() const { return _blas_node_count; };
         private:
@@ -220,7 +239,8 @@ namespace Ailu
             void ProcessSceneCommands();
 
             // --- Hierarchy helpers ---
-            void TouchStructure();
+            void TouchStructure(bool invalidate_geometry = true);
+            void MarkDocumentDirty();
             void RefreshEntityEnabledInHierarchy(ECS::Entity entity, bool parent_enabled);
             bool UnlinkFromParent(ECS::Entity entity);
             bool LinkAsLastChild(ECS::Entity entity, ECS::Entity parent);
@@ -248,7 +268,10 @@ namespace Ailu
             bool _has_document_edits = false;
             bool _entity_mutation_active = false;
             bool _mutation_streaming_integration = false;
-            bool _mutation_dirty = false;
+            bool _mutation_document_dirty = false;
+            bool _mutation_document_edited = false;
+            bool _mutation_geometry_dirty = false;
+            bool _mutation_tlas_dirty = false;
             bool _mutation_structure = false;
             bool _mutation_old_dirty = false;
             bool _mutation_old_tlas_dirty = false;
@@ -260,6 +283,7 @@ namespace Ailu
             {
                 ECS::Entity _entity = ECS::kInvalidEntity;
                 Ref<const ResolvedAssetSet> _assets;
+                String _owner_key;
             };
             Vector<PreparedAssetOwner> _prepared_assets;
             bool _fixed_updating = false;
@@ -269,12 +293,14 @@ namespace Ailu
             bool _tlas_over_capacity_warning_active = false;
             u32 _last_tlas_renderable_count = 0u;
             u64 _tlas_rebuild_count = 0u;
+            u64 _software_geometry_rebuild_count = 0u;
             u64 _tlas_skipped_rebuild_count = 0u;
             struct TlasRenderable
             {
                 ECS::Entity _entity;
-                const Mesh *_mesh;
+                const Render::Mesh *_mesh;
                 u32 _submesh_count;
+                u64 _geometry_revision;
             };
             Vector<TlasRenderable> _tlas_renderables;
             u64 _structure_revision = 1u;
@@ -292,7 +318,7 @@ namespace Ailu
             Ref<Render::GPUBuffer> _tlas_buffer;
             u32 _triangle_count = 0u;
             u32 _blas_node_count = 0u;
-            HashMap<u64, Vector2UInt> _bvh_nodes_range;
+            HashMap<u64, Math::Vector2UInt> _bvh_nodes_range;
             HashMap<u64, u32> _mesh_bvh_node_triangle_offset;//按 entity/submesh 记录三角形数据在 buffer 中的偏移
             Vector<BVHNode> _tlas_nodes;
             HashMap<Guid, ECS::Entity, GuidHasher> _guid_to_entity;

@@ -1,5 +1,9 @@
 #include "AssetSystemTestAccess.h"
 #pragma once
+#include "Render/Camera.h"
+#include "Render/Material.h"
+#include "Render/Mesh.h"
+#include "Render/Texture.h"
 
 #include "Render/Features/DDGI.h"
 #include "Render/Features/Surfel/SurfelGI.h"
@@ -17,7 +21,7 @@ public:
     static constexpr u32 kCaseCount = 10u;
     static constexpr u32 kSampleCount = kCaseFrames * kCaseCount;
 
-    TaaM8Acceptance(const WString &output, Camera &camera, Scene &scene, Renderer &renderer,
+    TaaM8Acceptance(const WString &output, Ailu::Render::Camera &camera, Scene &scene, Renderer &renderer,
                     bool long_run = false, bool performance_only = false)
         : RenderFeature("M8Acceptance"), RenderPass("M8Capture"), _output(output), _camera(camera),
           _main_camera(16.f / 9.f, .1f, 100.f), _scene(scene), _renderer(renderer), _long_run(long_run),
@@ -90,12 +94,12 @@ public:
         surfel._max_spawn_per_frame = 256u;
         surfel._max_lighting_updates_per_frame = 512u;
 
-        auto receiver = Material::CreateStandard("M8Receiver");
+        auto receiver = Ailu::Render::Material::CreateStandard("M8Receiver");
         receiver->SetCullMode(ECullMode::kNone);
         receiver->SetVector("_AlbedoValue", Vector4f(.65f, .65f, .65f, 1.f));
         receiver->SetVector("_EmissionValue", Vector4f(0.f, 0.f, 0.f, 1.f));
         scene.AddObject(Quad(4.f), receiver);
-        auto emitter = Material::CreateStandard("M8Emitter");
+        auto emitter = Ailu::Render::Material::CreateStandard("M8Emitter");
         emitter->SetCullMode(ECullMode::kNone);
         emitter->SetVector("_AlbedoValue", Vector4f(.3f, .1f, .05f, 1.f));
         emitter->SetVector("_EmissionValue", Vector4f(3.f, .8f, .2f, 1.f));
@@ -112,13 +116,13 @@ public:
         _main_camera.Position({0.f, 0.f, -5.f});
         _main_camera.OutputSize(320u, 180u);
         _main_camera._anti_aliasing = EAntiAliasing::kTAA;
-        Camera::sMain = &_main_camera;
-        Camera::sScene = &_camera;
+        Ailu::Render::Camera::sMain = &_main_camera;
+        Ailu::Render::Camera::sScene = &_camera;
     }
 
     ~TaaM8Acceptance() override
     {
-        Camera::sCurrent = Camera::sMain = Camera::sScene = &_camera;
+        Ailu::Render::Camera::sCurrent = Ailu::Render::Camera::sMain = Ailu::Render::Camera::sScene = &_camera;
         _cloud->SetActive(false);
     }
 
@@ -157,12 +161,12 @@ public:
         {
             // Short-lived cameras reproduce history retirement separately from ordinary two-camera reuse.
             for (u32 index = 0u; index < 4u; ++index)
-                _temporary_cameras.push_back(MakeScope<Camera>(16.f / 9.f, .1f, 100.f));
+                _temporary_cameras.push_back(MakeScope<Ailu::Render::Camera>(16.f / 9.f, .1f, 100.f));
         }
         _view = local >= 112u ? &_main_camera : &_camera;
         if (_long_run && sample >= 300u && sample < 304u) _view = _temporary_cameras[sample - 300u].get();
         if (_long_run && sample == 305u) _temporary_cameras.clear();
-        Camera::sCurrent = _view;
+        Ailu::Render::Camera::sCurrent = _view;
         _view->_anti_aliasing = local == 98u ? EAntiAliasing::kNone : EAntiAliasing::kTAA;
         _view->Type(local >= 104u && local < 112u ? ECameraType::kOrthographic : ECameraType::kPerspective);
         const bool resized = local == 88u || local == 89u;
@@ -179,7 +183,7 @@ public:
         if (_performance_only)
         {
             _view = &_camera;
-            Camera::sCurrent = _view;
+            Ailu::Render::Camera::sCurrent = _view;
             _view->Type(ECameraType::kPerspective);
             _view->OutputSize(1088u, 576u);
             _view->Position({0.f, 0.f, -5.f});
@@ -227,7 +231,7 @@ public:
                           << rendering_data._view._height << ',' << (_view == &_main_camera ? 1 : 0) << ',' << jitter.z << ','
                           << jitter.w << ',' << _expected_seed << ',' << static_cast<u32>(_view->_anti_aliasing)
                           << ',' << _object_x << ',' << _elapsed << ',' << _taa->GetHistoryCameraCount() << ','
-                          << RenderTexture::TotalGPUMemerySize();
+                          << Ailu::Render::RenderTexture::TotalGPUMemerySize();
             for (const auto &name : {"SSAO", "VolumetricFog", "RayTraceGI"})
                 for (const auto *feature : _renderer.GetFeatures())
                     if (feature->Name() == name) _observations << ',' << feature->IsActive();
@@ -287,9 +291,9 @@ public:
     bool _failed = false;
 
 private:
-    static Ref<Mesh> Quad(f32 radius)
+    static Ref<Ailu::Render::Mesh> Quad(f32 radius)
     {
-        auto mesh = MakeRef<Mesh>("M8Quad");
+        auto mesh = MakeRef<Ailu::Render::Mesh>("M8Quad");
         mesh->SetVertices({{-radius, -radius, 0.f}, {-radius, radius, 0.f},
                            {radius, radius, 0.f}, {radius, -radius, 0.f}});
         mesh->SetNormals(HeapVector<Vector3f, EMemoryTag::kResource>(4u, Vector3f(0.f, 0.f, -1.f)));
@@ -343,9 +347,9 @@ private:
     }
 
     WString _output;
-    Camera &_camera;
-    Camera _main_camera;
-    Camera *_view = nullptr;
+    Ailu::Render::Camera &_camera;
+    Ailu::Render::Camera _main_camera;
+    Ailu::Render::Camera *_view = nullptr;
     Scene &_scene;
     Renderer &_renderer;
     TemporalAA *_taa = nullptr;
@@ -367,5 +371,5 @@ private:
     bool _started = false;
     double _elapsed = 0.0;
     std::chrono::steady_clock::time_point _start;
-    Vector<Scope<Camera>> _temporary_cameras;
+    Vector<Scope<Ailu::Render::Camera>> _temporary_cameras;
 };

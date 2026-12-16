@@ -1,3 +1,4 @@
+#include <set>
 #include "Framework/Common/AssetSystem.h"
 #include "AssetSystemTestAccess.h"
 #include "Framework/Common/Log.h"

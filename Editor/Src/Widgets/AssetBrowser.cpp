@@ -1,4 +1,10 @@
+#include "Framework/Common/Log.h"
+#include <optional>
+#include "Framework/Common/Profiler.h"
+#include "Objects/Object.h"
+#include "Assets/AssetDatabase.h"
 #include "UI/Icon.h"
+#include "UI/Widget.h"
 #include "Widgets/AssetBrowser.h"
 #include "EditorApp.h"
 #include "Common/EditorTheme.h"
@@ -19,7 +25,6 @@
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Path.h"
 #include "Framework/Common/AssetSystem.h"
-#include "Framework/Common/Utils.h"
 #include "Framework/Platform/Platform.h"
 #include "Objects/JsonArchive.h"
 #include "Project/ProjectManager.h"
@@ -564,6 +569,8 @@ namespace Ailu
 
         void AssetBrowser::RefreshDirectoryTree()
         {
+            CpuDiagnosticScope diagnostic_scope("editor.asset_browser_refresh_tree");
+            PROFILE_BLOCK_CPU("editor.asset_browser_refresh_tree");
             if (_directory_tree == nullptr || _directory_tree_data_source == nullptr)
                 return;
 
@@ -582,6 +589,8 @@ namespace Ailu
 
         void AssetBrowser::RefreshContent()
         {
+            CpuDiagnosticScope diagnostic_scope("editor.asset_browser_refresh_content");
+            PROFILE_BLOCK_CPU("editor.asset_browser_refresh_content");
             if (!fs::exists(_current_path))
             {
                 _content_dirty = false;
@@ -589,6 +598,7 @@ namespace Ailu
             }
 
             const auto entries = _content.Query(_current_path, _search_text);
+            CpuDiagnosticCollector::Count("editor.asset_browser_entries", entries.size());
 
             _visible_entries.clear();
             _icon_content->ClearChildren();

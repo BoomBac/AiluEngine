@@ -4,6 +4,9 @@
 #include "Render/Material.h"
 #include "Render/Mesh.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Scene/Components/Physics3DComponents.h"
 
 #include <algorithm>
 #include <cmath>

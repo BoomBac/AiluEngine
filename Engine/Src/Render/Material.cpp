@@ -1,6 +1,19 @@
+#include "Render/DrawSubmissionRegistry.h"
+#include <limits>
+#include <algorithm>
+#include <set>
+#include "Render/ShaderBindingLayout.h"
+#include "Render/ShaderNameRegistry.h"
+#include "Render/RenderTexturePool.h"
 #include "Render/Material.h"
+#include "Render/Shader.h"
+#include "Render/Buffer.h"
+#include "Render/Texture.h"
+#include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/AssetSystem.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetRegistry.h"
 #include "Render/GraphicsContext.h"
 #include "Render/LegacySampler.h"
 #include "Render/GraphicsPipelineStateObject.h"
@@ -10,9 +23,32 @@
 #include "pch.h"
 #include <iosfwd>
 #include <cstdlib>
+#include <stdexcept>
 
 namespace Ailu::Render
 {
+    Material::PropertyBlock::~PropertyBlock()
+    {
+        if (_data)
+        {
+            AL_FREE(_data);
+        }
+    }
+
+    ShaderPropertyId Material::SurfacePropertyId()
+    {
+        return ShaderPropertyRegistry::Get().Intern("_surface");
+    }
+
+    void Material::SetTextureGuid(const String &name, const Guid &guid)
+    {
+        const auto previous = _texture_guids.find(name);
+        if (previous == _texture_guids.end() || previous->second != guid)
+            ValidateAssetBinding(guid);
+        _texture_guids[name] = guid;
+        UpdateTextureHandle(ShaderPropertyRegistry::Get().Intern(name), guid);
+    }
+
     CpuPayloadUsage Material::GetCpuPayloadUsage() const
     {
         auto usage = CpuPayloadUsage::Known("Persistent pass blocks and cached values; excludes binding/STL metadata, references and frame/upload pools");
@@ -1050,6 +1086,15 @@ namespace Ailu::Render
         return static_cast<u32>(-1);
     }
 
+    Vector4f Material::GetTextureUVTransform(ETextureUsage usage) const
+    {
+        const auto &name = StandardMaterialProperty::GetInfoByUsage(usage)._uv_name;
+        const auto property = _properties.find(name);
+        if (property != _properties.end() && property->second._type == EShaderPropertyType::kVector && property->second._value_ptr != nullptr)
+            return *static_cast<const Vector4f *>(property->second._value_ptr);
+        return Vector4f(1.0f, 1.0f, 0.0f, 0.0f);
+    }
+
     Vector4f Material::GetVector(const String &name)
     {
         return GetVector(ShaderPropertyRegistry::Get().Intern(name));
@@ -1796,6 +1841,17 @@ namespace Ailu::Render
                 for (u32 i = 0; i < 6u; ++i)
                     copy_value(s_sampler_properties[i]._index, &cache._sampler_indices[i], sizeof(u32));
                 copy_value(s_view_bias_mask, &cache._view_bias_mask, sizeof(cache._view_bias_mask));
+                // Full authoring values preserve tiny and zero scales; the derived mask makes legacy zero GPU blocks identity.
+                for (const auto usage : {ETextureUsage::kAlbedo, ETextureUsage::kNormal, ETextureUsage::kRoughness,
+                                        ETextureUsage::kMetallic, ETextureUsage::kSpecular, ETextureUsage::kEmission})
+                {
+                    const auto property_id = ShaderPropertyRegistry::Get().Intern(StandardMaterialProperty::GetInfoByUsage(usage)._uv_name);
+                    const Vector4f transform = GetTextureUVTransform(usage);
+                    copy_value(property_id, &transform, sizeof(transform));
+                }
+                static const ShaderPropertyId s_uv_mask = ShaderPropertyRegistry::Get().Intern("_TextureUVTransformMask");
+                constexpr u32 kUVMask = 0x3fu;
+                copy_value(s_uv_mask, &kUVMask, sizeof(kUVMask));
             }
         }
         if (upload_to_gpu && block._size > 0u)

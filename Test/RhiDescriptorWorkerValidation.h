@@ -1,6 +1,7 @@
 #pragma once
 #include "RhiFramePoolValidation.h"
 #include "RhiDescriptorValidation.h"
+#include "RHI/DX12/DescriptorManager.h"
 #include "Framework/Common/EngineConfig.h"
 
 namespace Ailu::Tests

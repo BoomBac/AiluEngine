@@ -5,9 +5,11 @@
 #include "Render/RenderingStates.h"
 #include "Render/Buffer.h"
 #include "Render/GpuCommandWorker.h"
+#include "Render/Renderer.h"
 #include "Render/FrameAllocator.h"
 #include "Render/Features/RenderFeature.h"
 #include "Render/RenderGraph/RenderGraph.h"
+#include "Scene/Scene.h"
 #include <algorithm>
 #include <array>
 #include <set>

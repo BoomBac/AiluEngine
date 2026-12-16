@@ -1,4 +1,5 @@
 #include "Automation/AutomationDestructiveCommands.h"
+#include "Assets/AssetDatabase.h"
 
 #include "Assets/AssetEditor.h"
 #include "Framework/Common/AssetSystem.h"

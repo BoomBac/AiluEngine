@@ -1,18 +1,22 @@
 #pragma once
 #ifndef __SHADER_H__
 #define __SHADER_H__
-#include "Buffer.h"
+#include "Render/GpuResource.h"
+#include "Render/VertexInputLayout.h"
 #include "Render/RenderFrameTicket.h"
 #include "Framework/Math/ALMath.hpp"
 #include "Framework/Common/CpuPayload.h"
 #include "Framework/Core/Containers/Queue.h"
+#include "Framework/Core/Containers/List.h"
+#include "Framework/Core/Containers/Array.h"
+#include "Framework/Core/Containers/Map.h"
+#include "Framework/Core/Containers/Vector.h"
 #include <shared_mutex>
 #include <mutex>
 #include "Objects/Object.h"
 #include "PipelineState.h"
-#include "Texture.h"
+#include "Render/TextureTypes.h"
 #include "CoreType.h"
-#include "MaterialDrawState.h"
 #include <map>
 #include <set>
 #include <string>
@@ -24,6 +28,13 @@
 namespace Ailu::Render
 {
     struct PsoKey;
+    class Texture;
+    enum class ECubemapFace;
+    class GPUBuffer;
+    class ConstantBuffer;
+    struct CommandResourceBinding;
+    struct DispatchBindingSnapshot;
+    using ComputeDispatchSnapshot = DispatchBindingSnapshot;
     class RHICommandBuffer;
     class RayTracingScene;
     // Legacy setter adapter validates the runtime resource class before any backend-specific casts.
@@ -127,36 +138,14 @@ namespace Ailu::Render
     class ShaderGlobalResourceRegistry
     {
     public:
-        void SetTexture(ShaderPropertyId property_id, Texture *texture)
-        {
-            SetResource(property_id, texture);
-        }
+        AILU_API void SetTexture(ShaderPropertyId property_id, Texture *texture);
 
-        void SetBuffer(ShaderPropertyId property_id, GpuResource *buffer)
-        {
-            SetResource(property_id, buffer);
-        }
+        AILU_API void SetBuffer(ShaderPropertyId property_id, GpuResource *buffer);
 
-        ShaderGlobalResourceSnapshot CaptureSnapshot() const
-        {
-            std::shared_lock lock(_mutex);
-            return {_resources, _layout_version, _binding_version};
-        }
+        AILU_API ShaderGlobalResourceSnapshot CaptureSnapshot() const;
 
     private:
-        void SetResource(ShaderPropertyId property_id, GpuResource *resource)
-        {
-            std::unique_lock lock(_mutex);
-            const bool is_new_resource_id = !_resources.contains(property_id);
-            auto &binding = _resources[property_id];
-            if (!is_new_resource_id && binding._resource == resource)
-                return;
-
-            binding._resource = resource;
-            if (is_new_resource_id)
-                ++_layout_version;
-            ++_binding_version;
-        }
+        void SetResource(ShaderPropertyId property_id, GpuResource *resource);
 
         HashMap<ShaderPropertyId, GlobalResourceBinding> _resources;
         mutable std::shared_mutex _mutex;
@@ -165,7 +154,6 @@ namespace Ailu::Render
     };
 
 
-    using ShaderVariantHash = u32;
 
     enum class EShaderCompilePolicy : u8
     {
@@ -276,7 +264,7 @@ namespace Ailu::Render
         //0 is normal, 4001 is compiling, 4000 is error,same with render queue id
         static u32 GetShaderState(Shader *shader, u16 pass_index, ShaderVariantHash variant_hash);
         static ShaderGlobalResourceSnapshot CaptureGlobalResourceSnapshot() { return s_global_res_registry.CaptureSnapshot(); }
-        static ShaderPropertyId PropertyID(const String &name) { return ShaderPropertyRegistry::Get().Intern(name); }
+        static ShaderPropertyId PropertyID(const String &name);
         Shader() = default;
         Shader(const WString &sys_path, bool register_instance = true);
         virtual ~Shader();
@@ -313,11 +301,7 @@ namespace Ailu::Render
         const i8 &GetPerPassBufferBindSlot(u16 pass_index, ShaderVariantHash variant_hash) const { return _passes[pass_index]._variants.at(variant_hash)._per_pass_buf_bind_slot; }
         const ShaderReflectionResourceMap &GetReflectionBindResInfo(u16 pass_index, ShaderVariantHash variant_hash) const { return _passes[pass_index]._variants.at(variant_hash)._bind_res_infos; }
         const ShaderReflectionResourceMap &GetBindResInfo(u16 pass_index, ShaderVariantHash variant_hash) const { return GetReflectionBindResInfo(pass_index, variant_hash); }
-        const ShaderBindingLayout *GetBindingLayout(u16 pass_index, ShaderVariantHash variant_hash) const
-        {
-            const auto &layout = _passes[pass_index]._variants.at(variant_hash)._binding_layout;
-            return layout.get();
-        }
+        const ShaderBindingLayout *GetBindingLayout(u16 pass_index, ShaderVariantHash variant_hash) const;
 
         const VertexInputLayout &PipelineInputLayout(u16 pass_index = 0, ShaderVariantHash variant_hash = 0) const { return _passes[pass_index]._variants.at(variant_hash)._pipeline_input_layout; };
         const RasterizerState &PipelineRasterizerState(u16 pass_index = 0) const { return _passes[pass_index]._pipeline_raster_state; };
@@ -349,16 +333,7 @@ namespace Ailu::Render
             AL_ASSERT(pass_index < _passes.size());
             return std::tie(_passes[pass_index]._vert_entry, _passes[pass_index]._pixel_entry);
         }
-        EShaderVariantState GetVariantState(u16 pass_index, ShaderVariantHash hash) const
-        {
-            AL_ASSERT(pass_index < _variant_state.size());
-            const auto &info = _variant_state[pass_index];
-            const auto it = info.find(hash);
-            if (it != info.end())
-                return it->second;
-            AL_ASSERT(false);
-            return EShaderVariantState::kNotReady;
-        }
+        EShaderVariantState GetVariantState(u16 pass_index, ShaderVariantHash hash) const;
     public:
         u8 _stencil_ref = 0u;
 
@@ -448,34 +423,12 @@ namespace Ailu::Render
             for(auto& it : s_global_variant_update_map)
                 it.second = true;
         };
-        AL_FORCE_INLINE static void SetGlobalBuffer(const String &name, ConstantBuffer *buf)
-        {
-            std::unique_lock lock(s_global_resource_mutex);
-            s_global_res_registry.SetBuffer(ShaderPropertyRegistry::Get().Intern(name), buf);
-        };
-        AL_FORCE_INLINE static void SetGlobalBuffer(const String &name, GPUBuffer *buf)
-        {
-            std::unique_lock lock(s_global_resource_mutex);
-            s_global_res_registry.SetBuffer(ShaderPropertyRegistry::Get().Intern(name), buf);
-        };
-        AL_FORCE_INLINE static void SetGlobalTexture(const String &name, Texture *texture)
-        {
-            if (!ValidatePersistentGlobalTexture(texture))
-                return;
-            std::unique_lock lock(s_global_resource_mutex);
-            s_global_res_registry.SetTexture(ShaderPropertyRegistry::Get().Intern(name), texture);
-        };
+        static void SetGlobalBuffer(const String &name, ConstantBuffer *buf);
+        static void SetGlobalBuffer(const String &name, GPUBuffer *buf);
+        static void SetGlobalTexture(const String &name, Texture *texture);
         static void SetGlobalTexture(const String &name, RTHandle texture);
-        AL_FORCE_INLINE static void SetGlobalFloat(const String &name, f32 value)
-        {
-            std::unique_lock lock(s_global_resource_mutex);
-            s_global_floats[ShaderPropertyRegistry::Get().Intern(name)] = value;
-        };
-        AL_FORCE_INLINE static void SetGlobalInt(const String &name, i32 value)
-        {
-            std::unique_lock lock(s_global_resource_mutex);
-            s_global_ints[ShaderPropertyRegistry::Get().Intern(name)] = value;
-        };
+        static void SetGlobalFloat(const String &name, f32 value);
+        static void SetGlobalInt(const String &name, i32 value);
         static bool ValidatePersistentGlobalTexture(Texture *texture);
     public:
         static Ref<ComputeShader> Create(const WString &sys_path, bool defer_compile = false, StringView asset_uri = {});
@@ -489,13 +442,7 @@ namespace Ailu::Render
             return usage;
         }
         virtual void Bind(RHICommandBuffer *cmd, ComputeShaderKernelId kernel, const ComputeDispatchSnapshot &snapshot) {}
-        const ShaderBindingLayout *GetBindingLayout(ComputeShaderKernelId kernel, ShaderVariantHash variant_hash) const
-        {
-            if (!IsKernelValid(kernel)) return nullptr;
-            const auto &variants = _kernels[ResolveKernelIndex(kernel)]._variants;
-            const auto variant = variants.find(variant_hash);
-            return variant == variants.end() ? nullptr : variant->second._binding_layout.get();
-        }
+        const ShaderBindingLayout *GetBindingLayout(ComputeShaderKernelId kernel, ShaderVariantHash variant_hash) const;
         void SetTexture(const String &name, Texture *texture);
         void SetTexture(ShaderPropertyId property_id, Texture *texture);
         void SetTexture(ShaderPropertyId property_id, Texture *texture, ECubemapFace face, u16 mipmap);
@@ -566,11 +513,7 @@ namespace Ailu::Render
         void EnableKeyword(const String &kw);
         void DisableKeyword(const String &kw);
         std::tuple<u16, u16, u16> CalculateDispatchNum(ComputeShaderKernelId kernel, u16 task_num_x, u16 task_num_y, u16 task_num_z) const;
-        ComputeShaderKernelId FindKernel(const String &kernel) const
-        {
-            const auto kernel_id = ComputeShaderKernelRegistry::Get().Find(kernel);
-            return IsKernelValid(kernel_id) ? kernel_id : kInvalidComputeShaderKernelId;
-        }
+        ComputeShaderKernelId FindKernel(const String &kernel) const;
         /// @brief 检查所有核的所有变体是否依赖该文件
         /// @param sys_path 系统路径
         /// @return 

@@ -1,6 +1,8 @@
+#include "Render/RenderFrameContext.h"
 #include "RHI/DX12/D3DContext.h"
 #include "Framework/Common/MemoryDebugService.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
+#include "RHI/DX12/D3DGpuMemoryAllocator.h"
 #include "RHI/DX12/D3DGPUTimer.h"
 #include "RHI/DX12/dxhelper.h"
 #include "Framework/Common/EngineConfig.h"
@@ -118,6 +120,7 @@ namespace Ailu::RHI::DX12
                 {
                     _submission_failed = true;
                     _gpu_memory_allocator->MarkSubmissionFailed();
+                    ReportDeviceRemoved(m_device->GetDeviceRemovedReason(), "Queue submission observed device-removal fence sentinel");
                     throw std::runtime_error("GPU device removal is not allocation completion");
                 }
                 _queue_state_tracker.CollectRetiredStates(completed_fence, _fence_value);

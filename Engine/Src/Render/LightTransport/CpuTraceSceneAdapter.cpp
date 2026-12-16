@@ -1,4 +1,5 @@
 #include "Framework/Core/FnvHash.h"
+#include "Render/ShaderNameRegistry.h"
 #include "Render/LightTransport/CpuTraceSceneAdapter.h"
 
 #include "Framework/Math/MatrixMath.h"
@@ -8,7 +9,10 @@
 #include "Render/LightTransport/CpuTextureSnapshotAdapter.h"
 #include "Render/LightTransport/EmissiveTriangleSelection.h"
 #include "Render/Mesh.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Scene/Components/LightComponents.h"
+#include "Scene/Components/Physics3DComponents.h"
 #include "Scene/LightUnits.h"
 #include "Scene/Scene.h"
 
@@ -317,6 +321,7 @@ namespace Ailu::Render::LightTransport
                         for (size_t slot = 0u; slot < std::size(usages); ++slot)
                         {
                             const auto usage = usages[slot];
+                            bindings[slot]->_uv_transform = material->GetTextureUVTransform(usage);
                             const auto &property = StandardMaterialProperty::GetInfoByUsage(usage);
                             const Texture *texture = material->MainTex(usage);
                             if (texture == nullptr)
@@ -399,7 +404,11 @@ namespace Ailu::Render::LightTransport
                         bool included = emission.x > 0.0f || emission.y > 0.0f || emission.z > 0.0f;
                         const auto *emission_texture = dynamic_cast<const Texture2D *>(material->MainTex(ETextureUsage::kEmission));
                         if (included && emission_texture != nullptr && !uvs.empty())
-                            included = HasEmissiveTriangleContribution(*emission_texture, emission, triangle._uvs[0], triangle._uvs[1], triangle._uvs[2]);
+                        {
+                            const auto transform = materials[material_index]._emission_texture._uv_transform;
+                            included = HasEmissiveTriangleContribution(*emission_texture, emission, ApplyMaterialUV(triangle._uvs[0], transform),
+                                ApplyMaterialUV(triangle._uvs[1], transform), ApplyMaterialUV(triangle._uvs[2], transform));
+                        }
                         triangle._emitter_membership = included ? CpuTraceEmitterMembership::kIncluded : CpuTraceEmitterMembership::kExcluded;
                     }
                     const double ab_y = double(triangle._positions[1].y) - triangle._positions[0].y;
@@ -564,6 +573,8 @@ namespace Ailu::Render::LightTransport
             for (const auto *binding : {&material._albedo_texture, &material._roughness_texture, &material._metallic_texture, &material._emission_texture})
             {
                 revision = MixRevision(revision, binding->_texture_index);
+                for (float value : {binding->_uv_transform.x, binding->_uv_transform.y, binding->_uv_transform.z, binding->_uv_transform.w})
+                    append_float(value);
                 if (binding->_texture_index == kNoCpuTraceTexture)
                     continue;
                 const auto &sampler = binding->_sampler;

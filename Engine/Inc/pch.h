@@ -19,6 +19,11 @@
 #include <time.h>
 
 #include <unordered_map>
+#include <unordered_set>
+#include <array>
+#include <map>
+#include <span>
+#include <variant>
 #include <string>
 #include <cctype>
 #include <sstream>
@@ -29,6 +34,7 @@
 #include <iostream>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <filesystem>
 #include <source_location>
 #include <regex>

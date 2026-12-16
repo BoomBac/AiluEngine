@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Framework/Common/Application.h"
+#include "Framework/Common/Path.h"
 
 namespace Ailu
 {

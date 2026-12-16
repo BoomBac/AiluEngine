@@ -1,3 +1,5 @@
+#include "Render/DrawSubmissionRegistry.h"
+#include "Render/Shader.h"
 #include "Render/SceneDrawSubmission.h"
 #include "Framework/Common/ScratchAllocator.h"
 #include "Framework/Core/Containers/AllocatorContainers.h"

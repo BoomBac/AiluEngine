@@ -3,7 +3,7 @@
 #define __ENTITY_REFERENCE_H__
 #include "Framework/Core/String.h"
 #include "Framework/Math/Guid.h"
-#include "Scene/Entity.h"
+#include "Scene/EntityTypes.h"
 #include "Objects/Serialize.h"
 
 namespace Ailu

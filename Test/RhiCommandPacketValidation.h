@@ -1,8 +1,11 @@
 #pragma once
+#include "Render/Shader.h"
 #include "RhiFramePoolValidation.h"
 #include "RhiDescriptorWorkerValidation.h"
+#include "RHI/DX12/DescriptorManager.h"
 #include "Framework/Common/JobSystem.h"
 #include "Render/GpuCommandWorker.h"
+#include "Render/RenderTexturePool.h"
 #if AILU_ENABLE_FRAME_DEBUGGER
 #include "Render/FrameDebugger/FrameCaptureService.h"
 #endif

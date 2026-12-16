@@ -1,3 +1,4 @@
+#include "Render/Shader.h"
 #include "Render/Features/BloomPass.h"
 
 #include "Framework/Common/AssetSystem.h"

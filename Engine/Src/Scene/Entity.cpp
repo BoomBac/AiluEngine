@@ -1,5 +1,5 @@
 #include "Scene/Entity.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
 #include "pch.h"
 #include <algorithm>
 

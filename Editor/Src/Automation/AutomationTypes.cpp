@@ -1,6 +1,7 @@
+#include <algorithm>
+#include "Framework/Common/StringUtils.h"
 #include "Automation/AutomationTypes.h"
 
-#include "Framework/Common/Utils.h"
 #include <format>
 #include <cmath>
 

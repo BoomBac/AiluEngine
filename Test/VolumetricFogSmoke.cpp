@@ -1,7 +1,14 @@
+#include <algorithm>
+#include <cstring>
 #include "Render/Features/FroxelBounds.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Matrix.hpp"
+#include "Framework/Math/Guid.h"
+#include "Scene/Components/EnvironmentComponents.h"
 #include "Framework/Math/Projection.h"
-#include "Assets/AssetDocument.h"
+#include "Assets/Documents/SceneDocuments.h"
 #include "Objects/JsonArchive.h"
+#include "Objects/Type.h"
 #include <iostream>
 #include <chrono>
 #include <filesystem>

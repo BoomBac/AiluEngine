@@ -1,4 +1,5 @@
 #pragma once
+#include <d3dx12.h>
 #include "Render/GraphicsContext.h"
 #include "RhiSubmissionStress.h"
 

@@ -1,5 +1,6 @@
 #include "FrameResourceValidation.h"
 #include "Framework/Common/Application.h"
+#include "Framework/Common/Window.h"
 #include "Framework/Common/CrashHandler.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Profiler.h"
@@ -41,6 +42,7 @@
 #include "RhiBufferReadbackValidation.h"
 #include "RhiBufferPoolValidation.h"
 #include "RhiUploadPageValidation.h"
+#include "RhiMemoryRepresentationDiagnostic.h"
 #include "RhiGpuHeapValidation.h"
 #include "RhiGpuHeapTelemetryValidation.h"
 #include "RhiGpuHeapLifetimeValidation.h"
@@ -156,7 +158,8 @@ namespace
                         options._case == L"CMD-FLUSH" || options._case == L"CMD-STREAMING" ||
                         options._case == L"CMD-POSTSUBMIT" || options._case == L"CMD-RESIZE-STOP" || options._case == L"FORMAT-LEGACY" ||
                         options._case == L"TEXTURE-POOL" || options._case == L"TEXTURE-INTEGRATION" || options._case == L"TEXTURE-CPU" ||
-                        options._case == L"UPLOAD-PAGE" || options._case == L"BUFFER-READBACK" || options._case == L"BUFFER-POOL" ||
+                        options._case == L"UPLOAD-PAGE" || options._case == L"MEMORY-REPRESENTATION" ||
+                        options._case == L"BUFFER-READBACK" || options._case == L"BUFFER-POOL" ||
                         options._case == L"BUFFER-DYNAMIC" || options._case == L"GEOMETRY-VERSIONS" || options._case == L"DRAW-CAPTURE-PROTOTYPE" ||
                         options._case == L"GPU-HEAP-NATIVE" || options._case == L"GPU-HEAP-TELEMETRY" || options._case == L"GPU-HEAP-STRESS" ||
                         options._case == L"GPU-HEAP-LIFETIME" ||
@@ -344,6 +347,7 @@ int wmain(int argc, wchar_t **argv)
                      "  Integer exact pick / BC typed preview gate: INTEGER-BC\n"
                      "  Existing volume preview analytic audit: VOLUME-PREVIEW-AUDIT\n"
                      "  Graphics Analyzer exact 3D boundary / voxel gate: VOLUME-PREVIEW\n"
+                     "  Opt-in native memory representation diagnosis: MEMORY-REPRESENTATION (report=DIAGNOSTIC_ONLY; 1GiB per separate arm)\n"
                      "  --seed 17 --iterations N --output NEW_DIRECTORY [--gbv] [--warmup 30] [--no-statistics]\n"
                      "  CREATE-SCENES --render-cpu-case render.cpu.prepare.1k creates one deterministic CPU rendering fixture.\n"
                      "BASE-02..05 require --iterations 1. PASS=0, FAIL=1, CLI error=2, EXPECTED_FAIL=3.\n";
@@ -371,6 +375,7 @@ int wmain(int argc, wchar_t **argv)
     pow2::Assert::SetLoggingHandler();
     InstallCrashHandler();
     Application::SetEngineConfigPath(config.wstring());
+    std::shared_ptr<void> memory_diagnostic_failure_lease;
     ValidationApplication app;
     ValidationLog validation;
     validation._stream.open(options._output / "debug_messages.log");
@@ -452,6 +457,8 @@ int wmain(int argc, wchar_t **argv)
         else if (options._case == L"TEXTURE-INTEGRATION") Tests::RunTextureIntegrationValidation(options._output);
         else if (options._case == L"BUFFER-READBACK") Tests::RunBufferReadbackValidation(options._output, options._iterations);
         else if (options._case == L"UPLOAD-PAGE") page_shutdown_lease = Tests::RunUploadPageValidation(options._seed, options._output);
+        else if (options._case == L"MEMORY-REPRESENTATION")
+            Tests::MemoryRepresentationDiagnostic::Run(options._output, memory_diagnostic_failure_lease);
         else if (options._case == L"GPU-HEAP-TELEMETRY") Tests::GpuHeapTelemetryValidation::RunTelemetry(options._seed, options._output);
         else if (options._case == L"GPU-HEAP-STRESS") Tests::GpuHeapTelemetryValidation::RunStress(options._seed, options._iterations, options._output);
         else if (options._case == L"GPU-HEAP-NATIVE") Tests::RunGpuHeapValidation(options._seed, options._output);

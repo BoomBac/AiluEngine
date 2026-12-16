@@ -1,6 +1,7 @@
 #include "RHI/DX12/D3DDeviceTexture.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "RHI/DX12/D3DContext.h"
+#include "RHI/DX12/D3DGpuMemoryAllocator.h"
 #include "RHI/DX12/D3DTextureFactory.h"
 #include "RHI/DX12/dxhelper.h"
 #include <stdexcept>

@@ -1,3 +1,8 @@
+#include "Framework/Common/Log.h"
+#include <thread>
+#include <chrono>
+#include <algorithm>
+#include "Render/GpuResourceRegistry.h"
 #pragma once
 
 #include "FrameResourceValidation.h"

@@ -1,6 +1,6 @@
 #ifndef  __ENGINE_CONFIG_H__
 #define __ENGINE_CONFIG_H__
-#include "Objects/Type.h"
+#include "Objects/Object.h"
 #include "generated/EngineConfig.gen.h"
 namespace Ailu
 {

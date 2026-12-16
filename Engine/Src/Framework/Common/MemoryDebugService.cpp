@@ -1,3 +1,4 @@
+#include "Render/GpuResourceRegistry.h"
 #include "Framework/Common/MemoryDebugService.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/AssetSystem.h"
@@ -15,7 +16,9 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <map>
+#include <mutex>
 #include <unordered_map>
 #include <unordered_set>
 

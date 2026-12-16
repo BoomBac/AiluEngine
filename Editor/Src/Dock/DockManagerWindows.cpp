@@ -1,4 +1,9 @@
+#include "Framework/Common/Log.h"
+#include <algorithm>
+#include <ranges>
 #include "DockManagerInternal.h"
+#include "Framework/Events/LayerStack.h"
+#include "Framework/Events/WindowEvent.h"
 
 namespace Ailu
 {

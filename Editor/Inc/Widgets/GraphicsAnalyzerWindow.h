@@ -9,6 +9,7 @@ namespace Ailu
 {
 namespace UI
 {
+    class UIElement;
     class Border;
     class Button;
     class Dropdown;

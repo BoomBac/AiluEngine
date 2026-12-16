@@ -1,7 +1,9 @@
 #pragma once
 
-#include "Assets/AssetDocument.h"
+#include "Assets/AssetDocumentHeader.h"
+#include "Objects/Object.h"
 #include "Vfx/VfxTypes.h"
+#include <utility>
 #include "generated/VfxAsset.gen.h"
 
 namespace Ailu

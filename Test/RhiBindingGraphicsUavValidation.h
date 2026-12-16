@@ -1,3 +1,5 @@
+#include "Render/Shader.h"
+#include "Render/ShaderBindingLayout.h"
 #pragma once
 
 #include "FrameResourceValidation.h"
@@ -5,6 +7,7 @@
 #include "RHI/DX12/D3DBuffer.h"
 #include "Render/Material.h"
 #include "Render/Mesh.h"
+#include "Render/Buffer.h"
 #include <array>
 #include <cstring>
 #include <vector>

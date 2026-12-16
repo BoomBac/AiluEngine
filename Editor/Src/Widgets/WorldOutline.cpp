@@ -1,4 +1,9 @@
-#include "Framework/Common/Utils.h"
+#include "Scene/SceneCommand.h"
+#include "Framework/Common/Log.h"
+#include <optional>
+#include "Framework/Common/StringUtils.h"
+#include "Framework/Common/Profiler.h"
+#include "Assets/AssetEditor.h"
 #include "UI/Icon.h"
 #include "Widgets/WorldOutline.h"
 #include "Common/Selection.h"
@@ -16,6 +21,14 @@
 #include "Render/Camera.h"
 #include "Scene/PrefabSystem.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Quaternion.h"
+#include "Framework/Math/Matrix.hpp"
+#include "Framework/Math/Guid.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Scene/Components/CameraComponents.h"
+#include "Scene/Components/LightComponents.h"
 #include "Scene/SceneStreamingSystem.h"
 #include "UI/TreeView.h"
 #include "UI/Basic.h"
@@ -30,6 +43,7 @@ namespace Ailu
 {
     namespace Editor
     {
+        using Render::Camera;
         using namespace UI;
         using SceneManagement::SceneMgr;
         using SceneManagement::Scene;
@@ -638,6 +652,8 @@ namespace Ailu
 
         void WorldOutline::Update(f32 dt)
         {
+            CpuDiagnosticScope diagnostic_scope("editor.world_outline_update");
+            PROFILE_BLOCK_CPU("editor.world_outline_update");
             DockWindow::Update(dt);
             if (_content_widget != nullptr && _content_widget->_visibility != EVisibility::kVisible)
             {

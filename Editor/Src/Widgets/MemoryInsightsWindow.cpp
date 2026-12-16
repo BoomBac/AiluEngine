@@ -5,6 +5,7 @@
 #include "UI/Element/UITableElement.h"
 #include "UI/TextRenderer.h"
 #include "UI/UIRenderer.h"
+#include "UI/Widget.h"
 #include "Widgets/MemoryInsightsCpu.h"
 #include "Widgets/MemoryInsightsGpu.h"
 #include "Widgets/MemoryInsightsAssets.h"

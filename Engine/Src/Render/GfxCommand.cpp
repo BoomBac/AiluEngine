@@ -1,3 +1,5 @@
+#include "Framework/Common/Log.h"
+#include "Render/GpuResourceRegistry.h"
 //
 // Created by 22292 on 2025/3/17.
 //
@@ -228,3 +230,19 @@ namespace Ailu::Render
     }
 #endif
 }// namespace Ailu
+
+namespace Ailu::Render
+{
+    PendingResourceReleases::~PendingResourceReleases()
+    {
+        // Cancel/failure returns unsubmitted requests instead of retiring with an invented fence.
+        for (const auto handle : _handles)
+            GpuResourceRegistry::Get().Release(handle);
+    }
+    void PendingResourceReleases::Retire(u64 fence)
+    {
+        for (const auto handle : _handles)
+            GpuResourceRegistry::Get().Retire(handle, fence);
+        _handles.clear();
+    }
+}

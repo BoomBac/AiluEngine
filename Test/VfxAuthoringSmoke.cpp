@@ -1,4 +1,5 @@
 #include "VfxMeshEditorSmoke.h"
+#include "Assets/AssetEditor.h"
 #include "VfxTrailEditorSmoke.h"
 #include "VfxParameterEditorSmoke.h"
 #include "VfxChildEditorSmoke.h"
@@ -20,6 +21,7 @@
 #include "Automation/AutomationWriteService.h"
 #include "BuildPipeline/BuildAssetGraph.h"
 #include "Common/Undo.h"
+#include "Objects/Type.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Log.h"

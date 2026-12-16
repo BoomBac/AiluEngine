@@ -1,4 +1,5 @@
 #include "Assets/AssetEditor.h"
+#include "Framework/Math/Guid.h"
 #include "Assets/ScriptAsset.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
@@ -8,6 +9,9 @@
 #include "Framework/Script/ScriptSystem.h"
 #include "Physics/3D/Physics3D.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/Physics3DComponents.h"
+#include "Scene/Components/ScriptComponents.h"
 #include <cmath>
 #include <filesystem>
 #include <fstream>

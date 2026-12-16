@@ -197,12 +197,24 @@ namespace Ailu::Render
         uint _metallic_sampler;
         uint _emission_sampler;
         uint _sampler_padding[3];
+        // Full per-slot scale/offset; the derived mask preserves identity for a zero-initialized record.
+        float4 _base_color_uv;
+        float4 _normal_uv;
+        float4 _roughness_uv;
+        float4 _metallic_uv;
+        float4 _specular_uv;
+        float4 _emission_uv;
+        uint _uv_transform_mask;
+        uint _uv_padding[3];
     };
 
 #ifdef __cplusplus
     static_assert(offsetof(MaterialData, _sigma_a) == 80u, "MaterialData::_sigma_a layout changed");
     static_assert(offsetof(MaterialData, _flags) == 92u, "MaterialData::_flags layout changed");
-    static_assert(sizeof(MaterialData) == 128u, "MaterialData stride changed");
+    static_assert(offsetof(MaterialData, _base_color_uv) == 128u, "MaterialData UV extension changed");
+    static_assert(offsetof(MaterialData, _emission_uv) == 208u, "MaterialData emission UV layout changed");
+    static_assert(offsetof(MaterialData, _uv_transform_mask) == 224u, "MaterialData UV mask layout changed");
+    static_assert(sizeof(MaterialData) == 240u, "MaterialData stride changed");
 #endif
 
     

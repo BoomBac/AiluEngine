@@ -4,8 +4,10 @@
 
 #include "CoreType.h"
 #include "GpuResource.h"
-#include "Buffer.h"
+#include "Render/BufferDataTypes.h"
 #include "PipelineState.h"
+#include "Framework/Core/Containers/Array.h"
+#include "Framework/Core/Containers/Vector.h"
 #include <type_traits>
 
 namespace Ailu::Render

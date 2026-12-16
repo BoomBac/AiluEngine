@@ -28,7 +28,7 @@ builderIsValid._type_name = "bool() const";
 builderIsValid._offset = 0u;
 builderIsValid._is_const = true;
 builderIsValid._is_static = false;
-builderIsValid._is_public = false;
+builderIsValid._is_public = true;
 builderIsValid._ret_type_name = "bool";
 builderIsValid._meta = metaIsValid;
 builderIsValid._member_ptr = &Ailu::ScriptRaycastHit2D::IsValid;
@@ -41,7 +41,7 @@ builderGetEntity._type_name = "ScriptEntity() const";
 builderGetEntity._offset = 0u;
 builderGetEntity._is_const = true;
 builderGetEntity._is_static = false;
-builderGetEntity._is_public = false;
+builderGetEntity._is_public = true;
 builderGetEntity._ret_type_name = "ScriptEntity";
 builderGetEntity._meta = metaGetEntity;
 builderGetEntity._member_ptr = &Ailu::ScriptRaycastHit2D::GetEntity;
@@ -54,7 +54,7 @@ builderGetPoint._type_name = "Vector2f() const";
 builderGetPoint._offset = 0u;
 builderGetPoint._is_const = true;
 builderGetPoint._is_static = false;
-builderGetPoint._is_public = false;
+builderGetPoint._is_public = true;
 builderGetPoint._ret_type_name = "Vector2f";
 builderGetPoint._meta = metaGetPoint;
 builderGetPoint._member_ptr = &Ailu::ScriptRaycastHit2D::GetPoint;
@@ -67,7 +67,7 @@ builderGetNormal._type_name = "Vector2f() const";
 builderGetNormal._offset = 0u;
 builderGetNormal._is_const = true;
 builderGetNormal._is_static = false;
-builderGetNormal._is_public = false;
+builderGetNormal._is_public = true;
 builderGetNormal._ret_type_name = "Vector2f";
 builderGetNormal._meta = metaGetNormal;
 builderGetNormal._member_ptr = &Ailu::ScriptRaycastHit2D::GetNormal;
@@ -80,7 +80,7 @@ builderGetDistance._type_name = "f32() const";
 builderGetDistance._offset = 0u;
 builderGetDistance._is_const = true;
 builderGetDistance._is_static = false;
-builderGetDistance._is_public = false;
+builderGetDistance._is_public = true;
 builderGetDistance._ret_type_name = "f32";
 builderGetDistance._meta = metaGetDistance;
 builderGetDistance._member_ptr = &Ailu::ScriptRaycastHit2D::GetDistance;
@@ -128,7 +128,7 @@ builderRaycast._type_name = "std::optional<ScriptRaycastHit2D>(const Vector2f,co
 builderRaycast._offset = 0u;
 builderRaycast._is_const = false;
 builderRaycast._is_static = true;
-builderRaycast._is_public = false;
+builderRaycast._is_public = true;
 builderRaycast._ret_type_name = "std::optional<ScriptRaycastHit2D>";
 builderRaycast._meta = metaRaycast;
 builderRaycast._member_ptr = &Ailu::ScriptPhysics2D::Raycast;
@@ -141,7 +141,7 @@ builderOverlapCircle._type_name = "Vector<ScriptRaycastHit2D>(const Vector2f,f32
 builderOverlapCircle._offset = 0u;
 builderOverlapCircle._is_const = false;
 builderOverlapCircle._is_static = true;
-builderOverlapCircle._is_public = false;
+builderOverlapCircle._is_public = true;
 builderOverlapCircle._ret_type_name = "Vector<ScriptRaycastHit2D>";
 builderOverlapCircle._meta = metaOverlapCircle;
 builderOverlapCircle._member_ptr = &Ailu::ScriptPhysics2D::OverlapCircle;
@@ -154,7 +154,7 @@ builderOverlapBox._type_name = "Vector<ScriptRaycastHit2D>(const Vector2f,const 
 builderOverlapBox._offset = 0u;
 builderOverlapBox._is_const = false;
 builderOverlapBox._is_static = true;
-builderOverlapBox._is_public = false;
+builderOverlapBox._is_public = true;
 builderOverlapBox._ret_type_name = "Vector<ScriptRaycastHit2D>";
 builderOverlapBox._meta = metaOverlapBox;
 builderOverlapBox._member_ptr = &Ailu::ScriptPhysics2D::OverlapBox;
@@ -183,7 +183,7 @@ ClassTypeRegister s_register_ScriptPhysics2D(&Ailu::ScriptPhysics2D::StaticType,
 #if AILU_ENABLE_LUA_SCRIPTING
 #include <sol/sol.hpp>
 #include <Framework/Script/ScriptLuaBindingRegistry.h>
-#include <Framework/Script/ScriptSystem.h>
+#include <Framework/Script/ScriptEntity.h>
 namespace Ailu { void RegisterGeneratedLuaBindings_ScriptPhysics2D(sol::state &lua); }
 void Ailu::RegisterGeneratedLuaBindings_ScriptPhysics2D(sol::state &lua)
 {

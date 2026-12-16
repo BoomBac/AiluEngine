@@ -1,3 +1,6 @@
+#include <chrono>
+#include <optional>
+#include "Framework/Common/StringConversion.h"
 #include "Widgets/BuildWindow.h"
 
 #include "EditorApp.h"
@@ -9,6 +12,7 @@
 #include "UI/UIFramework.h"
 #include "UI/Widget.h"
 #include "Framework/Common/Application.h"
+#include "Framework/Common/Window.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Path.h"

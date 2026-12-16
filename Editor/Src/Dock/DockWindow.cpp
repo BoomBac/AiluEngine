@@ -1,12 +1,18 @@
-﻿#include "Dock/DockWindow.h"
+﻿#include "Framework/Common/Log.h"
+#include <algorithm>
+#include "Dock/DockWindow.h"
+#include "UI/Style/UITheme.h"
+#include "UI/Widget.h"
 #include "Common/EditorStyle.h"
 #include "Common/EditorIconButton.h"
 #include "Dock/DockManager.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/EngineConfig.h"
+#include "Framework/Common/Window.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Profiler.h"
 #include "Render/GraphicsContext.h"
+#include "Render/Texture.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"
 #include "UI/UIFramework.h"
@@ -114,6 +120,29 @@ namespace Ailu
         }
 
 #pragma region DockWindow
+        void DockWindow::SetHostTitleHeight(f32 height)
+        {
+            if (_host_title_height != height)
+            {
+                _host_title_height = height;
+                _is_dirty = true;
+            }
+        }
+
+        Ref<Widget> DockWindow::ContentWidgetRef() const
+        {
+            return _content_widget;
+        }
+
+        Ref<Widget> DockWindow::TitleWidgetRef() const
+        {
+            return _title_widget;
+        }
+
+        bool DockWindow::ContainsWidget(UI::Widget *widget) const
+        {
+            return widget == _title_widget.get() || widget == _content_widget.get();
+        }
         u32 DockWindow::HoverEdge(Vector2f position, Vector2f size, Vector2f pos, f32 thickness)
         {
             // Resize 命中区只保留窗口外侧，避免抢占内容区（例如 ScrollView 的滚动条）。
@@ -492,7 +521,7 @@ namespace Ailu
 
         void DockWindow::AttachToWindow(Window *w)
         {
-            auto new_target = RenderTexture::WindowBackBuffer(w);
+            auto new_target = Render::RenderTexture::WindowBackBuffer(w);
             _content_widget->BindOutput(new_target);
             _title_widget->BindOutput(new_target);
             _content_widget->SetParent(w);

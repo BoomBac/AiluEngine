@@ -1,4 +1,5 @@
 #include "VfxPreviewLifecycleSmoke.h"
+#include "Assets/AssetEditor.h"
 
 #include "Automation/AutomationRegistry.h"
 #include "Automation/AutomationTypes.h"

@@ -3,17 +3,23 @@
 #define __COMMAND_BUFFER__
 
 #include "Framework/Math/ALMath.hpp"
-#include "GraphicsPipelineStateObject.h"
-#include "RendererAPI.h"
-#include "Texture.h"
+#include "Render/CommandRecordingContext.h"
+#include "Objects/Object.h"
+#include "Framework/Core/SmartPtr.h"
+#include "Framework/Core/String.h"
+#include "Framework/Core/Containers/Vector.h"
+#include "Render/TextureTypes.h"
+#include "Render/CoreType.h"
 #include "RHI/Types/CommandTypes.h"
 #include "ImageCapture/ImageCaptureTypes.h"
 #include <mutex>
 #include <tuple>
+#include <functional>
+#include <utility>
 #include "Render/RenderGraph/RenderGraphFwd.h"
 
 #if AILU_ENABLE_FRAME_DEBUGGER
-#include "Render/FrameDebugger/FrameCaptureTypes.h"
+#include "Render/FrameDebugger/CapturePassMetadata.h"
 #endif
 
 namespace Ailu::Render::FrameDebugger { class FrameCaptureWriter; }
@@ -42,6 +48,10 @@ namespace Ailu
         // D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE	= 6
     };
 
+    class Texture;
+    class RenderTexture;
+    class ComputeShader;
+    class GpuResource;
     class RayTracingScene;
     class RayTracingGeometry;
     class RayTracingShader;
@@ -125,6 +135,8 @@ namespace Ailu
         ~CommandBuffer() override;
         void SetRenderGraph(RDG::RenderGraph *render_graph);
         bool IsRenderGraphCommandBuffer() const;
+        // Resource-only packets without standalone snapshot/temporary-RT sidecars may enter the upload Prelude.
+        bool IsResourceUploadOnly() const;
         // Immutable recording metadata; a standalone recording has no submission frame.
         u64 SubmissionFrameId() const;
         const RenderFrameContext &FrameContext() const;

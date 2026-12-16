@@ -1,3 +1,4 @@
+#include "Framework/Common/StringConversion.h"
 #include "Automation/AutomationSceneService.h"
 
 #include "Automation/AutomationAdapter.h"
@@ -8,20 +9,34 @@
 #include "EditorApp.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/AssetSystem.h"
-#include "Framework/Common/Utils.h"
 #include "Project/ProjectManager.h"
 #include "Render/Camera.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Material.h"
+#include "Render/Texture.h"
+#include "Render/ShaderNameRegistry.h"
 #include "Render/Mesh.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Quaternion.h"
+#include "Framework/Math/Matrix.hpp"
+#include "Framework/Math/Guid.h"
+#include "Framework/Math/Geometry.h"
+#include "Scene/Components/MeshComponents.h"
 #include "Scene/Scene.h"
 #include "Physics/3D/Physics3DSystem.h"
 
+#include <Windows.h>
+#include <wincrypt.h>
+
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <format>
+#include <limits>
+#include <span>
+#include <stdexcept>
 #include <tuple>
 
 namespace Ailu
@@ -31,6 +46,119 @@ namespace Ailu
         namespace
         {
             using namespace SceneManagement;
+
+            // One provider belongs to one inspection request, including every entity in a bulk RPC.
+            class MeshInspectionHasher final
+            {
+            public:
+                MeshInspectionHasher()
+                {
+                    if (!CryptAcquireContextW(&_provider, nullptr, nullptr, PROV_RSA_AES, CRYPT_VERIFYCONTEXT | CRYPT_SILENT))
+                        throw std::runtime_error(std::format("Mesh SHA-256 provider acquisition failed: {}", GetLastError()));
+                }
+                ~MeshInspectionHasher()
+                {
+                    if (_provider != 0u)
+                        CryptReleaseContext(_provider, 0u);
+                }
+                MeshInspectionHasher(const MeshInspectionHasher &) = delete;
+                MeshInspectionHasher &operator=(const MeshInspectionHasher &) = delete;
+
+                String Hash(std::span<const std::byte> bytes) const
+                {
+                    struct ScopedHash
+                    {
+                        HCRYPTHASH _handle = 0u;
+                        ~ScopedHash()
+                        {
+                            if (_handle != 0u)
+                                CryptDestroyHash(_handle);
+                        }
+                    } hash;
+                    if (!CryptCreateHash(_provider, CALG_SHA_256, 0u, 0u, &hash._handle))
+                        throw std::runtime_error(std::format("Mesh SHA-256 creation failed: {}", GetLastError()));
+                    constexpr size_t kChunkBytes = 1024u * 1024u;
+                    while (!bytes.empty())
+                    {
+                        const auto count = static_cast<DWORD>(bytes.size() < kChunkBytes ? bytes.size() : kChunkBytes);
+                        if (!CryptHashData(hash._handle, reinterpret_cast<const BYTE *>(bytes.data()), count, 0u))
+                            throw std::runtime_error(std::format("Mesh SHA-256 input failed: {}", GetLastError()));
+                        bytes = bytes.subspan(count);
+                    }
+                    std::array<BYTE, 32u> digest{};
+                    DWORD size = static_cast<DWORD>(digest.size());
+                    if (!CryptGetHashParam(hash._handle, HP_HASHVAL, digest.data(), &size, 0u) || size != digest.size())
+                        throw std::runtime_error(std::format("Mesh SHA-256 finalization failed: {}", GetLastError()));
+                    constexpr char kHex[] = "0123456789abcdef";
+                    String result(digest.size() * 2u, '0');
+                    for (size_t index = 0u; index < digest.size(); ++index)
+                    {
+                        result[index * 2u] = kHex[digest[index] >> 4u];
+                        result[index * 2u + 1u] = kHex[digest[index] & 15u];
+                    }
+                    return result;
+                }
+
+            private:
+                HCRYPTPROV _provider = 0u;
+            };
+
+            AutomationObject MeshContentFingerprints(const Render::Mesh &mesh, const MeshInspectionHasher &hasher)
+            {
+                static_assert(sizeof(f32) == 4u && std::numeric_limits<f32>::is_iec559);
+                static_assert(std::endian::native == std::endian::little);
+                static_assert(sizeof(Vector3f) == 12u && sizeof(Vector4f) == 16u && sizeof(Vector2f) == 8u);
+                static_assert(sizeof(u32) == 4u && sizeof(std::array<u32, 3u>) == 12u);
+                const auto stream = [&hasher](auto values)
+                {
+                    AutomationObject result;
+                    result.emplace("count", AutomationValue(static_cast<u64>(values.size())));
+                    result.emplace("bytes", AutomationValue(static_cast<u64>(values.size_bytes())));
+                    result.emplace("sha256", AutomationValue(hasher.Hash(std::as_bytes(values))));
+                    return AutomationValue(std::move(result));
+                };
+                AutomationObject streams;
+                streams.emplace("positions", stream(mesh.GetVertices()));
+                streams.emplace("normals", stream(mesh.GetNormals()));
+                streams.emplace("tangents", stream(mesh.GetTangents()));
+                streams.emplace("uv0", stream(mesh.GetUVs()));
+                AutomationArray submeshes;
+                submeshes.reserve(mesh.SubmeshCount());
+                for (u16 index = 0u; index < mesh.SubmeshCount(); ++index)
+                {
+                    const auto indices = mesh.GetIndices(index);
+                    if (indices.size() % 3u != 0u)
+                        throw std::invalid_argument("Mesh fingerprint requires complete ordered index triples");
+                    Vector<std::array<u32, 3u>> triangles;
+                    triangles.reserve(indices.size() / 3u);
+                    for (size_t offset = 0u; offset < indices.size(); offset += 3u)
+                    {
+                        const std::array<u32, 3u> triangle = {indices[offset], indices[offset + 1u], indices[offset + 2u]};
+                        for (const u32 vertex : triangle)
+                        {
+                            if (vertex >= mesh.GetVertices().size())
+                                throw std::invalid_argument("Mesh fingerprint index exceeds the current CPU vertex stream");
+                        }
+                        triangles.push_back(triangle);
+                    }
+                    // Only whole-triangle order is ignored. Preserve each triple's winding and every duplicate occurrence.
+                    std::sort(triangles.begin(), triangles.end());
+                    AutomationObject submesh;
+                    submesh.emplace("index_count", AutomationValue(static_cast<u64>(indices.size())));
+                    submesh.emplace("triangle_count", AutomationValue(static_cast<u64>(triangles.size())));
+                    submesh.emplace("ordered_triangle_multiset_sha256",
+                                    AutomationValue(hasher.Hash(std::as_bytes(std::span<const std::array<u32, 3u>>(triangles)))));
+                    submeshes.emplace_back(AutomationValue(std::move(submesh)));
+                }
+                AutomationObject result;
+                result.emplace("schema", AutomationValue(1u));
+                result.emplace("algorithm", AutomationValue("sha256"));
+                result.emplace("source", AutomationValue("current_cpu_mesh"));
+                result.emplace("mesh_object_id", AutomationValue(std::to_string(mesh.ID())));
+                result.emplace("streams", AutomationValue(std::move(streams)));
+                result.emplace("submeshes", AutomationValue(std::move(submeshes)));
+                return result;
+            }
 
             Scene *ActiveScene()
             {
@@ -424,6 +552,8 @@ namespace Ailu
                 desc._input_schema.AddParam("include_properties", "Read all readable component property values.", EAutomationValueType::kBool);
                 desc._input_schema.AddParam("include_mesh_data", "Include bounded CPU mesh arrays and resolved material slots.", EAutomationValueType::kBool);
                 desc._input_schema.AddParam("include_mesh_summary", "Include mesh counts and material bindings without vertex/index arrays.", EAutomationValueType::kBool);
+                desc._input_schema.AddParam("include_mesh_fingerprints", "Hash complete current CPU mesh streams and ordered triangle multisets.",
+                                            EAutomationValueType::kBool);
                 desc._input_schema.AddParam("components", "Per-type property requests: [{type, property_paths}].", EAutomationValueType::kObject, false, true);
                 registry.Register("scene.inspect_entity", std::move(desc), HandleInspectEntity);
             {
@@ -436,6 +566,8 @@ namespace Ailu
                 desc._input_schema.AddParam("include_properties", "Read all readable component property values.", EAutomationValueType::kBool);
                 desc._input_schema.AddParam("include_mesh_data", "Include bounded CPU mesh arrays and resolved material slots.", EAutomationValueType::kBool);
                 desc._input_schema.AddParam("include_mesh_summary", "Include mesh counts and material bindings without vertex/index arrays.", EAutomationValueType::kBool);
+                desc._input_schema.AddParam("include_mesh_fingerprints", "Hash complete current CPU mesh streams and ordered triangle multisets.",
+                                            EAutomationValueType::kBool);
                 desc._input_schema.AddParam("include_mesh_data_guids", "Only include mesh arrays for these entity GUIDs.", EAutomationValueType::kGuid, false, true);
                 registry.Register("scene.inspect_entities", std::move(desc), HandleInspectEntity);
             }
@@ -473,6 +605,7 @@ namespace Ailu
                 result.emplace("scene_name", AutomationValue(scene->Name()));
                 result.emplace("scene_structure_revision", AutomationValue(scene->StructureRevision()));
                 result.emplace("scene_edit_revision", AutomationValue(scene->EditRevision()));
+                result.emplace("scene_has_unsaved_edits", AutomationValue(scene->HasUnsavedEdits()));
                 result.emplace("physics3d_paused", AutomationValue(SceneMgr::Get().IsPhysics3DPaused()));
                 if (const auto *physics = scene->GetRegister().GetSystem<ECS::Physics3DSystem>())
                 {
@@ -482,6 +615,7 @@ namespace Ailu
                 }
                 result.emplace("entity_count", AutomationValue(scene->EntityNum()));
                 result.emplace("tlas_rebuild_count", AutomationValue(static_cast<double>(scene->TlasRebuildCount())));
+                result.emplace("software_geometry_rebuild_count", AutomationValue(scene->SoftwareGeometryRebuildCount()));
                 result.emplace("tlas_skipped_rebuild_count",
                                AutomationValue(static_cast<double>(scene->TlasSkippedRebuildCount())));
                 result.emplace("tlas_node_count", AutomationValue(scene->GetTLASNodeCount()));
@@ -851,7 +985,8 @@ namespace Ailu
             return AutomationResult::Ok(AutomationValue(std::move(result)));
         }
 
-        AutomationResult AutomationSceneService::HandleInspectEntity(EditorAutomationContext &context, const AutomationObject &arguments)
+        static AutomationResult InspectEntitySnapshot(EditorAutomationContext &context, const AutomationObject &arguments,
+                                                      const MeshInspectionHasher *fingerprints)
         {
             if (const auto bulk = arguments.find("entity_guids"); bulk != arguments.end())
             {
@@ -891,7 +1026,7 @@ namespace Ailu
                     }
                     single_arguments.insert_or_assign("include_mesh_data", AutomationValue(include_mesh));
                     single_arguments.insert_or_assign("entity_guid", guid);
-                    AutomationResult inspected = HandleInspectEntity(context, single_arguments);
+                    AutomationResult inspected = InspectEntitySnapshot(context, single_arguments, fingerprints);
                     if (!inspected._success)
                         return inspected;
                     items.emplace_back(std::move(inspected._data));
@@ -1030,7 +1165,7 @@ namespace Ailu
                 components.emplace_back(AutomationValue(std::move(component)));
             }
             result.emplace("components", AutomationValue(std::move(components)));
-            if (include_mesh_data || include_mesh_summary)
+            if (include_mesh_data || include_mesh_summary || fingerprints != nullptr)
             {
                 const ECS::StaticMeshComponent *static_mesh = reg.GetComponent<ECS::StaticMeshComponent>(entity);
                 if (static_mesh == nullptr || !static_mesh->_p_mesh)
@@ -1103,12 +1238,46 @@ namespace Ailu
                             AutomationValue(base_color.z), AutomationValue(base_color.w)}));
                         slot.emplace("roughness", AutomationValue(material->GetFloat("_RoughnessValue")));
                         slot.emplace("metallic", AutomationValue(material->GetFloat("_MetallicValue")));
+                        const auto add_uv_transform = [&slot, &material](const char *name, Render::ETextureUsage usage)
+                        {
+                            const Vector4f value = material->GetTextureUVTransform(usage);
+                            slot.emplace(name, AutomationValue(AutomationArray{
+                                AutomationValue(value.x), AutomationValue(value.y), AutomationValue(value.z), AutomationValue(value.w)}));
+                        };
+                        add_uv_transform("base_color_uv_transform", Render::ETextureUsage::kAlbedo);
+                        add_uv_transform("normal_uv_transform", Render::ETextureUsage::kNormal);
+                        add_uv_transform("roughness_uv_transform", Render::ETextureUsage::kRoughness);
+                        add_uv_transform("metallic_uv_transform", Render::ETextureUsage::kMetallic);
+                        add_uv_transform("emission_uv_transform", Render::ETextureUsage::kEmission);
+                        AutomationArray textures;
+                        for (const auto &[property_id, texture] : material->BoundTextures())
+                        {
+                            if (!texture)
+                                continue;
+                            const auto texture_guid = AssetSystem::Get().GetAssetGuid(texture.get());
+                            const auto handle = AssetSystem::Get().GetHandle<Render::Texture>(texture_guid);
+                            textures.emplace_back(AutomationValue(AutomationObject{
+                                {"property", AutomationValue(Render::ShaderPropertyRegistry::Get().GetName(property_id))},
+                                {"asset_guid", AutomationValue(texture_guid.ToString())},
+                                {"object_id", AutomationValue(std::to_string(texture->ID()))},
+                                {"width", AutomationValue(static_cast<i64>(texture->Width()))},
+                                {"height", AutomationValue(static_cast<i64>(texture->Height()))},
+                                {"mip_count", AutomationValue(static_cast<i64>(texture->MipmapLevel()))},
+                                {"srgb", AutomationValue(texture->sRGB())},
+                                {"gpu_ready", AutomationValue(texture->IsReady())},
+                                {"is_current_asset_snapshot", AutomationValue(handle.ResolveMutableSnapshot() == texture)}
+                            }));
+                        }
+                        slot.emplace("textures", AutomationValue(std::move(textures)));
                     }
                     material_slots.emplace_back(AutomationValue(std::move(slot)));
                 }
                 const Guid &mesh_guid = static_mesh->_mesh_guid.IsEmpty()
                     ? AssetSystem::Get().GetAssetGuid(static_mesh->_p_mesh.get()) : static_mesh->_mesh_guid;
                 mesh_data.emplace("mesh_guid", AutomationValue(mesh_guid.ToString()));
+                mesh_data.emplace("mesh_object_id", AutomationValue(std::to_string(mesh.ID())));
+                if (fingerprints != nullptr)
+                    mesh_data.emplace("content_fingerprints", AutomationValue(MeshContentFingerprints(mesh, *fingerprints)));
                 mesh_data.emplace("vertex_count", AutomationValue(static_cast<i64>(mesh.GetVertexCount())));
                 mesh_data.emplace("triangle_count", AutomationValue(static_cast<i64>(mesh.GetTriangleCount())));
                 mesh_data.emplace("vertices", AutomationValue(std::move(vertices)));
@@ -1120,6 +1289,28 @@ namespace Ailu
                 result.emplace("mesh_data", AutomationValue(std::move(mesh_data)));
             }
             return AutomationResult::Ok(AutomationValue(std::move(result)));
+        }
+
+        AutomationResult AutomationSceneService::HandleInspectEntity(EditorAutomationContext &context, const AutomationObject &arguments)
+        {
+            const bool fingerprints = arguments.contains("include_mesh_fingerprints") && arguments.at("include_mesh_fingerprints").AsBool();
+            if (!fingerprints)
+                return InspectEntitySnapshot(context, arguments, nullptr);
+            try
+            {
+                MeshInspectionHasher hasher;
+                return InspectEntitySnapshot(context, arguments, &hasher);
+            }
+            catch (const std::invalid_argument &error)
+            {
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                              String("Read-only mesh fingerprints failed: ") + error.what());
+            }
+            catch (const std::exception &error)
+            {
+                return AutomationResult::Fail(AutomationErrors::kCommandFailed,
+                                              String("Read-only mesh fingerprints failed: ") + error.what());
+            }
         }
 
         AutomationResult AutomationSceneService::HandleOpenScene(EditorAutomationContext &, const AutomationObject &arguments)

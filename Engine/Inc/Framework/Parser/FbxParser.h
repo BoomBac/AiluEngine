@@ -1,11 +1,15 @@
 #pragma once
+#include "Framework/Core/Containers/Map.h"
 #include "Framework/Core/Containers/AllocatorContainers.h"
 #ifndef __FPX_PARSER_H__
 #define __FPX_PARSER_H__
 #include "Animation/Clip.h"
+#include "Render/Mesh.h"
 #include "fbxsdk.h"
 #include "Framework/Common/TimeMgr.h"
+#include "Framework/Core/Containers/Queue.h"
 #include "Framework/Interface/IParser.h"
+#include <mutex>
 
 
 namespace Ailu

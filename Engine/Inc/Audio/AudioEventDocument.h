@@ -2,7 +2,8 @@
 #ifndef __AUDIO_EVENT_DOCUMENT_H__
 #define __AUDIO_EVENT_DOCUMENT_H__
 
-#include "Assets/AssetDocument.h"
+#include "Assets/AssetDocumentHeader.h"
+#include "Objects/Object.h"
 #include "Audio/AudioEvent.h"
 #include "generated/AudioEventDocument.gen.h"
 

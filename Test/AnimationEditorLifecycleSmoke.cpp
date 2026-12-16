@@ -1,4 +1,8 @@
 #include "AnimationEditorLifecycleSmoke.h"
+#include "Objects/Object.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetStorage.h"
+#include "Assets/AssetRegistry.h"
 #if defined(AILU_ENABLE_EDITOR_TEST_HARNESSES) && AILU_ENABLE_EDITOR_TEST_HARNESSES
 #include "EditorApp.h"
 #include "Common/Undo.h"

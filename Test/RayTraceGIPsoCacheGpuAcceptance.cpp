@@ -1,3 +1,4 @@
+#include "Framework/Common/StringConversion.h"
 #include "Framework/Common/Log.h"
 #include "Render/ShaderArtifact.h"
 #include "RHI/DX12/D3DPipelineCache.h"

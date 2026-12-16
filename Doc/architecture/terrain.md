@@ -400,3 +400,7 @@ are unnecessary for Player. Source-free readiness still requires actual renderer
 Terrain and ordinary Prefab instances use the existing raster/shadow path. The current default directional-light CSM range is80m; the accepted
 near camera is within that range. A far-view shadow toggle is not a useful oracle for this default. Native captures, support telemetry and schema
 checks are independent; unsupported height-query-versus-collision validation remains unsupported. No new Editor UI was introduced in M5.
+
+Terrain derived-state enum/name values are declared in `Terrain/TerrainDerivedState.h`; `TerrainRuntime.h` retains the existing shader identity constants.
+Renderer-facing copied diagnostic values belong to `Render/Terrain/TerrainRenderStatus.h`, independent of the TerrainRenderer implementation.
+This changes include ownership only; state values, counters, preview revisions and terrain resource ownership remain unchanged.

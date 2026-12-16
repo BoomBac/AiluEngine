@@ -10,6 +10,7 @@
 #include "UI/Basic.h"
 #include "UI/Container.h"
 #include "UI/Element/UITableElement.h"
+#include "UI/Widget.h"
 #include <algorithm>
 #include <format>
 

@@ -7,7 +7,7 @@
 
 #include "UIElement.h"
 #include "Framework/Core/Containers/Array.h"
-#include "Render/FrameResource.h"
+#include "Render/FrameResourceConstants.h"
 #include "Objects/Serialize.h"
 #include "generated/Widget.gen.h"
 
@@ -189,7 +189,7 @@ namespace Ailu
             u64 _last_layout_update_frame = 0u;
             bool _has_layout_update_frame = false;
             WidgetLayoutStamp _completed_layout;
-            Array<bool, Render::FrameResourceManager::kFrameResourceSlotCount> _is_paint_cache_frame_valid = {};
+            Array<bool, Render::FrameConstants::kFrameResourceSlotCount> _is_paint_cache_frame_valid = {};
             Vector<UIElement*> _prev_hover_path;
             f32 _applied_content_scale = 1.0f;
             bool _is_popup = false;

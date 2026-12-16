@@ -1,6 +1,12 @@
+#include "Graph/GraphTypes.h"
+#include "Framework/Common/Log.h"
+#include <limits>
+#include "Render/Mesh.h"
 // Test.cpp
 
 #include "Test.h"
+#include "Objects/Object.h"
+#include "Framework/Interface/ImportSettings.h"
 
 #include <Framework/Common/Allocator.hpp>
 #include <Framework/Common/Log.h>
@@ -10,7 +16,8 @@
 #include <Framework/Parser/FbxParser.h>
 #include <Render/Mesh.h>
 #include <fbxsdk.h>
-#include <Assets/AssetDocument.h>
+#include "Assets/Documents/SpriteDocuments.h"
+#include "Assets/Documents/SceneDocuments.h"
 #include <Assets/AssetRef.h>
 #include <Assets/AssetArtifact.h>
 #include <Assets/MeshArtifact.h>

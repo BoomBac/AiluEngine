@@ -1,3 +1,5 @@
+#include "Render/ShaderBindingLayout.h"
+#include "Render/ShaderNameRegistry.h"
 #pragma once
 
 #include "FrameResourceValidation.h"
@@ -10,6 +12,7 @@
 #include "RHI/DX12/D3DShader.h"
 #include "Render/Material.h"
 #include "Render/Mesh.h"
+#include "Render/Buffer.h"
 #include <array>
 
 namespace Ailu::Tests

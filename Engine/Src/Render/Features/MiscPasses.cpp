@@ -1,7 +1,11 @@
+#include "Render/Shader.h"
+#include "Render/RenderingData.h"
+#include "Objects/Type.h"
 #include "Render/Features/MiscPasses.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Material.h"
+#include "Render/Mesh.h"
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/AssetSystem.h"
 

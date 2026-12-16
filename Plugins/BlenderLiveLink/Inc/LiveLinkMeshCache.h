@@ -23,7 +23,7 @@ namespace Ailu
             std::vector<std::uint32_t> _material_slots;
         };
 
-        explicit LiveLinkMeshCache(size_t max_bytes = 128u * 1024u * 1024u) : _max_bytes(max_bytes) {}
+        explicit LiveLinkMeshCache(size_t max_bytes = 1024u * 1024u * 1024u) : _max_bytes(max_bytes) {}
 
         Match Find(std::span<const unsigned char> geometry) const
         {
@@ -38,6 +38,27 @@ namespace Ailu
                 if (auto mesh = entry._mesh.lock()) return {std::move(mesh), entry._material_slots};
             }
             return {};
+        }
+
+        // An alive snapshot may have lost authoritative identity. Remove only that exact candidate, not later valid equivalents.
+        void Invalidate(std::span<const unsigned char> geometry, const Render::Mesh *mesh)
+        {
+            if (geometry.empty() || mesh == nullptr)
+                return;
+            const auto bucket = _entries.find(GetKey(geometry));
+            if (bucket == _entries.end())
+                return;
+            auto &entries = bucket->second;
+            std::erase_if(entries, [this, geometry, mesh](const Entry &entry)
+            {
+                if (entry._geometry.size() != geometry.size()
+                    || std::memcmp(entry._geometry.data(), geometry.data(), geometry.size()) != 0 || entry._mesh.lock().get() != mesh)
+                    return false;
+                _payload_bytes -= entry._geometry.size();
+                return true;
+            });
+            if (entries.empty())
+                _entries.erase(bucket);
         }
 
         void Store(std::span<const unsigned char> geometry, const std::shared_ptr<Render::Mesh>& mesh,

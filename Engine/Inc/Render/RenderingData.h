@@ -7,26 +7,37 @@
 #include "Framework/Core/Containers/Map.h"
 #include "Framework/Core/Containers/Array.h"
 #include "Framework/Math/Geometry.h"
+#include "Framework/Math/Guid.h"
 #include "Terrain/TerrainRuntime.h"
 #include "Render/DrawSubmission.h"
-#include "Texture.h"
+#include "Render/CullingTypes.h"
+#include "Render/RenderFrameContext.h"
+#include "Render/TextureTypes.h"
 #include "PostprocessSettings.h"
 #include "SphericalHarmonics.h"
 #include "RenderGraph/RenderGraphFwd.h"
 #include "generated/RenderingData.gen.h"
 
-namespace Ailu::RHI::DX12
+namespace Ailu
 {
-    class D3DContext;
-}
-
-namespace Ailu::SceneManagement
-{
-    class Scene;
+    namespace RHI
+    {
+        namespace DX12
+        {
+            class D3DContext;
+        }
+    }
+    namespace SceneManagement
+    {
+        class Scene;
+    }
 }
 
 namespace Ailu::Render
 {
+    class Texture;
+    class Texture2D;
+    class RenderTexture;
     class ConstantBuffer;
     class GPUBuffer;
     class TerrainRenderer;
@@ -114,7 +125,6 @@ namespace Ailu::Render
         u32 _entity = 0u;
     };
 
-    using CullResult = Map<u32, Vector<RenderableObjectData>>;
 
     enum class ERenderPurpose : u8
     {
@@ -372,18 +382,6 @@ struct ResolvedRenderViewConfig
         const Vector<TerrainRenderInstance> *_terrains = nullptr;
         const Vector<MaterialData> *_material_data = nullptr;
         u64 _frame_index = 0u;
-    };
-
-    class FrameResource;
-    class FrameAllocator;
-
-    struct RenderFrameContext
-    {
-        u64 _frame_index = 0u;
-        FrameResource *_frame_resource = nullptr;
-        u32 _frame_slot = 0u;
-        FrameAllocator *_frame_allocator = nullptr;
-        u64 _slot_epoch = 0u;
     };
 
     // Camera, cull and shadow borrows remain valid through synchronous Graph recording/execution only.

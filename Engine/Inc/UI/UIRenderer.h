@@ -1,4 +1,4 @@
-﻿//
+//
 // Created by 22292 on 2024/10/29.
 //
 
@@ -12,9 +12,9 @@
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Core/Containers/Map.h"
 #include "Framework/Core/Containers/Array.h"
-#include "DrawerBlock.h"
-#include "Render/Texture.h"
-#include "Render/FrameResource.h"
+#include "Render/TextureTypes.h"
+#include "Render/CoreType.h"
+#include "Render/FrameResourceConstants.h"
 #include "Style/UIStyleBasic.h"
 #include "Style/UIStyles.h"
 #include <functional>
@@ -25,6 +25,20 @@
 namespace Ailu
 {
     class Window;
+    namespace Render
+    {
+        class Texture;
+        class RenderTexture;
+        class Material;
+        class VertexBuffer;
+        class IndexBuffer;
+        class ConstantBuffer;
+        class CommandBuffer;
+        class ComputeShader;
+        struct Font;
+        struct TextLayoutResult;
+    }
+
     using Render::RTHandle;
     using Render::RenderTexture;
     using Render::Material;
@@ -33,18 +47,12 @@ namespace Ailu
     using Render::ConstantBuffer;
     using Render::CommandBuffer;
 
-    namespace Render
-    {
-        class ComputeShader;
-        struct Font;
-        struct TextLayoutResult;
-    };
-
     namespace UI
     {
         class Widget;
         class UIElement;
         class TextRenderer;
+        struct DrawerBlock;
 
         struct ImageDrawOptions
         {
@@ -222,19 +230,19 @@ namespace Ailu
             f32 _current_opacity = 1.0f;
             Ref<ConstantBuffer> _obj_cb;
             Scope<TextRenderer> _text_renderer;
-            Array<Vector<DrawerBlock *>, Render::FrameResourceManager::kFrameResourceSlotCount> _drawer_blocks;
-            Array<HashMap<Window *, Vector<DrawerBlock *>>, Render::FrameResourceManager::kFrameResourceSlotCount>
+            Array<Vector<DrawerBlock *>, Render::FrameConstants::kFrameResourceSlotCount> _drawer_blocks;
+            Array<HashMap<Window *, Vector<DrawerBlock *>>, Render::FrameConstants::kFrameResourceSlotCount>
                     _window_drawer_blocks;
             struct WidgetDrawerBlocks
             {
                 Widget *_widget = nullptr;
                 Vector<DrawerBlock *> _cpu_blocks = {};
-                Array<Vector<DrawerBlock *>, Render::FrameResourceManager::kFrameResourceSlotCount> _blocks = {};
-                Array<u64, Render::FrameResourceManager::kFrameResourceSlotCount> _gpu_revisions = {};
+                Array<Vector<DrawerBlock *>, Render::FrameConstants::kFrameResourceSlotCount> _blocks = {};
+                Array<u64, Render::FrameConstants::kFrameResourceSlotCount> _gpu_revisions = {};
                 u64 _build_revision = 0u;
                 bool _cache_built = false;
-                Array<DrawerBlock *, Render::FrameResourceManager::kFrameResourceSlotCount> _texture_cache_quads = {};
-                Array<Vector4f, Render::FrameResourceManager::kFrameResourceSlotCount> _texture_cache_quad_rects = {};
+                Array<DrawerBlock *, Render::FrameConstants::kFrameResourceSlotCount> _texture_cache_quads = {};
+                Array<Vector4f, Render::FrameConstants::kFrameResourceSlotCount> _texture_cache_quad_rects = {};
                 bool _texture_cache_valid = false;
                 u64 _texture_cache_upload_revision = 0u;
             };
@@ -244,7 +252,7 @@ namespace Ailu
             Matrix4x4f _window_draw_transform = Matrix4x4f::Identity();
             u32 _window_draw_group = 0u;
             DrawerBlock *_text_block;
-            Array<Vector<DrawerBlock *>, Render::FrameResourceManager::kFrameResourceSlotCount> _popup_backdrop_blocks;
+            Array<Vector<DrawerBlock *>, Render::FrameConstants::kFrameResourceSlotCount> _popup_backdrop_blocks;
             u32 _popup_backdrop_block_index = 0u;
             //暂时每个widget独立一个block,0保留为全局绘制
             u16 _cur_widget_index = 0u;

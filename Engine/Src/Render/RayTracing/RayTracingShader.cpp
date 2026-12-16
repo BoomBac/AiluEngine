@@ -1,6 +1,14 @@
+#include "Framework/Common/Log.h"
+#include <set>
+#include "Framework/Common/StringUtils.h"
+#include "Framework/Common/StringConversion.h"
+#include "Render/ShaderBindingLayout.h"
+#include "Render/ShaderNameRegistry.h"
+#include "Render/RenderTexturePool.h"
 #include "Render/ShaderArtifactCache.h"
 #include "Render/RayTracing/RayTracingShader.h"
 #include "Render/Buffer.h"
+#include "Render/MaterialDrawState.h"
 #include "Render/FrameResource.h"
 #include "Render/CoreType.h"
 #include "Render/RayTracing/RayTracingScene.h"
@@ -9,10 +17,37 @@
 #include "RHI/DX12/RayTracing/D3DRayTracingShader.h"
 #include "RHI/DX12/D3DShaderCompiler.h"
 #include "Framework/Common/AssetSystem.h"
+#include "Assets/AssetStorage.h"
 #include "pch.h"
+#include <stdexcept>
 
 namespace Ailu::Render
 {
+    void RayTracingShader::SetGlobalBuffer(const String &name, ConstantBuffer *buffer)
+    {
+        s_global_res_registry.SetBuffer(ShaderPropertyRegistry::Get().Intern(name), buffer);
+    }
+
+    void RayTracingShader::SetGlobalBuffer(const String &name, GPUBuffer *buffer)
+    {
+        s_global_res_registry.SetBuffer(ShaderPropertyRegistry::Get().Intern(name), buffer);
+    }
+
+    void RayTracingShader::SetGlobalTexture(const String &name, Texture *texture)
+    {
+        s_global_res_registry.SetTexture(ShaderPropertyRegistry::Get().Intern(name), texture);
+    }
+
+    void RayTracingShader::SetGlobalFloat(const String &name, f32 value)
+    {
+        s_global_floats[ShaderPropertyRegistry::Get().Intern(name)] = value;
+    }
+
+    void RayTracingShader::SetGlobalInt(const String &name, i32 value)
+    {
+        s_global_ints[ShaderPropertyRegistry::Get().Intern(name)] = value;
+    }
+
     CpuPayloadUsage RayTracingShader::GetCpuPayloadUsage() const
     {
         auto usage = CpuPayloadUsage::Known("CPU constant arrays/source path; excludes reflection/keywords, referenced resources and GPU shader tables");

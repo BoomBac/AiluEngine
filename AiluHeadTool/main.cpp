@@ -147,6 +147,7 @@ uint32_t calc_file_murmur3(const std::filesystem::path &path)
 
 int main(int argc, char **argv)
 {
+    constexpr char kGeneratedOutputVersion[] = "script-binding-complete-types-v4-reflection-access-v5";
     bool is_debug = false, is_rebuild_all = false;
     for (int i = 1; i < argc; ++i)
     {
@@ -187,6 +188,18 @@ int main(int argc, char **argv)
     auto config_dir = tool_dir / "aht.ini";
     auto cache_dir = tool_dir / "cache.txt";
     auto class_ns_path = tool_dir / "class_ns_map.txt";
+    auto generated_output_version_path = tool_dir / "generated-output-version.txt";
+    std::string generated_output_version;
+    if (fs::exists(generated_output_version_path))
+    {
+        std::ifstream version_file(generated_output_version_path.string());
+        std::getline(version_file, generated_output_version);
+    }
+    if (generated_output_version != kGeneratedOutputVersion)
+    {
+        std::cout << "AHT generated output version changed; rebuilding reflected outputs" << std::endl;
+        is_rebuild_all = true;
+    }
     Config config;
     LoadConfig(config_dir, config);
     map<string, uint32_t> cache_file_hashes;
@@ -293,6 +306,15 @@ int main(int argc, char **argv)
     // Workspace declarations also depend on manual binding emitters, even when no Script header hash changed.
     aht.GenerateLuaWorkspaceDeclarations(proj_dir);
     aht.SaveLog(tool_dir);
+    std::ofstream generated_output_version_file(generated_output_version_path.string());
+    if (generated_output_version_file.is_open())
+    {
+        generated_output_version_file << kGeneratedOutputVersion << std::endl;
+    }
+    else
+    {
+        std::cerr << "AHT: Unable to update generated output version: " << generated_output_version_path << std::endl;
+    }
     timer.stop();
     cout << "AiluHeadTool end after " << timer.ElapsedSeconds() << " sec..." << endl;
     return 0;

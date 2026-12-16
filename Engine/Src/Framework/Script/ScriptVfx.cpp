@@ -1,7 +1,7 @@
 #include "Framework/Script/ScriptVfx.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Script/ScriptEntity.h"
-#include "Scene/Component.h"
+#include "Scene/Components/VfxComponents.h"
 #include "Scene/Scene.h"
 #include "Vfx/VfxSystem.h"
 #include <cctype>

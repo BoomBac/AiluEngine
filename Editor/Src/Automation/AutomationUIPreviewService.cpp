@@ -1,4 +1,8 @@
 #include "Automation/AutomationUIPreviewService.h"
+#include "Render/Texture.h"
+#include "Objects/Object.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetEditor.h"
 #include "Automation/AutomationUIService.h"
 #include "Automation/AutomationJson.h"
 #include "EditorApp.h"

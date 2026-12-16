@@ -1,5 +1,23 @@
 # Asset System Architecture
 
+## External texture preparation
+
+AssetLoader owns external texture preparation tickets in its existing Impl/TaskGroup. Requests copy native path, import settings,
+expected source SHA-256 and mount epoch; CPU workers acquire stable read leases, check source proof and return immutable TextureArtifact data.
+They never create GPU resources or capture Plugin objects. Admission limits running tasks to four and estimated retained workspace to 256 MiB;
+a known larger request can run alone up to 2 GiB. Ready artifacts retain their reservation until release/cancel. Estimates do not bound codec internals
+or caller-owned copies retained after Release. Unmount/shutdown cancel and drain worker ownership before teardown.
+
+DecodeExternalPreview creates a separate bounded image before mip generation; Live Link Preview requests a longest edge of 512 pixels.
+DecodeExternal retains full-source behavior. The Plugin creates/uploads resources on the owner thread, checks readiness and publishes
+revision-checked snapshots under the same GUID for refinement. Material consumers are explicitly replaced after publication.
+Refined Material copies use Engine's CreateInstance so their shared ownership control blocks remain callable after Plugin DLL unload.
+Preview-only deferred assets and failed refinement block explicit saving of originals. Present progress after geometry readiness is a
+scheduling signal, not proof of SceneView pixel correctness or earliest visible frame.
+The Plugin retains a weak preview snapshot in pending metadata until all material consumers are replaced. Save guards match actual
+Scene material texture pointers against these snapshots, including snapshots no longer current in Registry after partial publication.
+Commit marking retains records referenced by these old consumers; unused superseded records do not block readiness or saving.
+
 ## Purpose
 
 本文档描述 AiluEngine 当前 asset/resource 系统的所有权和接口。
@@ -40,16 +58,28 @@ Consumers
 
 `AssetSystem` 横跨这些层次，当前作为 orchestration facade 存在。
 
-`AssetSystem.h` 对 Scene、Font、SkeletonAsset 和 DerivedDataCache 等实现类型使用前向声明；需要完整类型或文件操作的调用端自行包含对应头。
-ImportSetting 的公开默认参数仍通过 `IParser.h` 暴露，后者依旧带入 Mesh/Texture 定义，因此该头尚不是完全轻量或 SDK-free 的资产接口。
+`AssetSystem.h` 只暴露公共契约和类型化薄模板，具体 Database、Registry、Storage、Editor、Loader 及 ImportSetting 使用前向声明。
+Handle、发布事件、加载请求、Catalog 与 Storage 值类型分别位于 `AssetHandle.h`、`AssetPublicationTypes.h`、`AssetLoadTypes.h`、
+`AssetCatalogTypes.h` 和 `AssetStorageTypes.h`；原子系统头继续包含这些契约，保留原有类型与回调别名。
+`AssetRef.h` 依赖 Handle/Residency，不再引入 Registry 实现。`AssetRegistryLifetime.h` 单独提供既有 read gate、owner 与 acquire epoch 合同，
+Material 的 inline 版本检查使用该合同；Handle 释放与 Registry shutdown 协议不变。需要具体子系统操作、ImportSetting、Mesh/Texture 等完整定义的消费者自行包含对应头。
+AssetCommon/Artifact 保留既有公共值及 handler 契约，不再通过 Facade 传递 IParser；它仍是 Engine 接口，并非独立的二进制 SDK 契约。
 这些头依赖约束不赋予调用者修改 Catalog、runtime 对象或图形状态的权限。
+
+Facade 的实例状态由一个地址稳定的 `Scope<Impl>` 持有，完整定义位于私有 `Engine/Src/Assets/AssetSystemImpl.h`。
+Impl 按原顺序内嵌 Database、Registry、Storage、Editor，并持有原 `Scope<AssetLoader>`，其余私有队列、容器和状态也位于 Impl。
+只有 Facade、既有 Loader/Editor 协作实现与白盒测试访问入口包含该私有头。析构先停止、排空并释放 Loader，再清理 resolver/singleton，
+最后按原声明逆序销毁 Impl 状态。Handle/Ref 的字段、Registry weak lifetime 和 Resolve 路径不经过 Facade/Impl。
 
 ## Asset document
 
 Terrain CPU snapshots and immutable native payloads use the same Catalog/Registry/loader/authoring path; see [terrain.md](terrain.md).
 Layer textures remain typed OnDemand package dependencies so CPU-only terrain loading does not create graphics resources.
 
-Asset document 是可持久化的资产描述。
+Asset document 是可持久化的资产描述。导入配置由 `Framework/Interface/ImportSettings.h` 定义，不需要完整 parser 或资源类。
+Scene streaming 的共享值合同位于 `Scene/SceneStreamingTypes.h`；其序列化实现在 `SceneStreamingTypes.cpp`，其余文档非模板序列化实现在
+`AssetDocument.cpp`。光源文档的 ApplyTo/ApplyLightTo/CaptureFrom 同样位于该 CPP，完整 Enum/StaticEnum 实现依赖不再由文档头直接传播；
+字段、schema 版本与旧光源迁移顺序不变。文档头不再包含 JsonArchive/SerializeSpecializations/Type，直接使用这些设施的消费者需包含实际头。
 
 典型内容包括：
 
@@ -278,6 +308,10 @@ Loader 等这些具体资源 `IsReady()` 后，才通过 M2 `CommitCandidate` �
 GPU 未完成时只等待资源 `CreationFence()` 指明的实际 submitted fence，不调用逐资产 `WaitForGpu`，也不等待未提交的本帧 fence。
 阻塞 pump 拒绝 integration、通知或 loader tick 重入。CPU render-reader join、上传提交与 GPU fence 完成是不同边界。
 
+导入 Texture2D 以自身持有的 imported byte vector 和显式 mip ranges 作为唯一 CPU/upload backing，释放构造阶段的空白 mip shadow。
+`GetPixelData`、CPU sampling、允许的未压缩写操作和 region 更新均访问该 backing，ReCreate 保留它；`readable=false` 不意味着异步 Apply 后立即丢弃源字节。
+已排队的完整上传保留 Texture owner，backend 录制时将源字节复制到独立 UPLOAD 资源；该 native staging 随录制命令的实际 fence 完成而释放。
+
 Mount 在替换 DDC 前 drain 后台任务；Unmount 取消 project 请求并排空 worker 后才撤除 project 元数据/Storage，保留内置域。
 Shutdown 拒绝新请求、取消等待者及后续通知、drain CPU 准备并丢弃失效 completion，然后沿现有 runtime render/fence 顺序释放 Registry/Storage。
 文件监视事件在 owner 消费；非 resident 源变更失效依赖完整性、错误状态及 artifact，不主动加载全工程。
@@ -335,6 +369,67 @@ existing document's declared GUID/type/child identities without loading its payl
 Handler Save receives a const exact snapshot and returns serialized bytes/dependencies plus any concrete Mesh sidecar; AssetEditor stages document, sidecar
 and database writes and restores exact prior bytes on failure. Multi-output import retains its explicit partial-output diagnostics; these operations do not
 promise crash-atomic transactions across arbitrary filesystem files.
+
+AssetEditor 按挂载域维护顶层 persisted-index proof，区分 Catalog/Create-only 记录和已同时具有 durable document/index 的身份。
+proof 只保存 GUID、规范 URI、type 及 document/database 文件身份；load 和成功文件事务确认后安装，mount/reset、普通外部文件变更、
+删除或回滚时保守失效。文档 Header 的 format/GUID/type 与读前后 fingerprint 必须匹配，不能仅凭文件存在或 dirty 状态确认。
+文件身份查询使用 Windows volume/file ID、size 和 write time；这不是内容安全哈希，不承诺检测保留全部元数据的恶意篡改。
+当 proof 可信且索引身份不变时，SaveCandidate 省去 DB 备份、序列化及替换；正文、sidecar、依赖、Residency、保存修订和发布仍正常执行。
+Create-only 行即使被一次 whole-index SaveDatabase 顺带写入，也不会自动获得 durable proof。证明维护失败只使下一次保守重写，
+不把已经完成的保存变为业务失败。索引尚在文件事务中时只暂存下一份 proof，成功发布后安装，失败不会留下 speculative proof。
+
+### 延迟发布与显式保存
+
+`AssetEditor::CreateDeferred` 为顶层 Mesh、Material 和 Texture2D 注册内存版本。它复用创建路径的 URI、类型和 revision 检查，
+使用调用者提供的依赖构建 Registry residency，发布 GUID 和 snapshot，并标记编辑状态。此路径不调用 handler Save，不生成资产 JSON 或
+Mesh 的 `.almesh`。包含嵌入子资产的 Mesh 不支持此路径。调用者必须提供完整依赖，尤其是 Material 的 shader 和纹理。
+
+新 deferred owner 不进入其它资产保存时写出的索引。显式保存成功后，正文和索引按正常保存事务提交，并清除 deferred 状态。
+更新已保存的 owner 时，磁盘文档在显式保存前保留旧版本。内存版本由 Registry、消费者 pin 和 dirty residency 保持，
+不能将其视为已持久化。常规 Finalize 跳过 deferred Material。
+
+对于外部源，调用者在创建时提供源路径、逻辑 source reference、导入设置和预期 SHA-256。路径与 hash 由 AssetEditor 随 deferred owner
+保存，导入设置由既有设置存储复制。显式 `Save(Guid)` 使用该信息走同 GUID 的覆盖保存，复制前验证源内容；源丢失或变化时保存失败，
+保留待保存状态。来源文件需要在保存前保持可读且内容一致。普通显式创建保存仍可按既有合同提供外部源。
+
+PrepareSave 从实际文档提取 runtime required 引用，发现其它 deferred owner 时拒绝保存并提示先保存依赖。Build-only 引用不触发该限制。
+Scene 检查实际组件字段，忽略可能过期的旧 header 依赖。调用者应先保存纹理，再保存材质及引用它们的资产；保存 Scene 前也须完成这些资产。
+`SaveAllDirty` 不保证依赖排序，失败后可按依赖顺序重试。
+
+`DiscardDeferred` 仅允许移除从未保存的新 owner，要求当前 revision 匹配且没有消费者或依赖 pin。调用方须先释放相关引用。
+该操作在允许的渲染边界内注销内存身份，清除 deferred 来源与状态，且不写磁盘。已持久化 owner、存在子资产或版本变化时拒绝丢弃。
+项目卸载和 Registry 清理同时清除 deferred 状态。
+
+`CreateAndSaveBatch` 是同一 owner 稳定点内完成的 project authoring API，不跨 Tick 持有开放事务。初版支持顶层 Texture2D、Material 和无子资产的
+procedural Mesh；依赖必须已在批次外 durable 且 published。其它类型继续使用单项入口。请求中的 import setting 同步复制，调用者持有 runtime Object。
+默认最多32项/64MiB prepared bytes，配置硬上限128项/256MiB；显式 oversize-single 只允许一项并保留完整保存流程。
+这个 cap 统计序列化正文、sidecar、源文件和索引准备量，不是调用者已解码纹理或总 CPU/GPU 内存上限。
+
+单项和批量共用 PrepareCreate/PrepareSave/PersistPreparedSave/PublishPreparedSave。批次先完成文件准备和完整 pending index，再按请求顺序提交各 owner，
+最后通知真实成功的组。所有更新已有可信索引时，DB journal 项只读验证原内容，不备份、序列化或重写 DB；新增身份合并为一次 whole-index 提交。
+发布失败保留成功前缀，恢复后缀及必要的 prefix index；恢复或 cleanup 不完整返回明确 incomplete，并阻止后续持久化/发布，直到受控恢复成功。
+prefix 事件由该次 API 收尾发送一次，显式恢复不重放；MarkModified 仍记录真实的未保存变化。
+
+批次使用数据库旁的 `.asset-batch-journal.json`，在目标修改之前完成并验证备份及清单，记录受限 owned 路径、旧/新 SHA-256、size、存在性和索引角色。
+LoadAssetDB 在读索引前恢复：新 owner 对最终 commit marker 前的批次恢复旧文件/索引；marker 后验证已提交结果并完成 cleanup。
+同 owner 的失败恢复保留已发布 prefix。未知内容、缺失必要备份、目录/reparse/路径冲突使加载/恢复失败，不带病加载项目索引。
+批次路径按 Windows case-insensitive key 去重；当前 owned 路径显式拒绝带 `~` 的8.3别名形式，不扩大为通用文件系统事务服务。
+该契约覆盖进程中断恢复，不承诺任意断电原子性；初始清单前备份准备、原子替换内部 pending 等窗口仍可能留下 orphan，恢复不通配清理其它文件。
+写入沿用现有 atomic helper 的 stream flush/close 与文件替换合同，不额外逐文件调用 FlushFileBuffers，不把 OS 已完成的写入宣称为断电持久化。
+每次 batch/recovery 持有自己的 CryptoProvider 和有界文件 hash proof；首次读取完整 SHA-256，后续只在文件 volume/ID/size/write-time 不变时复用。
+proof 只适用于本地固定 NTFS/ReFS，按目录/真实卷身份缓存资格；不支持或校验失败时重新完整读取。新 recovery 不继承旧 proof，仍拒绝未知字节。
+
+`_external_source_path` 的复制由资产层拥有，保存到源命名目录内的稳定不可变 locator。文件名使用短 ASCII 前缀、SHA-256 前128bit、size 和原扩展，
+但身份验证仍使用完整 SHA-256，既存目标还必须逐字节相同；碰撞失败，不覆盖未知 shared source。成功文档保存实际 source URI，调用者不假定 seed URI
+就是目标文件；procedural Mesh 仍使用其正常 `.almesh` sidecar。新源属于批次恢复清单，复用源不被替换；正常成功时 source/document/sidecar 的 self-write 由现有 watcher acknowledgement 处理。
+`CreateAndSave(const AssetCreateRequest&)` 共用相同 immutable source preparation/copy，随后执行原 SaveCandidate 文件事务；失败可以保留完整但未引用的源，
+不覆盖或删除共享源，也不获得 full batch 的多文件进程中断恢复承诺。`CreateAndSaveSequential` 在一个同步调用内执行最多32个相同的普通单项事务，
+每项仍执行 recovery、revision/source 检查、完整文件保存和即时通知；失败停止，保留真实成功前缀，未尝试后缀不改动。它不合并索引、不新增 group journal，
+也不提供 group rollback/crash atomicity。仅该调用内共享懒创建的 CryptoProvider 和本地卷/目录资格；每项开始清除文件 digest proof，
+因此前项通知修改源内容后，后项仍完整读取 SHA-256；不跨调用/FullSync 保留缓存。单项接口使用同一实现及独立 context。
+Live Link 自然材质/World 小组默认通过此 sequential 入口保存，`AILU_BLENDER_SOURCE_GROUP=single` 选择同 binary 的独立单项对照，保留相同安全验证与顺序；
+`live_link.source_group_sequential` / `live_link.source_group_individual` 记录实际分支，原 single 成功/失败计数只包含实际尝试项。
+只有达到32项或显式设置 `AILU_BLENDER_ASSET_BATCH=force` 才使用完整 batch journal。force 用于独立正确性验收，不混入默认性能数据。
 
 An edit session retains GUID, source snapshot, independent working candidate, child candidates and separate editing/published/generation versions. Supported
 payloads are cloned; publication clones the working candidate again so UI working pointers stay stable and never alias published current. Atlas children are
@@ -909,3 +1004,28 @@ This does not relax general package path checks or the strict dynamic dependency
 Streaming Editor and Automation consume the existing SceneMgr coordinator and AssetSystem diagnostics. Scene group snapshots contain values and GUIDs, with no persistent asset Ref/pin acquired for inspection. Scene-local loaded dependency counts do not represent asset-global resident bytes or native retirement. Manual scene demand does not force Evict or bypass another consumer's residency; releasing a panel or Automation request simply releases that owner's scheduler token. Build closure still scans the complete SceneAssetDocument, including unloaded groups, independent of runtime demand.
 
 Scene default policy, named configuration groups and root exceptions are persisted in that same SceneAssetDocument. Configuration-group GUIDs identify authored policy collections, not AssetRefs or new resource owners. Multiple roots sharing a configuration group retain independent atomic bounds and demand. Metadata views report effective policy provenance without resolving assets. Enabling or rebaking Distance authoring may require existing mesh bounds through the shared capture path; invalid required bounds remain validation failures.
+
+## Asset document compilation boundaries
+
+`Assets/AssetDocumentHeader.h` owns the shared reflected header and header-only loading declaration. It depends on
+`Assets/AssetDependency.h` and core value contracts; Object-derived `AssetHeaderProbeDocument` belongs to its separate header.
+Audio, Terrain, Widget and Vfx documents include this shared header without loading scene and animation documents.
+
+`Assets/AssetDependency.h` owns EAssetDependencyType, AssetDependency and the existing serialized document version constant.
+AssetCommon re-exports that contract while retaining domain, dependency-origin and handler/load/save orchestration values.
+`Assets/AssetLoadResultTypes.h` owns SubAssetLoadResult; `Assets/AssetEditSession.h` owns AssetEditSession and AssetEditPublication.
+The session contract includes complete residency-pin and child-candidate values without Database, Registry or import-setting implementations.
+AssetEditor re-exports the session contract. Consumers that invoke authoring APIs still include AssetEditor directly; a shared session
+keeps its existing snapshot/working references, pin lifetime, member order and revision/generation semantics.
+
+The original AssetDocument.h remains a compatibility aggregate. Reflected definitions live once in
+`Assets/Documents/{Shader,Texture,Mesh,Material,Animation,Sprite,Input,Graph,Probe,Scene}Documents.h`; ShaderDocuments
+also owns ScriptAssetDocument. MeshDocuments includes SkeletonJointDocument/SkeletonAssetDocument. SceneDocuments
+retains complete component, physics, prefab-instance and streaming values required by its by-value schema.
+PrefabAssetDocument includes SceneDocuments for its stored SceneEntityDocument; SceneDocuments only forward-declares
+PrefabAssetDocument in validation signatures, so the two owning headers do not form a cycle.
+
+Types, reflected field order, metadata, defaults, document versions and custom serializers are unchanged by this split.
+AssetDocument.cpp implements the existing scene/animation custom serializers, and real cross-family handlers can use
+the compatibility aggregate. New generated pairs are produced by AiluHeadTool, which also retires the aggregate's
+previous definitions through its same-stem final generated include.

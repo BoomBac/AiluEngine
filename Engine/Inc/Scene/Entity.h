@@ -2,7 +2,7 @@
 #ifndef __ENTITY_H__
 #define __ENTITY_H__
 
-#include "FrameWork/Math/Random.hpp"
+#include "Scene/EntityTypes.h"
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/String.h"
 #include "Framework/Core/Containers/Vector.h"
@@ -12,9 +12,8 @@
 #include "Framework/Core/Containers/Map.h"
 #include "Framework/Common/Assert.h"
 #include "Framework/Common/CpuPayload.h"
-#include <array>
 #include <bitset>
-#include <ranges>
+#include <span>
 #include <set>
 #include <unordered_map>
 #include <functional>
@@ -26,18 +25,6 @@ namespace Ailu
     //https://skypjack.github.io/2019-06-25-ecs-baf-part-4/
     namespace ECS
     {
-        using Entity = u64;
-        using ComponentTypeId = u32;
-        struct CHierarchy;
-        static const Entity kInvalidEntity = 0u;
-        static const u32 kMaxEntityCapacity = 1'000'000u;
-
-        // --- Entity Handle helpers (index + generation packed in u64) ---
-        // Bits 0–31 = index, Bits 32–63 = generation
-        inline u32 EntityIndex(Entity e) { return static_cast<u32>(e & 0xFFFFFFFFull); }
-        inline u32 EntityGeneration(Entity e) { return static_cast<u32>((e >> 32) & 0xFFFFFFFFull); }
-        inline Entity MakeEntity(u32 index, u32 generation) { return (static_cast<u64>(generation) << 32) | index; }
-
         // --- Type ID for systems (separate from ComponentTypeId in Component.h) ---
         using SystemTypeId = u32;
         enum class ESystemPhase : u8
@@ -159,8 +146,8 @@ public:                                                                   \
             template<typename T>
             T *GetSystem();
 
-            auto SystemView() { return std::views::all(_systems); }
-            auto SystemView() const { return std::views::all(_systems); }
+            std::span<Ref<System>> SystemView() { return {_systems.data(), _systems.size()}; }
+            std::span<const Ref<System>> SystemView() const { return {_systems.data(), _systems.size()}; }
 
             template<typename T, typename... Args>
             T &AddComponent(Entity entity, Args &&...args);

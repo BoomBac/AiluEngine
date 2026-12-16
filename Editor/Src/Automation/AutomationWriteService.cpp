@@ -1,4 +1,5 @@
-#include "Assets/AssetDocument.h"
+#include "Assets/Documents/SceneDocuments.h"
+#include "Assets/AssetDatabase.h"
 #include "Automation/AutomationWriteService.h"
 
 #include "Automation/AutomationCommand.h"
@@ -13,6 +14,11 @@
 #include "Render/Mesh.h"
 #include "Assets/PrefabAsset.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Transform.h"
+#include "Framework/Math/Guid.h"
+#include "Scene/Components/MeshComponents.h"
 #include "Assets/WidgetAsset.h"
 
 #include <algorithm>

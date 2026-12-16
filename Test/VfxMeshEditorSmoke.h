@@ -1,6 +1,8 @@
 #pragma once
 
-#include "Assets/AssetDocument.h"
+#include "Assets/AssetDocumentHeader.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetEditor.h"
 #include "Assets/VfxAuthoring.h"
 #include "Automation/AutomationCommand.h"
 #include "Automation/AutomationJson.h"

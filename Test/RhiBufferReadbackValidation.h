@@ -1,3 +1,4 @@
+#include "Render/GpuResourceRegistry.h"
 #pragma once
 
 #include "RhiFramePoolValidation.h"
@@ -9,6 +10,12 @@
 
 namespace Ailu::Tests
 {
+    struct InitialBufferShadowProbe final : Render::GPUBuffer
+    {
+        using GPUBuffer::GPUBuffer;
+        [[nodiscard]] u32 ShadowBytes() const { return _initial_data_size; }
+    };
+
     inline void RunBufferReadbackValidation(const std::filesystem::path &output, u32 iterations)
     {
         using namespace Render;
@@ -148,6 +155,120 @@ namespace Ailu::Tests
             try { base_context.ReadBack(buffer.get(), nullptr, 1u); } catch (const std::invalid_argument &) { ++rejected; }
             try { base_context.ReadBackAsync(buffer.get(), {}); } catch (const std::invalid_argument &) { ++rejected; }
             check(rejected == 4u, "buffer-readback-invalid-inputs-rejected");
+        }
+
+        {
+            // Create two natives in one recording: the initial-copy path must also reset/register generation dedup for the new destination.
+            constexpr u32 kBytes = 3u * 1024u * 1024u;
+            auto &frame_pool = FrameResourceManager::Get();
+            AdvanceStandaloneFrameForValidation(frame_pool);
+            const RHI::BufferDesc desc{kBytes, RHI::EBufferUsage::kCopySource | RHI::EBufferUsage::kCopyDestination, RHI::EMemoryUsage::kGpuOnly};
+            const auto make_words = [](u32 identity)
+            {
+                std::vector<u32> values(kBytes / sizeof(u32));
+                for (u32 index = 0u; index < values.size(); ++index)
+                    values[index] = identity ^ (index * 997u);
+                return values;
+            };
+            const auto first_expected = make_words(0xD3010000u), second_expected = make_words(0xD3020000u), frame_expected = make_words(0xD3030000u);
+            auto first_input = first_expected, second_input = second_expected;
+            auto probe = MakeRef<InitialBufferShadowProbe>(desc);
+            probe->SetData(reinterpret_cast<const u8 *>(first_input.data()), kBytes);
+            check(probe->ShadowBytes() == 0u && probe->CurrentDataVersion()._persistent_upload,
+                  "gpu-only-pre-native-data-has-one-immutable-upload-and-no-heap-shadow");
+            probe.reset();
+            auto versioned = PublishGpuResource(AdoptGpuResource(new D3DGPUBuffer(desc)));
+            auto *native_buffer = static_cast<D3DGPUBuffer *>(versioned.get());
+            const auto creation_revision = versioned->BeginCreation();
+            versioned->SetData(reinterpret_cast<const u8 *>(first_input.data()), kBytes);
+            const auto first_version = versioned->CurrentDataVersion();
+            auto first_owner = first_version.PinUploadOwner();
+            std::fill(first_input.begin(), first_input.end(), 0xDEADBEEFu);
+            auto recording = RHICommandBufferPool::Get("BUFFER initial immutable source and recreate versions");
+            auto *command = static_cast<D3DCommandBuffer *>(recording.get());
+            const RHI::BufferDesc read_desc{kBytes * 6u, RHI::EBufferUsage::kCopyDestination, RHI::EMemoryUsage::kCpuReadback};
+            ComPtr<ID3D12Resource> readback;
+            check(static_cast<bool>(CreateCommittedBuffer(context.GetDevice(), read_desc, readback.GetAddressOf())),
+                  "gpu-only-initial-independent-full-readback-created");
+            command->RetainResource(readback.Get());
+            u32 recorded_copies = 0u;
+            const auto copy_current = [&]
+            {
+                command->RequireState(native_buffer->Resource(), EResourceState::kCopySource);
+                command->NativeCmdList()->CopyBufferRegion(readback.Get(), static_cast<u64>(recorded_copies++) * kBytes,
+                                                           native_buffer->Resource().Get(), 0u, kBytes);
+            };
+            native_buffer->Upload(&base_context, command, nullptr);
+            copy_current(); // Initial v1, without any binding that could repair a missing initial upload.
+            versioned->SetPersistentData(reinterpret_cast<const u8 *>(second_input.data()), kBytes);
+            const auto second_version = versioned->CurrentDataVersion();
+            auto second_owner = second_version.PinUploadOwner();
+            std::fill(second_input.begin(), second_input.end(), 0xBAADF00Du);
+            native_buffer->Upload(&base_context, command, nullptr);
+            copy_current(); // Recreated native must contain v2 even though this list previously cached v1.
+            for (const auto &version : {first_version, second_version, first_version})
+            {
+                command->EnsureBufferVersion(native_buffer, version);
+                copy_current();
+            }
+            auto frame_input = frame_expected;
+            versioned->SetData(reinterpret_cast<const u8 *>(frame_input.data()), kBytes);
+            const auto frame_version = versioned->CurrentDataVersion();
+            std::fill(frame_input.begin(), frame_input.end(), 0xFEEDFACEu);
+            check(!frame_version._persistent_upload, "gpu-only-frame-fixture-captures-current-open-ticket-version");
+            native_buffer->Upload(&base_context, command, nullptr);
+            check(!command->HasBufferVersion(native_buffer), "gpu-only-recreate-does-not-trust-an-ephemeral-frame-source-as-persistent-initial-data");
+            command->EnsureBufferVersion(native_buffer, frame_version);
+            copy_current();
+            const auto upload_stats = command->CaptureUploadStats();
+            check(first_owner && second_owner && first_version._upload._native_page._res != second_version._upload._native_page._res
+                  && recorded_copies == 6u && upload_stats._large_page_capacity_bytes == 0u && upload_stats._retire_page_bytes == 0u,
+                  "gpu-only-create-reuses-version-native-pages-without-a-command-large-staging-copy");
+            command->AddPostSubmitCallback([versioned, creation_revision](u64 fence) { versioned->CompleteCreation(creation_revision, fence); });
+            {
+                QueueGate gate(context.GetDevice(), context.GetValidationQueue());
+                const auto submitted = base_context.ExecuteRHICommandBuffers({recording.get()});
+                first_owner.reset();
+                second_owner.reset();
+                versioned.reset();
+                RHICommandBufferPool::Release(recording);
+                check(base_context.GetFenceValueGPU() < submitted && !gate.Expired(),
+                      "gpu-only-initial-source-owners-released-while-exact-native-copies-remain-in-flight");
+                gate.Release();
+                base_context.WaitForFence(submitted);
+                check(!gate.Expired(), "gpu-only-initial-payload-completed-without-watchdog");
+            }
+            const D3D12_RANGE read{0u, kBytes * 6u}, no_write{};
+            const u32 *mapped = nullptr;
+            check(SUCCEEDED(readback->Map(0u, &read, reinterpret_cast<void **>(const_cast<u32 **>(&mapped)))),
+                  "gpu-only-initial-six-full-payloads-map");
+            std::ofstream payloads(output / "buffer-initial-payloads.csv");
+            payloads << "case,bytes,seed,expected_fnv64,actual_fnv64,first_word,last_word\n";
+            const std::array<u32, 6> identities{0xD3010000u, 0xD3020000u, 0xD3010000u, 0xD3020000u, 0xD3010000u, 0xD3030000u};
+            for (u32 index = 0u; index < identities.size(); ++index)
+            {
+                const auto &expected = identities[index] == 0xD3010000u ? first_expected
+                    : (identities[index] == 0xD3020000u ? second_expected : frame_expected);
+                const auto *actual = mapped + static_cast<size_t>(index) * kBytes / sizeof(u32);
+                check(std::memcmp(actual, expected.data(), kBytes) == 0, "gpu-only-initial-recreate-old-new-old-full-payload-equals-independent-sentinel");
+                const auto hash = [](const void *data)
+                {
+                    const auto *bytes = static_cast<const u8 *>(data);
+                    u64 value = 14695981039346656037ull;
+                    for (u32 byte = 0u; byte < kBytes; ++byte)
+                        value = (value ^ bytes[byte]) * 1099511628211ull;
+                    return value;
+                };
+                payloads << index << ',' << kBytes << ',' << identities[index] << ',' << hash(expected.data()) << ',' << hash(actual)
+                         << ',' << actual[0] << ',' << actual[expected.size() - 1u] << '\n';
+            }
+            readback->Unmap(0u, &no_write);
+            payloads.flush();
+            check(payloads.good(), "gpu-only-initial-full-payload-evidence-written");
+            RHICommandBufferPool::ReleaseCompletedTrackedResources();
+            std::ofstream(output / "buffer-initial-summary.json") << "{\"status\":\"PASS\",\"payload_cases\":" << recorded_copies
+                << ",\"payload_bytes_checked\":" << static_cast<u64>(recorded_copies) * kBytes
+                << ",\"heap_shadow_bytes\":0,\"command_large_staging_bytes\":" << upload_stats._large_page_capacity_bytes << "}\n";
         }
 
         struct Completion

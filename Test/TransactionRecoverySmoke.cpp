@@ -1,4 +1,7 @@
-#include "Assets/AssetDocument.h"
+#include "Assets/Documents/SceneDocuments.h"
+#include "Framework/Math/Guid.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetEditor.h"
 #include "Automation/AutomationAdapter.h"
 #include "Automation/AutomationCommand.h"
 #include "Automation/AutomationContentService.h"
@@ -8,6 +11,7 @@
 #include "Automation/AutomationService.h"
 #include "Automation/AutomationTransaction.h"
 #include "Common/Undo.h"
+#include "Objects/Type.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Log.h"
@@ -17,6 +21,9 @@
 #include "Framework/Script/ScriptSystem.h"
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/LightComponents.h"
+#include "Scene/Components/Physics3DComponents.h"
 
 #include <algorithm>
 #include <filesystem>

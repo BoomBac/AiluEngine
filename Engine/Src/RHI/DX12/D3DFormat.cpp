@@ -1,5 +1,6 @@
 #include "RHI/DX12/D3DFormat.h"
 #include "Render/LegacyFormat.h"
+#include <d3d12.h>
 #include <stdexcept>
 #include <string>
 

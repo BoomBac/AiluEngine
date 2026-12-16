@@ -1,5 +1,6 @@
 #include "Render/RayTracing/RayTracingGeometry.h"
 #include "Render/Mesh.h"
+#include "Render/Buffer.h"
 #include "Render/GraphicsContext.h"
 #include "RHI/DX12/RayTracing/D3DRayTracingGeometry.h"
 #include "Render/CommandBuffer.h"

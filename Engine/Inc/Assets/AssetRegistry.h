@@ -2,6 +2,9 @@
 
 #include "Assets/AssetArtifact.h"
 #include "Assets/AssetCommon.h"
+#include "Assets/AssetHandle.h"
+#include "Assets/AssetRegistryLifetime.h"
+#include "Assets/AssetPublicationTypes.h"
 #include "Assets/AssetResidency.h"
 #include "Framework/Core/Containers/Map.h"
 #include "Framework/Core/Containers/Vector.h"
@@ -10,9 +13,7 @@
 
 #include <atomic>
 #include <functional>
-#include <limits>
 #include <mutex>
-#include <optional>
 #include <span>
 #include <thread>
 
@@ -21,82 +22,6 @@ namespace Ailu
     class Object;
     class Type;
     class AssetRegistry;
-    inline constexpr u32 kInvalidAssetSlotIndex = std::numeric_limits<u32>::max();
-
-    enum class EAssetLoadState : u8 { kUnloaded, kQueued, kLoading, kReady, kReloading, kFailed };
-    enum class EAssetUpdateReason : u8
-    {
-        kInitialLoad, kSourceChanged, kImportSettingChanged, kDependencyChanged, kManualReimport, kArtifactChanged, kEvicted,
-    };
-
-    // Owner-group runtime observations. Unmeasured values remain empty; eviction preserves these until identity removal.
-    struct AssetLoadMetrics
-    {
-        std::optional<EAssetUpdateReason> _last_load_reason;
-        std::optional<f64> _last_load_duration_ms;
-        std::optional<u64> _artifact_hit_count;
-        std::optional<u64> _artifact_miss_count;
-    };
-
-    // Standard allocation is required: escaped handles may outlive the engine allocator and registry.
-    struct AILU_API AssetRegistryLifetime final
-    {
-        [[nodiscard]] u64 PublicationEpoch() const noexcept { return _publication_epoch.load(std::memory_order_acquire); }
-    private:
-        mutable std::mutex _read_gate;
-        AssetRegistry *_owner = nullptr;
-        std::atomic<u64> _publication_epoch{0u};
-        friend class AssetRegistry;
-        friend struct AssetHandleBase;
-    };
-
-    struct AILU_API AssetRegistryReadState
-    {
-        Guid _guid = Guid::EmptyGuid();
-        u64 _revision = 0u;
-        u64 _requested_revision = 0u;
-        u32 _slot_generation = 0u;
-        EAssetLoadState _state = EAssetLoadState::kUnloaded;
-        bool _last_update_failed = false;
-        String _last_error;
-        AssetArtifactKey _artifact_key;
-    };
-
-    struct AILU_API AssetHandleBase
-    {
-        [[nodiscard]] bool IsValid() const;
-        [[nodiscard]] Ref<const Object> Resolve() const;
-        // Thread-safe acquisition does not grant permission to mutate a payload on arbitrary threads.
-        [[nodiscard]] Ref<Object> ResolveMutableSnapshot() const;
-        [[nodiscard]] AssetRegistryReadState ReadState() const;
-        [[nodiscard]] u64 GetRevision() const;
-        u32 _index = kInvalidAssetSlotIndex;
-        u32 _slot_generation = 0u;
-    protected:
-        Weak<AssetRegistryLifetime> _lifetime;
-        friend class AssetRegistry;
-    };
-
-    template<typename T>
-    class AssetHandle final : public AssetHandleBase
-    {
-    public:
-        AssetHandle() = default;
-        explicit AssetHandle(const AssetHandleBase &handle) : AssetHandleBase(handle) {}
-        [[nodiscard]] Ref<const T> Resolve() const { return std::dynamic_pointer_cast<const T>(AssetHandleBase::Resolve()); }
-        [[nodiscard]] Ref<T> ResolveMutableSnapshot() const
-        {
-            return std::dynamic_pointer_cast<T>(AssetHandleBase::ResolveMutableSnapshot());
-        }
-    };
-
-    template<typename T>
-    struct SoftAssetRef
-    {
-        Guid _guid = Guid::EmptyGuid();
-        [[nodiscard]] bool IsAssigned() const { return !_guid.IsEmpty(); }
-    };
-
     struct AILU_API AssetSlot : AssetRegistryReadState
     {
         Ref<Object> _current;
@@ -123,16 +48,6 @@ namespace Ailu
     {
         Guid _guid = Guid::EmptyGuid();
         u64 _revision = 0u;
-    };
-    struct AILU_API AssetPublishedEvent
-    {
-        AssetHandleBase _asset;
-        Guid _guid = Guid::EmptyGuid();
-        EAssetLoadState _state = EAssetLoadState::kUnloaded;
-        u64 _old_revision = 0u;
-        u64 _new_revision = 0u;
-        u64 _batch_revision = 0u;
-        EAssetUpdateReason _reason = EAssetUpdateReason::kInitialLoad;
     };
     struct AILU_API AssetCommitEntry
     {
@@ -166,8 +81,8 @@ namespace Ailu
     class AILU_API AssetRegistry final
     {
     public:
-        using PublishedListener = std::function<void(const AssetPublishedEvent &)>;
-        using PublishedGroupListener = std::function<void(std::span<const AssetPublishedEvent>)>;
+        using PublishedListener = AssetPublishedListener;
+        using PublishedGroupListener = AssetPublishedGroupListener;
         AssetRegistry();
         ~AssetRegistry();
         AssetRegistry(const AssetRegistry &) = delete;

@@ -4,7 +4,9 @@
 #include "Render/Camera.h"
 #include "Render/CommandBuffer.h"
 #include "Render/Material.h"
+#include "Render/Shader.h"
 #include "Render/RenderGraph/RenderGraph.h"
+#include <stdexcept>
 
 namespace Ailu::Render
 {

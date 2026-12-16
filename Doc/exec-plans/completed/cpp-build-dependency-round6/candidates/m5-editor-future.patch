@@ -1,0 +1,11 @@
+diff --git a/Editor/Inc/EditorPch.h b/Editor/Inc/EditorPch.h
+--- a/Editor/Inc/EditorPch.h
++++ b/Editor/Inc/EditorPch.h
+@@ -11,6 +11,7 @@
+ #include <filesystem>
+ #include <format>
+ #include <functional>
++#include <future>
+ #include <map>
+ #include <memory>
+ #include <mutex>

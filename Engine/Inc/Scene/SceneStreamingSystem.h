@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Assets/AssetDocument.h"
+#include "Scene/SceneStreamingTypes.h"
 #include "Assets/AssetLoader.h"
 #include "Assets/AssetReferences.h"
 #include "Assets/AssetRef.h"
@@ -12,6 +12,11 @@
 #include <memory>
 #include <thread>
 #include <unordered_set>
+
+namespace Ailu
+{
+    class SceneAssetDocument;
+}
 
 namespace Ailu::SceneManagement
 {

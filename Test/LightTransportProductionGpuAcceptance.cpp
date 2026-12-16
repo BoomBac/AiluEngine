@@ -1,4 +1,6 @@
+#include "Render/RenderingData.h"
 #include "Framework/Common/Application.h"
+#include "Framework/Common/Window.h"
 #include "Framework/Common/CrashHandler.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/Log.h"
@@ -14,6 +16,9 @@
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/Renderer.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/LightComponents.h"
+#include "Scene/Components/EnvironmentComponents.h"
 
 #include <Windows.h>
 #include <algorithm>

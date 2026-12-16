@@ -1,17 +1,33 @@
+#include <algorithm>
 #include "Scene/PrefabSystem.h"
+#include "Objects/Type.h"
+#include "Assets/Documents/SceneDocuments.h"
 
 #include "Assets/PrefabAsset.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Log.h"
 #include "Render/2D/Sprite.h"
 #include "Render/Material.h"
+#include "Render/Mesh.h"
 #include "Physics/2D/Physics2DComponents.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Scene/Components/CameraComponents.h"
+#include "Scene/Components/LightComponents.h"
+#include "Scene/Components/EnvironmentComponents.h"
+#include "Scene/Components/GIComponents.h"
+#include "Scene/Components/Physics3DComponents.h"
+#include "Scene/Components/ScriptComponents.h"
+#include "Scene/Components/VfxComponents.h"
+#include "Scene/Components/SpriteComponents.h"
 #include "Scene/EntitySerializer.h"
 #include <cmath>
 
 namespace Ailu::SceneManagement
 {
+    using Render::Material;
+    using Render::Mesh;
+
     namespace
     {
         bool HasIdentitySceneRoot(const Scene &scene)

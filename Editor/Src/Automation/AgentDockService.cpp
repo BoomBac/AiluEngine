@@ -2,6 +2,7 @@
 
 #include "Dock/DockManager.h"
 #include "Framework/Common/Application.h"
+#include "Objects/Type.h"
 #include "Widgets/AgentDockWindow.h"
 
 namespace Ailu

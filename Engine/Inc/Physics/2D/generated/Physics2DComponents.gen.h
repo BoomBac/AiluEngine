@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __PHYSICS2DCOMPONENTS_GEN_H__
 //Struct CollisionProfile2D begin...........................
-#define PHYSICS2DCOMPONENTS_GEN_H_50_GENERATED_BODY \
+#define PHYSICS2DCOMPONENTS_GEN_H_52_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_CollisionProfile2D_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -21,7 +21,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ECS::CollisionPr
 //Struct CollisionProfile2D end...........................
 
 //Struct RigidBody2DComponent begin...........................
-#define PHYSICS2DCOMPONENTS_GEN_H_185_GENERATED_BODY \
+#define PHYSICS2DCOMPONENTS_GEN_H_187_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_RigidBody2DComponent_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -37,7 +37,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ECS::RigidBody2D
 //Struct RigidBody2DComponent end...........................
 
 //Struct ColliderShape2D begin...........................
-#define PHYSICS2DCOMPONENTS_GEN_H_207_GENERATED_BODY \
+#define PHYSICS2DCOMPONENTS_GEN_H_209_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ColliderShape2D_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -53,7 +53,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ECS::ColliderSha
 //Struct ColliderShape2D end...........................
 
 //Struct Collider2DComponent begin...........................
-#define PHYSICS2DCOMPONENTS_GEN_H_235_GENERATED_BODY \
+#define PHYSICS2DCOMPONENTS_GEN_H_237_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_Collider2DComponent_Type();\
                                 static const Type* GetPrivateStaticClass();\

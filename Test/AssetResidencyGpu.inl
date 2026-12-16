@@ -1,3 +1,5 @@
+#include "Render/GpuResourceRegistry.h"
+#include "Framework/Common/CpuPayloadContext.h"
 // Included by EngineRuntimeBaseSmoke.cpp after native/runtime declarations.
     void CheckAssetResidencyGpu(Ailu::Application &app, const Ailu::Path &run_root)
     {

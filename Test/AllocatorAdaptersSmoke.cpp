@@ -1,4 +1,5 @@
 // Include lightweight entry points first: they must not depend on Allocator.hpp or CoreMinimal include order.
+#include <limits>
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/LinearMemoryResource.h"
 #include "Framework/Common/ScratchAllocator.h"

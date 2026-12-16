@@ -17,7 +17,7 @@ kernel.SetEvent.argtypes = [wintypes.HANDLE]
 kernel.CloseHandle.argtypes = [wintypes.HANDLE]
 kernel.UnmapViewOfFile.argtypes = [ctypes.c_void_p]
 
-def start_editor(command, cwd, stdout, env, output):
+def start_editor(command, cwd, stdout, env, output, visible=False):
     handles = []
     view = None
     try:
@@ -40,7 +40,7 @@ def start_editor(command, cwd, stdout, env, output):
         ready, data_event = handles[:2]
         startup = subprocess.STARTUPINFO()
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-        startup.wShowWindow = 0
+        startup.wShowWindow = 5 if visible else 0
         process = subprocess.Popen(command, cwd=cwd, stdout=stdout, stderr=subprocess.STDOUT, env=env,
                                    startupinfo=startup, creationflags=subprocess.CREATE_NO_WINDOW)
     except BaseException:

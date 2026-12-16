@@ -1,10 +1,11 @@
-#include "Assets/AssetDocument.h"
+#include "Assets/Documents/SceneDocuments.h"
 #include "Common/CameraControllers.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Math/Transform.h"
 #include "Objects/JsonArchive.h"
 #include "Render/Camera.h"
 #include <Ext/rapidjson/inc/document.h>
+#include <bit>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -23,12 +24,63 @@ static Vector3f ReadVector(const rapidjson::Value& value)
     return Vector3f(value[0].GetFloat(), value[1].GetFloat(), value[2].GetFloat());
 }
 
+static bool ExactRotation(const Quaternion &left, const Quaternion &right)
+{
+    return std::bit_cast<u32>(left.x) == std::bit_cast<u32>(right.x) && std::bit_cast<u32>(left.y) == std::bit_cast<u32>(right.y) &&
+           std::bit_cast<u32>(left.z) == std::bit_cast<u32>(right.z) && std::bit_cast<u32>(left.w) == std::bit_cast<u32>(right.w);
+}
+
+static bool ExactMatrix(const Matrix4x4f &left, const Matrix4x4f &right)
+{
+    for (u32 row = 0u; row < 4u; ++row)
+    {
+        for (u32 column = 0u; column < 4u; ++column)
+        {
+            if (std::bit_cast<u32>(left[row][column]) != std::bit_cast<u32>(right[row][column]))
+                return false;
+        }
+    }
+    return true;
+}
+
+static void CheckStationaryInterpolation()
+{
+    Camera camera;
+    Editor::FirstPersonCameraController controller(&camera);
+    for (const Vector3f &position : {Vector3f(-3.1194806f, 0.15257903f, -0.93133336f), Vector3f(0.33333334f, -7.1111107f, 81.27187f)})
+    {
+        controller.SnapTo(position, -12.0f, 37.0f);
+        const Quaternion rotation = camera.Rotation();
+        const Matrix4x4f view_projection = camera.GetViewProjNoJitter();
+        for (u32 frame_index = 0u; frame_index < 2048u; ++frame_index)
+        {
+            // Include varying fractional weights, zero and one; native frame time changes the weight every frame.
+            const f32 speed = frame_index % 17u == 0u ? 0.0f : frame_index % 19u == 0u ? 1.0f :
+                              std::fmod(static_cast<f32>(frame_index) * 0.37123457f, 1.0f);
+            controller.Interpolate(speed);
+            Require(camera.Position() == position && ExactRotation(camera.Rotation(), rotation), "Stationary interpolation changed the snapped pose");
+            Require(ExactMatrix(camera.GetViewProjNoJitter(), view_projection), "Stationary interpolation changed the stable VP matrix");
+        }
+        controller.SetTargetRotation(Quaternion(-rotation.x, -rotation.y, -rotation.z, -rotation.w), true);
+        controller.Interpolate(0.37123457f);
+        Require(ExactRotation(camera.Rotation(), rotation), "Antipodal equivalent target changed a stationary orientation");
+    }
+    controller.SnapTo(Vector3f::kZero, 0.0f, 0.0f);
+    controller.SetTargetPosition(Vector3f(4.0f, -8.0f, 2.0f), true);
+    controller.SetTargetRotation(0.0f, 90.0f, true);
+    controller.Interpolate(0.25f);
+    Require(camera.Position() == Vector3f(1.0f, -2.0f, 0.5f), "Moving camera no longer uses the requested interpolation weight");
+    Require(camera.Forward().x > 0.0f && camera.Forward().x < 1.0f && camera.Forward().z > 0.0f,
+            "Moving camera rotation no longer interpolates toward its target");
+}
+
 int main(int argc, char** argv)
 {
     LogMgr::Init();
     try
     {
         Require(argc == 2, "Supply BlenderCameraReference.json");
+        CheckStationaryInterpolation();
         std::ifstream file(argv[1]);
         String text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
         rapidjson::Document fixtures;

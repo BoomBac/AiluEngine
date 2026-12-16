@@ -1,8 +1,14 @@
 //
 // Created by 22292 on 2024/10/29.
 //
+#include "Render/ShaderNameRegistry.h"
+#include "Render/RenderTexturePool.h"
 
 #include "Inc/UI/UIRenderer.h"
+#include "UI/DrawerBlock.h"
+#include "Render/Texture.h"
+#include "Render/Buffer.h"
+#include "Render/FrameResource.h"
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/Application.h"
 #include "Render/CommandBuffer.h"
@@ -16,6 +22,7 @@
 #include <Framework/Common/AssetSystem.h>
 #include "Render/Shader.h"
 #include "Render/GraphicsContext.h"
+#include "Objects/Type.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>

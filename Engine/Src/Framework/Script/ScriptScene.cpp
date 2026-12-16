@@ -1,13 +1,16 @@
 #include "Framework/Script/ScriptScene.h"
 
 #include "Assets/PrefabAsset.h"
+#include "Assets/AssetDatabase.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Application.h"
 #include "Vfx/VfxAsset.h"
 #include "Vfx/VfxSystem.h"
 #include <cmath>
 #include <stdexcept>
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/CameraComponents.h"
+#include "Scene/Components/VfxComponents.h"
 #include "Scene/PrefabSystem.h"
 #include "Scene/Scene.h"
 

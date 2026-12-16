@@ -6,6 +6,7 @@
 #include "Framework/Core/String.h"
 #include <cstdint>
 #include <cstring>
+#include "Render/FrameResourceConstants.h"
 #include "generated/RenderConstants.gen.h"
 
 namespace Ailu::Render
@@ -120,7 +121,7 @@ namespace Ailu::Render
 
     namespace RenderConstants
     {
-        constexpr static u8 kFrameCount = 2u;
+        constexpr static u8 kFrameCount = static_cast<u8>(FrameConstants::kFrameCount);
         constexpr static u16 kMaxMaterialDataCount = 512u;
         constexpr static u32 kMaxScenePrimitiveCount = 131072u;
         constexpr static u32 kMaxSoftwareRayTracingPrimitiveCount = 65536u;

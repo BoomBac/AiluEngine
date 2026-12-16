@@ -1,5 +1,10 @@
 #pragma once
 
+#include "Framework/Common/Log.h"
+#include <fstream>
+#include <limits>
+#include <cstring>
+#include "Render/Shader.h"
 #include "FrameResourceValidation.h"
 #include "GraphicsAnalyzerFormatValidation.h"
 #include "Render/Features/MiscPasses.h"

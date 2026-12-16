@@ -3,6 +3,9 @@
 #include "Framework/Common/Application.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "RHI/DX12/D3DContext.h"
+#include "RHI/DX12/D3DPipelineCache.h"
+#include "RHI/DX12/DescriptorManager.h"
+#include "Render/PsoCompiler.h"
 #include "Render/GfxCommand.h"
 #include <chrono>
 #include <cstring>

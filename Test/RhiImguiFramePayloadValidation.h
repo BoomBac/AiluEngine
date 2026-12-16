@@ -1,7 +1,9 @@
+#include "Render/GpuResourceRegistry.h"
 #pragma once
 
 #include "RhiDescriptorImguiValidation.h"
 #include "RhiFramePoolValidation.h"
+#include "RHI/DX12/DescriptorManager.h"
 #if AILU_RHI_VALIDATE_IMGUI
 #include "Framework/ImGui/ImGuiBackendBridge.h"
 #if !defined(IMGUI_DISABLE_DEBUG_TOOLS)

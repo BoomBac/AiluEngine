@@ -5,7 +5,6 @@
 #include "Framework/Math/ALMath.hpp"
 #include "Framework/Math/Transform.h"
 #include "Pose.h"
-#include "Objects/Serialize.h"
 
 namespace Ailu
 {
@@ -18,13 +17,9 @@ namespace Ailu
         HeapVector<u16, EMemoryTag::kResource> _children;
         Matrix4x4f _inv_bind_pos = Matrix4x4f::Identity();
     };
-    Archive &operator>>(Archive &ar, Joint &c);
-    Archive &operator<<(Archive &ar, const Joint &c);
 
     class AILU_API Skeleton
     {
-        friend Archive &operator<<(Archive &ar, const Skeleton &sk);
-        friend Archive &operator>>(Archive &ar, Skeleton &sk);
     public:
         static i32 GetJointIndexByName(const Skeleton &sk, const String &name);
         Skeleton(const String &name);
@@ -55,8 +50,6 @@ namespace Ailu
         HeapVector<Joint, EMemoryTag::kResource> _joints;
         Pose _bind_pose;
     };
-    Archive &operator<<(Archive &ar, const Skeleton &sk);
-    Archive &operator>>(Archive &ar, Skeleton &sk);
 }// namespace Ailu
 
 

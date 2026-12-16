@@ -1,4 +1,6 @@
 #include "Assets/AssetTypeRegistry.h"
+#include "Objects/Object.h"
+#include "Objects/Type.h"
 
 #include "Widgets/AssetBrowserOperations.h"
 

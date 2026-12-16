@@ -5,7 +5,7 @@
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Math/ALMath.hpp"
 #include "Physics/2D/Physics2DComponents.h"
-#include "Scene/Entity.h"
+#include "Scene/EntityTypes.h"
 
 namespace Ailu
 {

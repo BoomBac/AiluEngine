@@ -19,7 +19,7 @@ namespace Ailu::RHI::DX12
     {
     public:
         D3DGPUBuffer(const Render::BufferCreateDesc &desc);
-        D3DGPUBuffer(const RHI::BufferDesc &desc);
+        AILU_API D3DGPUBuffer(const RHI::BufferDesc &desc);
         D3DResource ApplyUploadVersion(const Render::BufferDataVersion &version) const;
 		~D3DGPUBuffer();
 		void Name(const String &name) final;

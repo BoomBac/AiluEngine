@@ -3,7 +3,8 @@
 #include "Framework/Math/MatrixMath.h"
 #include "Framework/Math/Transform.h"
 #include "Render/Camera.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/CameraComponents.h"
 #include "Scene/Scene.h"
 
 namespace Ailu

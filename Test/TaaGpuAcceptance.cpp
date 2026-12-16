@@ -1,5 +1,13 @@
+#include "Render/RenderingData.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Quaternion.h"
+#include "Framework/Math/Color.h"
+#include "Framework/Math/Guid.h"
+#include "Render/Texture.h"
+#include "Render/RenderTexturePool.h"
 #include "AssetSystemTestAccess.h"
 #include "Framework/Common/Application.h"
+#include "Framework/Common/Window.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Render/Features/TemporalAA.h"
 #include <fstream>
@@ -15,6 +23,11 @@
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/Renderer.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/LightComponents.h"
+#include "Scene/Components/EnvironmentComponents.h"
+#include "Scene/Components/GIComponents.h"
+#include "Scene/Components/SpriteComponents.h"
 #include "RHI/DX12/D3DContext.h"
 #include <d3d12sdklayers.h>
 #include <algorithm>

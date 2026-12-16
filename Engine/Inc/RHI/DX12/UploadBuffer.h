@@ -19,7 +19,7 @@ namespace Ailu::RHI::DX12
     using Microsoft::WRL::ComPtr;
 
 #define _2MB 2097152u
-    class UploadBuffer : public Render::GpuResource
+    class AILU_API UploadBuffer : public Render::GpuResource
     {
     public:
         // Use to upload data to the GPU
@@ -55,6 +55,8 @@ namespace Ailu::RHI::DX12
         u64 GetPageSize() const { return m_PageSize; }
         Allocation Allocate(size_t sizeInBytes, size_t alignment);
         void Reset();
+        // Owner must prove completion or explicit abandonment of every consumer; this is not a fence wait.
+        void ReleaseCompletedPages();
         Stats CaptureStats() const;
         Render::NativeHandle NativeResource() final
         {

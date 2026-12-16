@@ -1,3 +1,5 @@
+#include <optional>
+#include "Render/GpuResourceRegistry.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"

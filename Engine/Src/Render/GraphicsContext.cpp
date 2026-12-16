@@ -1,3 +1,6 @@
+#include "Framework/Common/Log.h"
+#include "Render/GpuResourceRegistry.h"
+#include "Render/RenderTexturePool.h"
 #include "pch.h"
 #include "Render/GraphicsContext.h"
 #include "Framework/Common/Allocator.hpp"
@@ -125,6 +128,7 @@ namespace Ailu::Render
         ShutdownCommandWorker();
     }
 
+    void GraphicsContext::ReportDeviceRemoval(const char *operation) { (void) operation; }
     void GraphicsContext::SetSubmissionGpuTimingEnabled(bool enabled) { (void) enabled; }
     void GraphicsContext::CollectSubmissionGpuTimings(bool wait_for_pending) { (void) wait_for_pending; }
 
@@ -593,6 +597,18 @@ namespace Ailu::Render
 
     void GraphicsContext::ExecuteCommandBuffer(Ref<CommandBuffer> &cmd)
     {
+        // Standalone snapshots cannot enter the resource-only Prelude. Select the existing ordered immediate boundary before moving ownership.
+        // Tagged, reserved and terminal-following frame packets still go through Worker admission validation.
+        if (cmd->SubmissionFrameId() == kInvalidRenderingFrameId && IsFrontendOwnerThread() && !HasProducingFrame() &&
+            !cmd->IsResourceUploadOnly())
+        {
+            ExecuteCommandBufferSync(cmd);
+            auto submitted_commands = cmd->TakeCommands();
+            [[maybe_unused]] auto submitted_owners = cmd->TakeResourceOwners();
+            [[maybe_unused]] auto snapshot_allocator = cmd->TakeSnapshotAllocator();
+            CommandPool::Get().DeAllocBatch(std::span<GfxCommand *const>(submitted_commands.data(), submitted_commands.size()));
+            return;
+        }
         SubmitParams params{cmd->Name()};
         params._frame_id = cmd->SubmissionFrameId();
         params._is_render_graph_pass = cmd->IsRenderGraphCommandBuffer();

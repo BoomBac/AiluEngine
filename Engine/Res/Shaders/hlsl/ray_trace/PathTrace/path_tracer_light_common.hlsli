@@ -196,7 +196,7 @@ float3 EvaluateTriangleLightRadiance(SampleLightData light, float2 uv)
         const uint material_index = g_primitive_data[light._instance_index]._material_id;
         const MaterialData material = g_material_buffer[material_index];
         radiance *= SampleMaterialTextureLevel(g_bindless_texture2d[NonUniformResourceIndex(light._emissive_map)],
-            material._emission_sampler, uv, 0.0f, MATERIAL_MANUAL_MIP_BIAS).rgb;
+            material._emission_sampler, ResolveMaterialUV(uv, material._emission_uv, material._uv_transform_mask, 5u), 0.0f, MATERIAL_MANUAL_MIP_BIAS).rgb;
     }
     return radiance;
 }

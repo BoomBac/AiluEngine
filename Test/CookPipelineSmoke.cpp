@@ -2,7 +2,6 @@
 #include "Assets/AnimationClipArtifact.h"
 #include "Assets/MeshArtifact.h"
 #include "Assets/TextureArtifact.h"
-#include "Framework/Common/Utils.h"
 
 #include <algorithm>
 #include <array>

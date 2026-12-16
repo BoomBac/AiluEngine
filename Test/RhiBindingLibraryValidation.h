@@ -1,5 +1,6 @@
 #pragma once
 
+#include <fstream>
 #include "RhiFramePoolValidation.h"
 #include "RHI/DX12/D3DShaderReflectionUtils.h"
 #include "Packages/dxc/inc/dxcapi.h"

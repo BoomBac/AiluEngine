@@ -1,3 +1,4 @@
+#include "Framework/Common/Log.h"
 #include "pch.h"
 #include "Framework/Common/Application.h"
 #include "RHI/DX12/DescriptorManager.h"

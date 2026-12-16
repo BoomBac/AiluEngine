@@ -5,6 +5,7 @@
 #include "Framework/Common/Log.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Render/Texture.h"
+#include "Render/RenderTexturePool.h"
 
 #include <algorithm>
 #include <array>

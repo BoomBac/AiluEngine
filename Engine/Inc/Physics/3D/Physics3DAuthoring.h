@@ -1,10 +1,16 @@
 #pragma once
 
 #include "Physics/3D/Physics3DCharacterTypes.h"
-#include "Scene/Component.h"
+#include "Framework/Math/Vector.hpp"
+#include "Scene/Components/Physics3DComponents.h"
 
 namespace Ailu
 {
+    namespace ECS
+    {
+        class Register;
+    }
+
     struct Physics3DConfigurationDiagnostic
     {
         String _code;
@@ -31,7 +37,7 @@ namespace Ailu
                                                  Physics3DConfigurationDiagnostic &diagnostic, const ECS::CCharacterController3D *candidate = nullptr);
         // Local metres; longest axis when axis=-1. Capsule cylinder covers the full axial bounds (conservative, not optimal).
         // Does not apply Transform scale. Keeps material/layer/trigger values in collider; failure leaves it unchanged.
-        static Physics3DResult FitCollider(const Vector3f &minimum, const Vector3f &maximum, ECS::EColliderType shape, float padding, int axis,
+        static Physics3DResult FitCollider(const Math::Vector3f &minimum, const Math::Vector3f &maximum, ECS::EColliderType shape, float padding, int axis,
                                            ECS::CCollider &collider);
     };
 }// namespace Ailu

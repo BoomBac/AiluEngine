@@ -1,4 +1,6 @@
 #include "Automation/AutomationAssetService.h"
+#include "Objects/Object.h"
+#include "Assets/AssetDatabase.h"
 #include "EditorApp.h"
 #include "Automation/AutomationVfxService.h"
 #include "Automation/AutomationTerrainService.h"
@@ -9,11 +11,10 @@
 #include "Automation/AutomationReadModel.h"
 #include "Assets/AssetDiagnostics.h"
 #include "Assets/AssetEditor.h"
-#include "Assets/AssetDocument.h"
+#include "Assets/Documents/SceneDocuments.h"
 #include "Scene/Scene.h"
 #include "Framework/Common/Path.h"
 #include "Framework/Common/AssetSystem.h"
-#include "Framework/Common/Utils.h"
 
 #include <algorithm>
 #include <chrono>

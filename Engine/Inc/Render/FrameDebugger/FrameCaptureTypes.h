@@ -3,6 +3,7 @@
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/SmartPtr.h"
 #include "Render/FrameDebugger/CapturedTextureImage.h"
+#include "Render/FrameDebugger/CapturePassMetadata.h"
 
 namespace Ailu::Render::RDG
 {
@@ -14,15 +15,6 @@ namespace Ailu::Render::FrameDebugger
 using CaptureStringId = u32;
 using CaptureObjectId = u64;
 constexpr u32 kInvalidFrameEventId = ~0u;
-
-// Owned immutable values survive graph EndFrame and pooled pass/resource reuse before native recording.
-struct CapturePassMetadata
-{
-    Ref<const RDG::RenderGraphDebugSnapshot> _graph_snapshot;
-    u32 _sorted_index = ~0u;
-    u32 _submission_index = 0u;
-    bool _allow_parallel_recording = true;
-};
 
 enum class ECaptureObjectType : u8
 {

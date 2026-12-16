@@ -3,6 +3,7 @@
 #include "RhiFramePoolValidation.h"
 #include "RHI/DX12/D3DBuffer.h"
 #include "Render/Mesh.h"
+#include "Render/Buffer.h"
 #include "Render/RayTracing/RayTracingGeometry.h"
 #include "Render/RayTracing/RayTracingScene.h"
 #include "Render/RayTracing/RayTracingShader.h"

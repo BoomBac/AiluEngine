@@ -1,3 +1,5 @@
+#include "Framework/Common/Log.h"
+#include "Framework/Common/StringConversion.h"
 #include "RHI/DX12/RayTracing/D3DRayTracingScene.h"
 #include "RHI/DX12/RayTracing/D3DRayTracingGeometry.h"
 #include "RHI/DX12/D3DCommandBuffer.h"

@@ -3,7 +3,7 @@
 #include "Assets/AssetEditor.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Framework/Common/AssetSystem.h"
-#include "Framework/Interface/IParser.h"
+#include "Framework/Interface/ImportSettings.h"
 #include "Inspector/ReflectedPropertyPanel.h"
 #include "Render/Texture.h"
 #include "UI/Basic.h"

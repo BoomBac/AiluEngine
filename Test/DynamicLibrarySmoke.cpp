@@ -1,3 +1,4 @@
+#include "Framework/Common/LogAppender.h"
 #include "Framework/Platform/DynamicLibrary.h"
 #include "Framework/Common/Log.h"
 #include <Windows.h>

@@ -1,4 +1,6 @@
 #include "Terrain/TerrainEditSession.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetEditor.h"
 #include "Assets/AssetStorage.h"
 #include "Framework/Common/AssetSystem.h"
 #include <algorithm>

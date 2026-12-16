@@ -1,4 +1,8 @@
-#include "Framework/Common/Utils.h"
+#include "Dock/DockManager.h"
+#include "Framework/Common/Log.h"
+#include <optional>
+#include "Framework/Common/StringUtils.h"
+#include "Framework/Common/StringConversion.h"
 #include "Automation/AutomationEditorService.h"
 
 #include "Automation/AutomationJson.h"
@@ -9,11 +13,15 @@
 #include "Common/Selection.h"
 #include "EditorApp.h"
 #include "Framework/Common/Application.h"
+#include "Framework/Common/Window.h"
 #include "Framework/Common/MemoryDebugService.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Framework/Plugin/PluginManager.h"
 #include "Project/ProjectManager.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Guid.h"
+#include "Framework/Math/Color.h"
 #include "Scene/Scene.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"
@@ -170,6 +178,8 @@ namespace Ailu
                 return AutomationObject{
                     {"available", AutomationValue(true)},
                     {"owner_tag", AutomationValue("unknown")},
+                    {"resource_object_id", AutomationValue(std::to_string(a._resource_object_id))},
+                    {"owner_object_id", AutomationValue(std::to_string(a._owner_object_id))},
                     {"allocation_id", AutomationValue(a._allocation_id)}, {"heap_id", AutomationValue(a._heap_id)},
                     {"heap_offset", AutomationValue(a._heap_offset)}, {"allocation_size", AutomationValue(a._allocation_size)},
                     {"heap_capacity", AutomationValue(a._heap_capacity)}, {"alignment", AutomationValue(a._alignment)},
@@ -243,6 +253,8 @@ namespace Ailu
                 return AutomationObject{
                     {"handle_index", AutomationValue(e._handle_index)},
                     {"handle_generation", AutomationValue(e._handle_generation)},
+                    {"object_id", AutomationValue(std::to_string(e._object_id))},
+                    {"allocation_owner_id", AutomationValue(std::to_string(e._allocation_owner_id))},
                     {"native_resource_id", AutomationValue(std::format("0x{:X}", e._native_resource_id))},
                     {"shared_backing_id", AutomationValue(std::format("0x{:X}", e._shared_backing_id))},
                     {"native_version", AutomationValue(e._native_version)},

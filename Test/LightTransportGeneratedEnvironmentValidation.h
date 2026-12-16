@@ -1,4 +1,7 @@
+#include "Render/Features/CommonPasses.h"
 #pragma once
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Color.h"
 
 #include "Framework/Common/AssetSystem.h"
 #include "Render/Environment.h"
@@ -7,6 +10,8 @@
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/Texture.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/LightComponents.h"
+#include "Scene/Components/EnvironmentComponents.h"
 
 #include <cmath>
 #include <fstream>

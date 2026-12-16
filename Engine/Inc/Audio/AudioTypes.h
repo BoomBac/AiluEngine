@@ -9,11 +9,13 @@
 #include "Framework/Core/String.h"
 #include "Framework/Math/Guid.h"
 #include "Framework/Math/Vector.hpp"
-#include "Scene/Entity.h"
+#include "Scene/EntityTypes.h"
 #include "generated/AudioTypes.gen.h"
 
 namespace Ailu
 {
+    using Math::Vector3f;
+
     class AudioClip;
     AENUM()
     enum class EAudioLoadMode

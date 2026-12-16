@@ -39,11 +39,26 @@ foreach(harness IN LISTS EDITOR_TEST_HARNESSES)
 endforeach()
 target_sources(Editor PRIVATE "$<${EDITOR_TEST_CONFIG}:${CMAKE_SOURCE_DIR}/Test/EditorTestHarness.cpp>")
 target_compile_definitions(Editor PRIVATE AILU_ENABLE_EDITOR_TEST_HARNESSES=$<BOOL:${EDITOR_TEST_CONFIG}>)
-source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${PROJECT_SOURCES})
+set(EDITOR_TREE_SOURCES)
+set(EDITOR_EXTERNAL_SOURCES)
+foreach(editor_source IN LISTS PROJECT_SOURCES)
+    cmake_path(IS_PREFIX EDITOR_ROOT_PATH "${editor_source}" NORMALIZE in_editor_tree)
+    if(in_editor_tree)
+        list(APPEND EDITOR_TREE_SOURCES "${editor_source}")
+    else()
+        list(APPEND EDITOR_EXTERNAL_SOURCES "${editor_source}")
+    endif()
+endforeach()
+source_group(TREE "${EDITOR_ROOT_PATH}" FILES ${EDITOR_TREE_SOURCES})
+if(EDITOR_EXTERNAL_SOURCES)
+    source_group("Generated" FILES ${EDITOR_EXTERNAL_SOURCES})
+endif()
 set_target_properties(Editor PROPERTIES
+    CXX_SCAN_FOR_MODULES OFF
     UNITY_BUILD ${AILU_ENABLE_UNITY_BUILD}
     UNITY_BUILD_MODE BATCH
     UNITY_BUILD_BATCH_SIZE ${AILU_UNITY_BUILD_BATCH_SIZE})
+target_precompile_headers(Editor PRIVATE Inc/EditorPch.h)
 
 # 包含路径
 target_include_directories(Editor PUBLIC ${EDITOR_ROOT_PATH}/)
@@ -129,7 +144,9 @@ endforeach()
 get_target_property(harness_definitions Editor COMPILE_DEFINITIONS)
 list(FILTER harness_definitions EXCLUDE REGEX "^AILU_ENABLE_EDITOR_TEST_HARNESSES=")
 target_compile_definitions(EditorTestHarness PRIVATE ${harness_definitions} AILU_ENABLE_EDITOR_TEST_HARNESSES=1)
-set_target_properties(EditorTestHarness PROPERTIES FOLDER "Tests" OUTPUT_NAME "EditorTestHarness")
+set_target_properties(EditorTestHarness PROPERTIES FOLDER "Tests" OUTPUT_NAME "EditorTestHarness" CXX_SCAN_FOR_MODULES OFF)
+# Harness definitions differ from Editor; compile its own PCH from the same stable header.
+target_precompile_headers(EditorTestHarness PRIVATE Inc/EditorPch.h)
 add_dependencies(EditorTestHarness Engine ailu_reflection_codegen)
 add_custom_command(TARGET EditorTestHarness POST_BUILD
     COMMAND ${CMAKE_COMMAND}

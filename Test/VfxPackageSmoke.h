@@ -1,6 +1,11 @@
 #pragma once
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Geometry.h"
+#include "Framework/Math/Guid.h"
 
-#include "Assets/AssetDocument.h"
+#include "Assets/AssetDocumentHeader.h"
+#include "Assets/Documents/SceneDocuments.h"
+#include "Assets/AssetEditor.h"
 #include "Assets/ScriptAsset.h"
 #include "Automation/AutomationJson.h"
 #include "BuildPipeline/CookPipeline.h"
@@ -12,7 +17,7 @@
 #include "Render/Mesh.h"
 #include "Render/Shader.h"
 #include "Render/Texture.h"
-#include "Scene/Component.h"
+#include "Scene/Components/ScriptComponents.h"
 #include "Scene/EntitySerializer.h"
 #include "Scene/Scene.h"
 #include "Vfx/VfxAsset.h"

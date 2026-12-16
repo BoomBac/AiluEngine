@@ -1,3 +1,4 @@
+#include "Framework/Common/Log.h"
 #include "../../../RHI/DX12/OidnGpuInteropD3D12.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/ThreadPool.h"
@@ -14,6 +15,7 @@
 #include <d3dcompiler.h>
 #include <filesystem>
 #include <mutex>
+#include <stdexcept>
 
 namespace Ailu::Render
 {

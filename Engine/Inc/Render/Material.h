@@ -1,9 +1,12 @@
 #pragma once
 #ifndef __MATERIAL_H__
 #define __MATERIAL_H__
-#include "Buffer.h"
-#include "Assets/AssetRegistry.h"
-#include "Framework/Common/Allocator.hpp"
+#include "Render/BufferDataTypes.h"
+#include "PipelineState.h"
+#include "Assets/AssetHandle.h"
+#include "Assets/AssetResidency.h"
+#include "Assets/AssetRegistryLifetime.h"
+#include "Framework/Common/Assert.h"
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/String.h"
 #include "Framework/Core/Containers/Vector.h"
@@ -13,21 +16,35 @@
 #include "Framework/Core/Containers/Array.h"
 #include "Framework/Core/Delegate.h"
 #include "Objects/Object.h"
-#include "Shader.h"
-#include "Texture.h"
+#include "Render/CoreType.h"
+#include "Framework/Common/CpuPayload.h"
+#include "Framework/Math/Guid.h"
+#include "Render/SamplerTypes.h"
 #include "RenderConstants.h"
 #include "MaterialDrawState.h"
 #include "DrawSubmission.h"
 #include "RenderingStates.h"
 #include <atomic>
 #include <map>
+#include <set>
+#include <limits>
+#include <tuple>
 #include <unordered_set>
 #include "generated/Material.gen.h"
 
+namespace Ailu
+{
+    class AssetSystem;
+}
 
 namespace Ailu::Render
 {
     class FrameAllocator;
+    class Texture;
+    struct RTHandle;
+    class GPUBuffer;
+    struct ShaderGlobalResourceSnapshot;
+    class VertexBuffer;
     struct FrameUploadAllocation;
 
     enum class ETextureUsage : u8
@@ -68,14 +85,15 @@ namespace Ailu::Render
             String _tex_name;
             String _value_name;
             u16 _mask_flag;
+            String _uv_name;
         };
-        inline static const Info kAlbedo{"Albedo", "_AlbedoTex", "_AlbedoValue", 1};
-        inline static const Info kNormal{"Normal", "_NormalTex", "_NormalValue", 2};
-        inline static const Info kEmission{"Emission", "_EmissionTex", "_EmissionValue", 4};
-        inline static const Info kRoughness{"Roughness", "_RoughnessTex", "_RoughnessValue", 8};
-        inline static const Info kMetallic{"Metallic", "_MetallicTex", "_MetallicValue", 64};
-        inline static const Info kSpecular{"Specular", "_SpecularTex", "_SpecularValue", 16};
-        inline static const Info kAnisotropy{"Anisotropy", "_AnisotropyTex", "_Anisotropy", 32};
+        inline static const Info kAlbedo{"Albedo", "_AlbedoTex", "_AlbedoValue", 1, "_AlbedoTexUV"};
+        inline static const Info kNormal{"Normal", "_NormalTex", "_NormalValue", 2, "_NormalTexUV"};
+        inline static const Info kEmission{"Emission", "_EmissionTex", "_EmissionValue", 4, "_EmissionTexUV"};
+        inline static const Info kRoughness{"Roughness", "_RoughnessTex", "_RoughnessValue", 8, "_RoughnessTexUV"};
+        inline static const Info kMetallic{"Metallic", "_MetallicTex", "_MetallicValue", 64, "_MetallicTexUV"};
+        inline static const Info kSpecular{"Specular", "_SpecularTex", "_SpecularValue", 16, "_SpecularTexUV"};
+        inline static const Info kAnisotropy{"Anisotropy", "_AnisotropyTex", "_Anisotropy", 32, "_AnisotropyTexUV"};
         static const Info &GetInfoByUsage(ETextureUsage usage)
         {
             switch (usage)
@@ -133,11 +151,7 @@ namespace Ailu::Render
         {
             u8* _data = nullptr;
             u32 _size = 0u;
-            ~PropertyBlock()
-            {
-                if (_data)
-                    AL_FREE(_data);
-            }
+            AILU_API ~PropertyBlock();
         };
         struct PropertyBlockView
         {
@@ -192,6 +206,7 @@ namespace Ailu::Render
         TextureSamplingSettings GetTextureSamplingSettings(ShaderPropertyId property_id) const;
         SamplerDesc GetTextureSamplerDesc(ShaderPropertyId property_id) const;
         u32 GetTextureSamplerIndex(ShaderPropertyId property_id) const;
+        Vector4f GetTextureUVTransform(ETextureUsage usage) const;
         void SetSamplerOverride(ShaderPropertyId property_id, const SamplerDesc &desc);
         void ClearSamplerOverride(ShaderPropertyId property_id);
         const Map<ShaderPropertyId, Ref<Texture>> &BoundTextures() const { return _bind_textures_by_id; }
@@ -239,7 +254,7 @@ namespace Ailu::Render
                                            const ResolvedCommandBinding *direct_per_obj_override = nullptr);
         [[nodiscard]] Shader *GetShader() const { return _p_shader; };
         [[nodiscard]] Shader *GetActiveShader() const { return _p_active_shader; };
-        static ShaderPropertyId SurfacePropertyId() { return ShaderPropertyRegistry::Get().Intern("_surface"); }
+        static ShaderPropertyId SurfacePropertyId();
         DECLARE_EVENT_ROUTER(on_property_changed, ShaderPropertyId);
         bool IsReadyForDraw(u16 pass_index = 0) const;
         [[nodiscard]] const Guid &ShaderGuid() const { return _shader_guid; }
@@ -250,14 +265,7 @@ namespace Ailu::Render
             _shader_guid = guid;
             UpdateShaderHandle();
         }
-        void SetTextureGuid(const String &name, const Guid &guid)
-        {
-            const auto previous = _texture_guids.find(name);
-            if (previous == _texture_guids.end() || previous->second != guid)
-                ValidateAssetBinding(guid);
-            _texture_guids[name] = guid;
-            UpdateTextureHandle(ShaderPropertyRegistry::Get().Intern(name), guid);
-        }
+        void SetTextureGuid(const String &name, const Guid &guid);
         [[nodiscard]] AssetSnapshot CaptureAssetSnapshots() const;
         // Local edits and the registry publication epoch invalidate resolved asset bindings.
         [[nodiscard]] u32 AssetReferenceVersion() const

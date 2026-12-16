@@ -1,3 +1,5 @@
+#include "Framework/Common/JobSystem.h"
+#include "Framework/Common/StringConversion.h"
 #include "AssetDoctor/AssetDoctorWindow.h"
 #include "Common/EditorTaskService.h"
 #include "EditorApp.h"

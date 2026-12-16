@@ -1,3 +1,5 @@
+#include "Render/Shader.h"
+#include "Render/GpuResourceRegistry.h"
 #pragma once
 
 #include "FrameResourceValidation.h"

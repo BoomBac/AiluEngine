@@ -3,6 +3,8 @@
 #define __COMMON_PASSES_H__
 
 #include "Assets/AssetRef.h"
+#include "Render/CoreType.h"
+#include "Render/BillboardMaterials.h"
 #include "RenderFeature.h"
 #include "Render/RenderingData.h"
 #include <unordered_map>
@@ -12,17 +14,6 @@ namespace Ailu
     namespace Render
     {
         class ShadowSystem;
-
-        // Editor-created materials retained by their render consumers; no asset/runtime-ID registration.
-        struct BillboardMaterials
-        {
-            Ref<Material> _point_light;
-            Ref<Material> _directional_light;
-            Ref<Material> _spot_light;
-            Ref<Material> _area_light;
-            Ref<Material> _camera;
-            Ref<Material> _light_probe;
-        };
 
         class ForwardPass : public RenderPass
         {

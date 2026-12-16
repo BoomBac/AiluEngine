@@ -2,10 +2,12 @@
 #ifndef __SELECTION_H__
 #define __SELECTION_H__
 #include "Objects/Object.h"
-#include "Scene/Entity.h"
+#include "Scene/EntityTypes.h"
+#include "Framework/Core/Containers/List.h"
 #include "Framework/Core/Delegate.h"
 #include "Framework/Events/Event.h"
 #include "Framework/Math/Guid.h"
+#include <algorithm>
 namespace Ailu
 {
     namespace SceneManagement

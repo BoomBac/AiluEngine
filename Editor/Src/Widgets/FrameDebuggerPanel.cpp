@@ -1,4 +1,6 @@
+#include <algorithm>
 #include "Widgets/FrameDebuggerPanel.h"
+#include "UI/Style/UITheme.h"
 #include "Framework/Common/Log.h"
 #include "Render/CoreType.h"
 #include "Render/FrameDebugger/FrameCaptureService.h"

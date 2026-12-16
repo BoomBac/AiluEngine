@@ -1,3 +1,6 @@
+#include "Render/Shader.h"
+#include "Render/ShaderBindingLayout.h"
+#include "Render/ShaderNameRegistry.h"
 #pragma once
 
 #include "FrameResourceValidation.h"

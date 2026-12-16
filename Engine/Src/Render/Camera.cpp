@@ -1,5 +1,7 @@
+#include "Render/RenderingData.h"
 #include <atomic>
 #include "Render/Camera.h"
+#include "Objects/Serialize.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Gizmo.h"
 #include "Render/Renderer.h"
@@ -850,78 +852,6 @@ namespace Ailu::Render
             zb = Vector4f(1.f - f/n,f/n,0.f,0.f);
             zb.zw = {zb.x / f,zb.y / f};
         }
-    }
-    Archive &operator<<(Archive &ar, const Camera &c)
-    {
-        ar.IncreaseIndent();
-        ar << ar.GetIndent() << "_type:" << CameraTypeToString(c._camera_type) << std::endl;
-        ar << ar.GetIndent() << "_aspect:" << c.Aspect() << std::endl;
-        ar << ar.GetIndent() << "_far:" << c.Far() << std::endl;
-        ar << ar.GetIndent() << "_near:" << c.Near() << std::endl;
-        ar << ar.GetIndent() << "_fovh:" << c.FovH() << std::endl;
-        ar << ar.GetIndent() << "_size:" << c.Size() << std::endl;
-        const PhysicalCameraSettings &settings = c.PhysicalSettings();
-        ar << ar.GetIndent() << "_physical_camera_version:1" << std::endl;
-        ar << ar.GetIndent() << "_physical_camera_settings:" << settings._sensor_width_mm << ','
-           << settings._sensor_height_mm << ',' << settings._focal_length_mm << ',' << settings._aperture_f_number
-           << ',' << settings._shutter_seconds << ',' << settings._iso << ',' << settings._focus_distance_m << ','
-           << settings._exposure_compensation_ev << ',' << static_cast<u32>(settings._lens_projection_mode) << ','
-           << static_cast<u32>(settings._exposure_mode) << std::endl;
-        ar.DecreaseIndent();
-        return ar;
-    }
-    Archive &operator>>(Archive &ar, Camera &c)
-    {
-        String buf;
-        ar >> buf;
-        AL_ASSERT(su::BeginWith(buf, "_type"));
-        c._camera_type = CameraTypeFromString(su::Split(buf, ":")[1]);
-        ar >> buf;
-        c._aspect = std::stof(su::Split(buf, ":")[1]);
-        ar >> buf;
-        c._far_clip = std::stof(su::Split(buf, ":")[1]);
-        ar >> buf;
-        c._near_clip = std::stof(su::Split(buf, ":")[1]);
-        ar >> buf;
-        c._fov_h = std::stof(su::Split(buf, ":")[1]);
-        ar >> buf;
-        c._size = std::stof(su::Split(buf, ":")[1]);
-        std::istream &stream = ar.GetIStream();
-        const std::streampos optional_section_position = stream.tellg();
-        if (stream >> buf && su::BeginWith(buf, "_physical_camera_version"))
-        {
-            const u32 version = static_cast<u32>(std::stoul(su::Split(buf, ":")[1]));
-            if (version == 1u && stream >> buf && su::BeginWith(buf, "_physical_camera_settings"))
-            {
-                const Vector<String> values = su::Split(su::Split(buf, ":")[1], ",");
-                if (values.size() == 10u)
-                {
-                    PhysicalCameraSettings settings;
-                    settings._sensor_width_mm = std::stof(values[0]);
-                    settings._sensor_height_mm = std::stof(values[1]);
-                    settings._focal_length_mm = std::stof(values[2]);
-                    settings._aperture_f_number = std::stof(values[3]);
-                    settings._shutter_seconds = std::stof(values[4]);
-                    settings._iso = std::stof(values[5]);
-                    settings._focus_distance_m = std::stof(values[6]);
-                    settings._exposure_compensation_ev = std::stof(values[7]);
-                    settings._lens_projection_mode = static_cast<ELensProjectionMode>(std::stoul(values[8]));
-                    settings._exposure_mode = static_cast<EExposureMode>(std::stoul(values[9]));
-                    c.PhysicalSettings(settings);
-                }
-            }
-            else if (version != 1u && optional_section_position != std::streampos(-1))
-            {
-                stream.clear();
-                stream.seekg(optional_section_position);
-            }
-        }
-        else if (optional_section_position != std::streampos(-1))
-        {
-            stream.clear();
-            stream.seekg(optional_section_position);
-        }
-        return ar;
     }
     void Camera::SetPixelSize(u16 w, u16 h)
     {

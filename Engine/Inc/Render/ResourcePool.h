@@ -2,6 +2,7 @@
 #if !defined(RDGPOOL_H)
 #define RDGPOOL_H
 
+#include <optional>
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Hash.hpp"
 #include "Framework/Common/Log.h"

@@ -1,3 +1,7 @@
+#include "Render/Features/CommonPasses.h"
+#include "Framework/Common/Log.h"
+#include "Render/Shader.h"
+#include "Render/RenderingData.h"
 #include "Render/RenderDefaults.h"
 #include "Framework/Common/EngineRuntime.h"
 #include "Render/PickPass.h"
@@ -6,6 +10,9 @@
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Profiler.h"
 #include "Render/CommandBuffer.h"
+#include "Render/Mesh.h"
+#include "Render/Camera.h"
+#include "Render/Texture.h"
 #include "Render/ShaderInterop.h"
 #include <Framework/Common/AssetSystem.h>
 #include <Render/Gizmo.h>
@@ -18,6 +25,17 @@
 #include "Render/Terrain/TerrainRenderer.h"
 #include "Render/2D/Sprite.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Quaternion.h"
+#include "Framework/Math/Geometry.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Scene/Components/CameraComponents.h"
+#include "Scene/Components/LightComponents.h"
+#include "Scene/Components/EnvironmentComponents.h"
+#include "Scene/Components/GIComponents.h"
+#include "Scene/Components/Physics3DComponents.h"
+#include "Scene/Components/SpriteComponents.h"
 
 #include <algorithm>
 #include <cmath>

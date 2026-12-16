@@ -1,4 +1,6 @@
 #include "UI/UISlot.h"
+#include "Objects/Serialize.h"
+#include "Objects/Type.h"
 #include "UI/UIElement.h"
 #include "pch.h"
 
@@ -6,6 +8,19 @@ namespace Ailu
 {
     namespace UI
     {
+        void Padding::Serialize(FArchive &ar)
+        {
+            Vector4f value{_l, _t, _r, _b};
+            SerializePrimitive<Vector4f>(&value, ar);
+        }
+
+        void Padding::Deserialize(FArchive &ar)
+        {
+            Vector4f value;
+            DeserializePrimitive<Vector4f>(&value, ar);
+            memcpy(this, &value, sizeof(Padding));
+        }
+
         UISlot &UISlot::Margin(const Padding &margin)
         {
             if (_margin._l == margin._l && _margin._t == margin._t && _margin._r == margin._r && _margin._b == margin._b)

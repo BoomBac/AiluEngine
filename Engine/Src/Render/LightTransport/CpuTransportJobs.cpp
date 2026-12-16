@@ -1,3 +1,4 @@
+#include "Framework/Common/JobSystem.h"
 #include "Render/LightTransport/CpuTransportJobs.h"
 
 #include "Render/LightTransport/CpuTransportSceneAccess.h"

@@ -2,7 +2,8 @@
 
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/Delegate.h"
-#include "Scene/Entity.h"
+#include "Framework/Core/String.h"
+#include "Scene/EntityTypes.h"
 
 #include "generated/ScriptAnimator.gen.h"
 

@@ -1,7 +1,9 @@
 #pragma once
+#include <d3dx12.h>
 
 #include "Assets/TextureArtifact.h"
 #include "RhiFramePoolValidation.h"
+#include <algorithm>
 #include <array>
 #include <cstring>
 
@@ -18,13 +20,16 @@ namespace Ailu::Tests
 
         // CPU expected bytes are generated from test coordinates and never read back from the texture's own CPU storage.
         inline void CheckReadback(Render::Texture *texture, const Vector<ExpectedSubresource> &expected, u32 expected_mips, u32 expected_layers,
-                                  std::ofstream &observations, const char *name, u32 &checks)
+                                  std::ofstream &observations, const char *name, u32 &checks, bool upload = true)
         {
             using namespace Render;
             using namespace RHI::DX12;
             auto &context = GraphicsContext::Get();
             auto *device = static_cast<D3DContext &>(context).GetDevice();
-            texture->ApplySync();
+            if (upload)
+                texture->ApplySync();
+            else
+                context.FlushPendingCommands();
             context.WaitForGpu();
             auto *native = texture->NativeResource().As<ID3D12Resource>();
             RequirePool(native != nullptr, "CPU texture test upload did not create a native resource");
@@ -308,8 +313,42 @@ namespace Ailu::Tests
         rejects([&] { partial->SetImportedPixelData(artifact._pixel_data, bad_subresources); });
         require(partial->MipmapLevel() == 2 && partial->ImportedSubresources()[0]._size == 256,
                 "Rejected imported layout mutated an existing valid mip chain");
+        const auto payload = partial->GetCpuPayloadUsage();
+        require(payload._available && payload._used_bytes >= artifact._pixel_data.size() &&
+                    payload._used_bytes < artifact._pixel_data.size() + 256u,
+                "Imported CPU payload unexpectedly retains an additional full mip shadow");
+        partial->SetPixel(0u, 0u, {0.0f, 1.0f, 0.0f, 1.0f}, 0u);
+        const std::array<u8, 4u> edited_pixel{0u, 255u, 0u, 255u};
+        std::copy(edited_pixel.begin(), edited_pixel.end(), partial_expected[0]._bytes.begin());
+        Vector<u8> edited_mip(partial_expected[1]._bytes.size(), 233u);
+        partial->SetPixelData(edited_mip.data(), 1u);
+        partial_expected[1]._bytes = edited_mip;
         CheckReadback(partial.get(), partial_expected, 2, 1, observations, "artifact-partial", checks);
         rejects([&] { partial->SetImportedPixelData(artifact._pixel_data, partial->ImportedSubresources()); });
+        TextureDesc recreated_desc;
+        recreated_desc._width = recreated_desc._height = 8u;
+        recreated_desc._mip_num = 2u;
+        recreated_desc._format = EALGFormat::kALGFormatR8G8B8A8_UNORM;
+        recreated_desc._is_linear = false;
+        recreated_desc._is_readable = true;
+        partial->ReCreate(recreated_desc);
+        CheckReadback(partial.get(), partial_expected, 2, 1, observations, "artifact-recreated", checks);
+
+        TextureArtifact region_artifact = artifact;
+        region_artifact._desc._mip_count = 1u;
+        region_artifact._subresources.resize(1u);
+        region_artifact._pixel_data.resize(256u);
+        auto region_texture = CreateTextureFromArtifact(region_artifact);
+        require(region_texture != nullptr, "Imported region fixture could not create its canonical backing");
+        ExpectedSubresource region_reference{8u, 8u, 1u, 4u};
+        for (u32 index = 0u; index < 256u; ++index)
+            region_reference._bytes.push_back(static_cast<u8>((index * 13u) & 255u));
+        Vector<ExpectedSubresource> region_expected{region_reference};
+        CheckReadback(region_texture.get(), region_expected, 1u, 1u, observations, "artifact-region-original", checks);
+        const std::array<u8, 8u> region_bytes{11u, 22u, 33u, 44u, 55u, 66u, 77u, 88u};
+        region_texture->UpdateRegion(0u, 2u, 3u, 2u, 1u, region_bytes, 8u);
+        std::copy(region_bytes.begin(), region_bytes.end(), region_expected[0]._bytes.begin() + (3u * 8u + 2u) * 4u);
+        CheckReadback(region_texture.get(), region_expected, 1u, 1u, observations, "artifact-region-updated", checks, false);
         partial_mips = 2;
         context.WaitForGpu();
         std::ofstream(directory / "texture-cpu-summary.json")

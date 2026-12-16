@@ -1,3 +1,4 @@
+#include "Framework/Common/Log.h"
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Scene/Scene.h"
 #include "Inspector/MultiComponentEditor.h"

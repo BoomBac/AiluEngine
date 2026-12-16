@@ -1,4 +1,5 @@
 #pragma once
+#include "Framework/Common/Log.h"
 #include "Dock/DockManager.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Dock/GraphicsAnalyzerLayoutMigration.h"
@@ -6,11 +7,13 @@
 #include "EditorApp.h"
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/Input.h"
-#include "Framework/Common/Utils.h"
 #include "Framework/Common/FileManager.h"
+#include "Framework/Common/Window.h"
+#include "Render/Texture.h"
 #include "Framework/Events/Event.h"
 #include "UI/Basic.h"
 #include "UI/DragDrop.h"
+#include "UI/Widget.h"
 #include "UI/UIFramework.h"
 #include "UI/UILayer.h"
 #include "UI/UIRenderer.h"
@@ -25,6 +28,7 @@
 #include <ranges>
 
 #include "Objects/JsonArchive.h"
+#include "Objects/Type.h"
 #include "Render/GraphicsContext.h"
 
 namespace Ailu
@@ -379,7 +383,7 @@ namespace Ailu
                 {
                     if (_window)
                     {
-                        auto new_target = RenderTexture::WindowBackBuffer(w);
+                        auto new_target = Render::RenderTexture::WindowBackBuffer(w);
                         _window->ContentWidget()->BindOutput(new_target);
                         _window->TitleWidget()->BindOutput(new_target);
                         _window->ContentWidget()->SetParent(w);
@@ -395,7 +399,7 @@ namespace Ailu
                 }
                 else
                 {
-                    auto new_target = RenderTexture::WindowBackBuffer(w);
+                    auto new_target = Render::RenderTexture::WindowBackBuffer(w);
                     _tab->TitleWidget()->BindOutput(new_target);
                     _tab->TitleWidget()->SetParent(w);
                     for (auto &t : *_tab)

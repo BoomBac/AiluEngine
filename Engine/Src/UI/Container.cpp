@@ -1,4 +1,7 @@
+#include "Framework/Common/Log.h"
+#include <algorithm>
 #include "UI/Container.h"
+#include "UI/Style/UITheme.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Input.h"
 #include "UI/Basic.h"

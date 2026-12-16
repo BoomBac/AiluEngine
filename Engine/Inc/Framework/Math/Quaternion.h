@@ -119,7 +119,7 @@ namespace Ailu
 
             std::string ToString(int precision = 2) const
             {
-                return std::format("{:.{}f},{:.{}f},{:.{}f},{:.{}f}", x, precision, y, precision, z, precision, w, precision);
+                return VectorFormatDetail::FormatVector4(x, y, z, w, precision);
             }
             bool FromString(const std::string &str)
             {

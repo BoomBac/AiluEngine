@@ -1,9 +1,10 @@
 #pragma once
 
-#include "Framework/Math/BVHBuilder.h"
+#include "Framework/Math/BVHNode.h"
 #include "Render/LightTransport/TransportMath.h"
 #include "Render/LightTransport/CpuTextureSnapshot.h"
 #include "../../../Res/Shaders/hlsl/light_transport/material_eval.hlsli"
+#include "../../../Res/Shaders/hlsl/material_uv.hlsli"
 
 #include <cstddef>
 #include <limits>
@@ -21,6 +22,7 @@ namespace Ailu::Render::LightTransport
     {
         uint _texture_index = kNoCpuTraceTexture;
         CpuTextureSampler _sampler;
+        float4 _uv_transform = float4(1.0f, 1.0f, 0.0f, 0.0f);
     };
 
     struct CpuTraceRay
@@ -139,13 +141,13 @@ namespace Ailu::Render::LightTransport
         bool LoadSurface(const CpuTraceRay &ray, const CpuTraceHit &hit, CpuTraceSurface &surface) const;
         Material EvaluateMaterial(uint material_index, float2 uv, float manual_mip_bias = 0.0f) const;
 
-        std::span<const CpuTraceTriangle> Triangles() const { return _triangles; }
-        std::span<const CpuTraceMaterial> Materials() const { return _materials; }
-        std::span<const CpuTraceLight> Lights() const { return _lights; }
-        std::span<const CpuTextureSnapshot> Textures() const { return _textures; }
+        std::span<const CpuTraceTriangle> Triangles() const { return {_triangles.data(), _triangles.size()}; }
+        std::span<const CpuTraceMaterial> Materials() const { return {_materials.data(), _materials.size()}; }
+        std::span<const CpuTraceLight> Lights() const { return {_lights.data(), _lights.size()}; }
+        std::span<const CpuTextureSnapshot> Textures() const { return {_textures.data(), _textures.size()}; }
         CpuTraceSceneProfile Profile() const { return _profile; }
-        std::span<const BVHNode> BvhNodes() const { return _bvh_nodes; }
-        std::span<const u32> ReorderedIndices() const { return _reordered_indices; }
+        std::span<const BVHNode> BvhNodes() const { return {_bvh_nodes.data(), _bvh_nodes.size()}; }
+        std::span<const u32> ReorderedIndices() const { return {_reordered_indices.data(), _reordered_indices.size()}; }
         u64 SnapshotRevision() const { return _snapshot_revision; }
         bool IsBuilt() const { return _built; }
         size_t TriangleCount() const { return _triangles.size(); }

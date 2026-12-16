@@ -1,8 +1,15 @@
+#include "Scene/SceneStreamingTypes.h"
 #include "Common/SceneStreamingAuthoring.h"
+#include "Assets/Documents/SceneDocuments.h"
 
 #include "Common/Undo.h"
 #include "Scene/EntitySerializer.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Guid.h"
+#include "Framework/Math/Geometry.h"
+#include "Render/Mesh.h"
+#include "Scene/Components/MeshComponents.h"
 
 #include <algorithm>
 #include <cctype>

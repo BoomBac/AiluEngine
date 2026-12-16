@@ -1,4 +1,6 @@
 #include "RHI/DX12/D3DContext.h"
+#include "Render/Shader.h"
+#include "Render/RayTracing/RayTracingShader.h"
 
 namespace Ailu::Render
 {

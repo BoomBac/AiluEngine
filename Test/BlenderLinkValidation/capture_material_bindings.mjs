@@ -63,6 +63,87 @@ try {
 if (failure) throw Error(failure);
 if (reference.synthetic) {
   fs.writeFileSync(path.join(output, 'material_baseline_ready'), 'ready');
+  const observerSteps = [];
+  const oldRpcTimeout = process.env.AILU_ACCEPTANCE_RPC_TIMEOUT_MS;
+  // Rpc owns retry/transport policy; bound each attempt during these small read-only observations.
+  process.env.AILU_ACCEPTANCE_RPC_TIMEOUT_MS = '1000';
+  const transitions = ['transform_changed', 'transform_restored', 'material_rebind_changed', 'material_rebind_restored',
+    'mesh_vertex_changed', 'mesh_vertex_restored'];
+  const atomicWrite = (name, value) => {
+    const target = path.join(output, name);
+    fs.writeFileSync(target + '.writing', JSON.stringify(value, null, 2));
+    fs.renameSync(target + '.writing', target);
+  };
+  try {
+    for (const token of transitions) {
+      let command;
+      let actual;
+      let rpcCalls = 0;
+      let rpcWallUs = 0;
+      let matched = false;
+      const stepDeadline = Date.now() + 30000;
+      const commandPath = path.join(output, 'incremental_step_command.json');
+      while (Date.now() < stepDeadline) {
+        if (fs.existsSync(commandPath)) {
+          const value = JSON.parse(fs.readFileSync(commandPath, 'utf8'));
+          if (value.token === token) {
+            command = value;
+            break;
+          }
+        }
+        if (fs.existsSync(path.join(output, 'incremental_latency_failed.json'))) {
+          throw Error(fs.readFileSync(path.join(output, 'incremental_latency_failed.json'), 'utf8'));
+        }
+        await Delay(50);
+      }
+      if (!command) throw Error('No incremental source command: ' + token);
+      const observerStart = process.hrtime.bigint();
+      try {
+        const liveSession = JSON.parse(fs.readFileSync(path.join(project, '.ailu/editor_session.json'), 'utf8'));
+        if (liveSession.pid !== expectedPid) throw Error('Owned Editor changed during incremental observation');
+        const expected = command.expected;
+        const near = (left, right) => Array.isArray(left) && Array.isArray(right) && left.length === right.length &&
+          left.every((value, index) => Number.isFinite(value) && Number.isFinite(right[index]) && Math.abs(value - right[index]) <= expected.tolerance);
+        while (Date.now() < stepDeadline) {
+          const rpcStart = process.hrtime.bigint();
+          actual = await Rpc('scene.inspect_entity', {entity_guid: expected.entity_guid, include_components: false, include_mesh_data: true});
+          rpcWallUs += Number(process.hrtime.bigint() - rpcStart) / 1000;
+          ++rpcCalls;
+          const slots = actual.mesh_data?.material_slots;
+          const vertices = actual.mesh_data?.vertices;
+          matched = actual.entity_guid === expected.entity_guid && near(actual.world_transform?.position, expected.position) &&
+            Array.isArray(slots) && slots.length === expected.material_source_guids.length &&
+            slots.every((slot, index) => slot.source_guid === expected.material_source_guids[index] && slot.is_fallback === false) &&
+            Array.isArray(vertices) && vertices.length === expected.vertices.length && vertices.every((value, index) => near(value, expected.vertices[index]));
+          if (matched) break;
+          await Delay(50);
+        }
+        if (!matched) throw Error('Engine incremental state did not converge: ' + token);
+        const result = {schema_version: 1, token, run_id: command.run_id, status: 'PASS', editor_pid: expectedPid,
+          kind: command.kind, phase: command.phase, expected, actual, rpc_calls: rpcCalls, rpc_wall_us_sum: rpcWallUs,
+          observer_window_us: Number(process.hrtime.bigint() - observerStart) / 1000, poll_period_ms: 50,
+          evidence_level: 'observed CPU entity state; no FullSync End, per-phase Engine timing or GPU completion',
+          limitations: 'RPC retries are included in wall time; rpc_calls counts observer calls, not underlying retry attempts. No cross-process clock subtraction.'};
+        observerSteps.push(result);
+        atomicWrite('incremental_step_ack_' + token + '.json', result);
+      } catch (error) {
+        const result = {schema_version: 1, token, run_id: command.run_id, status: 'FAIL', editor_pid: expectedPid,
+          error: String(error), actual, expected: command.expected, rpc_calls: rpcCalls, rpc_wall_us_sum: rpcWallUs};
+        observerSteps.push(result);
+        atomicWrite('incremental_step_ack_' + token + '.json', result);
+        throw error;
+      } finally {
+        Write('incremental_observer.json', {schema_version: 1, status: observerSteps.some(item => item.status === 'FAIL') ? 'FAIL'
+          : observerSteps.length === 6 && observerSteps.every(item => item.status === 'PASS') ? 'PASS' : 'INCOMPLETE', editor_pid: expectedPid, steps: observerSteps});
+      }
+    }
+  } catch (error) {
+    Write('incremental_observer.json', {schema_version: 1, status: 'FAIL', error: String(error), editor_pid: expectedPid, steps: observerSteps});
+    throw error;
+  } finally {
+    if (oldRpcTimeout === undefined) delete process.env.AILU_ACCEPTANCE_RPC_TIMEOUT_MS;
+    else process.env.AILU_ACCEPTANCE_RPC_TIMEOUT_MS = oldRpcTimeout;
+  }
   const mutationDeadline = Date.now() + 30000;
   const sent = path.join(output, 'material_mutation_sent.json');
   while (!fs.existsSync(sent)) {

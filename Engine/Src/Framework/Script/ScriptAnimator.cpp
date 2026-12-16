@@ -4,7 +4,7 @@
 #include "Animation/AnimationSystem.h"
 #include "Animation/AnimationEvent.h"
 #include "Framework/Common/AssetSystem.h"
-#include "Scene/Component.h"
+#include "Scene/Components/AnimationComponents.h"
 #include "Scene/Scene.h"
 #include "Framework/Script/ScriptSystem.h"
 

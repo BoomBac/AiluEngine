@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __TERRAINASSETDOCUMENT_GEN_H__
 //Struct TerrainLayerDocument begin...........................
-#define TERRAINASSETDOCUMENT_GEN_H_11_GENERATED_BODY \
+#define TERRAINASSETDOCUMENT_GEN_H_12_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_TerrainLayerDocument_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -21,7 +21,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::TerrainLayerDocu
 //Struct TerrainLayerDocument end...........................
 
 //Struct TerrainAssetDocument begin...........................
-#define TERRAINASSETDOCUMENT_GEN_H_34_GENERATED_BODY \
+#define TERRAINASSETDOCUMENT_GEN_H_35_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_TerrainAssetDocument_Type();\
                                 static const Type* GetPrivateStaticClass();\

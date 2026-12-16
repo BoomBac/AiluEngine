@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Assets/AssetDatabase.h"
-#include "Assets/AssetDocument.h"
+#include "Assets/AssetDocumentHeader.h"
 #include "Assets/AssetStorage.h"
 #include "Framework/Common/ThreadPool.h"
 #include <fstream>

@@ -1,3 +1,4 @@
+#include "Framework/Common/StringConversion.h"
 #include "Widgets/TerminalWindow.h"
 
 #include "Common/EditorPopup.h"

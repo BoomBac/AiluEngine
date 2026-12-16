@@ -1,10 +1,14 @@
 #include "Framework/Common/Allocator.hpp"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Guid.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Physics/3D/Physics3D.h"
 #include "Physics/3D/Physics3DSystem.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/Physics3DComponents.h"
 #include <algorithm>
 #include <array>
 #include <cmath>

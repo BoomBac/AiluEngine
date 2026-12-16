@@ -1,14 +1,120 @@
+#include "Framework/Common/Utils.h"
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
 #include "pch.h"
+#include <algorithm>
+#include <utility>
 
 using namespace Ailu::Render;
 
 namespace Ailu
 {
+    namespace
+    {
+        thread_local CpuDiagnosticCollector *s_diagnostic_collector = nullptr;
+        thread_local u64 s_diagnostic_activation_epoch = 0u;
+    }
+
+    CpuDiagnosticCollector *CpuDiagnosticCollector::Current() noexcept { return s_diagnostic_collector; }
+    CpuDiagnosticCollector *CpuDiagnosticCollector::Activate(CpuDiagnosticCollector *collector) noexcept
+    {
+        ++s_diagnostic_activation_epoch;
+        return std::exchange(s_diagnostic_collector, collector);
+    }
+    u64 CpuDiagnosticCollector::ActivationEpoch() noexcept { return s_diagnostic_activation_epoch; }
+    void CpuDiagnosticCollector::Count(const char *name, u64 value) noexcept
+    {
+        if (!s_diagnostic_collector)
+            return;
+        try
+        {
+            auto &counters = s_diagnostic_collector->_counters;
+            if (counters.size() < 256u || counters.contains(name))
+                counters[name] += value;
+        }
+        catch (...) {}
+    }
+    void CpuDiagnosticCollector::SetResource(std::string resource, u64 sequence) noexcept
+    {
+        try { _resource = std::move(resource); }
+        catch (...) {}
+        _sequence = sequence;
+    }
+    void CpuDiagnosticCollector::Enter(const char *phase) noexcept
+    {
+        _current_phase = phase;
+        if (_checkpoint)
+            _checkpoint(_checkpoint_context);
+    }
+    void CpuDiagnosticCollector::Record(const char *phase, u64 duration_us, u64 bytes) noexcept
+    {
+        try
+        {
+            if (_phases.size() < 256u || _phases.contains(phase))
+            {
+                auto &entry = _phases[phase];
+                ++entry._count;
+                entry._total_us += duration_us;
+                entry._max_us = std::max(entry._max_us, duration_us);
+                entry._bytes += bytes;
+            }
+            if (_slow_items.size() < 10u || duration_us > _slow_items.back()._duration_us)
+            {
+                _slow_items.push_back({phase, _resource, _sequence, duration_us, bytes});
+                std::sort(_slow_items.begin(), _slow_items.end(), [](const auto &left, const auto &right)
+                {
+                    return left._duration_us > right._duration_us;
+                });
+                if (_slow_items.size() > 10u)
+                    _slow_items.resize(10u);
+            }
+        }
+        catch (...) {}
+    }
+    CpuDiagnosticScope::CpuDiagnosticScope(const char *phase, u64 bytes) noexcept
+        : _collector(CpuDiagnosticCollector::Current()), _phase(phase), _bytes(bytes)
+    {
+        if (_collector)
+        {
+            _activation_epoch = CpuDiagnosticCollector::ActivationEpoch();
+            _collector->Enter(phase);
+            _started = std::chrono::steady_clock::now();
+        }
+    }
+    CpuDiagnosticScope::~CpuDiagnosticScope() noexcept { Finish(); }
+    void CpuDiagnosticScope::Finish() noexcept
+    {
+        if (!_collector || _collector != CpuDiagnosticCollector::Current() || _activation_epoch != CpuDiagnosticCollector::ActivationEpoch())
+            return;
+        const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - _started).count();
+        _collector->Record(_phase, static_cast<u64>(std::max<int64_t>(0, elapsed)), _bytes);
+        _collector = nullptr;
+    }
+
+    CpuDiagnosticResourceScope::CpuDiagnosticResourceScope(std::string_view resource) noexcept
+    {
+        if (auto *collector = CpuDiagnosticCollector::Current())
+        {
+            try
+            {
+                _previous_resource = collector->Resource();
+                _sequence = collector->Sequence();
+                _activation_epoch = CpuDiagnosticCollector::ActivationEpoch();
+                collector->SetResource(std::string(resource), _sequence);
+                _collector = collector;
+            }
+            catch (...) {}
+        }
+    }
+    CpuDiagnosticResourceScope::~CpuDiagnosticResourceScope() noexcept
+    {
+        if (_collector && _collector == CpuDiagnosticCollector::Current() && _activation_epoch == CpuDiagnosticCollector::ActivationEpoch())
+            _collector->SetResource(std::move(_previous_resource), _sequence);
+    }
+
     namespace
     {
         constexpr u32 kInvalidProfileIndex = u32(-1);

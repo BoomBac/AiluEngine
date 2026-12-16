@@ -5,6 +5,7 @@
  */
 
 #include "Platform/WinInputBackend.h"
+#include "Input/InputSystem.h"
 #include "Input/Devices/GamepadDevice.h"
 #include "Input/Devices/KeyboardDevice.h"
 #include "Input/Devices/MouseDevice.h"

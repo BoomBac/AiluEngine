@@ -1,18 +1,26 @@
+#include "Framework/Common/Log.h"
+#include <algorithm>
+#include "Render/RenderFrameContext.h"
 #include "pch.h"
 #include "Render/RenderingStates.h"
 #include "Framework/Common/EngineRuntime.h"
 #include "Render/RenderDefaults.h"
 #include "Render/Renderer.h"
+#include "Render/Features/CommonPasses.h"
+#include "Render/Terrain/TerrainRenderer.h"
+#include "Scene/Scene.h"
 #include "SceneRenderPreparation.h"
 #include "RenderGraph/RenderGraphTextureDebugger.h"
 #include "Render/GraphicsContext.h"
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Render/Material.h"
+#include "Render/Shader.h"
 #include "Framework/Common/Application.h"
 #include "Render/Gizmo.h"
 #include "Render/GraphicsPipelineStateObject.h"
 #include "Render/Features/PostprocessStack.h"
+#include <stdexcept>
 #include "Render/Features/SSAO.h"
 #include "Render/Features/TemporalAA.h"
 #include "Render/Features/RayTraceGI.h"
@@ -509,6 +517,11 @@ namespace Ailu::Render
         {
             return *a < *b;
         });
+    }
+
+    void Renderer::SetMotionVectorDebugView(bool active)
+    {
+        _motion_vector_pass->SetDebugViewActive(active);
     }
 
     void Renderer::SetBillboardMaterials(BillboardMaterials materials)

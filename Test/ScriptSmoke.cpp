@@ -1,3 +1,5 @@
+#include "Framework/Common/Log.h"
+#include "Framework/Common/LogAppender.h"
 #include <Framework/Common/Log.h>
 #include <Framework/Common/TimeMgr.h>
 #include <Framework/Script/ScriptSystem.h>

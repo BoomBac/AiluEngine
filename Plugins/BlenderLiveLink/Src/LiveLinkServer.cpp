@@ -4,6 +4,7 @@
 #include <chrono>
 #include <string_view>
 #include <vector>
+#include <document.h>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
@@ -40,12 +41,15 @@ namespace Ailu
             }
         }
 
+        template<typename Pump>
         bool ReceiveExact(SOCKET socket, SOCKET listen_socket, std::atomic<bool>& stopping,
-            LiveLinkCommandQueue& commands, u8* destination, size_t size) noexcept
+            LiveLinkCommandQueue& commands, u8* destination, size_t size, Pump&& pump) noexcept
         {
             size_t received = 0u;
             while (received < size && !stopping.load())
             {
+                if (!pump())
+                    return false;
                 RejectPendingConnections(listen_socket, commands);
                 fd_set client_set;
                 FD_ZERO(&client_set);
@@ -169,11 +173,65 @@ namespace Ailu
             _winsock_started = false;
         }
         _commands.Clear();
+        SetConnection(false);
     }
 
     bool LiveLinkServer::TryPopCommand(LiveLinkCommand& command)
     {
         return _commands.TryPop(command);
+    }
+
+    LiveLinkConnectionState LiveLinkServer::ConnectionState()
+    {
+        std::lock_guard lock(_control_mutex);
+        return _connection;
+    }
+
+    void LiveLinkServer::SetConnection(bool connected, bool control_supported, bool sync_modes_supported)
+    {
+        std::lock_guard lock(_control_mutex);
+        if (connected && !_connection._connected)
+            ++_connection._epoch;
+        _connection._connected = connected;
+        _connection._control_supported = connected && control_supported;
+        _connection._sync_modes_supported = connected && sync_modes_supported;
+        _outgoing_controls.clear();
+    }
+
+    bool LiveLinkServer::QueueControlRequest(u64 epoch, const std::string& payload)
+    {
+        std::lock_guard lock(_control_mutex);
+        if (_stopping.load() || !_connection._connected || !_connection._control_supported || epoch != _connection._epoch
+            || payload.empty() || payload.size() > 1024u || _outgoing_controls.size() >= 8u)
+            return false;
+        _outgoing_controls.push_back({epoch, payload});
+        return true;
+    }
+
+    bool LiveLinkServer::SendPendingControls(unsigned long long raw_socket) noexcept
+    {
+        try
+        {
+            while (true)
+            {
+                OutgoingControl request;
+                {
+                    std::lock_guard lock(_control_mutex);
+                    if (_outgoing_controls.empty())
+                        return true;
+                    request = std::move(_outgoing_controls.front());
+                    _outgoing_controls.pop_front();
+                    if (!_connection._connected || request._epoch != _connection._epoch)
+                        continue;
+                }
+                if (!SendPacket(UnpackSocket(raw_socket), ELiveLinkMessageType::kControlRequest, ++_outgoing_sequence, request._payload))
+                    return false;
+            }
+        }
+        catch (...)
+        {
+            return false;
+        }
     }
 
     void LiveLinkServer::WorkerMain() noexcept
@@ -204,11 +262,15 @@ namespace Ailu
             }
 
             _client_socket = static_cast<unsigned long long>(client_socket);
+            const DWORD send_timeout_ms = 1000u;
+            setsockopt(client_socket, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&send_timeout_ms), sizeof(send_timeout_ms));
+            SetConnection(true);
             _commands.Push({ELiveLinkCommandType::kClientConnected});
             ProcessClient(static_cast<unsigned long long>(client_socket));
             shutdown(client_socket, SD_BOTH);
             closesocket(client_socket);
             _client_socket = ~0ull;
+            SetConnection(false);
             _commands.Push({ELiveLinkCommandType::kClientDisconnected});
         }
         const auto owned_listen_socket = UnpackSocket(_listen_socket.exchange(~0ull));
@@ -222,10 +284,12 @@ namespace Ailu
         const SOCKET listen_socket = UnpackSocket(_listen_socket.load());
         std::array<u8, kLiveLinkHeaderSize> encoded_header{};
         bool hello_completed = false;
+        const auto connection_epoch = ConnectionState()._epoch;
+        const auto pump = [this, raw_socket] { return SendPendingControls(raw_socket); };
         while (!_stopping.load())
         {
             if (!ReceiveExact(client_socket, listen_socket, _stopping, _commands,
-                    encoded_header.data(), encoded_header.size()))
+                    encoded_header.data(), encoded_header.size(), pump))
                 return;
 
             LiveLinkPacketHeader header;
@@ -256,6 +320,11 @@ namespace Ailu
 
             if (header._payload_size > kMaxLiveLinkPayloadSize)
                 return;
+            // Optional control metadata never consumes a large geometry allocation.
+            if ((header._type == ELiveLinkMessageType::kHello && header._payload_size > 64u * 1024u)
+                || (header._type >= ELiveLinkMessageType::kControlRequest && header._type <= ELiveLinkMessageType::kControlResult
+                    && header._payload_size > 1024u * 1024u))
+                return;
             // Let TCP apply backpressure instead of overflowing the bounded main-thread command queue.
             if (hello_completed && header._type != ELiveLinkMessageType::kHello
                 && header._type != ELiveLinkMessageType::kPing
@@ -272,16 +341,42 @@ namespace Ailu
                 return;
             }
             if (!payload.empty() && !ReceiveExact(client_socket, listen_socket, _stopping, _commands,
-                    payload.data(), payload.size()))
+                    payload.data(), payload.size(), pump))
                 return;
 
             if (header._type == ELiveLinkMessageType::kHello)
             {
+                if (hello_completed)
+                    return;
+                bool control_supported = false;
+                bool sync_modes_supported = false;
+                try
+                {
+                    rapidjson::Document hello;
+                    hello.Parse<rapidjson::kParseValidateEncodingFlag>(
+                        payload.empty() ? "" : reinterpret_cast<const char*>(payload.data()), payload.size());
+                    if (!hello.HasParseError() && hello.IsObject() && hello.HasMember("features") && hello["features"].IsArray())
+                    {
+                        for (const auto& feature : hello["features"].GetArray())
+                        {
+                            if (feature.IsString() && std::string_view(feature.GetString(), feature.GetStringLength()) == "manual_control_v1")
+                                control_supported = true;
+                            if (feature.IsString() && std::string_view(feature.GetString(), feature.GetStringLength()) == "sync_modes_v1")
+                                sync_modes_supported = true;
+                        }
+                    }
+                }
+                catch (...)
+                {
+                    return;
+                }
                 if (!SendPacket(client_socket, ELiveLinkMessageType::kHelloAck, header._sequence,
                         "{\"accepted\":true,\"protocol_version\":1,\"features\":[\"instance_batch_v1\","
-                        "\"mesh_prototype_v1\",\"static_mesh_batch_v1\",\"scene_display_v1\",\"world_environment_v1\"]}"))
+                        "\"mesh_prototype_v1\",\"static_mesh_batch_v1\",\"scene_display_v1\",\"world_environment_v1\","
+                        "\"manual_control_v1\",\"sync_modes_v1\",\"material_uv_transform_v1\"]}"))
                     return;
                 hello_completed = true;
+                SetConnection(true, control_supported, sync_modes_supported);
                 _commands.Push({ELiveLinkCommandType::kHelloAccepted, header._version});
             }
             else if (header._type == ELiveLinkMessageType::kPing)
@@ -303,6 +398,8 @@ namespace Ailu
                 command._type = ELiveLinkCommandType::kMessage;
                 command._message_type = static_cast<unsigned short>(header._type);
                 command._sequence = header._sequence;
+                command._connection_epoch = connection_epoch;
+                command._received_at = std::chrono::steady_clock::now();
                 command._payload = std::move(payload);
                 command._receive_us = static_cast<unsigned long long>(
                     std::chrono::duration_cast<std::chrono::microseconds>(

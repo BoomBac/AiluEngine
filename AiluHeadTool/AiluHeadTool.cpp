@@ -77,6 +77,143 @@ static const std::regex kClassDeclarationRegex(
     "([A-Za-z_][A-Za-z0-9_:]*))?");
 static thread_local std::smatch s_class_matches;
 
+// Source-level access belongs to a type body, not to the most recently encountered access label in a file.
+class ClassAccessScopeTracker
+{
+public:
+    bool ProcessLine(const std::string &line)
+    {
+        const std::string code = RemoveLiteralsAndComments(line);
+        static const std::regex s_token_regex(R"([A-Za-z_][A-Za-z0-9_]*|[{};:<>])");
+        std::vector<std::string> tokens;
+        for (std::sregex_iterator token(code.begin(), code.end(), s_token_regex), end; token != end; ++token)
+            tokens.emplace_back(token->str());
+
+        bool has_access_label = false;
+        for (size_t token_index = 0; token_index < tokens.size(); ++token_index)
+        {
+            const auto &token = tokens[token_index];
+            if (token == "template")
+                _is_template_pending = true;
+            else if (token == "<" && (_is_template_pending || _template_depth != 0))
+            {
+                ++_template_depth;
+                _is_template_pending = false;
+            }
+            else if (token == ">" && _template_depth != 0)
+                --_template_depth;
+            else if ((token == "class" || token == "struct") && _template_depth == 0 &&
+                     (token_index == 0 || tokens[token_index - 1] != "enum"))
+                _pending_type_public = token == "struct";
+            else if (token == "{")
+            {
+                _scopes.push_back({_pending_type_public.has_value(), _pending_type_public.value_or(false)});
+                _pending_type_public.reset();
+            }
+            else if (token == "}")
+            {
+                if (!_scopes.empty())
+                    _scopes.pop_back();
+                _pending_type_public.reset();
+            }
+            else if (token == ";")
+                _pending_type_public.reset(); // Forward declarations do not introduce an access scope.
+            else if ((token == "public" || token == "private" || token == "protected") && token_index + 1 < tokens.size() &&
+                     tokens[token_index + 1] == ":" && (token_index + 2 == tokens.size() || tokens[token_index + 2] != ":") &&
+                     !_scopes.empty() && _scopes.back()._is_type)
+            {
+                _scopes.back()._is_public = token == "public";
+                has_access_label = true;
+            }
+        }
+        return has_access_label;
+    }
+
+    bool IsPublic() const
+    {
+        for (auto scope = _scopes.rbegin(); scope != _scopes.rend(); ++scope)
+        {
+            if (scope->_is_type)
+                return scope->_is_public;
+        }
+        return false;
+    }
+
+private:
+    std::string RemoveLiteralsAndComments(const std::string &line)
+    {
+        std::string code;
+        const auto first_token = line.find_first_not_of(" \t");
+        if (_in_directive || (first_token != std::string::npos && line[first_token] == '#'))
+        {
+            _in_directive = !line.empty() && line.back() == '\\';
+            return code;
+        }
+        for (size_t index = 0; index < line.size();)
+        {
+            if (!_raw_string_end.empty())
+            {
+                const auto end = line.find(_raw_string_end, index);
+                if (end == std::string::npos)
+                    break;
+                index = end + _raw_string_end.size();
+                _raw_string_end.clear();
+            }
+            else if (_in_block_comment)
+            {
+                const auto end = line.find("*/", index);
+                if (end == std::string::npos)
+                    break;
+                index = end + 2;
+                _in_block_comment = false;
+            }
+            else if (line.compare(index, 2, "//") == 0)
+                break;
+            else if (line.compare(index, 2, "/*") == 0)
+            {
+                _in_block_comment = true;
+                index += 2;
+                code += ' ';
+            }
+            else if (line.compare(index, 2, "R\"") == 0 && line.find('(', index + 2) != std::string::npos)
+            {
+                const auto delimiter_end = line.find('(', index + 2);
+                _raw_string_end = ")" + line.substr(index + 2, delimiter_end - index - 2) + "\"";
+                index = delimiter_end + 1;
+                code += ' ';
+            }
+            else if (line[index] == '\"' || line[index] == '\'')
+            {
+                const char quote = line[index++];
+                while (index < line.size())
+                {
+                    if (line[index] == '\\')
+                        index += 2;
+                    else if (line[index++] == quote)
+                        break;
+                }
+                code += ' ';
+            }
+            else
+                code += line[index++];
+        }
+        return code;
+    }
+
+    struct Scope
+    {
+        bool _is_type;
+        bool _is_public;
+    };
+    std::vector<Scope> _scopes;
+    std::optional<bool> _pending_type_public;
+    std::string _raw_string_end;
+    size_t _template_depth = 0;
+    bool _is_template_pending = false;
+    bool _in_block_comment = false;
+    bool _in_directive = false;
+};
+
 static void ParserClassOrStructInfo(const std::string& line,AiluHeadTool::ClassInfo& info,AiluHeadTool& aht)
 {
     // Supports class/struct declarations with an optional export macro and public base type.
@@ -266,6 +403,19 @@ static bool IsGeneratedIncludeTarget(std::string target)
     const std::string kGeneratedSuffix = ".gen.h";
     return target.rfind(kGeneratedPrefix, 0) == 0 && target.size() >= kGeneratedSuffix.size() &&
            target.compare(target.size() - kGeneratedSuffix.size(), kGeneratedSuffix.size(), kGeneratedSuffix) == 0;
+}
+
+static bool IsExpectedGeneratedIncludeTarget(std::string target, const std::string &header_stem)
+{
+    for (char &ch : target)
+    {
+        if (ch == '\\')
+        {
+            ch = '/';
+        }
+    }
+
+    return target == std::format("generated/{}.gen.h", header_stem);
 }
 
 class EnumExprParser
@@ -1080,6 +1230,28 @@ static std::string NormalizeLuaType(std::string type)
     return Trim(type);
 }
 
+static bool LuaTypeContainsIdentifier(const std::string &type, const std::string &identifier)
+{
+    size_t position = type.find(identifier);
+    while (position != std::string::npos)
+    {
+        const size_t end = position + identifier.size();
+        const auto is_identifier_character = [](char value)
+        {
+            return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z') ||
+                   (value >= '0' && value <= '9') || value == '_';
+        };
+        const bool has_identifier_prefix = position > 0u && is_identifier_character(type[position - 1u]);
+        const bool has_identifier_suffix = end < type.size() && is_identifier_character(type[end]);
+        if (!has_identifier_prefix && !has_identifier_suffix)
+        {
+            return true;
+        }
+        position = type.find(identifier, end);
+    }
+    return false;
+}
+
 static bool IsSupportedLuaType(const std::string &type, const std::unordered_set<std::string> &script_api_types)
 {
     static const std::set<std::string> kSupportedTypes = {
@@ -1201,10 +1373,62 @@ static void GenerateLuaBindings(const std::vector<AiluHeadTool::ClassInfo> &type
                                 const std::string &binding_name, std::ofstream &file,
                                 const std::unordered_set<std::string> &script_api_types)
 {
+    bool has_script_bindings = false;
+    bool needs_script_system = false;
+    bool needs_event_binding = false;
+    bool needs_script_entity_complete_type = false;
+    for (const auto &enum_info : enums)
+    {
+        has_script_bindings |= enum_info._is_script;
+    }
+    for (const auto &type : types)
+    {
+        if (!type._is_script_api)
+        {
+            continue;
+        }
+        for (const auto &member : type._members)
+        {
+            if (member._is_script && (member._is_function || member._is_event))
+            {
+                needs_script_entity_complete_type |= LuaTypeContainsIdentifier(member._return_type, "ScriptEntity");
+                for (const auto &parameter : member._params)
+                {
+                    needs_script_entity_complete_type |= LuaTypeContainsIdentifier(parameter, "ScriptEntity");
+                }
+            }
+            if ((member._is_function || member._is_event) && member._is_script)
+            {
+                has_script_bindings = true;
+            }
+            if (member._is_event && member._is_script)
+            {
+                needs_event_binding = true;
+                needs_script_system = true;
+            }
+        }
+        needs_script_system |= type._script_global_name == "input";
+    }
+    if (!has_script_bindings)
+    {
+        return;
+    }
+
     file << "#if AILU_ENABLE_LUA_SCRIPTING" << std::endl;
     file << "#include <sol/sol.hpp>" << std::endl;
     file << "#include <Framework/Script/ScriptLuaBindingRegistry.h>" << std::endl;
-    file << "#include <Framework/Script/ScriptSystem.h>" << std::endl;
+    if (needs_script_entity_complete_type)
+    {
+        file << "#include <Framework/Script/ScriptEntity.h>" << std::endl;
+    }
+    if (needs_event_binding)
+    {
+        file << "#include <Framework/Script/ScriptSystemLua.h>" << std::endl;
+    }
+    else if (needs_script_system)
+    {
+        file << "#include <Framework/Script/ScriptSystem.h>" << std::endl;
+    }
     file << std::format("namespace Ailu {{ void {}(sol::state &lua); }}", binding_name) << std::endl;
     file << std::format("void Ailu::{}(sol::state &lua)", binding_name) << std::endl;
     file << "{" << std::endl;
@@ -1679,6 +1903,7 @@ void AiluHeadTool::Parser(const Path &path, const Path &out_dir, std::string wor
                 std::string last_include_target;
                 int last_include_line = 0;
                 bool is_last_include_generated = false;
+                bool is_last_include_expected_generated = false;
                 bool has_class_marked = false, has_property_marked = false, has_function_marked = false, has_event_marked = false, has_enum_marked = false, has_struct_marked = false;
                 bool is_script_function = false, is_script_property_function = false;
         bool is_script_event = false;
@@ -1687,6 +1912,7 @@ void AiluHeadTool::Parser(const Path &path, const Path &out_dir, std::string wor
         std::string script_global_name;
                 int event_key_index = -1;
                 std::string event_key_name;
+                ClassAccessScopeTracker access_scope;
                 bool is_cur_access_scope_public = false;
                 bool is_process_class = false;
                 int line_count = 0;
@@ -1694,6 +1920,8 @@ void AiluHeadTool::Parser(const Path &path, const Path &out_dir, std::string wor
                 PropertyMeta pre_prop_meta;
                 while (std::getline(file, line))
                 {
+                    const bool is_access_label = access_scope.ProcessLine(line);
+                    is_cur_access_scope_public = access_scope.IsPublic();
                     cur_namespace = _tracker.ProcessLine(line);
                     if (line.empty())
                     {
@@ -1706,20 +1934,11 @@ void AiluHeadTool::Parser(const Path &path, const Path &out_dir, std::string wor
                         last_include_target = include_target;
                         last_include_line = line_count + 1;
                         is_last_include_generated = IsGeneratedIncludeTarget(include_target);
+                        is_last_include_expected_generated = IsExpectedGeneratedIncludeTarget(include_target, path.stem().string());
                     }
                     ++line_count;
-                    //标记scope
-                    if (line.find("public:") != std::string::npos)
-                    {
-                        is_cur_access_scope_public = true;
+                    if (is_access_label)
                         continue;
-                    }
-                    else if (line.find("private:") != std::string::npos || line.find("protected:") != std::string::npos)
-                    {
-                        is_cur_access_scope_public = false;
-                        continue;
-                    }
-                    else {};
                     if (has_enum_marked)
                     {
                         if (line.find("enum") != std::string::npos)
@@ -1734,15 +1953,18 @@ void AiluHeadTool::Parser(const Path &path, const Path &out_dir, std::string wor
                             {
                                 ParserEnumClass(line, enum_info, *this);
                                 std::getline(file, line);
+                                access_scope.ProcessLine(line);
                                 ++line_count;
                                 if (line.find('{') != std::string::npos)
                                 {
                                     std::getline(file, line);
+                                    access_scope.ProcessLine(line);
                                     ++line_count;
                                     while (line.find('}') == std::string::npos)
                                     {
                                         ParserEnumValues(line, enum_info, *this);
                                         std::getline(file, line);
+                                        access_scope.ProcessLine(line);
                                         ++line_count;
                                     }
                                 }
@@ -1956,7 +2178,11 @@ void AiluHeadTool::Parser(const Path &path, const Path &out_dir, std::string wor
                     }
                 }
                 file.close();
-                if (_classes.empty() && _enums.empty() && _structs.empty()) return;
+                const bool has_reflected_types = !_classes.empty() || !_enums.empty() || !_structs.empty();
+                if (!has_reflected_types && !(is_last_include_generated && is_last_include_expected_generated))
+                {
+                    return;
+                }
                 if (!is_last_include_generated)
                 {
                     Log(std::format("input file {} is not mark as generated, last include line {}: {}",
@@ -2108,10 +2334,12 @@ void AiluHeadTool::Parser(const Path &path, const Path &out_dir, std::string wor
                 if (cpp_file.is_open())
                 {
                     cpp_file << "//Generated by ahl" << std::endl;
-                    //cpp_file << "#include \"" << out_path.filename().string() <<"\""<< std::endl;
-                    cpp_file << "#include \"../" << path.filename().string() << "\"" << std::endl;
-                    for (auto &inc: s_common_src_dep_file) cpp_file << "#include " << inc << std::endl;
-                    cpp_file << "using namespace " << work_namespace << ";" << std::endl;
+                    if (has_reflected_types)
+                    {
+                        cpp_file << "#include \"../" << path.filename().string() << "\"" << std::endl;
+                        for (auto &inc: s_common_src_dep_file) cpp_file << "#include " << inc << std::endl;
+                        cpp_file << "using namespace " << work_namespace << ";" << std::endl;
+                    }
                     for (const auto &class_info: _classes)
                     {
                         GenerateClassTypeInfo(class_info, cpp_file, _class_ns_map);
@@ -2120,7 +2348,7 @@ void AiluHeadTool::Parser(const Path &path, const Path &out_dir, std::string wor
                         GenerateClassTypeInfo(struct_info, cpp_file, _class_ns_map);
                     for (auto &enum_info: _enums)
                         GenerateEnumTypeInfo(enum_info, cpp_file);
-                    if (path.filename().string().starts_with("Script") && path.filename() != "ScriptSystem.h")
+                    if (has_reflected_types && path.filename().string().starts_with("Script") && path.filename() != "ScriptSystem.h")
                     {
                         std::vector<ClassInfo> script_types = _classes;
                         script_types.insert(script_types.end(), _structs.begin(), _structs.end());

@@ -43,7 +43,8 @@ PSInput VSMain(VSInput v)
 float PSMain(PSInput input) : SV_Depth
 {
 #ifdef ALPHA_TEST
-	float4 c = _AlbedoTex.SampleBias(g_material_samplers[_AlbedoTexSamplerIndex], input.uv, _TextureManualMipBias);
+	const float2 albedo_uv = ResolveMaterialUV(input.uv, _AlbedoTexUV, _TextureUVTransformMask, 0u);
+	float4 c = _AlbedoTex.SampleBias(g_material_samplers[_AlbedoTexSamplerIndex], albedo_uv, _TextureManualMipBias);
 	clip(c.a - _AlphaCulloff);
 #endif
 

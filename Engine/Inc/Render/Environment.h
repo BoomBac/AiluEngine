@@ -2,12 +2,30 @@
 #define __RENDER_ENVIRONMENT_H__
 
 #include "Assets/AssetRef.h"
-#include "Render/Features/CommonPasses.h"
+#include "Framework/Common/NonCopyable.h"
+#include "Render/CoreType.h"
+#include "Render/RenderingData.h"
 #include "Render/SphericalHarmonicsProjector.h"
-#include "Scene/Scene.h"
+#include "Scene/Components/EnvironmentComponents.h"
+#include "Framework/Math/Guid.h"
+#include "Framework/Math/Vector.hpp"
+
+namespace Ailu::SceneManagement
+{
+    class Scene;
+}
 
 namespace Ailu::Render
 {
+    class CubeMapGenPass;
+    class Material;
+    class Texture;
+    class RenderTexture;
+    class ComputeShader;
+
+    using Math::Vector2Int;
+    using Math::Vector3f;
+
     class AILU_API EnvironmentSystem : public NonCopyable
     {
     public:

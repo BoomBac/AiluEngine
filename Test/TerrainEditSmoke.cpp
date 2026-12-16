@@ -1,4 +1,5 @@
 #include "Terrain/TerrainEditSession.h"
+#include "Assets/AssetEditor.h"
 #include "Terrain/TerrainStrokeSampler.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/JobSystem.h"
@@ -7,6 +8,7 @@
 #include "Framework/Common/ThreadPool.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Common/Undo.h"
+#include "Objects/Type.h"
 #include <Ext/rapidjson/inc/document.h>
 #include <Ext/rapidjson/inc/stringbuffer.h>
 #include <Ext/rapidjson/inc/writer.h>

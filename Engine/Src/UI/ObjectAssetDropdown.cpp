@@ -2,6 +2,7 @@
 
 #include "Assets/AssetDatabase.h"
 #include "Framework/Common/AssetSystem.h"
+#include "Objects/Object.h"
 #include "Objects/Type.h"
 #include "Render/2D/Sprite.h"
 #include "Render/Texture.h"

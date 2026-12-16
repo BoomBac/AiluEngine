@@ -9,7 +9,7 @@
 #include "Input/InputSystem.h"
 #include "Physics/2D/Physics2DSystem.h"
 #include "Physics/3D/Physics3DSystem.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
 #include "Scene/Scene.h"
 
 #include <algorithm>

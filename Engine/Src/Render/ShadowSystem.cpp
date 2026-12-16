@@ -1,8 +1,9 @@
+#include "Render/Texture.h"
 #include "Render/ShadowSystem.h"
 #include "Render/ShaderInterop.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/EngineConfig.h"
-#include "Scene/Component.h"
+#include "Scene/Components/LightComponents.h"
 #include "Scene/Scene.h"
 
 #include <array>

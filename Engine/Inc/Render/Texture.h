@@ -9,25 +9,24 @@
 #include "Render/LegacyFormat.h"
 #include "RHI/Types/Texture.h"
 #include "RHI/Types/TextureView.h"
+#include "Render/TextureTypes.h"
+#include "Render/SamplerTypes.h"
 #include "Framework/Common/Hash.hpp"
-#include "Framework/Common/Allocator.hpp"
-#include "Framework/Common/Log.h"
 #include "Framework/Common/Path.h"
-#include "Framework/Common/ThreadPool.h"
 #include "Framework/Math/ALMath.hpp"
 #include "Framework/Core/CoreMinimal.h"
-#include "Framework/Common/NonCopyable.h"
 #include "Framework/Core/String.h"
 #include "Framework/Core/Containers/Vector.h"
-#include "Framework/Common/CpuPayload.h"
 #include "Framework/Core/Containers/Map.h"
+#include "Framework/Common/CpuPayload.h"
 #include "GpuResource.h"
 #include "RenderFrameTicket.h"
 #include "CoreType.h"
 #include <atomic>
-#include <chrono>
-#include <map>
-#include <thread>
+#include <cstddef>
+#include <format>
+#include <functional>
+#include <tuple>
 #include <mutex>
 #include <span>
 #include <stdint.h>
@@ -42,165 +41,9 @@ namespace Ailu
     {
         namespace TextureUtils
         {
-            static u8 *ExpandImageDataToFourChannel(u8 *p_data, size_t size, u8 channel, u8 alpha = 255u)
-            {
-                u8 *new_data = AL_ALLOC_TAG(EMemoryTag::kTemporary, u8, size / channel * 4);
-                auto pixel_num = size / channel;
-                for (size_t i = 0; i < pixel_num; i++)
-                {
-                    memcpy(new_data + i * 4, p_data + i * channel, channel);
-                    new_data[i * 4 + channel] = alpha;
-                }
-                return new_data;
-            }
-
-            static u8 *DownSample(u8 *image, int width, int height, int channels, bool is_srgb = false)
-            {
-                constexpr static int sub_task_block_size = 128;
-                constexpr static bool use_multithread = false;
-                int row_size = channels * width;
-                int new_width = std::max(1, width >> 1);
-                int new_height = std::max(1, height >> 1);
-                int new_img_size = new_width * new_height * channels;
-                u8 *new_image = AL_ALLOC_TAG(EMemoryTag::kTemporary, u8, new_img_size);
-                auto downsample_sub_task = [&](int xbegin, int xend, int ybegin, int yend, int new_width) -> bool
-                {
-                    u8 blend_color[4]{};
-                    for (int i = ybegin; i < yend; ++i)
-                    {
-                        for (int j = xbegin; j < xend; ++j)
-                        {
-                            int a_i = i * 2;
-                            int a_j = j * 2;
-                            u8 *a = &image[a_i * row_size + a_j * channels];
-                            int next_i = std::min(a_i + 1, height - 1);
-                            int next_j = std::min(a_j + 1, width - 1);
-                            u8 *b = &image[a_i * row_size + next_j * channels];
-                            u8 *c = &image[next_i * row_size + a_j * channels];
-                            u8 *d = &image[next_i * row_size + next_j * channels];
-                            for (int k = 0; k < channels; ++k)
-                            {
-                                if (is_srgb && k < 3)
-                                {
-                                    const auto to_linear = [](f32 value)
-                                    {
-                                        return value <= 0.04045f ? value / 12.92f
-                                            : std::pow((value + 0.055f) / 1.055f, 2.4f);
-                                    };
-                                    const auto to_srgb = [](f32 value)
-                                    {
-                                        return value <= 0.0031308f ? value * 12.92f
-                                            : 1.055f * std::pow(std::max(value, 0.0f), 1.0f / 2.4f) - 0.055f;
-                                    };
-                                    const f32 average = (to_linear(a[k] / 255.0f) + to_linear(b[k] / 255.0f) +
-                                                         to_linear(c[k] / 255.0f) + to_linear(d[k] / 255.0f)) * 0.25f;
-                                    blend_color[k] = static_cast<u8>(std::clamp(to_srgb(average) * 255.0f + 0.5f, 0.0f, 255.0f));
-                                }
-                                else
-                                {
-                                    blend_color[k] = static_cast<u8>((static_cast<u32>(a[k]) + b[k] + c[k] + d[k]) / 4u);
-                                }
-                            }
-                            int new_index = i * new_width * channels + j * channels;
-                            memcpy(new_image + new_index, blend_color, sizeof(blend_color));
-                        }
-                    }
-                    return true;
-                };
-                if (use_multithread)
-                {
-                    int task_num = new_width / sub_task_block_size;
-                    task_num = task_num == 0 ? 1 : task_num;
-                    if (task_num == 1)
-                        downsample_sub_task(0, new_width, 0, new_height, new_width);
-                    else
-                    {
-                        Vector<std::future<bool>> task_status{};
-                        for (int i = 0; i < task_num; i++)
-                        {
-                            for (int j = 0; j < task_num; j++)
-                            {
-                                task_status.emplace_back(Core::ThreadPool::Get().Enqueue(downsample_sub_task, j * sub_task_block_size, (j + 1) * sub_task_block_size,
-                                                                                i * sub_task_block_size, (i + 1) * sub_task_block_size, new_width));
-                                //downsample_sub_task(j * sub_task_block_size, (j + 1) * sub_task_block_size, i * sub_task_block_size, (i + 1) * sub_task_block_size, new_width);
-                            }
-                        }
-                        for (auto &complete: task_status)
-                        {
-                            complete.get();
-                        }
-                    }
-                }
-                else
-                    downsample_sub_task(0, new_width, 0, new_height, new_width);
-                return new_image;
-            }
+            AILU_API u8 *ExpandImageDataToFourChannel(u8 *p_data, std::size_t size, u8 channel, u8 alpha = 255u);
+            AILU_API u8 *DownSample(u8 *image, int width, int height, int channels, bool is_srgb = false);
         }// namespace TextureUtils
-
-        AENUM()
-        enum class ETextureDimension
-        {
-            kUnknown,
-            kTex2D,
-            kTex3D,
-            kCube,
-            kTex2DArray,
-            kCubeArray
-        };
-
-        AENUM()
-        enum class EFilterMode
-        {
-            kPoint,
-            kBilinear,
-            kTrilinear,
-            kAnisotropic
-        };
-
-        AENUM()
-        enum class EWrapMode
-        {
-            kClamp,
-            kRepeat,
-            kMirror,
-            kBorder
-        };
-
-        ASTRUCT()
-        struct AILU_API SamplerDesc
-        {
-            GENERATED_BODY()
-            APROPERTY()
-            EFilterMode _filter = EFilterMode::kTrilinear;
-            APROPERTY()
-            EWrapMode _address_u = EWrapMode::kRepeat;
-            APROPERTY()
-            EWrapMode _address_v = EWrapMode::kRepeat;
-            APROPERTY()
-            EWrapMode _address_w = EWrapMode::kRepeat;
-            APROPERTY()
-            u32 _max_anisotropy = 16u;
-            APROPERTY()
-            f32 _mip_bias = 0.0f;
-            APROPERTY()
-            f32 _min_lod = 0.0f;
-            APROPERTY()
-            f32 _max_lod = 3.402823466e+38F;
-            APROPERTY()
-            Vector4f _border_color = Vector4f::kZero;
-        };
-
-        ASTRUCT()
-        struct AILU_API TextureSamplingSettings
-        {
-            GENERATED_BODY()
-            APROPERTY()
-            bool _override_sampler = false;
-            APROPERTY()
-            SamplerDesc _sampler_desc;
-            APROPERTY()
-            bool _apply_view_mip_bias = true;
-        };
 
         AENUM()
         enum class ETextureFormat
@@ -287,23 +130,6 @@ namespace Ailu
             kNegativeY,
             kPositiveZ,
             kNegativeZ
-        };
-
-        AENUM()
-        enum class ERenderTargetFormat
-        {
-            kUnknown,
-            kDefault,
-            kDefaultHDR,
-            kDepth,
-            kShadowMap,
-            kRGFloat,
-            kRGHalf,
-            kRFloat,
-            kRGBAHalf,
-            kRGBAFloat,
-            kRUint,
-            kRInt
         };
 
         static EALGFormat ConvertRenderTextureFormatToPixelFormat(ERenderTargetFormat format)
@@ -515,15 +341,6 @@ namespace Ailu
         {
             return ERenderTargetFormat::kShadowMap == format || ERenderTargetFormat::kDepth == format;
         }
-//sync with ShaderInterop.h
-#if defined(_REVERSED_Z)
-    #define kZFar  0.0f
-    #define kZNear 1.0f
-#else
-    #define kZFar  1.0f
-    #define kZNear 0.0f
-#endif
-
         struct RenderPassAttachmentDesc
         {
             ELoadStoreAction _load = ELoadStoreAction::kClear;
@@ -531,63 +348,6 @@ namespace Ailu
             Vector4f _clear_color = Colors::kBlack;
             f32 _clear_depth = kZFar;
         };
-
-        // Serialized/authoring DTO. Transient allocation adapts this once to TextureCreateDesc.
-        struct TextureDesc
-        {
-            union
-            {
-                struct
-                {
-                    u32 _width, _height;
-                };
-                struct
-                {
-                    f32 _scale_w,_scale_h;
-                };
-            };
-            u16 _depth;
-            EALGFormat _format;
-            ETextureDimension _dimension;
-            u16 _mip_num;
-            u16 _array_size;
-            union
-            {
-                struct
-                {
-                    u32 _is_color_target : 1;
-                    u32 _is_depth_target : 1;
-                    u32 _is_random_access : 1;
-                    u32 _is_linear : 1;
-                    u32 _is_readable : 1;
-                    u32 _fixed_size : 1; //是否固定大小，否则的话就相对于当前视口
-                    u32 _reserved : 26;
-                };
-                u32 _flags;
-            };
-            //for render buffer
-            ELoadStoreAction _load;
-            ELoadStoreAction _store;
-            Vector4f _clear_color = Colors::kBlack;
-            f32 _clear_depth = kZFar;
-            TextureDesc() : _width(4u), _height(4u), _depth(1u), _format(EALGFormat::kALGFormatUNKOWN), _dimension(ETextureDimension::kTex2D),
-                            _mip_num(1u), _array_size(0u), _flags(0u), _load(ELoadStoreAction::kClear), _store(ELoadStoreAction::kStore) {}
-            TextureDesc(u16 w, u16 h, ERenderTargetFormat rt_format, ETextureDimension dimension = ETextureDimension::kTex2D) 
-            : _width(w), _height(h), _depth(1u), _mip_num(1u), _array_size(0u), _flags(0u), _format(ConvertRenderTextureFormatToPixelFormat(rt_format)), _dimension(dimension), _load(ELoadStoreAction::kClear), _store(ELoadStoreAction::kStore)
-             {
-                 _is_depth_target = IsDepthFormat(rt_format);
-                 _is_color_target = ~_is_depth_target;
-                _fixed_size = true;
-             }
-        };
-        inline bool operator==(const TextureDesc &lhs, const TextureDesc &rhs)
-        {
-            return lhs._width == rhs._width && lhs._height == rhs._height && lhs._depth == rhs._depth &&
-                   lhs._format == rhs._format && lhs._dimension == rhs._dimension && lhs._mip_num == rhs._mip_num &&
-                   lhs._array_size == rhs._array_size && lhs._flags == rhs._flags && lhs._load == rhs._load &&
-                   lhs._store == rhs._store && lhs._clear_color == rhs._clear_color &&
-                   lhs._clear_depth == rhs._clear_depth;
-        }
 
         struct TextureLeaseDesc
         {
@@ -809,7 +569,7 @@ namespace Ailu
             void SetPixel(u16 x, u16 y, Color color, u16 mipmap);
             void SetPixel32(u16 x, u16 y, Color32 color, u16 mipmap);
             void SetPixelData(u8 *data, u16 mipmap, u64 offset = 0u);
-            // Updates a CPU mip shadow and records an uncompressed 2D region upload without recreating the texture.
+            // Updates the canonical CPU mip backing and records an uncompressed 2D region upload without recreating the texture.
             void UpdateRegion(u16 mipmap, u16 x, u16 y, u16 width, u16 height, std::span<const u8> bytes, u32 source_row_pitch);
             void SetImportedPixelData(HeapVector<u8, EMemoryTag::kResource> pixel_data, HeapVector<TextureSubresourceData, EMemoryTag::kResource> subresources);
             const HeapVector<u8, EMemoryTag::kResource> &ImportedPixelData() const { return _imported_pixel_data; }
@@ -891,14 +651,6 @@ namespace Ailu
             ETextureFormat _format;
         };
 
-        class RenderTexture;
-        struct RTHandle
-        {
-            static bool Valid(const RTHandle &handle) { return handle._id != kInvalidObjectId; }
-            ObjectId _id;
-            RTHandle() : _id(kInvalidObjectId) {}
-            RTHandle(ObjectId id) : _id(id) {}
-        };
         using RTHash = Math::ALHash::Hash<64>;
 
         ACLASS()
@@ -917,40 +669,14 @@ namespace Ailu
             u16 _depth_bit;
 
         public:
-            inline static HashMap<u64, RenderTexture *> s_window_backbuffers;
-            inline static std::mutex s_window_backbuffers_mtx;
+            static HashMap<u64, RenderTexture *> s_window_backbuffers;
+            static std::mutex s_window_backbuffers_mtx;
             inline static RenderTexture *s_backbuffer;
 
-            static RenderTexture *WindowBackBuffer(Window *w)
-            {
-                std::lock_guard<std::mutex> lock(s_window_backbuffers_mtx);
-                u64 id = reinterpret_cast<u64>(w);
-                if (s_window_backbuffers.contains(id))
-                    return s_window_backbuffers[id];
-                return nullptr;
-            }
-            static Vector<RenderTexture *> WindowBackBuffersSnapshot()
-            {
-                std::lock_guard<std::mutex> lock(s_window_backbuffers_mtx);
-                Vector<RenderTexture *> backbuffers;
-                backbuffers.reserve(s_window_backbuffers.size());
-                for (auto &it: s_window_backbuffers)
-                    backbuffers.push_back(it.second);
-                return backbuffers;
-            }
-            static void RegisterWindowBackBuffer(Window *w, RenderTexture *rt)
-            {
-                std::lock_guard<std::mutex> lock(s_window_backbuffers_mtx);
-                s_window_backbuffers[reinterpret_cast<u64>(w)] = rt;
-            }
-            static void UnregisterWindowBackBuffer(Window *w, RenderTexture *expected = nullptr)
-            {
-                std::lock_guard<std::mutex> lock(s_window_backbuffers_mtx);
-                const auto it = s_window_backbuffers.find(reinterpret_cast<u64>(w));
-                // A retired swapchain can be destroyed after a new native host reuses the Window address.
-                if (it != s_window_backbuffers.end() && (expected == nullptr || it->second == expected))
-                    s_window_backbuffers.erase(it);
-            }
+            static RenderTexture *WindowBackBuffer(Window *w);
+            static Vector<RenderTexture *> WindowBackBuffersSnapshot();
+            static void RegisterWindowBackBuffer(Window *w, RenderTexture *rt);
+            static void UnregisterWindowBackBuffer(Window *w, RenderTexture *expected = nullptr);
             static u64 TotalGPUMemerySize() { return s_render_texture_gpu_mem_usage; }
             static RTHandle GetTempRT(u16 width, u16 height, String name = std::format("TempBuffer_{}", s_temp_rt_count++), ERenderTargetFormat format = ERenderTargetFormat::kDefault, bool mipmap_chain = false, bool linear = false, bool random_access = false);
             static RTHandle GetTempRT(const TextureDesc &desc, String name = std::format("TempBuffer_{}", s_temp_rt_count++));
@@ -1060,70 +786,6 @@ namespace Ailu
             u8 _cur_backbuf_index;
         };
 
-        class AILU_API RenderTexturePool : public NonCopyable
-        {
-            struct RTInfo
-            {
-                bool _is_available = false;
-                bool _is_temp = true;
-                ObjectId _id = kInvalidObjectId;
-                ObjectId _lease_id = kInvalidObjectId;
-                Ref<RenderTexture> _rt;
-                TexturePoolKey _key;
-                FrameTicket _owner{};
-                u64 _fence_value = 0u;
-                bool _cpu_complete = false;
-                bool _submitted = false;
-                u32 _pending_submit_count = 0u;
-                bool _failed = false;
-                bool _sealed = false;
-                std::chrono::steady_clock::time_point _last_access;
-            };
-        public:
-            RenderTexturePool() = default;
-            ~RenderTexturePool();
-            using RTPool = std::unordered_multimap<RTHash, RTInfo, RTHash::HashFunc>;
-            // Returned IDs identify a single lease, independently of the persistent physical Object ID.
-            ObjectId Add(RTHash hash, const TexturePoolKey &key, Ref<RenderTexture> rt, const FrameTicket &owner = {});
-            std::optional<ObjectId> GetByIDHash(RTHash hash, const TexturePoolKey &key, const FrameTicket &owner = {});
-            void ReleaseRT(RTHandle handle);
-            void MarkRTSubmissionStarted(RTHandle handle);
-            void ReleaseSubmittedRT(RTHandle handle, u64 submitted_fence);
-            void CancelUnsubmittedRT(RTHandle handle) noexcept;
-            Vector<RTHandle> SealStandaloneRTs();
-            void RetireStandaloneRTs(const Vector<RTHandle> &leases, u64 submitted_fence);
-            void FailStandaloneRTs(const Vector<RTHandle> &leases) noexcept;
-            void RetireFrameRTs(const FrameTicket &owner, u64 submitted_fence);
-            void FailFrameRTs(const FrameTicket &owner) noexcept;
-            // Actual destruction runs only on the constructing Main thread; backend calls request maintenance.
-            void TryCleanUp();
-            // Persistent registration remains a non-owning Object-ID index, separate from temporary leases.
-            void Register(RenderTexture *rt);
-            void UnRegister(ObjectId rt_id);
-            RenderTexture *Get(RTHandle handle);
-            u32 Size() const
-            {
-                std::lock_guard lock(_mutex);
-                return static_cast<u32>(_pool.size());
-            }
-            void CapturePoolStats(MemoryPoolStats &out) const;
-            RTPool::iterator begin() { return _pool.begin(); }
-            RTPool::iterator end() { return _pool.end(); }
-            auto PersistentRTBegin() { return _persistent_rts.begin(); }
-            auto PersistentRTEnd() { return _persistent_rts.end(); }
-
-        private:
-            static bool IsComplete(const RTInfo &info, u64 completed_fence);
-            RTInfo &RequireLease(RTHandle handle);
-            // Hash selects a bucket; matching physical allocation/topology and actual completion permit reacquisition.
-            RTPool _pool;
-            Map<ObjectId, RTInfo *> _lut_pool;
-            Map<ObjectId, RenderTexture *> _persistent_rts;
-            mutable std::mutex _mutex;
-            std::thread::id _frontend_owner = std::this_thread::get_id();
-            std::atomic<bool> _cleanup_requested{false};
-        };
-        extern AILU_API RenderTexturePool *g_pRenderTexturePool;
     }// namespace Render
 
     namespace Render

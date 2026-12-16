@@ -2,6 +2,8 @@
 #include "Framework/Script/ScriptSystem.h"
 
 #include "Framework/Common/Application.h"
+#include "Framework/Common/Window.h"
+#include "Input/InputSystem.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Input/InputActionAsset.h"

@@ -1,4 +1,6 @@
+#include "Framework/Common/Log.h"
 #include "UI/Icon.h"
+#include "UI/Style/UITheme.h"
 #include "UI/TreeView.h"
 #include "UI/Basic.h"
 #include "UI/UIFramework.h"

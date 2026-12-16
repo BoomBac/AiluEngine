@@ -1,3 +1,5 @@
+#include "Framework/Common/Log.h"
+#include "Framework/Common/StringConversion.h"
 #include "RHI/DX12/D3DFormat.h"
 #include "RHI/DX12/D3DBuffer.h"
 #include "RHI/DX12/D3DCommandAccess.h"
@@ -7,10 +9,13 @@
 #include "Framework/Math/ALMath.hpp"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "RHI/DX12/D3DContext.h"
+#include "RHI/DX12/D3DGpuMemoryAllocator.h"
 #include "RHI/DX12/dxhelper.h"
 #include "Render/RenderConstants.h"
 #include "Render/RenderingData.h"
 #include "Framework/Common/Application.h"
+#include <cstdlib>
+#include <string_view>
 
 #include "pch.h"
 using namespace Ailu::Render;
@@ -350,15 +355,31 @@ namespace Ailu::RHI::DX12
             const D3D12_RANGE written{0, _initial_data_size};
             _p_d3d_res->Unmap(0, &written); _mapped_data = nullptr;
         }
-        else if (_resource_desc._memory == RHI::EMemoryUsage::kGpuOnly && _initial_data)
-            command->UploadDataToBuffer(_initial_data, _initial_data_size, _p_d3d_res);
+        else if (_resource_desc._memory == RHI::EMemoryUsage::kGpuOnly)
+        {
+            // Upload() owns LockMetadata: SetData cannot replace this snapshot/owner before the command retains its exact native page.
+            const BufferDataVersion version = _current_data_version;
+            const auto source_owner = version._persistent_upload ? version.PinUploadOwner() : Ref<GpuResource>{};
+            if (version.IsValid() && version._persistent_upload && !source_owner)
+                throw std::logic_error("Persistent initial buffer source has no immutable owner");
+            const char *diagnostics = std::getenv("AILU_DX12_UPLOAD_DIAGNOSTICS");
+            if (diagnostics != nullptr && std::string_view(diagnostics) == "1")
+            {
+                LOG_INFO("[DX12BufferInitialVersion] owner='{}' command_id={} persistent_source={} source_owner_id={} source_bytes={} "
+                         "generation={} requested_bytes={} heap_shadow_bytes={} command_large_bytes={}",
+                         _name, command->ID(), static_cast<bool>(source_owner), source_owner ? source_owner->ID() : 0u, version._size,
+                         version._generation, _resource_desc._size, _initial_data_size, command->CaptureUploadStats()._large_page_capacity_bytes);
+            }
+            // Frame-slot versions are consumed by their existing captured bindings, not trusted as a persistent recreation source.
+            command->InitializeBufferVersion(this, source_owner ? version : BufferDataVersion{});
+        }
         const RHI::BufferDesc counter_desc{sizeof(u32), RHI::EBufferUsage::kStorage | RHI::EBufferUsage::kCopySource |
             RHI::EBufferUsage::kCopyDestination | RHI::EBufferUsage::kIndirect, RHI::EMemoryUsage::kGpuOnly};
         if (HasCounter())
         {
             CreateOwnedBuffer(*context, *this, counter_desc, _counter_buffer);
             SetDebugResourceName(_counter_buffer.Get(), DebugResourceName("counter", _name));
-            command->UploadDataToBuffer(&_counter, sizeof(u32), _counter_buffer);
+            command->UploadDataToBuffer(&_counter, sizeof(u32), _counter_buffer, _name);
             if (RHI::HasAnyFlags(_resource_desc._usage, RHI::EBufferUsage::kIndirect))
                 command->RequireState(_counter_buffer, EResourceState::kIndirectArgument);
         }
@@ -373,10 +394,6 @@ namespace Ailu::RHI::DX12
             if (!RHI::HasAnyFlags(_resource_desc._usage, RHI::EBufferUsage::kAccelerationStructure) &&
                 _resource_desc._size % sizeof(u32) == 0)
                 CreateBindlessBufferSrv(device, _p_d3d_res.Get(), _resource_desc._size, _bindless_srv_index);
-        }
-        if (_initial_data != nullptr && _resource_desc._memory != RHI::EMemoryUsage::kCpuUpload)
-        {
-            AL_FREE(_initial_data); _initial_data = nullptr; _initial_data_size = 0;
         }
     }
     void D3DGPUBuffer::BindBufferView(RHICommandBuffer *rhi_cmd, RHI::ViewHandle handle, const BindParams &params)
@@ -561,7 +578,7 @@ namespace Ailu::RHI::DX12
         if (!_counter_buffer) throw std::invalid_argument("Buffer has no counter");
         auto cmd = RHICommandBufferPool::Get();
         auto d3dcmd = static_cast<D3DCommandBuffer *>(cmd.get());
-        d3dcmd->UploadDataToBuffer(&_counter, sizeof(u32), _counter_buffer);
+        d3dcmd->UploadDataToBuffer(&_counter, sizeof(u32), _counter_buffer, _name);
         GraphicsContext::Get().ExecuteRHICommandBuffer(cmd.get());
         RHICommandBufferPool::Release(cmd);
     }
@@ -698,7 +715,7 @@ namespace Ailu::RHI::DX12
                 const RHI::BufferDesc physical{_stream_data[i]._size, usage | RHI::EBufferUsage::kCopyDestination, RHI::EMemoryUsage::kGpuOnly};
                 CreateOwnedBuffer(*d3d_ctx, *this, physical, _vertex_buffers[stream_index]);
                 _vertex_buffer_heap_types[stream_index] = GetResourceHeapType(_vertex_buffers[stream_index].Get());
-                static_cast<D3DCommandBuffer *>(rhi_cmd)->UploadDataToBuffer(_stream_data[i]._data, _stream_data[i]._size, _vertex_buffers[stream_index]);
+                static_cast<D3DCommandBuffer *>(rhi_cmd)->UploadDataToBuffer(_stream_data[i]._data, _stream_data[i]._size, _vertex_buffers[stream_index], _name);
                 has_gpu_copy = true;
             }
             else
@@ -813,7 +830,7 @@ namespace Ailu::RHI::DX12
                 memcpy(_data, initial_data, GetSize());
         }
         else if (initial_data)
-            static_cast<D3DCommandBuffer *>(rhi_cmd)->UploadDataToBuffer(const_cast<u8 *>(initial_data), GetSize(), _index_buf);
+            static_cast<D3DCommandBuffer *>(rhi_cmd)->UploadDataToBuffer(const_cast<u8 *>(initial_data), GetSize(), _index_buf, _name);
 
         // Initialize the vertex buffer view.
         _index_buf_view.BufferLocation = _index_buf->GetGPUVirtualAddress();

@@ -1,6 +1,10 @@
 #pragma once
+#include "Framework/Math/Guid.h"
+#include "Scene/Scene.h"
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Common/Undo.h"
+#include "Framework/Math/Color.h"
+#include "Framework/Math/Vector.hpp"
 #include <any>
 #include <optional>
 #include <variant>
@@ -12,6 +16,10 @@ namespace Ailu::UI { class UIElement; class InputBlock; class CheckBox; class Dr
 
 namespace Ailu::Editor
 {
+    using Math::Color;
+    using Math::Vector2f;
+    using Math::Vector4f;
+
     using InspectorValue = std::variant<bool, i64, double, String, Guid, Vector4f>;
     using InspectorScene = SceneManagement::Scene;
 

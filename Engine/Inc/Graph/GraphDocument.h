@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Graph/GraphAsset.h"
-#include "Assets/AssetEditor.h"
+#include "Assets/AssetEditSession.h"
 #include "Graph/GraphSchema.h"
 #include "Graph/GraphValidation.h"
 #include "Framework/Core/Containers/Map.h"

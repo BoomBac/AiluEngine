@@ -1,7 +1,11 @@
 #include "Framework/Common/ThreadPool.h"
+#include "Objects/Type.h"
+#include "Objects/Object.h"
+#include "Assets/AssetStorage.h"
+#include "Assets/AssetEditor.h"
+#include "Assets/AssetRegistry.h"
 #include "AssetHandlerFixture.h"
 #include "Assets/AssetDatabase.h"
-#include "Assets/AssetDocument.h"
 #include "Assets/AssetHandlers.h"
 #include "Assets/DerivedDataCache.h"
 #include "Assets/ScriptAsset.h"
@@ -13,7 +17,7 @@
 #include "Framework/Common/AssetSystem.h"
 #include "Render/Mesh.h"
 #include "Framework/Common/TimeMgr.h"
-#include "Framework/Interface/IParser.h"
+#include "Framework/Interface/ImportSettings.h"
 #include "Input/InputActionAsset.h"
 #include "Project/ProjectTemplate.h"
 #include "Render/2D/Sprite.h"
@@ -28,6 +32,8 @@
 #include <iostream>
 #include <map>
 #include <stdexcept>
+
+using Ailu::Render::Mesh;
 
 namespace
 {

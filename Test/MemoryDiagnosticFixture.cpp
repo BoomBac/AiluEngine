@@ -1,3 +1,5 @@
+#include "Framework/Common/LogAppender.h"
+#include "Render/GpuResourceRegistry.h"
 #include "FrameResourceValidation.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Application.h"

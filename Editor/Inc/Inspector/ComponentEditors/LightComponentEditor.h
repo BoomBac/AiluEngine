@@ -1,7 +1,7 @@
 #ifndef INSPECTOR_COMPONENTEDITORS_LIGHTCOMPONENTEDITOR_H
 #define INSPECTOR_COMPONENTEDITORS_LIGHTCOMPONENTEDITOR_H
 #include "Inspector/IComponentEditor.h"
-#include "Scene/Component.h"
+#include "Scene/Components/LightComponents.h"
 
 namespace Ailu
 {

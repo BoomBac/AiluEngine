@@ -1,6 +1,7 @@
+#include "Framework/Common/Log.h"
 #include "Scene/TransformSystem.h"
 #include "Framework/Common/Profiler.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
 #include "pch.h"
 
 
@@ -56,6 +57,9 @@ namespace Ailu
 
         void TransformSystem::RebuildOrder(Register &r)
         {
+            CpuDiagnosticScope diagnostic_scope("scene.transform_rebuild_order");
+            PROFILE_BLOCK_CPU("scene.transform_rebuild_order");
+            CpuDiagnosticCollector::Count("scene.transform_order_entities", _entities.size());
             _ordered_entities.clear();
             _ordered_entities.reserve(_entities.size());
 

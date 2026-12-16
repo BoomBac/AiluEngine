@@ -1,4 +1,7 @@
+#include "Framework/Common/Path.h"
+#include "Render/Mesh.h"
 #include "Assets/AssetArtifact.h"
+#include "Framework/Interface/ImportSettings.h"
 #include "Assets/MeshArtifact.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/TimeMgr.h"
@@ -8,6 +11,8 @@
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
+
+using Ailu::Render::Mesh;
 
 using namespace Ailu;
 

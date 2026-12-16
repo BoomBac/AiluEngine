@@ -1,4 +1,5 @@
-#include "Framework/Common/Utils.h"
+#include <optional>
+#include "Framework/Common/StringUtils.h"
 #include "Widgets/MemoryInsightsCpu.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Input.h"

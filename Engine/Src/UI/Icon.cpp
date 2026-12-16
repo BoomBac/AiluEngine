@@ -1,4 +1,6 @@
 #include "UI/Icon.h"
+#include "UI/Style/UITheme.h"
+#include "Render/Texture.h"
 #include "Framework/Common/AssetSystem.h"
 #include "UI/TextRenderer.h"
 #include "UI/UIRenderer.h"

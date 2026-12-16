@@ -1,4 +1,5 @@
 #include "Animation/AnimationClipPreview.h"
+#include "Animation/Clip.h"
 
 #include "Framework/Common/AssetSystem.h"
 #include "Render/AssetPreviewMaterial.h"
@@ -6,6 +7,7 @@
 #include "Render/GraphicsContext.h"
 #include "Render/Material.h"
 #include "Render/Mesh.h"
+#include "Render/Buffer.h"
 #include "Render/ResourcePool.h"
 #include "Render/Texture.h"
 

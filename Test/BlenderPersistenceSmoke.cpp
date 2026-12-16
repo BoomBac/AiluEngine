@@ -1,4 +1,4 @@
-#include "Assets/AssetDocument.h"
+#include "Assets/Documents/SceneDocuments.h"
 #include "Assets/MeshArtifact.h"
 #include "Objects/JsonArchive.h"
 #include "Framework/Common/Log.h"

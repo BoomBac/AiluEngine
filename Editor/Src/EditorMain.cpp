@@ -1,3 +1,6 @@
+#include <thread>
+#include "Framework/Common/StringConversion.h"
+#include "Framework/Common/LogAppender.h"
 #include "Ailu.h"
 #include "Automation/AutomationBatchReport.h"
 #if AILU_ENABLE_EDITOR_TEST_HARNESSES
@@ -7,6 +10,7 @@
 #include "Automation/BenchmarkFrameCapture.h"
 #include "Common/CameraControllers.h"
 #include "EditorApp.h"
+#include "Framework/Common/Window.h"
 #include "Framework/Common/CrashHandler.h"
 #include "Framework/Common/BuildIdentity.h"
 #include "Framework/Common/Log.h"
@@ -24,6 +28,7 @@
 #include "Render/RenderPipeline.h"
 #include "Render/Renderer.h"
 #include "Render/RenderingStates.h"
+#include "Scene/Scene.h"
 
 #include <shellapi.h>
 #include <psapi.h>

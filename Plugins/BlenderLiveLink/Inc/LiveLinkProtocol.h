@@ -32,6 +32,11 @@ namespace Ailu
         kServerStatus = 30,
         kInstanceBatchUpsert = 31,
         kMeshStaticBatchUpsert = 32,
+        kControlRequest = 40,
+        kAnalysisBegin = 41,
+        kAnalysisChunk = 42,
+        kAnalysisEnd = 43,
+        kControlResult = 44,
     };
 
     struct LiveLinkPacketHeader

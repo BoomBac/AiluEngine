@@ -4,14 +4,17 @@
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/AssetSystem.h"
-#include "Framework/Interface/IParser.h"
+#include "Framework/Interface/ImportSettings.h"
 #include "Inspector/ReflectedPropertyPanel.h"
 #include "Render/Mesh.h"
+#include "Render/Texture.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"
 #include "UI/UIFramework.h"
 
 #include <format>
+
+using Ailu::Render::Mesh;
 
 namespace Ailu::Editor
 {

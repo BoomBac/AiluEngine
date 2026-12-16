@@ -1,10 +1,17 @@
-#include "Scene/Component.h"
+#include "Scene/ComponentTypes.h"
+#include "Framework/Math/Geometry.h"
+#include "Render/Texture.h"
+#include "Scene/Components/GIComponents.h"
+#include "Scene/Components/Physics3DComponents.h"
+#include "Scene/Components/SpriteComponents.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Render/Gizmo.h"
+#include "Render/Features/CommonPasses.h"
 #include "Render/Material.h"
 #include "Render/2D/Sprite.h"
 #include "pch.h"
 #include <cmath>
+#include <mutex>
 
 namespace Ailu::ECS
 {

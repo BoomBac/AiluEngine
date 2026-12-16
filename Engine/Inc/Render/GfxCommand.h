@@ -32,6 +32,8 @@ namespace Ailu::Render
     class RHICommandBuffer;
     class VertexBuffer;
     class IndexBuffer;
+    struct VertexBufferBindingSnapshot;
+    struct IndexBufferBindingSnapshot;
     class GraphicsPipelineStateObject;
     class ComputeShader;
     class Material;
@@ -244,18 +246,8 @@ namespace Ailu::Render
     struct PendingResourceReleases
     {
         explicit PendingResourceReleases(Vector<GpuResourceHandle> handles) : _handles(std::move(handles)) {}
-        ~PendingResourceReleases()
-        {
-            // Cancel/failure returns unsubmitted requests instead of retiring with an invented fence.
-            for (const auto handle : _handles)
-                GpuResourceRegistry::Get().Release(handle);
-        }
-        void Retire(u64 fence)
-        {
-            for (const auto handle : _handles)
-                GpuResourceRegistry::Get().Retire(handle, fence);
-            _handles.clear();
-        }
+        AILU_API ~PendingResourceReleases();
+        AILU_API void Retire(u64 fence);
         Vector<GpuResourceHandle> _handles;
     };
 

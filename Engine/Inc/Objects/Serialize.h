@@ -3,64 +3,17 @@
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/String.h"
 #include "Framework/Core/ReflectionMacros.h"
-#include "Framework/Common/Log.h"
+#include "SerializationDiagnostics.h"
 #include "Framework/Common/Path.h"
-#include <iostream>
-#include <sstream>
-#include <string>
+#include "Object.h"
+#include "SerializeObject.h"
+#include <concepts>
 #include <type_traits>
-#include "Type.h"
+#include "ReflectTemplate.h"
+#include <utility>
 #include "generated/Serialize.gen.h"
 namespace Ailu
 {
-    class Archive;
-    class AILU_API Archive
-    {
-    public:
-        Archive(std::ostream *os) : _os(os) {};
-        Archive(std::istream *is) : _is(is) {};
-
-        std::ostream &GetOStream() { return *_os; }
-        std::istream &GetIStream() { return *_is; }
-
-        virtual void InsertIndent(){};
-        virtual void NewLine(){};
-        virtual const String &GetIndent() const
-        { 
-            static String ret = "";
-            return ret;
-        };
-        virtual void IncreaseIndent() {};
-        virtual void DecreaseIndent() {};
-        template<typename T>
-        std::ostream &operator<<(const T &obj)
-        {
-            (*_os) << obj;
-            return (*_os);
-        }
-        template<typename T>
-        std::ostream &operator<<(T *obj)
-        {
-            (*_os) << (*obj);
-            return (*_os);
-        }
-        template<>
-        std::ostream &operator<<(const char *obj)
-        {
-            (*_os) << obj;
-            return (*_os);
-        }
-        template<typename T>
-        std::istream &operator>>(T &obj)
-        {
-            (*_is) >> obj;
-            return (*_is);
-        }
-    protected:
-        std::ostream *_os;
-        std::istream *_is;
-        u32 _version = 0;
-    };
 #define INTERFACE_LEFT_OP(t) virtual FArchive &operator<<(const t &obj) = 0;
 #define INTERFACE_RIGHT_OP(t) virtual FArchive &operator>>(t &obj) = 0;
 
@@ -110,6 +63,15 @@ namespace Ailu
         virtual bool Save(const Path & sys_path) = 0;
         virtual void Load(const Path &sys_path) = 0;
     };
+
+    class Enum;
+    class Type;
+    AILU_API const String &GetReflectedEnumValueName(const Enum *enum_type, u32 index);
+    AILU_API i32 GetReflectedEnumValueIndex(const Enum *enum_type, const String &value);
+    AILU_API const String &GetReflectedEnumTypeName(const Enum *enum_type);
+    AILU_API void SerializeReflectedProperties(const Type *type, void *instance, FArchive &archive);
+    AILU_API void DeserializeReflectedProperties(const Type *type, void *instance, FArchive &archive);
+    AILU_API Object *CreateReflectedObject(const String &type_name, bool &type_found);
 
     class AILU_API FStructedArchive : public FArchive
     {
@@ -206,17 +168,6 @@ namespace Ailu
         virtual bool HasField(const String &name) { return true; }
     };
 
-    ACLASS()
-    class AILU_API SerializeObject : public Object
-    {
-        GENERATED_BODY()
-    public:
-        virtual ~SerializeObject() = default;
-        virtual void Serialize(FArchive &ar);
-        virtual void Deserialize(FArchive &ar);
-        virtual void PostDeserialize() { /*optional override*/ }
-    };
-
     template<typename T>
     concept Serializable = requires(T a, FArchive &ar) {
         { a.Serialize(ar) } -> std::same_as<void>;
@@ -242,12 +193,12 @@ namespace Ailu
                 {
                     if (sar && name)
                         sar->EndObject();
-                    LOG_ERROR(" SerializerWrapper::Serialize(object: {}) : enum_type is nullptr", name ? *name : "noname");
+                    AE_SERIALIZATION_ERROR(" SerializerWrapper::Serialize(object: {}) : enum_type is nullptr", name ? *name : "noname");
                     return;
                 }
                 using UnderlyingType = std::underlying_type_t<T>;
                 const u32 id = static_cast<u32>(static_cast<UnderlyingType>(*reinterpret_cast<T *>(data)));
-                ar << enum_type->GetNameByIndex(id);
+                ar << GetReflectedEnumValueName(enum_type, id);
             }
             else if constexpr (std::is_fundamental_v<T>)
             {
@@ -270,14 +221,11 @@ namespace Ailu
                 {
                     if (sar && name) 
                         sar->EndObject();
-                    LOG_ERROR(" SerializerWrapper::Serialize(object: {}) : class_type is nullptr", name ? *name : "noname");
+                    AE_SERIALIZATION_ERROR(" SerializerWrapper::Serialize(object: {}) : class_type is nullptr", name ? *name : "noname");
                     return;
                 }
                 T *obj = reinterpret_cast<T *>(data);
-                for (const auto &p: class_type->GetProperties())
-                {
-                    p.Serialize(obj, ar);
-                }
+                SerializeReflectedProperties(class_type, obj, ar);
             }
 
             if (sar && name) sar->EndObject();
@@ -297,15 +245,15 @@ namespace Ailu
                 {
                     if (sar && name)
                         sar->EndObject();
-                    LOG_ERROR(" SerializerWrapper::Serialize(object: {}) : enum_type is nullptr", name ? *name : "noname");
+                    AE_SERIALIZATION_ERROR(" SerializerWrapper::Serialize(object: {}) : enum_type is nullptr", name ? *name : "noname");
                     return;
                 }
                 String enum_name;
                 ar >> enum_name;
-                i32 idx = enum_type->GetIndexByName(enum_name);
+                i32 idx = GetReflectedEnumValueIndex(enum_type, enum_name);
                 if (idx == -1)
                 {
-                    LOG_ERROR("Enum {} not found in {}", enum_name, enum_type->Name());
+                    AE_SERIALIZATION_ERROR("Enum {} not found in {}", enum_name, GetReflectedEnumTypeName(enum_type));
                     if (sar && name) sar->EndObject();
                     return;
                 }
@@ -334,14 +282,11 @@ namespace Ailu
                 {
                     if (sar && name)
                         sar->EndObject();
-                    LOG_ERROR(" SerializerWrapper::Deserialize(object: {}) : class_type is nullptr", name ? *name : "noname");
+                    AE_SERIALIZATION_ERROR(" SerializerWrapper::Deserialize(object: {}) : class_type is nullptr", name ? *name : "noname");
                     return;
                 }
                 T *obj = reinterpret_cast<T *>(data);
-                for (const auto &p: class_type->GetProperties())
-                {
-                    p.Deserialize(obj, ar);
-                }
+                DeserializeReflectedProperties(class_type, obj, ar);
             }
 
             if (sar && name) sar->EndObject();
@@ -357,7 +302,7 @@ namespace Ailu
         {
             if (data == nullptr)
             {
-                LOG_ERROR("SerializerWrapper<Ref<T>>::Serialize: data is null");
+                AE_SERIALIZATION_ERROR("SerializerWrapper<Ref<T>>::Serialize: data is null");
                 return;
             }
 
@@ -380,7 +325,7 @@ namespace Ailu
         {
             if (data == nullptr)
             {
-                LOG_ERROR("SerializerWrapper<Ref<T>>::Deserialize: data is null");
+                AE_SERIALIZATION_ERROR("SerializerWrapper<Ref<T>>::Deserialize: data is null");
                 return;
             }
 
@@ -402,7 +347,7 @@ namespace Ailu
             {
                 if constexpr (std::is_abstract_v<T>)
                 {
-                    LOG_ERROR("SerializerWrapper<Ref<T>>::Deserialize requires FStructedArchive for abstract SerializeObject refs");
+                    AE_SERIALIZATION_ERROR("SerializerWrapper<Ref<T>>::Deserialize requires FStructedArchive for abstract SerializeObject refs");
                     ref->reset();
                 }
                 else
@@ -422,19 +367,19 @@ namespace Ailu
             ar >> type_name;
             sar->EndObject();
 
-            const Type *object_type = Type::Find(type_name);
-            if (object_type == nullptr)
+            bool type_found = false;
+            Object *raw_instance = CreateReflectedObject(type_name, type_found);
+            if (!type_found)
             {
-                LOG_ERROR("SerializerWrapper<Ref<T>>::Deserialize: type {} not found", type_name);
+                AE_SERIALIZATION_ERROR("SerializerWrapper<Ref<T>>::Deserialize: type {} not found", type_name);
                 ref->reset();
                 if (sar && name) sar->EndObject();
                 return;
             }
 
-            Object *raw_instance = object_type->CreateInstance<Object>();
             if (raw_instance == nullptr)
             {
-                LOG_ERROR("SerializerWrapper<Ref<T>>::Deserialize: failed to construct type {}", type_name);
+                AE_SERIALIZATION_ERROR("SerializerWrapper<Ref<T>>::Deserialize: failed to construct type {}", type_name);
                 ref->reset();
                 if (sar && name) sar->EndObject();
                 return;
@@ -443,7 +388,7 @@ namespace Ailu
             T *instance = dynamic_cast<T *>(raw_instance);
             if (instance == nullptr)
             {
-                LOG_ERROR("SerializerWrapper<Ref<T>>::Deserialize: type {} is incompatible with requested ref", type_name);
+                AE_SERIALIZATION_ERROR("SerializerWrapper<Ref<T>>::Deserialize: type {} is incompatible with requested ref", type_name);
                 delete raw_instance;
                 ref->reset();
                 if (sar && name) sar->EndObject();

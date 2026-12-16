@@ -2,12 +2,18 @@
 #ifndef __SCENE_STREAMING_AUTHORING_H__
 #define __SCENE_STREAMING_AUTHORING_H__
 
-#include "Assets/AssetDocument.h"
+#include "Scene/SceneStreamingTypes.h"
+#include "Framework/Math/Geometry.h"
 #include "Framework/Core/Containers/Map.h"
 #include "Scene/SceneStreamingSystem.h"
 
 #include <optional>
 #include <memory>
+
+namespace Ailu
+{
+    class SceneAssetDocument;
+}
 
 namespace Ailu::SceneManagement
 {

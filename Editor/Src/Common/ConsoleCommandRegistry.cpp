@@ -1,4 +1,5 @@
-#include "Framework/Common/Utils.h"
+#include <thread>
+#include "Framework/Common/StringUtils.h"
 #include "Common/ConsoleCommandRegistry.h"
 
 #include <algorithm>

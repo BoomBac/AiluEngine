@@ -1,11 +1,33 @@
+#include "Framework/Math/BVHBuilder.h"
+#include "Framework/Common/Log.h"
+#include <algorithm>
 #include "Scene/Scene.h"
-#include "Assets/AssetDocument.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Render/Camera.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Scene/Components/CameraComponents.h"
+#include "Scene/Components/LightComponents.h"
+#include "Scene/Components/EnvironmentComponents.h"
+#include "Scene/Components/GIComponents.h"
+#include "Scene/Components/AnimationComponents.h"
+#include "Scene/Components/Physics3DComponents.h"
+#include "Scene/Components/ScriptComponents.h"
+#include "Scene/Components/AudioComponents.h"
+#include "Scene/Components/TerrainComponents.h"
+#include "Scene/Components/VfxComponents.h"
+#include "Scene/Components/SpriteComponents.h"
+#include "Assets/Documents/SceneDocuments.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetEditor.h"
+#include "Objects/Object.h"
 #include "Assets/AssetReferences.h"
 #include "Objects/JsonArchive.h"
+#include "Objects/Type.h"
 #include "Framework/Common/MemoryDebugService.h"
 #include "Animation/AnimationSystem.h"
 #include "Audio/AudioSystem.h"
 #include "Framework/Common/Application.h"
+#include "Framework/Common/Window.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Math/QuaternionMatrix.h"
 #include "Framework/Common/Profiler.h"
@@ -23,6 +45,8 @@
 #include "Scene/TransformSystem.h"
 #include "Vfx/VfxSystem.h"
 #include "Render/Material.h"
+#include "Render/Buffer.h"
+#include "Render/Mesh.h"
 #include "Render/GraphicsContext.h"
 //#include "pch.h"
 #include <regex>
@@ -39,6 +63,11 @@ using namespace Ailu::Render;
 
 namespace Ailu::SceneManagement
 {
+    Vector<ECS::StaticMeshComponent> Scene::GetAllStaticRenderable() const
+    {
+        return _register.View<ECS::StaticMeshComponent>();
+    }
+
     namespace
     {
         inline constexpr f32 kEditorStreamingMinimumUnloadDistance = 1000000.0f;
@@ -58,6 +87,10 @@ namespace Ailu::SceneManagement
         usage.AddEntries(_guid_to_entity);
         usage.AddVector(_prefab_instances);
         usage.AddVector(_prepared_assets);
+        for (const auto &entry : _prepared_assets)
+        {
+            usage.AddString(entry._owner_key);
+        }
         usage.AddVector(_streaming_groups);
         for (const auto &group : _streaming_groups)
         {
@@ -312,13 +345,32 @@ namespace Ailu::SceneManagement
     // =========================================================================
     void Scene::MarkDirty()
     {
+        InvalidateGeometry();
+        MarkDocumentDirty();
+    }
+
+    void Scene::MarkEdited()
+    {
+        InvalidateGeometry();
+        MarkDocumentEdited();
+    }
+
+    void Scene::MarkDocumentEdited()
+    {
+        if (_entity_mutation_active)
+            _mutation_document_edited = true;
+        else
+            ++_edit_revision;
+        MarkDocumentDirty();
+    }
+
+    void Scene::MarkDocumentDirty()
+    {
         if (_entity_mutation_active)
         {
-            _mutation_dirty = true;
+            _mutation_document_dirty = true;
             return;
         }
-        _dirty = true;
-        _tlas_dirty = true;
         // Only an explicitly owned editing instance can dirty its document. Play/independent instances never do.
         if (_is_editing_instance && !_asset_guid.IsEmpty())
         {
@@ -327,12 +379,31 @@ namespace Ailu::SceneManagement
         }
     }
 
-    void Scene::TouchStructure()
+    void Scene::InvalidateTlas()
     {
+        if (_entity_mutation_active)
+            _mutation_tlas_dirty = true;
+        else
+            _tlas_dirty = true;
+    }
+
+    void Scene::InvalidateGeometry()
+    {
+        if (_entity_mutation_active)
+            _mutation_geometry_dirty = true;
+        else
+            _dirty = true;
+        InvalidateTlas();
+    }
+
+    void Scene::TouchStructure(bool invalidate_geometry)
+    {
+        if (invalidate_geometry)
+            InvalidateGeometry();
         if (_entity_mutation_active)
         {
             _mutation_structure = true;
-            _mutation_dirty = true;
+            _mutation_document_dirty = true;
             return;
         }
         const u64 previous_revision = _structure_revision;
@@ -347,7 +418,7 @@ namespace Ailu::SceneManagement
         _structure_deltas.push_back(std::move(delta));
         while (_structure_deltas.size() > 128u)
             _structure_deltas.pop_front();
-        MarkDirty();
+        MarkDocumentDirty();
     }
 
     bool Scene::QueryStructureDelta(u64 since_revision, SceneStructureDelta &out_delta) const
@@ -421,7 +492,8 @@ namespace Ailu::SceneManagement
         _mutation_old_tlas_dirty = _tlas_dirty;
         _mutation_old_edit_revision = _edit_revision;
         _mutation_old_structure_revision = _structure_revision;
-        _mutation_dirty = _mutation_structure = false;
+        _mutation_document_dirty = _mutation_document_edited = _mutation_structure = false;
+        _mutation_geometry_dirty = _mutation_tlas_dirty = false;
         _mutation_streaming_integration = streaming_integration;
         _mutation_created_streaming_guids.clear();
         _pending_structure_delta = {};
@@ -697,16 +769,12 @@ namespace Ailu::SceneManagement
         {
             _pending_structure_delta = {};
         }
-        if (_mutation_dirty)
-        {
-            if (streaming_integration)
-            {
-                _dirty = true;
-                _tlas_dirty = true;
-            }
-            else
-                MarkDirty();
-        }
+        if (_mutation_document_edited && !_mutation_structure && !streaming_integration)
+            ++_edit_revision;
+        _dirty |= _mutation_geometry_dirty;
+        _tlas_dirty |= _mutation_tlas_dirty;
+        if (_mutation_document_dirty && !streaming_integration)
+            MarkDocumentDirty();
     }
 
     void Scene::RollbackCreatedEntities(std::span<const ECS::Entity> entities)
@@ -732,10 +800,12 @@ namespace Ailu::SceneManagement
                       [this](ECS::Entity entity) { return !_register.IsAlive(entity); });
     }
 
-    void Scene::RetainAssets(Ref<const ResolvedAssetSet> assets, std::span<const ECS::Entity> owners)
+    void Scene::RetainAssets(Ref<const ResolvedAssetSet> assets, std::span<const ECS::Entity> owners, String owner_key)
     {
         if (owners.empty())
         {
+            if (!owner_key.empty())
+                throw std::invalid_argument("Scene asset channels require explicit live consumers");
             _prepared_assets.push_back({ECS::kInvalidEntity, std::move(assets)});
             return;
         }
@@ -743,7 +813,21 @@ namespace Ailu::SceneManagement
         {
             AL_ASSERT_MSG(_register.IsAlive(owner), "Prepared resources require live Scene consumers");
         }
-        // Complete the only throwing step before replacing any consumer ownership.
+        if (!assets)
+        {
+            std::erase_if(_prepared_assets, [&owners, &owner_key](const PreparedAssetOwner &entry)
+            {
+                return entry._owner_key == owner_key && std::find(owners.begin(), owners.end(), entry._entity) != owners.end();
+            });
+            return;
+        }
+        // Allocate channel strings and destination capacity before replacing any consumer ownership.
+        Vector<PreparedAssetOwner> replacements;
+        replacements.reserve(owners.size());
+        for (const auto owner : owners)
+        {
+            replacements.push_back({owner, assets, owner_key});
+        }
         if (owners.size() > _prepared_assets.max_size() - _prepared_assets.size())
             throw std::length_error("Scene prepared consumer capacity exhausted");
         const size_t required = _prepared_assets.size() + owners.size();
@@ -753,14 +837,15 @@ namespace Ailu::SceneManagement
                 ? _prepared_assets.capacity() * 2u : _prepared_assets.max_size();
             _prepared_assets.reserve(std::max(required, growth));
         }
-        for (const auto owner : owners)
+        for (auto &replacement : replacements)
         {
             auto found = std::find_if(_prepared_assets.begin(), _prepared_assets.end(),
-                                      [owner](const PreparedAssetOwner &entry) { return entry._entity == owner; });
+                                      [&replacement](const PreparedAssetOwner &entry)
+                                      { return entry._entity == replacement._entity && entry._owner_key == replacement._owner_key; });
             if (found != _prepared_assets.end())
-                found->_assets = assets;
+                found->_assets = std::move(replacement._assets);
             else
-                _prepared_assets.push_back({owner, assets});
+                _prepared_assets.push_back(std::move(replacement));
         }
     }
 
@@ -1002,7 +1087,7 @@ namespace Ailu::SceneManagement
         hierarchy->_enabled = enabled;
         const bool parent_enabled = hierarchy->_parent == ECS::kInvalidEntity || IsEntityEnabled(hierarchy->_parent);
         RefreshEntityEnabledInHierarchy(entity, parent_enabled);
-        MarkEdited();
+        MarkDocumentEdited();
         return true;
     }
 
@@ -1233,7 +1318,7 @@ namespace Ailu::SceneManagement
             }
         }
         _pending_structure_delta._reparented_entities.push_back(child);
-        TouchStructure();
+        TouchStructure(false);
         return true;
     }
 
@@ -1322,7 +1407,7 @@ namespace Ailu::SceneManagement
         RefreshEntityEnabledInHierarchy(child, before._parent == ECS::kInvalidEntity || IsEntityEnabled(before._parent));
         _register.TouchHierarchy();
         _pending_structure_delta._reparented_entities.push_back(child);
-        TouchStructure();
+        TouchStructure(false);
         return true;
     }
 
@@ -1361,10 +1446,10 @@ namespace Ailu::SceneManagement
         if (!_register.IsAlive(entity))
             return false;
         auto *tag = _register.GetComponent<ECS::TagComponent>(entity);
-        if (!tag)
+        if (!tag || tag->_name == new_name)
             return false;
         tag->_name = new_name;
-        TouchStructure();
+        TouchStructure(false);
         return true;
     }
 
@@ -1429,13 +1514,13 @@ namespace Ailu::SceneManagement
     ECS::Entity Scene::AddObject(String name)
     {
         const ECS::Entity entity = CreateEntityInternal(std::move(name), Guid::EmptyGuid(), true);
-        TouchStructure();
+        TouchStructure(false);
         return entity;
     }
     ECS::Entity Scene::AddObject(String name, const Guid &requested_guid, bool attach_to_scene_root)
     {
         const ECS::Entity entity = CreateEntityInternal(std::move(name), requested_guid, attach_to_scene_root);
-        TouchStructure();
+        TouchStructure(false);
         return entity;
     }
     ECS::Entity Scene::DuplicateEntity(ECS::Entity e)
@@ -1834,6 +1919,8 @@ namespace Ailu::SceneManagement
 
     void Scene::UpdateBounds()
     {
+        CpuDiagnosticScope diagnostic_scope("scene.update_bounds");
+        PROFILE_BLOCK_CPU("scene.update_bounds");
         auto &reg = _register;
         u32 index = 0;
         u32 renderable_count = 0u;
@@ -1850,27 +1937,31 @@ namespace Ailu::SceneManagement
             {
                 const auto *transform = reg.GetComponent<ECS::StaticMeshComponent, ECS::TransformComponent>(index);
                 auto &bound_box = component._p_mesh->BoundBox();
-                const TlasRenderable renderable{entity, component._p_mesh.get(), component._p_mesh->SubmeshCount()};
+                const TlasRenderable renderable{entity, component._p_mesh.get(), component._p_mesh->SubmeshCount(),
+                                                component._p_mesh->GeometryRevision()};
+                bool geometry_changed = false;
                 if (renderable_count == _tlas_renderables.size())
                 {
                     _tlas_renderables.push_back(renderable);
                     _tlas_dirty = true;
                     _dirty = true;
+                    geometry_changed = true;
                 }
                 else
                 {
                     auto &previous = _tlas_renderables[renderable_count];
                     if (previous._entity != entity || previous._mesh != renderable._mesh ||
-                        previous._submesh_count != renderable._submesh_count)
+                        previous._submesh_count != renderable._submesh_count || previous._geometry_revision != renderable._geometry_revision)
                     {
                         _tlas_dirty = true;
                         _dirty = true;
+                        geometry_changed = true;
                     }
                     previous = renderable;
                 }
                 ++renderable_count;
                 const u64 render_version = transform->GetRenderWorldVersion();
-                const bool bounds_unchanged = component._cached_bounds_mesh == component._p_mesh.get() &&
+                const bool bounds_unchanged = !geometry_changed && component._cached_bounds_mesh == component._p_mesh.get() &&
                                               component._cached_bounds_render_version == render_version &&
                                               component._transformed_aabbs.size() == bound_box.size();
                 if (component._transformed_aabbs.size() != bound_box.size())
@@ -1974,19 +2065,24 @@ namespace Ailu::SceneManagement
         if (!_tlas_dirty)
         {
             ++_tlas_skipped_rebuild_count;
+            CpuDiagnosticCollector::Count("scene.tlas_rebuild_skipped");
             return;
         }
         if (RebuildBVHTree())
         {
             _tlas_dirty = false;
             ++_tlas_rebuild_count;
+            CpuDiagnosticCollector::Count("scene.tlas_rebuild_completed");
         }
     }
 
     void Scene::UpdateGpuSceneIfNeeded()
     {
         if (!_dirty)
+        {
+            CpuDiagnosticCollector::Count("scene.gpu_scene_rebuild_skipped");
             return;
+        }
 
         UpdateGpuScene();
         _dirty = false;
@@ -2048,6 +2144,7 @@ namespace Ailu::SceneManagement
 
     bool Scene::RebuildBVHTree()
     {
+        CpuDiagnosticScope diagnostic_scope("scene.rebuild_bvh_tree");
         PROFILE_BLOCK_CPU("Scene::RebuildBVHTree")
         if (!_tlas_buffer)
             return false;
@@ -2109,6 +2206,10 @@ namespace Ailu::SceneManagement
 
     void Scene::UpdateGpuScene()
     {
+        CpuDiagnosticScope diagnostic_scope("scene.update_gpu_scene");
+        PROFILE_BLOCK_CPU("scene.update_gpu_scene");
+        CpuDiagnosticCollector::Count("scene.gpu_scene_rebuilds");
+        ++_software_geometry_rebuild_count;
         _triangle_count = 0u;
         _bvh_nodes_range.clear();
         _mesh_bvh_node_triangle_offset.clear();
@@ -2206,7 +2307,10 @@ namespace Ailu::SceneManagement
             _blas_buffer->Name(std::format("{}_blas_buffer", Name()));
             _blas_buffer->SetData(reinterpret_cast<const u8 *>(gpu_nodes.data()), static_cast<u32>(gpu_nodes.size() * sizeof(LBVHNode)));
             _blas_node_count = (u32)gpu_nodes.size();
+            CpuDiagnosticCollector::Count("scene.gpu_scene_triangle_bytes", triangles.size() * sizeof(TriangleData));
+            CpuDiagnosticCollector::Count("scene.gpu_scene_blas_bytes", gpu_nodes.size() * sizeof(LBVHNode));
         }
+        CpuDiagnosticCollector::Count("scene.gpu_scene_unique_meshes", unique_meshes.size());
     }
     #pragma endregion
 

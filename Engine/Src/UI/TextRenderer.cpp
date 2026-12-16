@@ -1,3 +1,5 @@
+#include "Framework/Common/Log.h"
+#include "Render/Shader.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/EngineRuntime.h"
 #include "Render/RenderDefaults.h"
@@ -5,6 +7,9 @@
 // Created by 22292 on 2024/10/24.
 //
 #include "UI/TextRenderer.h"
+#include "Render/Font.h"
+#include "Render/Texture.h"
+#include "Render/FontRasterCache.h"
 #include "UI/UIRenderer.h"
 #include "UI/UIFramework.h"
 #include "UI/FontAtlasCache.h"
@@ -23,6 +28,8 @@ namespace Ailu
 {
     namespace UI
     {
+        using Render::Material;
+
         namespace
         {
             bool IsUtf8Continuation(u8 value) { return (value & 0xc0u) == 0x80u; }

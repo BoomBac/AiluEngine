@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Framework/Common/AssetSystem.h"
+#include "Src/Assets/AssetSystemImpl.h"
 
 namespace Ailu
 {
@@ -8,7 +9,7 @@ namespace Ailu
     {
         static AssetRegistry &Registry(AssetSystem &system)
         {
-            return system._asset_registry;
+            return system._impl->_asset_registry;
         }
     };
 }

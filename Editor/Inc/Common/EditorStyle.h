@@ -9,6 +9,7 @@ namespace Ailu
 {
     namespace Editor
     {
+        using Math::Color;
         ASTRUCT()
         struct EditorStyle
         {

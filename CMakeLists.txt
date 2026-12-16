@@ -50,6 +50,7 @@ set(AILU_ENGINE_GENERATED_SOURCES)
 set(AILU_EDITOR_GENERATED_SOURCES)
 set(AILU_REFLECTION_INPUT_HEADERS)
 set(AILU_REFLECTION_OUTPUTS)
+set(AILU_MISSING_REFLECTION_OUTPUTS)
 
 if(WIN32)
     add_compile_definitions(
@@ -65,6 +66,8 @@ function(ailu_collect_reflection_outputs root_dir output_var)
 	file(GLOB_RECURSE candidate_headers CONFIGURE_DEPENDS "${root_dir}/*.h" "${root_dir}/*.hpp")
 	set(local_outputs)
 	set(local_inputs)
+	set(local_existing_outputs)
+	set(local_missing_outputs)
 	foreach(header_file IN LISTS candidate_headers)
 		file(STRINGS "${header_file}" generated_include_lines
 			REGEX "^[ \\t]*#include[ \\t]*\"generated/.+\\.gen\\.h\"")
@@ -72,14 +75,34 @@ function(ailu_collect_reflection_outputs root_dir output_var)
 			get_filename_component(header_dir "${header_file}" DIRECTORY)
 			get_filename_component(header_name_we "${header_file}" NAME_WE)
 			list(APPEND local_inputs "${header_file}")
-			list(APPEND local_outputs
-				"${header_dir}/generated/${header_name_we}.gen.h"
-				"${header_dir}/generated/${header_name_we}.gen.cpp")
+			set(generated_header "${header_dir}/generated/${header_name_we}.gen.h")
+			set(generated_source "${header_dir}/generated/${header_name_we}.gen.cpp")
+			foreach(generated_file IN ITEMS "${generated_header}" "${generated_source}")
+				if(EXISTS "${generated_file}")
+					list(APPEND local_existing_outputs "${generated_file}")
+				else()
+					list(APPEND local_missing_outputs "${generated_file}")
+				endif()
+			endforeach()
+			if(EXISTS "${generated_header}")
+				list(APPEND local_outputs "${generated_header}")
+			endif()
+			if(EXISTS "${generated_source}")
+				list(APPEND local_outputs "${generated_source}")
+			else()
+				# Bootstrap new reflected headers without source-tree stubs or GENERATED clean ownership.
+				# Engine/Editor depend on codegen before compiling this build-tree forwarding source.
+				file(RELATIVE_PATH header_relative "${CMAKE_SOURCE_DIR}" "${header_file}")
+				set(bootstrap_source "${CMAKE_BINARY_DIR}/reflection-bootstrap/${header_relative}.cpp")
+				file(GENERATE OUTPUT "${bootstrap_source}" CONTENT "#include \"${generated_source}\"\n")
+				list(APPEND local_outputs "${bootstrap_source}")
+			endif()
 		endif()
 	endforeach()
 	set(${output_var} ${local_outputs} PARENT_SCOPE)
 	set(AILU_REFLECTION_INPUT_HEADERS ${AILU_REFLECTION_INPUT_HEADERS} ${local_inputs} PARENT_SCOPE)
-	set(AILU_REFLECTION_OUTPUTS ${AILU_REFLECTION_OUTPUTS} ${local_outputs} PARENT_SCOPE)
+	set(AILU_REFLECTION_OUTPUTS ${AILU_REFLECTION_OUTPUTS} ${local_existing_outputs} PARENT_SCOPE)
+	set(AILU_MISSING_REFLECTION_OUTPUTS ${AILU_MISSING_REFLECTION_OUTPUTS} ${local_missing_outputs} PARENT_SCOPE)
 endfunction()
 
 ailu_collect_reflection_outputs("${CMAKE_SOURCE_DIR}/Engine/Inc" AILU_ENGINE_GENERATED_SOURCES)
@@ -103,6 +126,13 @@ if (CMAKE_GENERATOR MATCHES "Visual Studio")
 endif()
 
 set(AILU_REFLECTION_STAMP "${CMAKE_CURRENT_BINARY_DIR}/ailu_reflection_codegen.stamp")
+set(AILU_AHT_GENERATION_ARGS)
+if(AILU_MISSING_REFLECTION_OUTPUTS)
+	# Missing outputs have no independent producer rule; rerun the normal stamp-owned generator.
+	file(REMOVE "${AILU_REFLECTION_STAMP}")
+	# Input hashes alone cannot repair a deleted output after its source was cached.
+	list(APPEND AILU_AHT_GENERATION_ARGS -force)
+endif()
 
 # The generated files live in the source tree and are checked in.  Use a build
 # tree stamp as the custom-command output so CMake clean never removes them.
@@ -112,7 +142,7 @@ add_custom_command(
 	COMMAND ${CMAKE_COMMAND} -E copy_if_different "${AILU_AHT_CONFIG_FILE}" "$<TARGET_FILE_DIR:AiluHeadTool>/AHT/aht.ini"
 	COMMAND ${CMAKE_COMMAND} -E touch "$<TARGET_FILE_DIR:AiluHeadTool>/AHT/cache.txt"
 	COMMAND ${CMAKE_COMMAND} -E touch "$<TARGET_FILE_DIR:AiluHeadTool>/AHT/class_ns_map.txt"
-	COMMAND $<TARGET_FILE:AiluHeadTool>
+	COMMAND $<TARGET_FILE:AiluHeadTool> ${AILU_AHT_GENERATION_ARGS}
 	COMMAND ${CMAKE_COMMAND} -E touch "${AILU_REFLECTION_STAMP}"
 	DEPENDS AiluHeadTool ${AILU_REFLECTION_INPUT_HEADERS} ${AILU_REFLECTION_OUTPUTS} "${AILU_AHT_CONFIG_FILE}"
 	WORKING_DIRECTORY "$<TARGET_FILE_DIR:AiluHeadTool>"

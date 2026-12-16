@@ -1,5 +1,9 @@
 #pragma once
 #include "Common/Undo.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Transform.h"
+#include "Framework/Math/Guid.h"
 
 namespace Ailu::Editor
 {

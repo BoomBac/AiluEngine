@@ -1,3 +1,6 @@
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/CameraComponents.h"
+#include "Scene/Components/AudioComponents.h"
 #include "Audio/AudioSystem.h"
 #include "Framework/Math/QuaternionMatrix.h"
 

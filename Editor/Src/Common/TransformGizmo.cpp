@@ -5,9 +5,18 @@
 #include "Framework/Common/AssetSystem.h"
 #include "Inc/Physics/Collision.h"
 #include "Render/Gizmo.h"
+#include "Render/Camera.h"
 #include "Render/Material.h"
+#include "Render/Mesh.h"
+#include "Render/Shader.h"
 #include "Scene/Scene.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Quaternion.h"
+#include "Framework/Math/Matrix.hpp"
+#include "Framework/Math/Transform.h"
+#include "Framework/Math/Geometry.h"
+#include "Framework/Math/Color.h"
 
 namespace Ailu
 {
@@ -321,7 +330,7 @@ namespace Ailu
             return scl * orient * MatrixTranslation(origin + sub_axisa * size + sub_axisb * size);
         }
 
-        static f32 ComputeGizmoScale(const Camera &camera, Vector3f target_pos, f32 desired_pixels = 100.0f)
+        static f32 ComputeGizmoScale(const Render::Camera &camera, Vector3f target_pos, f32 desired_pixels = 100.0f)
         {
             if (camera.Type() == Render::ECameraType::kOrthographic)
             {
@@ -570,7 +579,7 @@ namespace Ailu
         }
 
 
-        void TransformGizmo::Update(f32 dt, Vector2f mouse_pos,Camera* cam)
+        void TransformGizmo::Update(f32 dt, Vector2f mouse_pos, Render::Camera *cam)
         {
             _mouse_pos = mouse_pos;
             _cam = cam;

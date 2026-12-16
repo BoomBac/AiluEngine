@@ -3,8 +3,11 @@
 #include "Framework/Platform/Api.h"
 #include "RHI/Types/Format.h"
 #include <array>
-#include <d3d12.h>
+#include <cstdint>
+#include <dxgiformat.h>
 #include <mutex>
+
+struct ID3D12Device;
 
 namespace Ailu
 {

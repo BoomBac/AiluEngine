@@ -1,6 +1,8 @@
+#include "Render/RenderingData.h"
 #pragma once
 
 #include "Animation/SkinningSystem.h"
+#include "Assets/AssetDatabase.h"
 #include "Assets/AssetEditor.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/AssetSystem.h"
@@ -8,8 +10,10 @@
 #include "Render/Camera.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Mesh.h"
+#include "Render/Buffer.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "RHI/DX12/D3DContext.h"
+#include "Render/Shader.h"
 
 #include <array>
 #include <cmath>

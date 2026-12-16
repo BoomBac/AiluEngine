@@ -1,3 +1,5 @@
+#include <thread>
+#include <chrono>
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/TimeMgr.h"

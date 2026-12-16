@@ -2,7 +2,7 @@
 
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Math/ALMath.hpp"
-#include "Scene/Entity.h"
+#include "Scene/EntityTypes.h"
 
 #include "generated/ScriptRigidBody2D.gen.h"
 

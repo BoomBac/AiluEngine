@@ -1,3 +1,4 @@
+#include "Framework/Core/Containers/Vector.h"
 #include "pch.h"
 
 #include "RHI/DX12/FsrRuntime.h"

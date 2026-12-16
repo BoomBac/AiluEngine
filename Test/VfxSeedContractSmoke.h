@@ -1,6 +1,11 @@
 #pragma once
 
 #include "VfxMeshEditorSmoke.h"
+#include "Objects/Object.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetStorage.h"
+#include "Assets/AssetEditor.h"
+#include "Assets/AssetRegistry.h"
 #include <limits>
 
 namespace Ailu::Tests::VfxSeedContractSmoke

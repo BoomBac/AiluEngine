@@ -62,6 +62,12 @@
 //	_RoughnessTex("Roughness Texture",Texture2D) = "white"
 //	_MetallicTex("Metallic Texture",Texture2D) = "white"
 //	_SpecularTex("Specular",Texture2D) = "white"
+//	_AlbedoTexUV("Albedo UV Scale Offset",Vector) = (1,1,0,0)
+//	_NormalTexUV("Normal UV Scale Offset",Vector) = (1,1,0,0)
+//	_RoughnessTexUV("Roughness UV Scale Offset",Vector) = (1,1,0,0)
+//	_MetallicTexUV("Metallic UV Scale Offset",Vector) = (1,1,0,0)
+//	_SpecularTexUV("Specular UV Scale Offset",Vector) = (1,1,0,0)
+//	_EmissionTexUV("Emission UV Scale Offset",Vector) = (1,1,0,0)
 //	_AlbedoValue("BaseColor",Color) = (1,1,1,0)
 //	[HDR]_EmissionValue("Emission",Color) = (0,0,0,0)
 //	_SpecularValue("Specular",Color) = (0,0,0,0)

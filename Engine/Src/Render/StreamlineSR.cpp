@@ -1,3 +1,4 @@
+#include <cstring>
 #include "pch.h"
 
 #include "RHI/DX12/StreamlineDx12Bridge.h"

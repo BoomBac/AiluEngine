@@ -1,5 +1,6 @@
 #ifndef AILU_MATERIAL_SAMPLING_HLSLI
 #define AILU_MATERIAL_SAMPLING_HLSLI
+#include "material_uv.hlsli"
 SamplerState g_material_samplers[] : register(s0, space11);
 #if defined(DXR)
 #define MATERIAL_MANUAL_MIP_BIAS g_perCamData._TextureManualMipBias

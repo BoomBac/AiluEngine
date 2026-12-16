@@ -1,9 +1,17 @@
+#include "Framework/Common/StringConversion.h"
+#include "Framework/Common/LogAppender.h"
+#include "Render/Mesh.h"
 #include "Framework/Common/ThreadPool.h"
+#include "Framework/Interface/ImportSettings.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetStorage.h"
+#include "Assets/AssetEditor.h"
+#include "Assets/AssetRegistry.h"
 #include "Assets/DerivedDataCache.h"
 #include "AssetHandlerFixture.h"
 #include "Assets/MeshArtifact.h"
 #include "Assets/EmbeddedMaterialIdentity.h"
-#include "Assets/AssetDocument.h"
+#include "Assets/Documents/MeshDocuments.h"
 #include "Assets/AssetHandlers.h"
 #include "Objects/JsonArchive.h"
 #include "Framework/Parser/FbxMaterialSource.h"
@@ -20,6 +28,8 @@
 #include <iostream>
 #include <stdexcept>
 #include <objbase.h>
+
+using Ailu::Render::Mesh;
 
 using namespace Ailu;
 

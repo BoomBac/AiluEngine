@@ -28,7 +28,7 @@ builderPlayOneShot._type_name = "bool(const ScriptAssetValue,const Vector3f)";
 builderPlayOneShot._offset = 0u;
 builderPlayOneShot._is_const = false;
 builderPlayOneShot._is_static = true;
-builderPlayOneShot._is_public = false;
+builderPlayOneShot._is_public = true;
 builderPlayOneShot._ret_type_name = "bool";
 builderPlayOneShot._meta = metaPlayOneShot;
 builderPlayOneShot._member_ptr = &Ailu::ScriptAudio::PlayOneShot;
@@ -41,7 +41,7 @@ builderStopMusic._type_name = "void()";
 builderStopMusic._offset = 0u;
 builderStopMusic._is_const = false;
 builderStopMusic._is_static = true;
-builderStopMusic._is_public = false;
+builderStopMusic._is_public = true;
 builderStopMusic._ret_type_name = "void";
 builderStopMusic._meta = metaStopMusic;
 builderStopMusic._member_ptr = &Ailu::ScriptAudio::StopMusic;
@@ -70,7 +70,6 @@ ClassTypeRegister s_register_ScriptAudio(&Ailu::ScriptAudio::StaticType, "Ailu::
 #if AILU_ENABLE_LUA_SCRIPTING
 #include <sol/sol.hpp>
 #include <Framework/Script/ScriptLuaBindingRegistry.h>
-#include <Framework/Script/ScriptSystem.h>
 namespace Ailu { void RegisterGeneratedLuaBindings_ScriptAudio(sol::state &lua); }
 void Ailu::RegisterGeneratedLuaBindings_ScriptAudio(sol::state &lua)
 {

@@ -1,3 +1,4 @@
+#include "Render/RenderingData.h"
 #include "Render/Features/DDGI.h"
 
 #include "Framework/Common/Log.h"
@@ -12,7 +13,8 @@
 #include "Render/Mesh.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/Renderer.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/GIComponents.h"
 #include "Scene/Scene.h"
 
 #include <algorithm>

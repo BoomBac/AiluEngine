@@ -2,7 +2,7 @@ import time
 import uuid
 from contextlib import nullcontext
 
-from . import camera_sync, identity, light_sync, material_sync, mesh_sync, protocol
+from . import camera_sync, diagnostics, identity, light_sync, material_sync, mesh_sync, protocol
 from .coordinate import ObjectLocalMatrix, SplitAffineTransform, blender_to_ailu_transform
 
 _instance_states = {}
@@ -47,6 +47,7 @@ def AffineParentValue(guid, matrix, parent_guid=""):
             "position": list(position), "rotation": [rotation.x, rotation.y, rotation.z, rotation.w], "scale": list(scale)}
 
 
+@diagnostics.Timed("instance_static_merge")
 def _emit_static_merge_batches(records, prototype_materials, prototype_objects, generated_prototypes,
                                session_guid, link, sent_materials, update_materials):
     start_time = time.perf_counter()
@@ -60,6 +61,7 @@ def _emit_static_merge_batches(records, prototype_materials, prototype_objects, 
         grouped_records.setdefault(key, []).append(record)
         prototype_guids.add(record["prototype_guid"])
 
+    from . import material_bake
     if update_materials:
         for prototype_guid in prototype_guids:
             if prototype_guid not in generated_prototypes:
@@ -69,7 +71,7 @@ def _emit_static_merge_batches(records, prototype_materials, prototype_objects, 
                 continue
             for material in prototype_materials.get(prototype_guid, ()):
                 if material:
-                    material_guid = identity.get_guid(material)
+                    material_guid = material_bake.material_guid(material, None)
                     if material_guid not in sent_materials:
                         material_sync.export_material(material, link)
                         sent_materials.add(material_guid)
@@ -164,11 +166,17 @@ def SendObject(obj, objects, link):
 def full_sync(context, link):
     from . import dirty_tracker, material_bake
     session = getattr(material_bake, "ExportSession", nullcontext)
-    with dirty_tracker.export_scope(context), session():
-        _full_sync(context, link)
+    import bpy
+    mode = getattr(link, "sync_mode", "full")
+    if mode == "preview" and not (getattr(link, "control_supported", False) and getattr(link, "sync_modes_supported", False)):
+        raise ValueError("Preview requires negotiated manual_control_v1 and sync_modes_v1")
+    with material_bake.ExportPolicy(mode, getattr(link, "uv_transforms_supported", False)):
+        with diagnostics.Export(identity.get_session_guid(context.scene), getattr(bpy.data, "filepath", "")) as run:
+            with diagnostics.Measure("export_scope_including_cleanup"), dirty_tracker.export_scope(context), session():
+                _full_sync(context, link, run)
 
 
-def _full_sync(context, link):
+def _full_sync(context, link, run=None):
     full_start = time.perf_counter()
     diagnostic_batch = link.begin_diagnostic_batch("full_sync")
     phases = {}
@@ -176,23 +184,35 @@ def _full_sync(context, link):
     scene = context.scene
     try:
         phase_start = time.perf_counter()
-        objects = set(scene.objects)
-        identity.repair_duplicate_guids(objects)
+        with diagnostics.Measure("scene_scan"):
+            objects = set(scene.objects)
+        with diagnostics.Measure("guid_repair"):
+            identity.repair_duplicate_guids(objects)
         phases["scene_scan"] = (time.perf_counter() - phase_start) * 1000.0
 
-        link.send_json(protocol.FULL_SYNC_BEGIN, {"session_guid": identity.get_session_guid(scene)})
+        begin = {"session_guid": identity.get_session_guid(scene), "sync_mode": getattr(link, "sync_mode", "full")}
+        if getattr(link, "control_request_id", ""):
+            begin["request_id"] = link.control_request_id
+        if run is not None:
+            begin["run_id"] = run.run_id
+            begin["mode"] = run.mode
+        link.send_json(protocol.FULL_SYNC_BEGIN, begin)
         from . import scene_sync
-        scene_sync.export_scene_settings(scene, link)
+        with diagnostics.Measure("settings"):
+            scene_sync.export_scene_settings(scene, link)
         from . import world_sync
-        world_sync.export_world(context, link)
+        with diagnostics.Measure("world"):
+            world_sync.export_world(context, link)
         _object_affine_helpers.clear()
         phase_start = time.perf_counter()
         for obj in objects:
-            SendObject(obj, objects, link)
+            with diagnostics.Measure("object_metadata", obj.name_full):
+                SendObject(obj, objects, link)
         phases["objects"] = (time.perf_counter() - phase_start) * 1000.0
 
         phase_start = time.perf_counter()
-        depsgraph = context.evaluated_depsgraph_get()
+        with diagnostics.Measure("depsgraph_acquire"):
+            depsgraph = context.evaluated_depsgraph_get()
         direct_mesh_objects = mesh_sync.DirectMeshObjects(context, depsgraph)
         mesh_count = 0
         sent_materials = set()
@@ -200,7 +220,8 @@ def _full_sync(context, link):
         for obj in objects:
             if obj in direct_mesh_objects:
                 material_start = time.perf_counter()
-                material_sync.send_object_materials(obj, link, sent_materials)
+                with diagnostics.Measure("object_materials", obj.name_full):
+                    material_sync.send_object_materials(obj, link, sent_materials)
                 material_ms += (time.perf_counter() - material_start) * 1000.0
                 if mesh_sync.send_mesh(obj, depsgraph, link):
                     mesh_count += 1
@@ -212,13 +233,15 @@ def _full_sync(context, link):
         phases["geometry_and_other"] = (time.perf_counter() - phase_start) * 1000.0 - material_ms
         counts = {"objects": len(objects), "meshes": mesh_count, "materials": len(sent_materials)}
         phase_start = time.perf_counter()
-        sync_instances(context, link, sent_materials, full=True, phases=phases)
+        with diagnostics.Measure("instances"):
+            sync_instances(context, link, sent_materials, full=True, phases=phases)
         phases["instances"] = (time.perf_counter() - phase_start) * 1000.0
         counts["materials_total"] = len(sent_materials)
         from . import material_bake
         flush = getattr(material_bake, "FlushMaterials", None)
         if flush:
-            flush()
+            with diagnostics.Measure("final_material_flush"):
+                flush()
         link.send_json(protocol.FULL_SYNC_END, {})
     except Exception as error:
         # An incomplete snapshot must not leave the host waiting for End or prune unseen entities.
@@ -226,13 +249,15 @@ def _full_sync(context, link):
         link.last_error = f"Full Sync failed: {error}"
         raise
     finally:
+        for name, value in counts.items():
+            diagnostics.Count(name, value)
         link.end_diagnostic_batch(diagnostic_batch, (time.perf_counter() - full_start) * 1000.0, phases, counts)
 
 
 def sync_object(context, obj, link, sent_materials=None, update_geometry=True, update_materials=True,
                 update_data=True):
-    from . import dirty_tracker
-    with dirty_tracker.export_scope(context):
+    from . import dirty_tracker, material_bake
+    with material_bake.ExportPolicy(getattr(link, "sync_mode", "full"), getattr(link, "uv_transforms_supported", False)), dirty_tracker.export_scope(context):
         scene_objects = set(context.scene.objects)
         SendObject(obj, scene_objects, link)
         if mesh_sync.IsMeshSource(obj):
@@ -248,13 +273,14 @@ def sync_object(context, obj, link, sent_materials=None, update_geometry=True, u
                 camera_sync.export_camera(obj, context.scene, link)
 
 
+@diagnostics.Timed("instance_scan_merge")
 def sync_instances(context, link, sent_materials=None, changed_objects=(), full=False, phases=None,
                    update_materials=True):
     """Flatten evaluated mesh instances using stable identities and their final world transforms."""
     global _last_static_merge_summary
     _last_static_merge_summary = {}
-    from . import dirty_tracker
-    with dirty_tracker.export_scope(context):
+    from . import dirty_tracker, material_bake
+    with material_bake.ExportPolicy(getattr(link, "sync_mode", "full"), getattr(link, "uv_transforms_supported", False)), dirty_tracker.export_scope(context):
         depsgraph = context.evaluated_depsgraph_get()
         session_guid = identity.get_session_guid(context.scene)
         changed_guids = {identity.get_guid(obj) for obj in changed_objects}
@@ -317,7 +343,7 @@ def sync_instances(context, link, sent_materials=None, changed_objects=(), full=
                 scale=list(scale),
             )
             if is_generated_component:
-                value["material_guids"] = [identity.get_guid(material) if material else ""
+                value["material_guids"] = [material_bake.material_guid(material, None) if material else ""
                                            for material in instance_prototype_materials[prototype_guid]]
             state = (
                 tuple(value["position"]),
@@ -349,12 +375,12 @@ def sync_instances(context, link, sent_materials=None, changed_objects=(), full=
         material_ms = 0.0
         source_objects = {identity.get_guid(obj): obj for obj in mesh_sync.DirectMeshObjects(context, depsgraph)}
         use_static_merge = len(instance_records) >= kStaticMergeInstanceThreshold
+        static_payloads = {}
         if use_static_merge:
             batch_changed = (full or bool(changed_guids & instanced_source_guids) or
                              merged_source_states != _merged_source_states or
                              any(record["changed"] for record in instance_records))
             if batch_changed:
-                static_payloads = {}
                 for record in instance_records:
                     prototype_guid = record["prototype_guid"]
                     if prototype_guid not in static_payloads:
@@ -364,17 +390,34 @@ def sync_instances(context, link, sent_materials=None, changed_objects=(), full=
                                 prototype_objects[prototype_guid], depsgraph, guid_override=prototype_guid)
                         static_payloads[prototype_guid] = payload
                     record["payload"] = static_payloads[prototype_guid]
+                oversized = set()
+                for prototype_guid, payload in static_payloads.items():
+                    vertices, triangles = mesh_sync.EncodedMeshCounts(payload)
+                    if vertices > mesh_sync.kStaticMergeMaxVertices or triangles > mesh_sync.kStaticMergeMaxTriangles:
+                        oversized.add(prototype_guid)
+                diagnostics.Count("static_merge_oversized_prototypes", len(oversized))
+                merge_records = [record for record in instance_records if record["prototype_guid"] not in oversized]
                 batch_states, merge_ms = _emit_static_merge_batches(
-                    instance_records, instance_prototype_materials, prototype_objects, generated_prototypes,
+                    merge_records, instance_prototype_materials, prototype_objects, generated_prototypes,
                     session_guid, link, sent_materials, update_materials)
                 _merged_batch_states.clear()
                 _merged_batch_states.update(batch_states)
                 material_ms += merge_ms
-            for record in instance_records:
-                current.pop(record["guid"], None)
+                for record in instance_records:
+                    if record["prototype_guid"] in oversized:
+                        current[record["guid"]] = record["state"]
+                        if record["changed"]:
+                            groups.setdefault(record["prototype_guid"], []).append(record["value"])
+                    else:
+                        current.pop(record["guid"], None)
+            else:
+                # Unchanged oversized instances remain ordinary tracked instances; merged source IDs stay flattened.
+                for record in instance_records:
+                    if record["guid"] in _instance_states:
+                        current[record["guid"]] = record["state"]
+                    else:
+                        current.pop(record["guid"], None)
             current.update(_merged_batch_states)
-            for prototype_guid in {record["prototype_guid"] for record in instance_records}:
-                groups.pop(prototype_guid, None)
         else:
             _merged_batch_states.clear()
             for record in instance_records:
@@ -396,12 +439,12 @@ def sync_instances(context, link, sent_materials=None, changed_objects=(), full=
                     for material in instance_prototype_materials[prototype_guid]:
                         if not material:
                             continue
-                        material_guid = identity.get_guid(material)
+                        material_guid = material_bake.material_guid(material, None)
                         if material_guid not in sent_materials:
                             material_sync.export_material(material, link)
                             sent_materials.add(material_guid)
             elif is_external_prototype and source_guid in mesh_changed_guids:
-                mesh_sync.send_mesh(source_obj, depsgraph, link, prototype=True)
+                mesh_sync.send_mesh(source_obj, depsgraph, link, prototype=True, encoded_payload=static_payloads.get(prototype_guid))
             has_geometry = (instance_prototype_payloads[prototype_guid] is not None if generated_component
                             else mesh_sync.has_geometry(source_guid))
             if source_obj is None or not has_geometry:

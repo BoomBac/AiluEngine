@@ -6,6 +6,15 @@
 #include "Render/ShaderInterop.h"
 #include "Render/VolumeTexturePreviewTypes.h"
 #include <functional>
+
+namespace Ailu
+{
+    namespace RHI
+    {
+        struct TextureDesc;
+    }
+}
+
 #include "generated/MiscPasses.gen.h"
 
 namespace Ailu

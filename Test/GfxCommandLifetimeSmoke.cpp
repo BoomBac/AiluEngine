@@ -1,3 +1,4 @@
+#include "Framework/Common/Log.h"
 #include "Render/GfxCommand.h"
 #include <algorithm>
 #include <barrier>

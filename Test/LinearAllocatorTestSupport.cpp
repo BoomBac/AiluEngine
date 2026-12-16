@@ -1,3 +1,5 @@
+#include <thread>
+#include "Framework/Common/LogAppender.h"
 #include "Framework/Common/Assert.h"
 #include "Framework/Common/Log.h"
 
@@ -73,6 +75,42 @@ namespace Ailu
 
     bool LogMgr::IsEnabled(ELogLevel) const { return true; }
     bool LogMgr::IsEnabled(ELogLevel, ELogModule) const { return true; }
+    std::string LogMgr::FormatMessageImpl(std::string_view msg, std::format_args args)
+    {
+        return std::vformat(msg, args);
+    }
+
+    std::wstring LogMgr::FormatMessageImpl(std::wstring_view msg, std::wformat_args args)
+    {
+        return std::vformat(msg, args);
+    }
+
+    void LogMgr::LogFormattedMessageImpl(ELogModule module, ELogLevel level, const std::source_location &loc, const std::string &func_name,
+                                         const std::string &message)
+    {
+        LogMsgImpl(LogMessage(level, message, loc.file_name(), loc.line(), func_name, module));
+    }
+
+    void LogMgr::LogFormattedMessageImpl(ELogModule module, ELogLevel level, const std::source_location &loc, const std::string &func_name,
+                                         const std::wstring &message)
+    {
+        LogMsgImpl(LogMessage(level, message, loc.file_name(), loc.line(), func_name, module));
+    }
+
+    void LogMgr::LogFormatErrorImpl(ELogModule module, ELogLevel level, const std::source_location &loc, const std::string &func_name,
+                                    const std::string &msg, const std::format_error &error)
+    {
+        LogFormattedMessageImpl(module, level, loc, func_name, std::string("[format error: ") + error.what() + "] " + msg);
+    }
+
+    void LogMgr::LogFormatErrorImpl(ELogModule module, ELogLevel level, const std::source_location &loc, const std::string &func_name,
+                                    const std::wstring &msg, const std::format_error &error)
+    {
+        // This fixture's wide LogMessage constructor intentionally discards the text, including format-error diagnostics.
+        (void) error;
+        LogFormattedMessageImpl(module, level, loc, func_name, msg);
+    }
+
     void LogMgr::LogMsgImpl(const LogMessage &message)
     {
         if (message._message.find("Detected ") != String::npos)

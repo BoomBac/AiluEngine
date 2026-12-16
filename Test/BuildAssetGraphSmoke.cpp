@@ -1,10 +1,12 @@
 #include "BuildPipeline/BuildAssetGraph.h"
 
-#include "Assets/AssetDocument.h"
+#include "Assets/Documents/MeshDocuments.h"
+#include "Assets/Documents/SceneDocuments.h"
 #include "Scene/Scene.h"
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/Log.h"
 #include "Objects/JsonArchive.h"
+#include "Objects/Type.h"
 #include "Render/Mesh.h"
 
 #include <chrono>

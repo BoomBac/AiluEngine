@@ -1,3 +1,4 @@
+#include "Render/RenderingData.h"
 #include "Render/EditorDebugFeature.h"
 
 #include "Framework/Common/AssetSystem.h"
@@ -11,8 +12,14 @@
 #include "Render/Renderer.h"
 #include "Render/StaticDiffuseProbeData.h"
 #include "Render/Texture.h"
+#include "Render/Shader.h"
 #include "Common/Selection.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Quaternion.h"
+#include "Framework/Math/Matrix.hpp"
+#include "Framework/Math/Geometry.h"
+#include "Scene/Components/GIComponents.h"
 #include "Scene/RenderSystem.h"
 #include "Scene/Scene.h"
 

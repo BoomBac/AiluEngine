@@ -11,7 +11,8 @@ set(ailu_math_sources
     "${ailu_math_engine_root}/Src/Framework/Math/Projection.cpp"
     "${ailu_math_engine_root}/Src/Framework/Math/QuaternionMatrix.cpp"
     "${ailu_math_engine_root}/Src/Framework/Math/TransformMath.cpp"
-    "${ailu_math_engine_root}/Src/Framework/Math/Geometry.cpp")
+    "${ailu_math_engine_root}/Src/Framework/Math/Geometry.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/VectorFormat.cpp")
 add_library(AiluMath STATIC ${ailu_math_sources})
 add_library(Ailu::Math ALIAS AiluMath)
 set_target_properties(AiluMath PROPERTIES EXPORT_NAME Math POSITION_INDEPENDENT_CODE ON)

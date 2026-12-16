@@ -15,9 +15,23 @@ Run `BuildBlenderLiveLinkAddon.ps1`, then install the resulting `dist/ailu_live_
 
 1. Start the AiluEngine Editor and open an editable scene.
 2. In Blender, open **View3D > Sidebar > Ailu** and connect to `127.0.0.1:17777`.
-3. The add-on sends a full sync after connecting. Use **Full Sync** after changing scenes or when recovering
-   from a queue overflow.
-4. With auto-reconnect enabled, the add-on reconnects after Editor restarts and performs another full sync.
+3. Connection stays idle. In the Editor open **Window > Plugins > BlenderLink**, then click **Analyze** to inspect
+   meshes, their material slots and texture references. Materials show **Bake**, **Direct** or **Unknown** with a reason;
+   select a row for details and paths. Planned bake outputs are distinct from existing source images. Analyze does not bake,
+   export image pixels, create persistent GUIDs or import assets.
+4. Select **Full Transfer** (default) or **Quick Preview**, then click **Sync**. Full Transfer preserves the existing
+   material conversion and bake resolution. Quick Preview sends approximate material parameters and primary source
+   textures, without material baking, bake atlases or scalar/alpha image composition; it does not guarantee visual fidelity.
+   **World lighting/background baking remains enabled in both modes.** Packed/generated images may need file extraction.
+   Blender also offers explicit **Full Sync** and **Quick Preview** operators.
+5. Subsequent edits use realtime incremental updates in the last synchronized mode. Changing the dropdown only affects
+   the next explicit Sync; click Sync to switch the live stream. Analyze always shows the Full routing labels, so a material
+   marked Bake can still be approximated by Quick Preview. The Editor reports completion only after applying the full
+   batch's End; producer export completion alone is insufficient. The window separately shows the last successful mode.
+6. Reconnection and scene changes return to idle and require another manual sync. Auto-reconnect reconnects the transport;
+   it does not authorize a new full export. Install this matching add-on and restart/reload it after upgrading; an older add-on
+   without `manual_control_v1` leaves the new Editor controls disabled. Quick Preview additionally requires `sync_modes_v1`;
+   it is disabled for older add-ons rather than silently falling back to full baking.
 
 ## Supported data
 
@@ -52,8 +66,9 @@ the camera branch; view-dependent parallax, Incoming coordinates and other ray-d
 Volume density/scattering, world/HDRI, UDIM, skeletal animation, shape keys, geometry nodes, collections and
 Ailu-to-Blender synchronization are not transferred.
 
-AUTO exports supported image branches through shared PBR materials. Color adjustments, layered image branches,
-Mapping/object coordinates, non-flat projections and non-default normal-map space/UV/strength use native baking
+AUTO exports supported image branches through shared PBR materials. Explicit matching UV and identity Mapping are direct
+when active/render UVs agree, all slots avoid independent atlas, and images use supported FLAT/REPEAT/Linear sampling.
+Color adjustments, layered image branches, nonidentity Mapping/object coordinates, non-flat projections and non-default normal-map space/UV/strength use native baking
 at 2048px. UV-driven graphs retain their original mesh UVs; spatial graphs and explicit `ailu_export_mode=BAKE`
 use unique UV atlases to preserve spatial differences between overlapping islands. Baking can be expensive on
 large meshes. `DIRECT` explicitly forces the primary-image approximation path; scene ambient occlusion is left
@@ -160,3 +175,22 @@ World textures are persisted beside the imported source assets and remain availa
 `Test/BlenderWorldSyncSmoke.py` runs in native background Blender to check World split, cache invalidation and cleanup.
 `Test/RasterAreaLightAcceptance.py --metallic-probe` plus `Test/AnalyzeMetallicAreaLights.py <output>/initial` checks
 metal highlight colors and equal world-area emitters with different authored dimensions and transform scales.
+
+## Read-only import diagnostics
+
+The existing Blender Link **Analyze** action also publishes a structured material snapshot. It describes current
+Full Transfer and Quick Preview material routing without baking, exporting images, assigning GUIDs or changing the
+active incremental mode. Required bake identities are planned equivalence classes, not measured bake executions.
+World baking is outside the material summary and remains possible in Preview.
+
+An explicit report uses the same producer and a fresh factory Blender process (replace paths as needed):
+
+```powershell
+D:/blender5.0/blender.exe --background --factory-startup --disable-autoexec I:/Downloads/the_shed/the_shed.blend --python-exit-code 1 --python Test/BlenderLinkValidation/import_analyzer_report.py -- F:/AiluEngine/TestArtifacts/<task>/report
+```
+
+Read `run.json` and `restoration.json` first. Only `status=PASS` with `reports_valid=true` makes the JSON/Markdown
+reports current; failed runs retain evidence and invalidate any older report files in that directory. Reports include
+source/dependency/code hashes. Never save the original scene during analysis. The plugin exposes read-only
+`analysis_summary`, `query_materials`, `inspect_material` and `query_material_references` under `blender_link.*`,
+all bound to a completed analysis revision and explicit `full` or `preview` mode. Older peers retain the original tree.

@@ -28,7 +28,7 @@ builderLogInfo._type_name = "void(const String)";
 builderLogInfo._offset = 0u;
 builderLogInfo._is_const = false;
 builderLogInfo._is_static = true;
-builderLogInfo._is_public = false;
+builderLogInfo._is_public = true;
 builderLogInfo._ret_type_name = "void";
 builderLogInfo._meta = metaLogInfo;
 builderLogInfo._member_ptr = &Ailu::ScriptEngine::LogInfo;
@@ -41,7 +41,7 @@ builderLogWarning._type_name = "void(const String)";
 builderLogWarning._offset = 0u;
 builderLogWarning._is_const = false;
 builderLogWarning._is_static = true;
-builderLogWarning._is_public = false;
+builderLogWarning._is_public = true;
 builderLogWarning._ret_type_name = "void";
 builderLogWarning._meta = metaLogWarning;
 builderLogWarning._member_ptr = &Ailu::ScriptEngine::LogWarning;
@@ -54,7 +54,7 @@ builderLogError._type_name = "void(const String)";
 builderLogError._offset = 0u;
 builderLogError._is_const = false;
 builderLogError._is_static = true;
-builderLogError._is_public = false;
+builderLogError._is_public = true;
 builderLogError._ret_type_name = "void";
 builderLogError._meta = metaLogError;
 builderLogError._member_ptr = &Ailu::ScriptEngine::LogError;
@@ -83,7 +83,6 @@ ClassTypeRegister s_register_ScriptEngine(&Ailu::ScriptEngine::StaticType, "Ailu
 #if AILU_ENABLE_LUA_SCRIPTING
 #include <sol/sol.hpp>
 #include <Framework/Script/ScriptLuaBindingRegistry.h>
-#include <Framework/Script/ScriptSystem.h>
 namespace Ailu { void RegisterGeneratedLuaBindings_ScriptEngine(sol::state &lua); }
 void Ailu::RegisterGeneratedLuaBindings_ScriptEngine(sol::state &lua)
 {

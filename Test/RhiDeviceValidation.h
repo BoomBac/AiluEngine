@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Render/Shader.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Window.h"
 #include "RHI/Device.h"

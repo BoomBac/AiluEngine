@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Scene/Entity.h"
+#include "Scene/EntityTypes.h"
 #include "Terrain/TerrainQuery.h"
 
 namespace Ailu

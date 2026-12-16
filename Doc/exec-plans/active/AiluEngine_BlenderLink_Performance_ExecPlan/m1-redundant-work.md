@@ -1,7 +1,7 @@
 # M1 — 消除材质分析、临时资源与绑定冗余
 
 ## Purpose / Scope
-保持当前 2048px 烘焙质量与材质路由，减少确定存在的重复 CPU 操作、临时图片/转换和 Engine 材质引用者扫描。M0 必须 PASS；只使用同一输入和现有质量契约对比。
+保持当前 2048px 烘焙质量与材质路由，减少确定存在的重复 CPU 操作、临时图片/转换和 Engine 材质引用者扫描。2026-12-12用户明确放行M0并授权本阶段实现；M0原始FAIL/中止和未建立的完整场景/GPU验收不改写为PASS。只使用同一输入和现有质量契约对比。
 
 ## Non-goals / Architecture Constraints
 不修改 bake identity 语义（仅缓存现有结果）、图节点支持、UV/几何布局、色彩/alpha/normal/scalar 语义、协议及资产持久化；不增加跨会话长期缓存。本阶段的缓存是短期、可丢弃的，Blender API 仍为主线程。
@@ -47,11 +47,13 @@
 - Debug/测试提供从 `_entity_material_guids` 重建 oracle，比较反向索引（不在每个 release update 全量校验）。测试同材质多 slot、换材质、无 mesh、删除、type change、实例、reconnect/full reset、End prune。记录全扫描移除与实际用户 visit 次数。
 
 ## Validation / Acceptance Criteria
-- [ ] 每个子项先过相应 Python/native or C++ fixture，保留失败证据；M1 最后一次整合 Debug 构建（若修改 C++）。
-- [ ] 原生 direct/BAKE、constant channel、scalar、normal、evaluated slots、instance、dirty tracker smoke；材料/geometry/UV oracle、PNG 目标和小场景 GBuffer/final 与 baseline 等价。比较时使用固定帧/曝光/配置，容忍阈值由已有噪声对照给出，不用主观观感替代。
-- [ ] 所有安全优化的目标计数降低；无收益或 dummy 不安全的子项需明确证据、保留安全原路径，作为受限 PASS 的明确记录而不是隐瞒。无新增内存泄漏、无异常改变源文件。
+- [x] 每个子项先过相应 Python/native or C++ fixture，保留失败证据；M1 最后一次整合 Debug 构建（若修改 C++）。
+- [x] 原生 direct/BAKE、constant channel、scalar、normal、evaluated slots、instance、dirty tracker smoke；材料/geometry/UV oracle、PNG 目标和小场景 GBuffer/final 与 baseline 等价。固定1408×768/AA0、原生三帧A/A及A/B差异均0；详见progress。
+- [x] 目标重复分析1217→11、dummy10→1、同scalar consumer转换2→1、用户访问4100→4；源slot/UV与故障cleanup通过，保留dummy原策略。计数不等于整景吞吐或内存峰值收益；采样内存没有确认改善。
 - [ ] 至少一次真实 The Shed native 对照（相同质量、插件版本记录、M0 schema），报告分析/target/转换/绑定计数、wall 与 memory；确认不退化。量化加速需要重复试验。
-- [ ] progress 更新证据与下一步；不得在质量或正确性 FAIL 时进入 M2。
+- [x] progress与性能工程笔记更新证据、失败、限制与下一步；停留M1，不进入M2。
+
+2026-12-12实际状态：四项IMPLEMENTED，有界验收PASS；完整场景验收OPEN，不将本milestone标为完整PASS。真实The Shed原生source A/B和双对象原World/Camera Engine A/B均已完成（35独立checks、M0 schema、wall/memory/持久化数据见progress），原始完整场景及原失败大前缀仍未完成。没有恢复用户已中止的71.9min生产。两对象单槽样本dummy=0，不外推全场景dummy收益；FinalBlit在旧臂A/A=2/255噪声界内通过，非字节一致。稳定吞吐、整景内存和最终全景视觉认证仍未建立。
 
 ## Known Follow-ups / Outcomes / Resume Protocol
 更精细的 bake dependency identity、跨进程 bake artifact、并行编码均不在本阶段。写入 progress；恢复时只执行尚未完成的子 gate。

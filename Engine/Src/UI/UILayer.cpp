@@ -1,3 +1,5 @@
+#include "Framework/Common/Log.h"
+#include <algorithm>
 #include "UI/UILayer.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Events/KeyEvent.h"

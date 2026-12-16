@@ -1,3 +1,6 @@
+#include "Animation/Skeleton.h"
+#include "Animation/RootMotion.h"
+#include "Animation/AnimationControllerAsset.h"
 #include "Animation/AnimationController.h"
 #include "Animation/AnimationEvent.h"
 #include "Animation/AnimationKeyReducer.h"
@@ -7,8 +10,11 @@
 #include "Animation/Skeleton/SkeletonAnimationBinding.h"
 #include "Animation/TransformTrack.h"
 #include "Assets/AnimationClipArtifact.h"
-#include "Assets/AssetDocument.h"
+#include "Assets/Documents/MeshDocuments.h"
+#include "Assets/Documents/AnimationDocuments.h"
+#include "Assets/Documents/SceneDocuments.h"
 #include "Objects/JsonArchive.h"
+#include "Objects/Type.h"
 
 #include <cmath>
 #include <utility>

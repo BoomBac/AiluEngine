@@ -1,9 +1,11 @@
+#include "Render/ShaderBindingLayout.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/CrashHandler.h"
 #include "Framework/Common/Log.h"
 #include "Render/GraphicsContext.h"
 #include "Render/GraphicsPipelineStateObject.h"
 #include "Render/ShaderArtifactCache.h"
+#include "Render/ShaderNameRegistry.h"
 #include "RHI/DX12/D3DShader.h"
 #include "RHI/DX12/D3DContext.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
@@ -81,6 +83,46 @@ struct NativeDiagnostics
 static void Require(bool condition, const char *message)
 {
     if (!condition) throw std::runtime_error(message);
+}
+
+static void TestShaderNameRegistrySharedState()
+{
+    auto &property_registry = ShaderPropertyRegistry::Get();
+    const String seed_name = "ShaderPsoIdentitySmoke.SharedRegistry.Seed";
+    const ShaderPropertyId seed_id = property_registry.Intern(seed_name);
+    Require(seed_id != kInvalidShaderPropertyId, "Direct property registry Intern allocates a valid ID");
+
+    const String property_value_name = "ShaderPsoIdentitySmoke.SharedRegistry.PropertyInfo";
+    const ShaderPropertyInfo property_info(property_value_name, "Registry Property", EShaderPropertyType::kFloat, Vector4f::kZero);
+    const ShaderPropertyId property_id = property_registry.Intern(property_value_name);
+    Require(property_info._property_id == property_id && property_registry.GetName(property_id) == property_value_name,
+            "Engine ShaderPropertyInfo constructor shares the EXE property registry state");
+
+    const String resource_name = "ShaderPsoIdentitySmoke.SharedRegistry.BindResource";
+    const ShaderBindResourceInfo resource_info(kCBufferAttribute, 0u, 0u, resource_name);
+    const ShaderPropertyId resource_id = property_registry.Intern(resource_name);
+    Require(resource_info._property_id == resource_id && property_registry.GetName(resource_id) == resource_name,
+            "Engine ShaderBindResourceInfo constructor shares the EXE property registry state");
+
+    const String resolved_name = "ShaderPsoIdentitySmoke.SharedRegistry.Resolve";
+    RenderPropertyIds::LazyId lazy_id;
+    const ShaderPropertyId resolved_id = RenderPropertyIds::Resolve(lazy_id, resolved_name);
+    Require(resolved_id == property_registry.Intern(resolved_name) && property_registry.GetName(resolved_id) == resolved_name,
+            "Engine RenderPropertyIds Resolve shares the EXE property registry state");
+    Require(property_registry.GetName(kInvalidShaderPropertyId).empty(), "Invalid property ID resolves to the empty name");
+    Require(ShaderBindResourceInfo::s_reversed_res_name.contains("SceneStatetBuffer"),
+            "Exported reserved-name set retains its historical spelling for external consumers");
+
+    auto &kernel_registry = ComputeShaderKernelRegistry::Get();
+    const String missing_kernel = "ShaderPsoIdentitySmoke.SharedRegistry.MissingKernel";
+    Require(kernel_registry.Find(missing_kernel) == kInvalidComputeShaderKernelId,
+            "Missing compute kernel retains the invalid sentinel");
+    Require(kernel_registry.GetName(kInvalidComputeShaderKernelId).empty(), "Invalid compute kernel ID resolves to an empty name");
+    const String kernel_name = "ShaderPsoIdentitySmoke.SharedRegistry.Kernel";
+    const ComputeShaderKernelId kernel_id = kernel_registry.Intern(kernel_name);
+    Require(kernel_id != kInvalidComputeShaderKernelId && kernel_registry.Find(kernel_name) == kernel_id &&
+                kernel_registry.GetName(kernel_id) == kernel_name,
+            "Compute kernel can be interned after a missing lookup");
 }
 
 static void TestCpuObjectShaderIdentity()
@@ -656,6 +698,7 @@ int wmain(int argc, wchar_t **argv)
         TestCpuObjectShaderIdentity();
         TestContentIdentity();
         TestRegistrySnapshots();
+        TestShaderNameRegistrySharedState();
     if (argc == 3 || argc == 4) TestSnapshots(argv[1], argv[2], argc == 4 ? argv[3] : nullptr);
     else Require(argc == 1, "Usage: ShaderPsoIdentitySmoke [project.ailuproject output_directory [engine_res_root]]");
         std::cout << "ShaderPsoIdentitySmoke PASS\n";

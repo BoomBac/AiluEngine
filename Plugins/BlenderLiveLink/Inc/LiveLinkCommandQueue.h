@@ -1,6 +1,7 @@
 #pragma once
 
 #include <deque>
+#include <algorithm>
 #include <chrono>
 #include <atomic>
 #include <condition_variable>
@@ -30,19 +31,59 @@ namespace Ailu
         unsigned long long _sequence = 0u;
         std::vector<unsigned char> _payload;
         std::chrono::steady_clock::time_point _queued_at{};
+        std::chrono::steady_clock::time_point _received_at{};
         unsigned long long _receive_us = 0u;
+        unsigned long long _connection_epoch = 0u;
     };
 
     class LiveLinkCommandQueue final
     {
     public:
+        struct Diagnostics
+        {
+            size_t _queued_count = 0u;
+            size_t _queued_bytes = 0u;
+            size_t _highwater_count = 0u;
+            size_t _highwater_bytes = 0u;
+            unsigned long long _capacity_wait_count = 0u;
+            unsigned long long _capacity_wait_us = 0u;
+            unsigned long long _capacity_wait_max_us = 0u;
+            unsigned long long _coalesced = 0u;
+            unsigned long long _overflows = 0u;
+        };
+
+        Diagnostics SnapshotDiagnostics(bool reset = false)
+        {
+            std::lock_guard lock(_mutex);
+            auto snapshot = _diagnostics;
+            snapshot._queued_count = _commands.size();
+            snapshot._queued_bytes = _queued_bytes;
+            if (reset)
+            {
+                _diagnostics = {};
+                _diagnostics._highwater_count = _commands.size();
+                _diagnostics._highwater_bytes = _queued_bytes;
+            }
+            return snapshot;
+        }
+
         bool WaitForCapacity(size_t payload_bytes, const std::atomic<bool>& stopping)
         {
             if (payload_bytes > kMaxBytes)
                 return false;
             std::unique_lock lock(_mutex);
+            const bool blocked = !HasCapacity(payload_bytes);
+            const auto wait_start = blocked ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
             while (!stopping.load() && !HasCapacity(payload_bytes))
                 _capacity_changed.wait_for(lock, std::chrono::milliseconds(50));
+            if (blocked)
+            {
+                const auto elapsed_us = static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now() - wait_start).count());
+                ++_diagnostics._capacity_wait_count;
+                _diagnostics._capacity_wait_us += elapsed_us;
+                _diagnostics._capacity_wait_max_us = std::max(_diagnostics._capacity_wait_max_us, elapsed_us);
+            }
             return !stopping.load() && HasCapacity(payload_bytes);
         }
 
@@ -61,6 +102,7 @@ namespace Ailu
                         && CoalesceKey(*iter) == key)
                     {
                         _queued_bytes -= iter->_payload.size();
+                        ++_diagnostics._coalesced;
                         iter = _commands.erase(iter);
                     }
                     else
@@ -75,6 +117,7 @@ namespace Ailu
                         && iter->_message_type == command._message_type && CoalesceKey(*iter) == key)
                     {
                         _queued_bytes -= iter->_payload.size();
+                        ++_diagnostics._coalesced;
                         iter = _commands.erase(iter);
                     }
                     else
@@ -86,10 +129,13 @@ namespace Ailu
                 _commands.clear();
                 _queued_bytes = 0u;
                 _commands.push_back({ELiveLinkCommandType::kQueueOverflow});
+                ++_diagnostics._overflows;
                 return false;
             }
             _queued_bytes += command._payload.size();
             _commands.emplace_back(std::move(command));
+            _diagnostics._highwater_count = std::max(_diagnostics._highwater_count, _commands.size());
+            _diagnostics._highwater_bytes = std::max(_diagnostics._highwater_bytes, _queued_bytes);
             return true;
         }
 
@@ -152,5 +198,6 @@ namespace Ailu
         std::condition_variable _capacity_changed;
         std::deque<LiveLinkCommand> _commands;
         size_t _queued_bytes = 0u;
+        Diagnostics _diagnostics;
     };
 }

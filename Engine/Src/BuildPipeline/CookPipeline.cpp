@@ -1,3 +1,6 @@
+#include "Framework/Common/Log.h"
+#include "Framework/Common/StringUtils.h"
+#include "Framework/Common/StringConversion.h"
 #include <Ext/rapidjson/inc/ostreamwrapper.h>
 #include "BuildPipeline/PackageManifest.h"
 #include "Framework/Core/FnvHash.h"
@@ -5,7 +8,8 @@
 
 #include "Assets/DerivedDataCache.h"
 #include "Assets/AnimationClipArtifact.h"
-#include "Assets/AssetDocument.h"
+#include "Animation/Clip.h"
+#include "Assets/Documents/MeshDocuments.h"
 #include "Assets/MeshArtifact.h"
 #include "Assets/EmbeddedMaterialIdentity.h"
 #include "Assets/TextureImporter.h"
@@ -14,6 +18,7 @@
 #include "Framework/Parser/AssetParser.h"
 #include "Framework/Parser/GltfParser.h"
 #include "Objects/JsonArchive.h"
+#include "Objects/Type.h"
 
 #include "pch.h"
 

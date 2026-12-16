@@ -1,10 +1,18 @@
+#include "Framework/Common/Log.h"
+#include "Render/Shader.h"
+#include "Render/RenderingData.h"
 #include "pch.h"
 
 #include "Render/Environment.h"
+#include "Render/Features/CommonPasses.h"
+#include "Scene/Scene.h"
+#include "Scene/Components/LightComponents.h"
+#include "Scene/Components/EnvironmentComponents.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Material.h"
+#include "Render/Texture.h"
 #include "Render/RenderGraph/RenderGraph.h"
 
 namespace Ailu::Render

@@ -1,4 +1,9 @@
+#include "Framework/Common/Log.h"
+#include <algorithm>
+#include "Framework/Common/StringConversion.h"
 #include "PlayerApp.h"
+#include "Scene/Components/CameraComponents.h"
+#include "Framework/Events/WindowEvent.h"
 #include "PlayerRunProbe.h"
 
 #include "BuildPipeline/PackageManifest.h"
@@ -7,7 +12,6 @@
 #include "Framework/Common/BuildIdentity.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/AssetSystem.h"
-#include "Framework/Common/Utils.h"
 #include "Objects/JsonArchive.h"
 #include "Render/Camera.h"
 #include "Render/GraphicsContext.h"

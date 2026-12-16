@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Platform/WinInput.h"
 #include "Framework/Common/Application.h"
+#include "Framework/Common/Window.h"
 
 namespace Ailu
 {

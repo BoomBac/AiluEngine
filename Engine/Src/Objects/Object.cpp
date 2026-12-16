@@ -3,11 +3,23 @@
 #include <exception>
 #include <format>
 #include <limits>
+#include <memory>
+#include <mutex>
+#include <unordered_map>
+#include <unordered_set>
 #include <stdexcept>
 #include <utility>
 
 namespace Ailu
 {
+    struct ObjectRegister::Impl
+    {
+        // Standard storage must remain independent of the engine allocator and its shutdown.
+        mutable std::mutex _mutex;
+        std::unordered_set<const Object *> _objects;
+        std::unordered_map<ObjectId, Object *> _id_to_object;
+    };
+
     ObjectId AllocateObjectId()
     {
         static std::atomic<ObjectId> s_next_id{1u};
@@ -71,47 +83,51 @@ namespace Ailu
         return s_registry;
     }
 
+    ObjectRegister::ObjectRegister() : _impl(std::make_unique<Impl>()) {}
+
+    ObjectRegister::~ObjectRegister() = default;
+
     void ObjectRegister::Register(Object *object)
     {
         if (object == nullptr || object->ID() == kInvalidObjectId)
             throw std::invalid_argument("Cannot register an invalid Object");
-        std::lock_guard lock(_mutex);
-        if (_objects.contains(object))
+        std::lock_guard lock(_impl->_mutex);
+        if (_impl->_objects.contains(object))
             throw std::logic_error("Object already registered");
-        const auto [entry, inserted] = _id_to_object.try_emplace(object->ID(), object);
+        const auto [entry, inserted] = _impl->_id_to_object.try_emplace(object->ID(), object);
         if (!inserted)
             throw std::logic_error("ObjectId already registered");
         try
         {
-            _objects.insert(object);
+            _impl->_objects.insert(object);
         }
         catch (...)
         {
-            _id_to_object.erase(entry);
+            _impl->_id_to_object.erase(entry);
             throw;
         }
     }
 
     void ObjectRegister::Unregister(Object *object) noexcept
     {
-        std::lock_guard lock(_mutex);
-        const auto entry = _id_to_object.find(object->ID());
-        if (entry == _id_to_object.end() || entry->second != object || !_objects.contains(object))
+        std::lock_guard lock(_impl->_mutex);
+        const auto entry = _impl->_id_to_object.find(object->ID());
+        if (entry == _impl->_id_to_object.end() || entry->second != object || !_impl->_objects.contains(object))
             std::terminate();
-        _objects.erase(object);
-        _id_to_object.erase(entry);
+        _impl->_objects.erase(object);
+        _impl->_id_to_object.erase(entry);
     }
 
     Object *ObjectRegister::Find(ObjectId id) const
     {
-        std::lock_guard lock(_mutex);
-        const auto entry = _id_to_object.find(id);
-        return entry == _id_to_object.end() ? nullptr : entry->second;
+        std::lock_guard lock(_impl->_mutex);
+        const auto entry = _impl->_id_to_object.find(id);
+        return entry == _impl->_id_to_object.end() ? nullptr : entry->second;
     }
 
     bool ObjectRegister::Alive(const Object *object) const
     {
-        std::lock_guard lock(_mutex);
-        return _objects.contains(object);
+        std::lock_guard lock(_impl->_mutex);
+        return _impl->_objects.contains(object);
     }
 }// namespace Ailu

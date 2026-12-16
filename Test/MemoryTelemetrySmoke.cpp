@@ -1,3 +1,6 @@
+#include <optional>
+#include "Framework/Common/LogAppender.h"
+#include "Render/GpuResourceRegistry.h"
 #include "FrameResourceValidation.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Allocator.hpp"
@@ -12,6 +15,7 @@
 #include "Render/GpuResource.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Material.h"
+#include "Render/Mesh.h"
 #include "Render/Texture.h"
 #include "RHI/Types/Format.h"
 #include "Scene/Scene.h"

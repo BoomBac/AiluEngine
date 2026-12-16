@@ -1,6 +1,7 @@
 #include "Assets/AssetDatabase.h"
 #include "Assets/AssetStorage.h"
-#include "Assets/AssetDocument.h"
+#include "Assets/AssetDocumentHeader.h"
+#include "Assets/Documents/SceneDocuments.h"
 #include "Terrain/TerrainAsset.h"
 
 #include "Framework/Common/Path.h"

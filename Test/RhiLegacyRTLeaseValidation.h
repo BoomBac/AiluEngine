@@ -2,6 +2,7 @@
 
 #include "RhiFramePoolValidation.h"
 #include "Framework/Common/MemoryTelemetryTypes.h"
+#include "Render/RenderTexturePool.h"
 #include <atomic>
 #include <thread>
 

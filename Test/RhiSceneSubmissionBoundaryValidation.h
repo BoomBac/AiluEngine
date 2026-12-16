@@ -1,8 +1,13 @@
+#include "Framework/Interface/ImportSettings.h"
+#include "Render/GpuResourceRegistry.h"
 #pragma once
 
 #include "RhiFrameTicketValidation.h"
+#include "Render/Texture.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetEditor.h"
 #include "Scene/Scene.h"
-#include "Assets/AssetDocument.h"
+#include "Assets/Documents/TextureDocuments.h"
 #include "Objects/JsonArchive.h"
 #include "Objects/Type.h"
 

@@ -2,18 +2,24 @@
 #ifndef __D3D_CONTEXT_H__
 #define __D3D_CONTEXT_H__
 
-#include <d3dx12.h>
+#include <d3d12.h>
 #include <dxgi1_6.h>
 #include <atomic>
 #include <cstdint>
 #include <condition_variable>
+#include <functional>
+#include <map>
 #include <mutex>
+#include <optional>
+#include <span>
+#include <wrl/client.h>
 
 // Tracy GPU profiling (D3D12). This header is lightweight when TRACY_ENABLE is not defined.
 #include "tracy/TracyD3D12.hpp"
 
 
 #ifdef _DIRECT_WRITE
+#include "Render/RenderConstants.h"
 #include <dwrite.h>
 #include <d2d1_3.h>
 #include <d3d11on12.h>
@@ -21,7 +27,6 @@
 
 
 
-#include "Render/RenderConstants.h"
 #include "Render/GraphicsContext.h"
 #include "RHI/Device.h"
 #include "RHI/Queue.h"
@@ -33,20 +38,7 @@
 #include "RHI/DX12/D3DDebugMessageCapture.h"
 #include "RHI/DX12/FsrRuntime.h"
 #include "RHI/DX12/StreamlineRuntime.h"
-#include "RHI/DX12/D3DPipelineCache.h"
-#include "Render/PsoCompiler.h"
 #include "D3DQueueResourceStateTracker.h"
-#include "RHI/DX12/D3DGpuMemoryAllocator.h"
-#include "Platform/WinWindow.h"
-#include "Framework/Math/ALMath.hpp"
-#include "Framework/Common/TimeMgr.h"
-#include "Framework/Common/Container.hpp"
-#include "DescriptorManager.h"
-#include "UploadBuffer.h"
-#include "Render/RenderingStates.h"
-#include "Render/Shader.h"
-#include "Render/Texture.h"
-#include "Render/RayTracing/RayTracingShader.h"
 
 #if AILU_ENABLE_FRAME_DEBUGGER
 #include "Render/FrameDebugger/FrameCaptureTypes.h"
@@ -57,6 +49,21 @@ namespace Ailu::RHI::DX12
 {
     using Microsoft::WRL::ComPtr;
     class D3DSwapchainTexture;
+    class D3DPipelineCache;
+    class D3DGpuMemoryAllocator;
+    struct GpuActivationUse;
+    struct DescriptorRecording;
+    class GPUVisibleDescriptorAllocator;
+    class ReadbackBufferPool;
+}
+
+namespace Ailu::Render
+{
+    class PsoCompiler;
+}
+
+namespace Ailu::RHI::DX12
+{
     class D3DContext : public Render::GraphicsContext
     {
         friend class D3DCommandBuffer;
@@ -73,16 +80,17 @@ namespace Ailu::RHI::DX12
         RHIQueue &Queue() final { return _queue_service; }
         RHISwapchain &Swapchains() final { return _swapchain_service; }
         Render::GraphicsServices &Services() final { return _graphics_services; }
-            u32 GetSamplerIndex(const Render::SamplerDesc &desc) override { return D3DDescriptorMgr::Get().GetSamplerIndex(desc); }
-            SamplerHandle GetOrCreateSampler(const RHI::SamplerDesc &desc) override { return D3DDescriptorMgr::Get().GetOrCreateSampler(desc); }
-            const SamplerCapabilities &GetSamplerCapabilities() const override { return D3DDescriptorMgr::Get().GetSamplerCapabilities(); }
-            u32 GetSamplerIndex(SamplerHandle handle) const override { return D3DDescriptorMgr::Get().ResolveSamplerIndex(handle); }
+        u32 GetSamplerIndex(const Render::SamplerDesc &desc) override;
+        SamplerHandle GetOrCreateSampler(const RHI::SamplerDesc &desc) override;
+        const SamplerCapabilities &GetSamplerCapabilities() const override;
+        u32 GetSamplerIndex(SamplerHandle handle) const override;
         void Present() final;
         void EndFrame() final;
         u64 GetPresentCount() const final { return _present_count; }
         u32 GetSwapchainCount() const final;
         u64 GetFenceValueGPU() final;
         u64 GetFenceValueCPU() const final;
+        void ReportDeviceRemoval(const char *operation) final;
         void RegisterWindow(Window *window);
         void UnRegisterWindow(Window *window);
         void TakePixCapture(bool open_ui = true) final;
@@ -158,20 +166,7 @@ namespace Ailu::RHI::DX12
             return _submission_failed;
         }
 #endif
-        void CollectRetiredResourceStates()
-        {
-            std::lock_guard lock(_command_submit_mtx);
-            const u64 completed_fence = _p_cmd_buffer_fence->GetCompletedValue();
-            if (completed_fence == UINT64_MAX)
-            {
-                _submission_failed = true;
-                if (_gpu_memory_allocator) _gpu_memory_allocator->MarkSubmissionFailed();
-                throw std::runtime_error("GPU device removal is not allocation completion");
-            }
-            if (_submission_failed) return;
-            _queue_state_tracker.CollectRetiredStates(completed_fence, _fence_value);
-            if (_gpu_memory_allocator) _gpu_memory_allocator->Collect(completed_fence, _fence_value);
-        }
+        AILU_API void CollectRetiredResourceStates();
         D3DPipelineCache *GetPipelineCache() { return _pipeline_cache.get(); }
         Render::PsoCompiler &GetPsoCompiler() { return *_pso_compiler; }
         bool IsAsyncPsoCompilationEnabled();

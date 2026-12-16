@@ -1,9 +1,14 @@
 #pragma once
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Guid.h"
 
 #include "Framework/Common/Application.h"
+#include "Render/Texture.h"
 #include "Render/Camera.h"
 #include "Render/RenderPipeline.h"
-#include "Scene/Component.h"
+#include "Render/Mesh.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/MeshComponents.h"
 #include "Scene/Scene.h"
 #include "../Engine/Ext/rapidjson/inc/document.h"
 

@@ -1,5 +1,7 @@
+#include <optional>
 #include "UI/GameUI.h"
 #include "UI/WidgetObservation.h"
+#include "Objects/Type.h"
 #include "Assets/WidgetAssetValidation.h"
 
 #include "Assets/WidgetAsset.h"
@@ -9,6 +11,8 @@
 #include "Framework/Common/KeyCode.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/AssetSystem.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetEditor.h"
 #include "Input/InputAction.h"
 #include "Input/InputActionMap.h"
 #include "Input/InputBinding.h"

@@ -1,4 +1,5 @@
 #include "Framework/Common/Application.h"
+#include "Framework/Events/KeyEvent.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Log.h"

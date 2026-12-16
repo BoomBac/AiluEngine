@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __SCRIPTCAMERA_GEN_H__
 //Struct ScriptCamera begin...........................
-#define SCRIPTCAMERA_GEN_H_27_GENERATED_BODY \
+#define SCRIPTCAMERA_GEN_H_28_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ScriptCamera_Type();\
                                 static const Type* GetPrivateStaticClass();\

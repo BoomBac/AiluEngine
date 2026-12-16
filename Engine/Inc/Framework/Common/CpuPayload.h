@@ -4,10 +4,11 @@
 #include <cstdint>
 #include <limits>
 #include <string>
-#include <unordered_set>
 
 namespace Ailu
 {
+    class CpuPayloadContext;
+
     // Measured CPU-owned payload only. Object/allocator/node overhead, references and GPU/pool backing are separate domains.
     // Coverage notes are static strings: querying a provider does not allocate a diagnostic string.
     struct CpuPayloadUsage
@@ -55,15 +56,6 @@ namespace Ailu
             if (data_address >= object_address && data_address - object_address < sizeof(value)) return;
             AddBytes(static_cast<u64>(value.size()) * sizeof(Char), (static_cast<u64>(value.capacity()) + 1u) * sizeof(Char));
         }
-    };
-
-    // One capture owns this context. Shared CPU blocks can be attributed once without extending their lifetime or using global state.
-    class CpuPayloadContext
-    {
-    public:
-        bool Claim(const void *block) { return block != nullptr && _blocks.insert(block).second; }
-    private:
-        std::unordered_set<const void *> _blocks;
     };
 
     class AILU_API ICpuPayloadProvider

@@ -4,6 +4,7 @@
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Path.h"
 #include "Objects/JsonArchive.h"
+#include "Objects/Type.h"
 
 namespace Ailu::AssetDocumentInternal
 {

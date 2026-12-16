@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Render/Shader.h"
 #include "FrameResourceValidation.h"
 #include "RhiBindingRasterValidation.h"
 #include "Render/Buffer.h"

@@ -2,7 +2,7 @@
 
 #include "Framework/Core/CoreMinimal.h"
 #include "Physics/3D/Physics3DCharacterTypes.h"
-#include "Scene/Entity.h"
+#include "Scene/EntityTypes.h"
 #include <memory>
 
 namespace Ailu

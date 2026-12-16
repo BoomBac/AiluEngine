@@ -1,11 +1,18 @@
+#include "Framework/Common/Log.h"
+#include <optional>
+#include "Animation/Clip.h"
 #include "Editors/AssetEditor.h"
+#include "Objects/Object.h"
+#include "Objects/Type.h"
+#include "Framework/Interface/ImportSettings.h"
+#include "Assets/AssetDatabase.h"
 
 #include "Assets/AssetEditor.h"
 #include "Common/EditorPopup.h"
 #include "Framework/Common/Application.h"
+#include "Framework/Common/Window.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/AssetSystem.h"
-#include "Framework/Common/Utils.h"
 #include "UI/Container.h"
 #include "UI/Menu.h"
 

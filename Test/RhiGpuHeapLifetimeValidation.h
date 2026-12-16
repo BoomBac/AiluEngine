@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RHI/DX12/D3DContext.h"
+#include "RHI/DX12/D3DGpuMemoryAllocator.h"
 #include "RHI/DX12/D3DTextureView.h"
 #include "RhiGpuHeapValidation.h"
 #include <fstream>

@@ -3,11 +3,16 @@
 #define __WORLD_OUTLINE_H__
 #include "Dock/DockWindow.h"
 #include "Scene/Scene.h"
+#include "Framework/Math/Vector.hpp"
 #include <unordered_set>
 #include "generated/WorldOutline.gen.h"
 
 namespace Ailu
 {
+    namespace Render
+    {
+        class Texture2D;
+    }
     namespace UI
     {
         class TreeView;
@@ -18,6 +23,7 @@ namespace Ailu
     }
     namespace Editor
     {
+        using Math::Vector2f;
         ACLASS()
         class WorldOutline : public DockWindow
         {

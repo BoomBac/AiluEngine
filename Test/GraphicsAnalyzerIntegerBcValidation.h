@@ -1,3 +1,10 @@
+#include "Framework/Common/Log.h"
+#include <fstream>
+#include <limits>
+#include <cstring>
+#include <algorithm>
+#include "Render/Shader.h"
+#include "Render/GpuResourceRegistry.h"
 #pragma once
 
 #include "FrameResourceValidation.h"

@@ -1,7 +1,7 @@
 #ifndef __ASSETBROWSER_H__
 #define __ASSETBROWSER_H__
 #include "Dock/DockWindow.h"
-#include "Scene/Entity.h"
+#include "Scene/EntityTypes.h"
 #include "Widgets/AssetBrowserContent.h"
 #include "Widgets/AssetBrowserOperations.h"
 #include "Widgets/AssetImportController.h"

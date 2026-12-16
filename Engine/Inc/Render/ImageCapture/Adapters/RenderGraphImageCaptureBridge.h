@@ -5,6 +5,7 @@
 
 namespace Ailu::Render
 {
+struct RenderViewContext;
 struct RenderGraphCaptureSelector
 {
     String _pass_name;
@@ -26,16 +27,18 @@ class AILU_API RenderGraphImageCaptureBridge final
 public:
     static bool TryCapturePassInput(ImageCaptureSessionId session_id, RDG::RenderGraph &graph,
                                     const RDG::CompiledRenderPass &compiled_pass, u32 input_index,
-                                    CommandBuffer &cmd, u64 source_frame_id = kInvalidRenderingFrameId);
+                                    CommandBuffer &cmd, u64 source_frame_id = kInvalidRenderingFrameId, const RenderViewContext *view = nullptr);
     static bool TryCapturePassOutput(ImageCaptureSessionId session_id, RDG::RenderGraph &graph,
                                      const RDG::CompiledRenderPass &compiled_pass, u32 output_index,
-                                     CommandBuffer &cmd, u64 source_frame_id = kInvalidRenderingFrameId);
+                                     CommandBuffer &cmd, u64 source_frame_id = kInvalidRenderingFrameId, const RenderViewContext *view = nullptr);
 
     static void SetSelector(ImageCaptureSessionId session_id, RenderGraphCaptureSelector selector);
     static void RemoveSelector(ImageCaptureSessionId session_id);
     static void TryCaptureActivePassInputs(RDG::RenderGraph &graph, const RDG::CompiledRenderPass &compiled_pass,
-                                           CommandBuffer &cmd, u64 view_id = 0u, u64 source_frame_id = kInvalidRenderingFrameId);
+                                           CommandBuffer &cmd, u64 view_id = 0u, u64 source_frame_id = kInvalidRenderingFrameId,
+                                           const RenderViewContext *view = nullptr);
     static void TryCaptureActivePassOutputs(RDG::RenderGraph &graph, const RDG::CompiledRenderPass &compiled_pass,
-                                            CommandBuffer &cmd, u64 view_id = 0u, u64 source_frame_id = kInvalidRenderingFrameId);
+                                            CommandBuffer &cmd, u64 view_id = 0u, u64 source_frame_id = kInvalidRenderingFrameId,
+                                            const RenderViewContext *view = nullptr);
 };
 } // namespace Ailu::Render

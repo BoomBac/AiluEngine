@@ -1,6 +1,7 @@
 #pragma once
 
-#include "Assets/AssetDocument.h"
+#include "Assets/AssetDocumentHeader.h"
+#include "Framework/Math/ALMath.hpp"
 #include "generated/TerrainAssetDocument.gen.h"
 
 namespace Ailu

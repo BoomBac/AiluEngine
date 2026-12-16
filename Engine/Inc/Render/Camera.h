@@ -5,8 +5,19 @@
 #include "Framework/Math/Geometry.h"
 #include "Framework/Core/CoreMinimal.h"
 #include "Objects/Object.h"
-#include "Objects/Serialize.h"
-#include "Render/RenderingData.h"
+#include <algorithm>
+#include <cmath>
+
+namespace Ailu
+{
+    class FArchive;
+    namespace Render
+    {
+        enum class ECubemapFace;
+        class RenderTexture;
+    }
+}
+
 #include "generated/Camera.gen.h"
 
 namespace Ailu
@@ -363,8 +374,6 @@ namespace Ailu
             void GetCornerInWorld(Vector3f &lt, Vector3f &lb, Vector3f &rt, Vector3f &rb) const;
             //temp
             bool IsCustomVP() const { return _is_custom_vp; }
-            friend Archive &operator<<(Archive &ar, const Camera &c);
-            friend Archive &operator>>(Archive &ar, Camera &c);
             Vector4f GetZBufferParams() const { return _zbuffer_params; }
             Vector4f GetProjParams() const { return _proj_params; }
             void EnableTemporalDebugFrames(u32 frame_count = 8u) const
@@ -450,8 +459,6 @@ namespace Ailu
             mutable u32 _temporal_debug_frames_remaining = 0u;
         };
 
-        Archive &operator<<(Archive &ar, const Camera &c);
-        Archive &operator>>(Archive &ar, Camera &c);
     }
 }// namespace Ailu
 

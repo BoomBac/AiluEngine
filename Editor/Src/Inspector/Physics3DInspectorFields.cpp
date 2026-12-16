@@ -1,4 +1,8 @@
 #include "Inspector/ComponentInspectorFields.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Guid.h"
+#include "Scene/Components/Physics3DComponents.h"
 #include "Physics/3D/Physics3DSystem.h"
 #include "Scene/PrefabSystem.h"
 

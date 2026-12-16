@@ -5,7 +5,7 @@
 
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Core/ReflectionMacros.h"
-#include "Scene/Entity.h"
+#include "Scene/EntityTypes.h"
 #include "Framework/Math/Guid.h"
 
 #include <span>
@@ -49,7 +49,7 @@ namespace Ailu
     {
     public:
         void Push(const AnimationEventMessage &event) { _events.push_back(event); }
-        std::span<const AnimationEventMessage> Events() const { return _events; }
+        std::span<const AnimationEventMessage> Events() const { return {_events.data(), _events.size()}; }
         void Clear() { _events.clear(); }
 
     private:

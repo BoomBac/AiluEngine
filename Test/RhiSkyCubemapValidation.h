@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Render/Shader.h"
+#include "Render/GraphicsPipelineStateObject.h"
 #include "FrameResourceValidation.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/EngineConfig.h"
@@ -9,6 +11,7 @@
 #include "Render/Features/CommonPasses.h"
 #include "Render/Material.h"
 #include "Render/Mesh.h"
+#include "Render/Buffer.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/RenderingData.h"
 #include "LightTransportGeneratedEnvironmentValidation.h"

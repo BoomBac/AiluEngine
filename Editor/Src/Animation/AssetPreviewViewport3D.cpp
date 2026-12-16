@@ -1,6 +1,7 @@
 #include "Framework/Common/Application.h"
 #include "Framework/Common/EngineRuntime.h"
 #include "Render/RenderDefaults.h"
+#include "Render/RenderTexturePool.h"
 #include "Animation/AssetPreviewViewport3D.h"
 
 #include "Framework/Common/AssetSystem.h"
@@ -10,6 +11,7 @@
 #include "Render/Material.h"
 #include "Render/ShaderInterop.h"
 #include "Render/Mesh.h"
+#include "Render/Buffer.h"
 #include "Render/ResourcePool.h"
 #include "Render/Shader.h"
 #include "Render/Texture.h"

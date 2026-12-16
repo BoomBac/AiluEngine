@@ -1,5 +1,5 @@
 #include "Assets/EmbeddedMaterialIdentity.h"
-#include "Assets/AssetDocument.h"
+#include "Assets/Documents/MeshDocuments.h"
 #include "Objects/JsonArchive.h"
 #include <filesystem>
 #include <algorithm>

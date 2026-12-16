@@ -1,3 +1,4 @@
+#include "Framework/Common/LogAppender.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Math/Vector.hpp"
 #include "Render/GraphicsPipelineStateObject.h"

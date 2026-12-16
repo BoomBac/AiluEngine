@@ -1,6 +1,8 @@
 #pragma once
 
 #include "AnimationRuntimeFixture.h"
+#include "Objects/Object.h"
+#include "Framework/Interface/ImportSettings.h"
 #include "Animation/AnimationPreviewSample.h"
 #include "Assets/AnimationClipArtifact.h"
 #include "Framework/Parser/FbxParser.h"

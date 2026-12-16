@@ -1,3 +1,4 @@
+#include "Framework/Common/Log.h"
 #include "Automation/AutomationGameplayService.h"
 
 #include "Automation/AutomationAnimationService.h"
@@ -10,9 +11,12 @@
 #include "EditorApp.h"
 #include "Framework/Common/Application.h"
 #include "Gameplay/GameplayRunSession.h"
+#include "Input/InputSystem.h"
 #include "Input/InputActionMap.h"
 #include "Input/InputContext.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Guid.h"
 #include "Scene/Scene.h"
 
 #include <algorithm>

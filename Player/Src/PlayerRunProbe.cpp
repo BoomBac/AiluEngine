@@ -1,5 +1,9 @@
+#include "Render/Terrain/TerrainRenderStatus.h"
 #include "PlayerRunProbe.h"
+#include "Framework/Math/Guid.h"
+#include "Assets/AssetRegistry.h"
 #include "PlayerApp.h"
+#include "Framework/Common/Window.h"
 
 #include "Assets/AssetPersistence.h"
 #include "BuildPipeline/RuntimeSuite.h"
@@ -13,9 +17,10 @@
 #include "Render/ImageCapture/ImageCaptureService.h"
 #include "Render/RenderPipeline.h"
 #include "Render/Renderer.h"
-#include "Render/Terrain/TerrainRenderer.h"
 #include "Physics/3D/Physics3DSystem.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/VfxComponents.h"
 #include "Vfx/VfxSystem.h"
 
 #include <document.h>

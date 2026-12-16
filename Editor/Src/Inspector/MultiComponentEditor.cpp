@@ -1,5 +1,6 @@
 #include "Inspector/MultiComponentEditor.h"
 #include "Inspector/ComponentEditorHelpers.h"
+#include "UI/ObjectAssetDropdown.h"
 #include "Framework/Common/Input.h"
 #include "UI/ColorPicker.h"
 #include "UI/UIFramework.h"

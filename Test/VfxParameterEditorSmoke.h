@@ -1,9 +1,11 @@
 #pragma once
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Guid.h"
 
 #include "VfxMeshEditorSmoke.h"
 #include <cmath>
 #include "Scene/Scene.h"
-#include "Scene/Component.h"
+#include "Scene/Components/VfxComponents.h"
 
 namespace Ailu::Tests::VfxParameterEditorSmoke
 {

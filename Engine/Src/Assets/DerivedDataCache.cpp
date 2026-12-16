@@ -1,3 +1,5 @@
+#include <algorithm>
+#include "Framework/Common/StringConversion.h"
 #include "Assets/DerivedDataCache.h"
 
 #include "Framework/Common/FileManager.h"

@@ -1,12 +1,12 @@
 // Unit tests for the automation transport: JSON codec, session file and the
 // named-pipe round trip (client -> server -> service -> response).
 
+#include "Framework/Common/StringConversion.h"
 #include "Automation/AutomationJson.h"
 #include "Automation/AutomationPipeServer.h"
 #include "Automation/AutomationService.h"
 #include "Automation/AutomationSession.h"
 
-#include "Framework/Common/Utils.h"
 
 #include <windows.h>
 

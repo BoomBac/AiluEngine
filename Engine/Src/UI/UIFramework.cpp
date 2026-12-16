@@ -1,7 +1,10 @@
 //
 // Created by 22292 on 2024/10/28.
 //
+#include <algorithm>
+#include "Framework/Common/ThreadName.h"
 #include "UI/UIFramework.h"
+#include "UI/Style/UITheme.h"
 #include "UI/UIRenderer.h"
 #include "UI/UILayer.h"
 #include "UI/GameUI.h"
@@ -9,8 +12,10 @@
 #include "UI/Container.h"
 #include "UI/Basic.h"
 #include "Framework/Common/Application.h"
+#include "Framework/Common/Window.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Render/FontRasterCache.h"
+#include "Render/Texture.h"
 #include "UI/FontAtlasCache.h"
 #include "UI/Tooltip.h"
 #include <cmath>
@@ -337,7 +342,7 @@ namespace Ailu::UI
             ApplyModalSurfaceTheme(*root, _theme);
 
         popup_widget->SetParent(target_window);
-        popup_widget->BindOutput(RenderTexture::WindowBackBuffer(target_window));
+            popup_widget->BindOutput(Render::RenderTexture::WindowBackBuffer(target_window));
         popup_widget->SetPosition(popup_pos);
         popup_widget->SetSize(popup_size);
         popup_widget->AddToWidget(popup_root);

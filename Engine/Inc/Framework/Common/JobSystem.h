@@ -7,6 +7,7 @@
 
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Common/NonCopyable.h"
+#include "Framework/Common/JobGroup.h"
 #include "Framework/Core/String.h"
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Core/Containers/Queue.h"
@@ -23,32 +24,6 @@ namespace Ailu
     using JobFunction = std::function<void()>;
 
     class JobSystem;
-    class AILU_API JobGroup
-    {
-    public:
-        JobGroup() = default;
-        ~JobGroup();
-
-        JobGroup(const JobGroup&) = delete;
-        JobGroup& operator=(const JobGroup&) = delete;
-
-        JobGroup(JobGroup&&) = delete;
-        JobGroup& operator=(JobGroup&&) = delete;
-
-        bool IsDone() const;
-
-    private:
-        friend class JobSystem;
-
-        void Add(u32 count = 1u);
-        void Done();
-
-    private:
-        std::atomic<u32> _remaining{0u};
-        mutable std::mutex _wait_mutex;
-        std::condition_variable _wait_cv;
-    };
-
     class AILU_API Job
     {
     public:

@@ -1,4 +1,9 @@
 #include "Automation/AutomationTransaction.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Guid.h"
+#include "Assets/AssetEditor.h"
+#include "Assets/AssetRegistry.h"
+#include "Objects/Object.h"
 
 #include "Assets/AssetDatabase.h"
 #include "Framework/Common/AssetSystem.h"

@@ -2,6 +2,8 @@
 // ReadProperty through the registry.
 
 #include "Automation/AutomationAdapter.h"
+#include "Framework/Math/Vector.hpp"
+#include "Scene/Components/CoreComponents.h"
 
 using namespace Ailu;
 

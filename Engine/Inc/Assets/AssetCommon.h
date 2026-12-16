@@ -1,6 +1,8 @@
 #pragma once
 #include "Framework/Common/Path.h"
 #include "AssetArtifact.h"
+#include "Assets/AssetDependency.h"
+#include "Assets/AssetLoadResultTypes.h"
 #include "Assets/AssetResidency.h"
 #include "Framework/Math/Guid.h"
 #include "Framework/Core/ReflectionMacros.h"
@@ -20,36 +22,7 @@ namespace Ailu
         kRuntime
     };
 
-    AENUM()
-    enum class EAssetDependencyType : u8
-    {
-        // Runtime references resolve through handles. A dependency publish does not invalidate
-        // this asset's artifact or force a reload of its runtime snapshot.
-        kRuntime,
-        // The dependency participates in artifact generation, but does not require a runtime refresh.
-        kBuild,
-        // The dependency participates in both artifact generation and runtime cache validation.
-        kBuildAndRuntime,
-    };
-
     class FArchive;
-
-    ASTRUCT()
-    struct AILU_API AssetDependency
-    {
-        GENERATED_BODY()
-        AssetDependency() = default;
-        // Old document names are accepted only while reading; reflection and serialization use canonical values.
-        void Deserialize(FArchive &archive);
-        AssetDependency(Guid guid, EAssetDependencyType type) : _guid(guid), _type(type) {}
-
-    public:
-        APROPERTY()
-        Guid _guid = Guid::EmptyGuid();
-
-        APROPERTY()
-        EAssetDependencyType _type = EAssetDependencyType::kRuntime;
-    };
 
     // Transient source metadata for one field occurrence; never part of the persisted AssetDependency schema.
     struct AssetDependencyOrigin
@@ -84,16 +57,6 @@ namespace Ailu
     struct AssetRecord;
     struct ImportSetting;
     class DerivedDataCache;
-
-    struct SubAssetLoadResult
-    {
-        Guid _guid = Guid::EmptyGuid();
-        String _local_id;
-        String _name;
-        Vector<Guid> _aliases;
-        Vector<AssetDependency> _dependencies;
-        Ref<Object> _object;
-    };
 
     struct AILU_API AssetLoadResult
     {
@@ -214,5 +177,4 @@ namespace Ailu
         virtual AssetSaveResult Save(const AssetSaveContext &context) = 0;
     };
 
-    inline constexpr u32 kSerializedAssetDocumentVersion = 1u;
 }

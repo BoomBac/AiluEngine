@@ -1,5 +1,6 @@
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Application.h"
+#include "Framework/Common/Window.h"
 
 namespace Ailu
 {

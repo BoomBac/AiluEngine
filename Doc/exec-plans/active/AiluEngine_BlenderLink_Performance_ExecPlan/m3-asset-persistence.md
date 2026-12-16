@@ -1,7 +1,7 @@
 # M3 — AssetSystem 索引省写与有界批量持久化
 
 ## Purpose / Scope
-针对当前逐资产 `CreateAndSave` 全量索引备份与写入，先省略已持久化且索引未变的写入，再为 Live Link 新增资产提供通用 bounded batch 持久化。保留 AssetSystem 唯一资产权威、现有依赖与发布语义。M2 PASS 后执行。
+针对当前逐资产 `CreateAndSave` 全量索引备份与写入，先省略已持久化且索引未变的写入，再为 Live Link 新增资产提供通用 bounded batch 持久化。保留 AssetSystem 唯一资产权威、现有依赖与发布语义。2026-12-12用户明确“继续M3”，以M2 USER-RELEASED WITH LIMITATIONS授权执行，不改写其完整验收OPEN事实。
 
 ## Non-goals / Architecture Constraints
 不重做 AssetDatabase/Registry、不引入新 DB/SQLite/全局 transaction manager、不延迟整个 FullSync 到 End 才保存。不能用磁盘文件存在、`_database.Find`、`IsDirty()==false` 单独证明索引已经持久化。AssetSystem owner-thread 操作；发布后观察者能看到完整有效资产。现有 atomic file replace 是单文件原子性，不承诺天然的多文件崩溃事务。不得降低已有故障恢复能力。
@@ -48,11 +48,28 @@
 - 不把 long batch 的 wall 伪装成单 packet 计时；记录 batch prepare/persist/publish time、size/bytes、budget overshoot、成功前缀与回滚计数。默认 batch 上限依据真实 M0/M3 测试确认，保证 editor 可用，非大资源不无限超出原 Tick 策略。
 
 ## Validation / Acceptance Criteria
-- [ ] M3.1 独立验证：已 durable 且索引字段不变的 update → 零 db backup/write；新建/未保存/rename/delete → 索引正确；source/native sidecar、依赖、编辑状态和 reopen 通过。失败恢复后 persisted state 不与磁盘不一致。
-- [ ] 独立 128 个新 asset fixture，32 个一批时索引提交约 4 次（额外启动/维护写入独立计），不会 128 次；按实际 batch cap 或 fallback 原因报告。验证每项 GUID/type/path、依赖解析、registry handle、events、重启加载与现有单项 API 行为；无全量 Registry copy 回归。
-- [ ] 注入文件写失败、索引写失败、stale revision、类型/URI 冲突、publication failure、通知/cleanup failure、断连；验证成功前缀、后缀恢复、备份清理/保留及不误报。隔离进程强杀测试覆盖 pre-index/post-index 边界；能检测并恢复，不夸大 crash atomicity。
-- [ ] Live Link 小场景与同流 The Shed replay：binding/geometry/persistence/reopen、无 apply failure；M0 指标 SaveDatabase calls/entries/bytes、backup bytes、save wall 明确下降，报告批次大小和剩余单项原因；其它成本及 memory/latency 不明显退化。
-- [ ] 一次整合 Debug build、AssetPersistence/相关 dependency/registry/LiveLink persistence fixture；无真实故障验收则 INCONCLUSIVE，不进 M4。
+实施决策（以实际数据收敛，不扩大M4范围）：
+
+- persisted proof 和 full batch API 已落地，共享单项 preparation/persistence/publication；独立128/32及故障/强杀测试通过。
+- batch07directory CPU四个交错trial的32项批次wall中位数0.877880s，单项1.067303s；索引128→4次，正文/sidecar字节保持相等。
+- 真实The Shed双对象每轮只有3组9张纹理。a3的full batch135/136ms再加普通保存36ms，仍慢于before保存106/119ms加源copy；低填充默认改用source-safe single overload。
+- 该overload共享immutable source完整验证和原子无覆盖copy，再走原SaveCandidate；失败可留未引用的immutable source，不能冒充full batch组中断恢复。达到32项或独立验收env force才走full batch，当前自然组未达到32，不称实测break-even。
+- 默认小组cold保持必要逐项索引写，warm依靠M3.1省写；不为了使cold计数降低重排协议、跨Tick积压或删恢复保障。报告中明确区分默认策略和force批次，原性能gate仍按真实wall判断。
+- 旧source camera看不到两对象，覆盖审计FAIL；新增visible closeups+exact持久化payload parity。a3/reopen03 coverage通过，但screw严格帧稳定性仍FAIL，未将此里程碑标PASS。
+
+- [x] M3.1 独立验证：已 durable 且索引字段不变的 update → 零 db backup/write；新建/未保存/rename/delete → 索引正确；source/native sidecar、依赖、编辑状态和 reopen 通过。失败恢复后 persisted state 不与磁盘不一致。
+- [x] 独立 128 个新 asset fixture，32 个一批时索引提交约 4 次（额外启动/维护写入独立计），不会 128 次；按实际 batch cap 或 fallback 原因报告。验证每项 GUID/type/path、依赖解析、registry handle、events、重启加载与现有单项 API 行为；无全量 Registry copy 回归。
+- [x] 注入文件写失败、索引写失败、stale revision、类型/URI 冲突、publication failure、通知/cleanup failure、断连；验证成功前缀、后缀恢复、备份清理/保留及不误报。隔离进程强杀测试覆盖 pre-index/post-index 边界；能检测并恢复，不夸大 crash atomicity。
+- [x] Live Link 有界同流 replay：binding/geometry/persistence/reopen、无Apply失败；原索引工作量/128-32 CPU fixture证明DB/entries/bytes下降，
+  完整save wall以本次同binary、等价安全source语义的single→Sequential交错对照证明下降。明确这是分机制证据组合，旧M2 before Worldcopy缺失仍unavailable，
+  不追认历史M2→M3总成本或全TheShed收益。报告自然组2–5项、普通逐项事务、批次原因及1s内存采样guard；无已确认明显资源/延迟退化。
+- [x] 一次整合 Debug build、AssetPersistence/相关 dependency/registry/LiveLink persistence fixture；无真实故障验收则 INCONCLUSIVE，不进 M4。
+
+最终gate：**IMPLEMENTED / NOT ACCEPTED**。整合build、CPU1002、native负向19、结构39、payload14、fresh reopen通过；默认cold保留13次必要索引写，warm13→2，但source完整验证后总保存收益INCONCLUSIVE。最终可见coverage通过，严格帧稳定性FAIL4/26（`blp3/visible-stability-a4-reopen04.json`）。未勾选的整体运行时性能/视觉gate仍阻塞，不进入M4；详见progress最新final gate与性能笔记。
+
+2026-12-13更新：上述为保留的历史gate，最新 **SCOPED ACCEPTANCE PASS**，详见`blp3-resume-20261213/m3-scoped-acceptance.json`及progress。
+同binary安全source A/B110项和完整保存cost通过；原相机/阈值严格近景26项通过、payload14/22及fresh重开通过。资格/provider仅ready group内共享，
+每项清digest并保留普通事务；当前CPU1012、独立相机36参考及2048变化权重幂等通过。接受的性能边界如上显式修订，不覆盖历史失败或补造原缺失数据。
 
 ## Known Follow-ups / Outcomes / Resume Protocol
 更高级多 owner 原子事务、跨帧 staging、导入调度和通用大规模 FBX 批量化另立任务。记录本版支持的类型、依赖限制、实际 crash recovery 契约与收益；更新 progress。若某种批量设计不安全，先保留 M3.1，停止在当前 gate，不能以不安全方式强行完成。

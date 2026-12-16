@@ -1,10 +1,11 @@
+#include "Framework/Core/Containers/Array.h"
 #include "Framework/Core/Delegate.h"
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Math/Color.h"
 #include "Framework/Math/Matrix.hpp"
 #include "Framework/Math/Quaternion.h"
 #include "Framework/Math/Transform.h"
-#include "Scene/Entity.h"
+#include "Scene/EntityTypes.h"
 #include <optional>
 
 namespace Ailu
@@ -12,6 +13,8 @@ namespace Ailu
     using Math::Color;
     using Math::Matrix4x4f;
     using Math::Quaternion;
+    using Math::Vector2f;
+    using Math::Vector3f;
 
     namespace ECS
     {
@@ -128,9 +131,9 @@ namespace Ailu
             Vector3f _cur_target_pos;
             Vector2f _drag_start_mouse_pos;
             Vector2f _drag_start_target_delta;//scale模式按下三轴时，鼠标位置 - target屏幕位置
-            inline static const Color kHoverColor = Colors::kYellow;
-            inline static const Color kDragingColor = Colors::kYellow;
-            inline static const Color kNormalColors[] = {Colors::kRed, Colors::kGreen,Colors::kBlue};
+            inline static const Color kHoverColor = Math::Colors::kYellow;
+            inline static const Color kDragingColor = Math::Colors::kYellow;
+            inline static const Color kNormalColors[] = {Math::Colors::kRed, Math::Colors::kGreen,Math::Colors::kBlue};
             inline static const Color kInactiveColor = {0.5f,0.5f,0.5f,0.15f};
             enum EAxis
             {

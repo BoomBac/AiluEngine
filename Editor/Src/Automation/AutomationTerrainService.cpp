@@ -1,4 +1,7 @@
+#include "Render/Terrain/TerrainRenderStatus.h"
 #include "Automation/AutomationTerrainService.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetEditor.h"
 #include "Automation/AutomationTerrainAnalysis.h"
 #include "Automation/AutomationReadModel.h"
 #include "Terrain/TerrainEditSession.h"
@@ -8,6 +11,10 @@
 #include "Render/RenderPipeline.h"
 #include "Render/Renderer.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Guid.h"
+#include "Scene/Components/TerrainComponents.h"
 #include <algorithm>
 #include <charconv>
 #include <cctype>

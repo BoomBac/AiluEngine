@@ -1,5 +1,7 @@
 #include "Animation/Clip.h"
-#include "Assets/AssetDocument.h"
+#include "Objects/Type.h"
+#include "Assets/AssetStorage.h"
+#include "Assets/AssetEditor.h"
 #include "Assets/DerivedDataCache.h"
 #include "Assets/AssetLoader.h"
 #include "Framework/Common/Allocator.hpp"

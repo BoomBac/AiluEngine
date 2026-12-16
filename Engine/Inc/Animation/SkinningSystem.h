@@ -2,20 +2,27 @@
 #ifndef __SKINNING_SYSTEM_H__
 #define __SKINNING_SYSTEM_H__
 
+#include "Animation/SkinningTypes.h"
 #include "Assets/AssetRef.h"
-#include "Framework/Common/JobSystem.h"
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Core/SmartPtr.h"
 #include "Framework/Math/ALMath.hpp"
 #include "Render/RenderGraph/RenderGraphFwd.h"
-#include "Render/Shader.h"
-#include "Render/RenderingData.h"
+#include "Render/CoreType.h"
+#include "Render/CullingTypes.h"
 
 #include <span>
 #include <unordered_map>
 
+namespace Ailu
+{
+    class WaitHandle;
+}
+
 namespace Ailu::Render
 {
+    class ComputeShader;
+    struct RenderPassContext;
     class GPUBuffer;
     class Mesh;
     class SkeletonMesh;
@@ -24,22 +31,6 @@ namespace Ailu::Render
 
 namespace Ailu::ECS
 {
-    struct PoseHandle
-    {
-        u32 _id = 0u;
-
-        [[nodiscard]] bool IsValid() const noexcept { return _id != 0u; }
-        friend bool operator==(PoseHandle lhs, PoseHandle rhs) noexcept { return lhs._id == rhs._id; }
-    };
-
-    struct SkinHandle
-    {
-        u32 _id = 0u;
-
-        [[nodiscard]] bool IsValid() const noexcept { return _id != 0u; }
-        friend bool operator==(SkinHandle lhs, SkinHandle rhs) noexcept { return lhs._id == rhs._id; }
-    };
-
     class AILU_API SkinningSystem
     {
     public:

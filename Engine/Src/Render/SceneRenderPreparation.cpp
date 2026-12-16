@@ -1,4 +1,9 @@
+#include "Render/DrawSubmissionRegistry.h"
+#include "Render/Shader.h"
+#include "Framework/Common/Log.h"
+#include <algorithm>
 #include "pch.h"
+#include "Render/ShaderNameRegistry.h"
 #include "SceneRenderPreparation.h"
 #include "ScenePreparationJobs.h"
 
@@ -9,18 +14,27 @@
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Render/DrawSubmission.h"
+#include "Render/Mesh.h"
+#include "Render/Buffer.h"
 #include "Render/Environment.h"
 #include "Render/FrameResource.h"
 #include "Render/Material.h"
 #include "Render/ShadowSystem.h"
 #include "Scene/LightUnits.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Scene/Components/LightComponents.h"
+#include "Scene/Components/GIComponents.h"
+#include "Scene/Components/TerrainComponents.h"
 #include "Terrain/TerrainAuthoring.h"
 #include "Terrain/TerrainInstanceQuery.h"
 
 #include <iterator>
+#include <limits>
 #include <cstring>
 #include <cmath>
+#include <stdexcept>
 #include <unordered_map>
 
 namespace Ailu::Render
@@ -727,6 +741,7 @@ namespace Ailu::Render
         dst._sigma_a                = Vector3f::kZero;
         dst._opacity = 1.0f;
         dst._flags = 0u;
+        dst._uv_transform_mask = 0u;
         if (src != nullptr && src->IsStandardLit())
         {
             // Mirror the raster standard lit path: only the checker id is forwarded, everything else is standard.
@@ -782,6 +797,13 @@ namespace Ailu::Render
             dst._metallic_sampler = src->GetTextureSamplerIndex(s_metallic_texture);
             static const ShaderPropertyId s_emission_texture = ShaderPropertyRegistry::Get().Intern("_EmissionTex");
             dst._emission_sampler = src->GetTextureSamplerIndex(s_emission_texture);
+            dst._base_color_uv = src->GetTextureUVTransform(ETextureUsage::kAlbedo);
+            dst._normal_uv = src->GetTextureUVTransform(ETextureUsage::kNormal);
+            dst._roughness_uv = src->GetTextureUVTransform(ETextureUsage::kRoughness);
+            dst._metallic_uv = src->GetTextureUVTransform(ETextureUsage::kMetallic);
+            dst._specular_uv = src->GetTextureUVTransform(ETextureUsage::kSpecular);
+            dst._emission_uv = src->GetTextureUVTransform(ETextureUsage::kEmission);
+            dst._uv_transform_mask = 0x3fu;
 
         }
         //dst._base_color        = Vector3f::kOne;
@@ -837,9 +859,11 @@ namespace Ailu::Render
         };
         collect_materials(s.GetRegister().View<ECS::StaticMeshComponent>());
         collect_materials(s.GetRegister().View<ECS::CSkeletonMesh>());
-        frame_resource.GetMaterialBuffer(s.ID())->SetData(
-            (u8*)_material_data_cache.data(),
-            (u32)(_material_data_cache.size() * sizeof(MaterialData)));
+        if (_material_data_cache.size() > std::numeric_limits<u32>::max() / sizeof(MaterialData))
+            throw std::length_error("Prepared material table exceeds the frontend upload byte-size limit");
+        const auto material_count = static_cast<u32>(_material_data_cache.size());
+        frame_resource.GetMaterialBuffer(s.ID(), material_count)->SetData(
+            reinterpret_cast<const u8 *>(_material_data_cache.data()), material_count * sizeof(MaterialData));
     }
 
     void SceneRenderPreparation::ApplyShadowSetToLightData(const ShadowSet *shadow_set, ConstantBuffer &view_scene_cbuf,

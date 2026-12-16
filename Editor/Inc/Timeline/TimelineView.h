@@ -1,9 +1,12 @@
 #pragma once
 
 #include "UI/UIElement.h"
+#include "Framework/Math/Color.h"
 
 namespace Ailu::Editor
 {
+    using Math::Color;
+
     struct TimelineTrack
     {
         String _name;

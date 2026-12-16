@@ -2,16 +2,180 @@
 // Created by 22292 on 2024/11/1.
 //
 
+#include "Framework/Common/StringUtils.h"
+#include <set>
 #include "Inc/Objects/Type.h"
 #include "Objects/Serialize.h"
+#include "Framework/Core/Containers/Queue.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Math/ALMath.hpp"
-#include <Framework/Common/Utils.h>
+#include <algorithm>
+#include <mutex>
+#include <utility>
 
 namespace Ailu
 {
     using namespace Math;
+
+    struct Type::RegistryState
+    {
+        Map<String, Type *> _global_types;
+        HashMap<String, RegisterFunc> _global_register;
+        bool _is_base_type_init = false;
+    };
+
+    Type::RegistryState &Type::GetRegistryState()
+    {
+        static RegistryState s_state;
+        return s_state;
+    }
+
+    ClassTypeRegister::ClassTypeRegister(Type::RegisterFunc func, const String &name)
+    {
+        Type::GetRegistryState()._global_register[name] = func;
+    }
+
+    struct Enum::RegistryState
+    {
+        Map<String, Enum *> _global_enums;
+        Queue<RegisterFunc> _registers;
+        String _error_enum_value = "ErrorEnumValue";
+    };
+
+    Enum::RegistryState &Enum::GetRegistryState()
+    {
+        static RegistryState s_state;
+        return s_state;
+    }
+
+    const String &Enum::GetErrorEnumValue()
+    {
+        return GetRegistryState()._error_enum_value;
+    }
+
+    EnumTypeRegister::EnumTypeRegister(Enum::RegisterFunc fn)
+    {
+        Enum::GetRegistryState()._registers.push(fn);
+    }
+
+    PropertyObserverHandle PropertyInfo::AddObserver(void *instance, Observer cb)
+    {
+        const u64 observer_id = _next_observer_id++;
+        _observers.emplace_back(instance, observer_id, std::move(cb));
+        return PropertyObserverHandle{this, instance, observer_id};
+    }
+
+    void PropertyInfo::RemoveObserver(void *instance, u64 observer_id)
+    {
+        std::erase_if(_observers, [instance, observer_id](const auto &entry)
+        {
+            return entry._instance == instance && entry._id == observer_id;
+        });
+    }
+
+    const String &Enum::GetNameByIndex(u32 index) const
+    {
+        if (_enum_to_str_lut.contains(index))
+        {
+            return _enum_to_str_lut.at(index)->first;
+        }
+        return GetErrorEnumValue();
+    }
+
+    void Meta::Set(const String &key, String &value)
+    {
+        if (_values.contains(key) && std::holds_alternative<String>(_values[key]))
+        {
+            _values[key] = value;
+            return;
+        }
+        _values[key] = value;
+    }
+    void Meta::Set(const String &key, i32 value)
+    {
+        if (_values.contains(key) && std::holds_alternative<i32>(_values[key]))
+        {
+            _values[key] = value;
+            return;
+        }
+        _values[key] = value;
+    }
+    void Meta::Set(const String &key, f32 value)
+    {
+        if (_values.contains(key) && std::holds_alternative<f32>(_values[key]))
+        {
+            _values[key] = value;
+            return;
+        }
+        _values[key] = value;
+    }
+    void Meta::Set(const String &key, bool value)
+    {
+        if (_values.contains(key) && std::holds_alternative<bool>(_values[key]))
+        {
+            _values[key] = value;
+            return;
+        }
+        _values[key] = value;
+    }
+    String Meta::GetString(const String &key, const String &default_value) const
+    {
+        auto it = _values.find(key);
+        return it != _values.end() && std::holds_alternative<String>(it->second) ? std::get<String>(it->second) : default_value;
+    }
+    int Meta::GetInt(const String &key, i32 default_value) const
+    {
+        auto it = _values.find(key);
+        return it != _values.end() && std::holds_alternative<i32>(it->second) ? std::get<i32>(it->second) : default_value;
+    }
+    float Meta::GetFloat(const String &key, f32 default_value) const
+    {
+        auto it = _values.find(key);
+        return it != _values.end() && std::holds_alternative<f32>(it->second) ? std::get<f32>(it->second) : default_value;
+    }
+    bool Meta::GetBool(const String &key, bool default_value) const
+    {
+        auto it = _values.find(key);
+        return it != _values.end() && std::holds_alternative<bool>(it->second) ? std::get<bool>(it->second) : default_value;
+    }
+
+    PropertyInfo MemberBuilder::BuildProperty(MemberBuilder &b)
+    {
+        PropertyInfo p;
+        p._member_type = EMemberType::kProperty;
+        p._name = b._name;
+        p._offset = b._offset;
+        p._flags |= b._is_const ? EMemberFlags::kConst : 0u;
+        p._flags |= b._is_static ? EMemberFlags::kStatic : 0u;
+        p._flags |= b._is_public ? EMemberFlags::kPublic : 0u;
+        p._flags |= b._is_pointer ? EMemberFlags::kPointer : 0u;
+        p._flags |= b._is_ref ? EMemberFlags::kRef : 0u;
+        const bool is_template = b._is_template || b._type_name.find('<') != String::npos;
+        p._flags |= is_template ? EMemberFlags::kTemplate : 0u;
+        p._meta = b._meta;
+        p._serialize_fn = b._serialize_fn;
+        p._deserialize_fn = b._deserialize_fn;
+        p._type_name = b._type_name;
+        p._template_info = TemplateParamInfo::Parse(b._type_name);
+        return p;
+    }
+
+    FunctionInfo MemberBuilder::BuildFunction(MemberBuilder &b)
+    {
+        FunctionInfo f;
+        f._member_type = EMemberType::kFunction;
+        f._name = b._name;
+        f._offset = b._offset;
+        f._flags |= b._is_const ? EMemberFlags::kConst : 0u;
+        f._flags |= b._is_static ? EMemberFlags::kStatic : 0u;
+        f._flags |= b._is_public ? EMemberFlags::kPublic : 0u;
+        f._meta = b._meta;
+        f._ret_type_name = b._ret_type_name;
+        f._ret_template_info = TemplateParamInfo::Parse(b._ret_type_name);
+        f._mf_ptr = b._member_ptr;
+        return f;
+    }
 
     static bool IsEnumType(const String &type_name)
     {
@@ -87,6 +251,16 @@ namespace Ailu
             _prop->RemoveObserver(_inst, _id);
     }
 
+    PropertyObserverHandle::PropertyObserverHandle() : _prop(nullptr), _inst(nullptr), _id(0u) {}
+
+    PropertyObserverHandle::PropertyObserverHandle(PropertyInfo *prop, void *instance, u64 id)
+        : _prop(prop), _inst(instance), _id(id)
+    {}
+
+    PropertyObserverHandle::PropertyObserverHandle(PropertyObserverHandle &&other) noexcept
+        : _prop(std::exchange(other._prop, nullptr)), _inst(std::exchange(other._inst, nullptr)), _id(std::exchange(other._id, 0u))
+    {}
+
     void PropertyInfo::Notify(void *instance, EPropertyChangeSource source) const
     {
         if (!instance)
@@ -142,6 +316,7 @@ namespace Ailu
     //------------------------------------------------------------------------------------------------------------
     void Type::RegisterType(Type *type)
     {
+        auto &state = GetRegistryState();
         std::once_flag once;
         std::call_once(once, [&]()
                        {
@@ -150,14 +325,14 @@ namespace Ailu
                     type->_base = nullptr;
                     type->_base_name = "";
                 } });
-        if (!s_is_base_type_init)
+        if (!state._is_base_type_init)
         {
             InitBaseTypeInfo();
-            s_is_base_type_init = true;
+            state._is_base_type_init = true;
         }
-        if (!s_global_types.contains(type->FullName()))
+        if (!state._global_types.contains(type->FullName()))
         {
-            for (auto &it: s_global_types)
+            for (auto &it: state._global_types)
             {
                 auto &[full_name, cur_type] = it;
                 if (cur_type->_base_name == type->FullName())
@@ -166,10 +341,10 @@ namespace Ailu
                     type->_derived_types.insert(cur_type);
                 }
             }
-            s_global_types[type->FullName()] = type;
-            if (!type->_base_name.empty() && s_global_types.contains(type->_base_name))
+            state._global_types[type->FullName()] = type;
+            if (!type->_base_name.empty() && state._global_types.contains(type->_base_name))
             {
-                Type *base_type = s_global_types[type->_base_name];
+                Type *base_type = state._global_types[type->_base_name];
                 if (base_type != type->_base)
                 {
                     type->_base = base_type;
@@ -181,14 +356,15 @@ namespace Ailu
 
     const Type *Type::Find(const String &name)
     {
-        auto it = s_global_types.find(name);
-        if (it == s_global_types.end())
+        auto &state = GetRegistryState();
+        auto it = state._global_types.find(name);
+        if (it == state._global_types.end())
         {
             LOG_DEBUG("Type::Find: Type not found: {},try register it...", name);
-            if (auto itt = s_global_register.find(name); itt != s_global_register.end())
+            if (auto itt = state._global_register.find(name); itt != state._global_register.end())
             {
-                s_global_types[name] = const_cast<Type*>(s_global_register[name]());
-                s_global_register.erase(name);
+                state._global_types[name] = const_cast<Type*>(state._global_register[name]());
+                state._global_register.erase(name);
             }
             else
             {
@@ -196,22 +372,23 @@ namespace Ailu
                 return nullptr;
             }
         }
-        return s_global_types[name];
+        return state._global_types[name];
     };
 
     Vector<const Type *> Type::GetAllTypes()
     {
-        while (!s_global_register.empty())
+        auto &state = GetRegistryState();
+        while (!state._global_register.empty())
         {
-            auto iter = s_global_register.begin();
+            auto iter = state._global_register.begin();
             RegisterFunc register_func = std::move(iter->second);
-            s_global_register.erase(iter);
+            state._global_register.erase(iter);
             register_func();
         }
 
         Vector<const Type *> types;
-        types.reserve(s_global_types.size());
-        for (const auto &[name, type]: s_global_types)
+        types.reserve(state._global_types.size());
+        for (const auto &[name, type]: state._global_types)
             types.emplace_back(type);
         return types;
     }
@@ -321,25 +498,28 @@ namespace Ailu
     }
     Enum *Enum::GetEnumByName(const String &name)
     {
-        if (s_global_enums.contains(name))
+        auto &state = GetRegistryState();
+        if (state._global_enums.contains(name))
         {
-            return s_global_enums[name];
+            return state._global_enums[name];
         }
         return nullptr;
     }
     void Enum::InitTypeInfo()
     {
-        while (!s_registers.empty())
+        auto &state = GetRegistryState();
+        while (!state._registers.empty())
         {
-            auto new_enum = s_registers.front()();
-            s_registers.pop();
+            auto new_enum = state._registers.front()();
+            state._registers.pop();
             LOG_DEBUG("Enum::InitTypeInfo: Register enum type: {}", new_enum->Name());
         }
     }
     void Enum::RegisterEnum(Enum *enum_ptr)
     {
-        s_global_enums[enum_ptr->Name()] = enum_ptr;
-        s_global_enums[enum_ptr->FullName()] = enum_ptr;
+        auto &state = GetRegistryState();
+        state._global_enums[enum_ptr->Name()] = enum_ptr;
+        state._global_enums[enum_ptr->FullName()] = enum_ptr;
         Type::RegisterType(enum_ptr);
     }
 
@@ -369,6 +549,7 @@ namespace Ailu
     }
     void Type::InitBaseTypeInfo()
     {
+        auto &state = GetRegistryState();
         static auto make_base_type = [](const String &name, u32 size)->Type*
         {
             TypeInitializer initializer;
@@ -406,7 +587,7 @@ namespace Ailu
         MAKE_BASE_TYPE(Vector4UInt);
         MAKE_BASE_TYPE(Ailu::Math::Color);
         for (auto *type: all_base_types)
-            s_global_types[type->FullName()] = type;
+            state._global_types[type->FullName()] = type;
     }
 
     IMPL_STATIC_TYPE(i8)

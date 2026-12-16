@@ -1,7 +1,9 @@
 ﻿#ifndef __DOCK_WINDOW_H__
 #define __DOCK_WINDOW_H__
-#include "UI/Widget.h"
+#include "Framework/Core/Delegate.h"
+#include "Framework/Math/Vector.hpp"
 #include "Objects/Object.h"
+#include "Objects/Type.h"
 #include "UI/InteractionZone.h"
 #include "generated/DockWindow.gen.h"
 namespace Ailu
@@ -10,6 +12,8 @@ namespace Ailu
     class Window;
     namespace UI
     {
+        class UIElement;
+        class Widget;
         class Text;
         class Button;
         class Border;
@@ -17,6 +21,8 @@ namespace Ailu
     }
     namespace Editor
     {
+        using Math::Vector2f;
+        using Math::Vector4f;
         class DockManager;
         enum EHoverEdgeDir
         {
@@ -80,7 +86,7 @@ namespace Ailu
             virtual ~DockWindow();
             static f32 ContentOffset(f32 title_height);
             f32 TitleContentOffset() const;
-            void SetHostTitleHeight(f32 height) override { if (_host_title_height != height) { _host_title_height = height; _is_dirty = true; } }
+            void SetHostTitleHeight(f32 height) override;
             void SetRect(Vector4f rect);
             virtual void Update(f32 dt);
             void TickBackground(f32 dt) override { (void) dt; }
@@ -106,8 +112,8 @@ namespace Ailu
             u32 _flags = 0u;
             Widget *ContentWidget() { return _content_widget.get(); };
             Widget *TitleWidget() { return _title_widget.get(); };
-            Ref<Widget> ContentWidgetRef() const { return _content_widget; };
-            Ref<Widget> TitleWidgetRef() const { return _title_widget; };
+            Ref<Widget> ContentWidgetRef() const;
+            Ref<Widget> TitleWidgetRef() const;
             UI::Button *GetCloseButton() { return _btn_close; }
             UI::Button *GetWorkspaceButton() { return _btn_workspace; }
             Vector2f Position() const override { return _position; };
@@ -118,10 +124,7 @@ namespace Ailu
             void SetTabActive(bool is_active) override;
             void RestoreStandaloneFromTab() override;
             bool ContainsWindow(DockWindow *w) const override { return this == w; }
-            bool ContainsWidget(UI::Widget *widget) const override
-            {
-                return widget == _title_widget.get() || widget == _content_widget.get();
-            }
+            bool ContainsWidget(UI::Widget *widget) const override;
             DockWindow *PrimaryWindow() const override { return const_cast<DockWindow *>(this); }
             void AttachToWindow(Window *w) override;
             void RequestClose() override;

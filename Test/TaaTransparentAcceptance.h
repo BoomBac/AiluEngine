@@ -1,4 +1,9 @@
+#include "Render/Shader.h"
+#include "Render/Mesh.h"
 #pragma once
+#include "Render/Camera.h"
+#include "Render/Material.h"
+#include "Render/Texture.h"
 
 #include "Render/2D/Sprite.h"
 #include "Framework/Common/AssetSystem.h"
@@ -24,8 +29,8 @@ public:
             *output_color = builder.Write(input_color);
         }, [this, output_color, depth, matrix](RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
         {
-            auto *color_target = pass_graph.Resolve<RenderTexture>(*output_color);
-            auto *depth_target = pass_graph.Resolve<RenderTexture>(depth);
+            auto *color_target = pass_graph.Resolve<Ailu::Render::RenderTexture>(*output_color);
+            auto *depth_target = pass_graph.Resolve<Ailu::Render::RenderTexture>(depth);
             cmd->SetRenderTargetLoadAction(color_target, ELoadStoreAction::kLoad);
             cmd->SetRenderTargetLoadAction(depth_target, ELoadStoreAction::kLoad);
             cmd->SetRenderTarget(color_target, depth_target);
@@ -33,8 +38,8 @@ public:
         });
         data._rg_handles._color_target = *output_color;
     }
-    Ref<Mesh> _mesh;
-    Ref<Material> _material;
+    Ref<Ailu::Render::Mesh> _mesh;
+    Ref<Ailu::Render::Material> _material;
     Matrix4x4f _matrix;
     bool _enabled = false;
 };
@@ -43,7 +48,7 @@ public:
 class TaaTransparentAcceptance final : public RenderFeature, public RenderPass
 {
 public:
-    TaaTransparentAcceptance(const WString &output, Camera &camera, Scene &scene, Renderer &renderer)
+    TaaTransparentAcceptance(const WString &output, Ailu::Render::Camera &camera, Scene &scene, Renderer &renderer)
         : RenderFeature("M5Acceptance"), RenderPass("M5Capture"), _camera(camera), _scene(scene), _output(output)
     {
         _event = static_cast<ERenderPassEvent>(551u);
@@ -60,11 +65,11 @@ public:
             if (feature->Name() == "SpriteRenderFeature")
                 feature->SetActive(true);
         }
-        auto dark = Material::CreateStandard("M5Background");
+        auto dark = Ailu::Render::Material::CreateStandard("M5Background");
         dark->SetCullMode(ECullMode::kNone);
         dark->SetVector("_AlbedoValue", Vector4f(0.f, 0.f, 0.f, 1.f));
         dark->SetVector("_EmissionValue", Vector4f(.04f, .04f, .04f, 1.f));
-        auto bright = Material::CreateStandard("M5BackgroundRails");
+        auto bright = Ailu::Render::Material::CreateStandard("M5BackgroundRails");
         bright->SetCullMode(ECullMode::kNone);
         bright->SetVector("_AlbedoValue", Vector4f(0.f, 0.f, 0.f, 1.f));
         bright->SetVector("_EmissionValue", Vector4f(.8f, .8f, .8f, 1.f));
@@ -91,7 +96,7 @@ public:
         _failed |= !assets.Publish(sprite_handle, sprite, {});
 
         const auto mesh = CreateQuad();
-        auto forward = MakeRef<Material>(AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/forwardlit.alasset").ResolveMutableSnapshot(), "M5Blend");
+        auto forward = MakeRef<Ailu::Render::Material>(AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/forwardlit.alasset").ResolveMutableSnapshot(), "M5Blend");
         forward->SetCullMode(ECullMode::kNone);
         forward->SetVector("_AlbedoValue", Vector4f(0.f, 0.f, 0.f, .3f));
         forward->SetVector("_EmissionValue", Vector4f(.7f, .15f, .08f, 1.f));
@@ -103,12 +108,12 @@ public:
         component._sprite_handle = sprite_handle;
         component._color = Color(.9f, .1f, .05f, .65f);
         auto billboard_shader = AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/billboard.alasset").ResolveMutableSnapshot();
-        auto billboard = MakeRef<Material>(billboard_shader, "M5Billboard");
+        auto billboard = MakeRef<Ailu::Render::Material>(billboard_shader, "M5Billboard");
         billboard->SetTexture("_MainTex", texture.get());
         _entities[2] = scene.AddObject("M5BillboardTransform");
         _billboard_pass._mesh = mesh;
         _billboard_pass._material = billboard;
-        auto cutout = Material::CreateStandard("M5Cutout");
+        auto cutout = Ailu::Render::Material::CreateStandard("M5Cutout");
         cutout->SetCullMode(ECullMode::kNone);
         cutout->EnableKeyword("ALPHA_TEST");
         cutout->SetTexture("_AlbedoTex", texture.get());
@@ -225,9 +230,9 @@ public:
     static constexpr u32 kSampleCount = 784u;
 
 private:
-    static Ref<Mesh> CreateQuad()
+    static Ref<Ailu::Render::Mesh> CreateQuad()
     {
-        auto mesh = MakeRef<Mesh>("M5Quad");
+        auto mesh = MakeRef<Ailu::Render::Mesh>("M5Quad");
         mesh->SetVertices({{-.65f, -.65f, 0.f}, {-.65f, .65f, 0.f}, {.65f, .65f, 0.f}, {.65f, -.65f, 0.f}});
         mesh->SetNormals(HeapVector<Vector3f, EMemoryTag::kResource>(4u, Vector3f(0.f, 0.f, -1.f)));
         mesh->SetTangents(HeapVector<Vector4f, EMemoryTag::kResource>(4u, Vector4f(1.f, 0.f, 0.f, 1.f)));
@@ -249,12 +254,12 @@ private:
         _sessions.push_back(ImageCaptureService::CaptureOnce(cmd, texture, source, sequence));
     }
 
-    Camera &_camera;
+    Ailu::Render::Camera &_camera;
     Scene &_scene;
     WString _output;
     TemporalAA *_taa = nullptr;
     Ref<Texture2D> _texture;
-    Ref<Material> _forward_material;
+    Ref<Ailu::Render::Material> _forward_material;
     TaaM5BillboardPass _billboard_pass;
     Guid _texture_guid;
     Guid _sprite_guid;

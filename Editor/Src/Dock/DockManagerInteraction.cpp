@@ -1,4 +1,6 @@
+#include "Framework/Common/Log.h"
 #include "DockManagerInternal.h"
+#include "Framework/Events/MouseEvent.h"
 
 namespace Ailu
 {

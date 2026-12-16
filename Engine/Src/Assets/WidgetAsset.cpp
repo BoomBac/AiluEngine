@@ -1,10 +1,12 @@
 #include "Assets/WidgetAsset.h"
+#include "Assets/AssetDatabase.h"
 #include "Objects/JsonArchive.h"
 #include "UI/Container.h"
 #include "UI/Basic.h"
 #include "Objects/Type.h"
 #include "UI/WidgetEditing.h"
 #include "Framework/Common/AssetSystem.h"
+#include "Framework/Common/CpuPayloadContext.h"
 #include "Render/Texture.h"
 
 #include <Ext/rapidjson/inc/document.h>

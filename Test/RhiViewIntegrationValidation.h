@@ -3,6 +3,7 @@
 #include "RHI/DX12/D3DBuffer.h"
 #include "RHI/DX12/D3DTexture.h"
 #include "RHI/DX12/D3DBufferFactory.h"
+#include "RHI/DX12/DescriptorManager.h"
 #include <d3dcompiler.h>
 #include <array>
 #include <cstring>

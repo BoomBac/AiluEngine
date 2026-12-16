@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Framework/Common/Path.h"
 #include "Render/Mesh.h"
 
 namespace Ailu

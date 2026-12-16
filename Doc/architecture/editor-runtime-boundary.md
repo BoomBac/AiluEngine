@@ -54,6 +54,11 @@ EditorApp 的应用编排保留在 `EditorApp.cpp`；`Launcher/EditorAppLauncher
 `Launcher/EditorAppProjectHandoff.cpp` 实现异步预检、分阶段项目交接、工作区服务与回滚。状态、线程和 delegate 仍由同一个 EditorApp 持有，
 Finalize 继续先取消/join Launcher 工作并退订回调，再退出工作区和 Application；职责拆分没有增加独立 Controller owner。
 
+EditorApp.h 仅前向声明借用的 EditorLayer 和由 Scope 持有的 EditorLogService、ConsoleCommandRegistry、EditorTaskService；
+服务构造与异常清理所在的 EditorApp.cpp、析构所在的 EditorAppProjectHandoff.cpp 以及实际调用者包含完整定义。
+文件监控、Progress、JobGroup、AutomationPermissionSet 与 Launcher 工程数据继续按值持有其真实契约。
+ProjectBrowser.h 保留，因为 RecentProjectEntry 与 ProjectPreflightResult 是成员值类型；这些头边界不改变服务初始化或 shutdown 顺序。
+
 EditorMain 在没有用户参数的情况下进入 UI-only launcher 启动路径；`--launcher-shell` 是该路径的验证入口。
 基础 Window、图形上下文、Engine/Editor 资源与原生 UI 初始化后，EditorApp 显示项目浏览窗口，不创建 Project、Scene、Camera、
 RenderPipeline 或工作区服务。`RecentProjectStore` 只读写 Editor 用户级 Launcher.json；`PreflightProject` 读取工程描述并返回校验结果，

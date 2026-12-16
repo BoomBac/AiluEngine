@@ -1,3 +1,4 @@
+#include "Render/GpuResourceRegistry.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/MemoryTelemetryTypes.h"

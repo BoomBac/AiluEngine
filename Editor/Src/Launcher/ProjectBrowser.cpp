@@ -1,7 +1,9 @@
+#include "Framework/Common/StringConversion.h"
 #include "Launcher/ProjectBrowser.h"
 
 #include "Framework/Common/Path.h"
 #include "Objects/JsonArchive.h"
+#include "Objects/Type.h"
 #include "Project/ProjectDescriptor.h"
 
 #include <windows.h>

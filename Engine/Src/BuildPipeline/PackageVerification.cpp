@@ -1,10 +1,11 @@
+#include "Framework/Common/StringUtils.h"
+#include "Framework/Common/StringConversion.h"
 #include "BuildPipeline/PackageVerification.h"
 
 #include "BuildPipeline/BuildPipeline.h"
 #include "BuildPipeline/PackageManifest.h"
 #include "BuildPipeline/RuntimeSuite.h"
 #include "BuildPipeline/RuntimeSupportFiles.h"
-#include "Framework/Common/Utils.h"
 #include "Framework/Script/ScriptAssetValue.h"
 #include "Vfx/VfxDependencies.h"
 

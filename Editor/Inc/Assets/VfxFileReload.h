@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Framework/Common/FileWatcher.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetStorage.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Vfx/VfxAsset.h"
 

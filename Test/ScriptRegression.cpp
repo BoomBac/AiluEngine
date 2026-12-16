@@ -9,7 +9,11 @@
 // Usage: ScriptRegression.exe [--verbose]
 // Exit code: 0 = all tests passed, 1 = test failure, 2 = Lua backend disabled
 
+#include "Framework/Common/Log.h"
+#include "Framework/Common/LogAppender.h"
 #include <Framework/Common/Log.h>
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Guid.h"
 #include <Framework/Common/AssetSystem.h>
 #include "AssetSystemTestAccess.h"
 #include <Framework/Common/TimeMgr.h>
@@ -18,6 +22,13 @@
 #include <Assets/ScriptAsset.h>
 #include <Scene/Scene.h>
 #include <Physics/2D/Physics2DComponents.h>
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Scene/Components/CameraComponents.h"
+#include "Scene/Components/AnimationComponents.h"
+#include "Scene/Components/ScriptComponents.h"
+#include "Scene/Components/AudioComponents.h"
+#include "Scene/Components/SpriteComponents.h"
 #include <Physics/2D/Physics2DSystem.h>
 
 #include <cmath>

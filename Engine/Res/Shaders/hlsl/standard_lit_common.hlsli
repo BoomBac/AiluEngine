@@ -35,7 +35,14 @@ PerMaterialCBufferBegin
     uint _EmissionTexSamplerIndex;
     uint _TextureViewMipBiasMask;
     uint _UseSourceDielectric;
+    uint _TextureUVTransformMask; // Fill existing padding before the original float4; keep old field offsets unchanged.
     float4 _NormalHeightParameters; // strength, distance, BOX blend, mode (0=tangent, 1=height, 2=height+RGB)
+    float4 _AlbedoTexUV; // Full per-slot authoring scale/offset
+    float4 _NormalTexUV;
+    float4 _RoughnessTexUV;
+    float4 _MetallicTexUV;
+    float4 _SpecularTexUV;
+    float4 _EmissionTexUV;
 PerMaterialCBufferEnd
 
 
@@ -62,6 +69,12 @@ void OrientSurfaceToFace(inout SurfaceData surface, bool is_front_face)
 
 void InitSurfaceData(StandardPSInput input,out SurfaceData surface)
 {
+    const float2 albedo_uv = ResolveMaterialUV(input.uv0, _AlbedoTexUV, _TextureUVTransformMask, 0u);
+    const float2 normal_uv = ResolveMaterialUV(input.uv0, _NormalTexUV, _TextureUVTransformMask, 1u);
+    const float2 roughness_uv = ResolveMaterialUV(input.uv0, _RoughnessTexUV, _TextureUVTransformMask, 2u);
+    const float2 metallic_uv = ResolveMaterialUV(input.uv0, _MetallicTexUV, _TextureUVTransformMask, 3u);
+    const float2 specular_uv = ResolveMaterialUV(input.uv0, _SpecularTexUV, _TextureUVTransformMask, 4u);
+    const float2 emission_uv = ResolveMaterialUV(input.uv0, _EmissionTexUV, _TextureUVTransformMask, 5u);
 	surface.albedo = _AlbedoValue;
 	if ((_SamplerMask & 2) && _NormalHeightParameters.w > 1.5)
 	{
@@ -70,7 +83,7 @@ void InitSurfaceData(StandardPSInput input,out SurfaceData surface)
 	}
 	else if (_SamplerMask & 1)
 	{
-		surface.albedo *= _AlbedoTex.SampleBias(g_material_samplers[_AlbedoTexSamplerIndex], input.uv0, MaterialViewMipBias(0u));
+		surface.albedo *= _AlbedoTex.SampleBias(g_material_samplers[_AlbedoTexSamplerIndex], albedo_uv, MaterialViewMipBias(0u));
 	}
 	if(_SamplerMask & 2)
 	{
@@ -79,7 +92,7 @@ void InitSurfaceData(StandardPSInput input,out SurfaceData surface)
                                                        input, _NormalHeightParameters, MaterialViewMipBias(1u));
 		else
 		{
-		surface.wnormal = UnpackTangentNormal(_NormalTex.SampleBias(g_material_samplers[_NormalTexSamplerIndex], input.uv0, MaterialViewMipBias(1u)).xy);
+		surface.wnormal = UnpackTangentNormal(_NormalTex.SampleBias(g_material_samplers[_NormalTexSamplerIndex], normal_uv, MaterialViewMipBias(1u)).xy);
 		surface.wnormal = normalize(mul(surface.wnormal,input.btn));
 		}
 	}
@@ -87,7 +100,7 @@ void InitSurfaceData(StandardPSInput input,out SurfaceData surface)
 		surface.wnormal = normalize(input.normal);
 	if(_SamplerMask & 4)
 	{
-		surface.emssive = _EmissionTex.SampleBias(g_material_samplers[_EmissionTexSamplerIndex], input.uv0, MaterialViewMipBias(5u)).rgb;
+		surface.emssive = _EmissionTex.SampleBias(g_material_samplers[_EmissionTexSamplerIndex], emission_uv, MaterialViewMipBias(5u)).rgb;
 #ifdef EMISSION_TEXTURE_FACTOR
         surface.emssive *= _EmissionValue.rgb;
 #endif
@@ -97,11 +110,11 @@ void InitSurfaceData(StandardPSInput input,out SurfaceData surface)
     surface.roughness = _RoughnessValue;
     surface.metallic = _MetallicValue;
     if (_SamplerMask & 8)
-        surface.roughness *= _RoughnessTex.SampleBias(g_material_samplers[_RoughnessTexSamplerIndex], input.uv0, MaterialViewMipBias(2u)).r;
+        surface.roughness *= _RoughnessTex.SampleBias(g_material_samplers[_RoughnessTexSamplerIndex], roughness_uv, MaterialViewMipBias(2u)).r;
     if (_SamplerMask & 64)
-        surface.metallic *= _MetallicTex.SampleBias(g_material_samplers[_MetallicTexSamplerIndex], input.uv0, MaterialViewMipBias(3u)).r;
+        surface.metallic *= _MetallicTex.SampleBias(g_material_samplers[_MetallicTexSamplerIndex], metallic_uv, MaterialViewMipBias(3u)).r;
 	if (_SamplerMask & 16)
-		surface.specular = _SpecularTex.SampleBias(g_material_samplers[_SpecularTexSamplerIndex], input.uv0, MaterialViewMipBias(4u)).rgb;
+		surface.specular = _SpecularTex.SampleBias(g_material_samplers[_SpecularTexSamplerIndex], specular_uv, MaterialViewMipBias(4u)).rgb;
 	else
 	surface.specular = _SpecularValue.rgb;
 	surface.anisotropy = _Anisotropy; 
@@ -110,7 +123,7 @@ void InitSurfaceData(StandardPSInput input,out SurfaceData surface)
 }
 void InitSurfaceDataCheckboard(StandardPSInput input,out SurfaceData surface)
 {
-	float2 uv10 = input.uv0 * 10;
+	float2 uv10 = ResolveMaterialUV(input.uv0, _AlbedoTexUV, _TextureUVTransformMask, 0u) * 10;
 	float2 uv100 = uv10 * 10;
 	float3 c0 = lerp(0.4,1,_AlbedoTex.SampleBias(g_material_samplers[_AlbedoTexSamplerIndex], uv10, MaterialViewMipBias(0u)).b).rrr;
 	float4 t1 = _AlbedoTex.SampleBias(g_material_samplers[_AlbedoTexSamplerIndex], uv100, MaterialViewMipBias(0u));
@@ -118,7 +131,8 @@ void InitSurfaceDataCheckboard(StandardPSInput input,out SurfaceData surface)
 	float c1 = 1 - (lerp(0.4,1,t1.g) * t1.r * camera_fadeout);
 	c0 *= c1.xxx;
 	surface.albedo = c0.xxxx;
-	surface.wnormal = UnpackTangentNormal(_NormalTex.SampleBias(g_material_samplers[_NormalTexSamplerIndex], uv100 * 2, MaterialViewMipBias(1u)).xy, 0.3f);
+    const float2 normal_uv = ResolveMaterialUV(input.uv0, _NormalTexUV, _TextureUVTransformMask, 1u) * 200;
+	surface.wnormal = UnpackTangentNormal(_NormalTex.SampleBias(g_material_samplers[_NormalTexSamplerIndex], normal_uv, MaterialViewMipBias(1u)).xy, 0.3f);
 	surface.wnormal = lerp(float3(0,0,1),surface.wnormal,camera_fadeout);
 	surface.wnormal = normalize(mul(surface.wnormal,input.btn));
 	surface.emssive = 0.0.rrr;

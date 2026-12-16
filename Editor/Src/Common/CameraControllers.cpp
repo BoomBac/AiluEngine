@@ -184,8 +184,13 @@ namespace Ailu::Editor
         Quaternion target_rotation = _target_rotation;
         if (Quaternion::Dot(_current_rotation, target_rotation) < 0.0f)
             target_rotation = Quaternion(-target_rotation.x, -target_rotation.y, -target_rotation.z, -target_rotation.w);
-        _current_rotation = Quaternion::NLerp(_current_rotation, target_rotation, speed);
-        _p_camera->Position(Lerp(_p_camera->Position(), _target_pos, speed));
+        // Equal endpoints must remain exact: weighted Lerp can round them differently as frame time changes,
+        // and NLerp needlessly renormalizes an already stationary orientation. Do not introduce an angular/position deadzone.
+        if (_current_rotation.x != target_rotation.x || _current_rotation.y != target_rotation.y ||
+            _current_rotation.z != target_rotation.z || _current_rotation.w != target_rotation.w)
+            _current_rotation = Quaternion::NLerp(_current_rotation, target_rotation, speed);
+        if (!(_p_camera->Position() == _target_pos))
+            _p_camera->Position(Lerp(_p_camera->Position(), _target_pos, speed));
         _p_camera->Rotation(_current_rotation);
         _p_camera->RecalculateMatrix(true);
     }

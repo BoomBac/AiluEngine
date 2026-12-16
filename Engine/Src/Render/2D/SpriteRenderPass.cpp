@@ -1,3 +1,4 @@
+#include "Render/RenderingData.h"
 #include "Render/2D/Sprite.h"
 #include "Render/2D/SpriteRenderPass.h"
 #include "Render/Material.h"
@@ -8,6 +9,9 @@
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/ResourcePool.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Render/Texture.h"
+#include "Scene/Components/SpriteComponents.h"
 #include "pch.h"
 
 namespace Ailu::Render

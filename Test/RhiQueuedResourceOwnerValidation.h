@@ -1,3 +1,4 @@
+#include "Render/GpuResourceRegistry.h"
 #pragma once
 #include "RhiFrameTicketValidation.h"
 #include "Render/Shader.h"

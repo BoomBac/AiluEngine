@@ -3,7 +3,9 @@
 #include "Gameplay/GameplayRunSession.h"
 #include "Framework/Common/Application.h"
 #include "Input/InputSystem.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Guid.h"
 #include "Scene/Scene.h"
 
 #include <algorithm>

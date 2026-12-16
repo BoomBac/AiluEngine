@@ -4,7 +4,7 @@
 
 #include "Framework/Math/Matrix.hpp"
 #include "Framework/Math/Vector.hpp"
-#include "Scene/Entity.h"
+#include "Scene/EntityTypes.h"
 
 #include <limits>
 

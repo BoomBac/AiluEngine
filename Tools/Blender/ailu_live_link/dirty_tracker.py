@@ -113,6 +113,7 @@ def _tree_signature(tree, visited):
 
 
 def _object_material_signature(obj, cache):
+    from . import material_bake
     signatures = []
     for slot in obj.material_slots:
         material = slot.material
@@ -124,9 +125,16 @@ def _object_material_signature(obj, cache):
             cache[pointer] = (pointer, tuple(_value_signature(value) for value in material.diffuse_color),
                               round(float(material.roughness), 7), round(float(material.metallic), 7),
                               material.use_nodes,
-                              _tree_signature(material.node_tree, set()) if material.use_nodes else ())
+                              _tree_signature(material.node_tree, set()) if material.use_nodes else (),
+                              str(material.get("ailu_export_mode", "AUTO")).upper(), material_bake._uses_spatial_coordinates(material))
         signatures.append(cache[pointer])
     return tuple(signatures)
+
+
+def _material_uv_layout(signature):
+    # Reuse the observed material snapshot; mode or independent-atlas changes can replace transport UV0.
+    return (any(value and (value[-1] or value[-2] == "BAKE") for value in signature),
+            tuple(value[-2] if value else None for value in signature))
 
 
 @bpy.app.handlers.persistent
@@ -150,7 +158,8 @@ def _depsgraph_update(scene, depsgraph):
             world_sync.invalidate_images()
             cache_invalidated = True
         elif geometry_changed and not bake_invalidated:
-            material_bake.invalidate()
+            # Cached atlases/payloads now verify the evaluated geometry on use. Retain unrelated completed resources.
+            material_bake._ClearExportAnalysis()
             bake_invalidated = True
         for obj in scene.objects:
             object_changed = _same_id(value, obj)
@@ -171,8 +180,10 @@ def _depsgraph_update(scene, depsgraph):
                     material_bake.invalidate_material(material, obj)
             if object_changed and update.is_updated_transform:
                 update_materials |= material_bake.invalidate_object(obj)
-            if update_geometry and material_bake.IsMeshSource(obj) and material_bake.object_needs_bake(obj):
-                update_materials = True
+            if update_geometry and material_bake.IsMeshSource(obj):
+                # UV edits can switch a contextual bake route back to direct; publish the newly referenced material too.
+                update_materials |= material_bake.object_needs_bake(obj) or any(
+                    material_bake.requires_bake(material) for material in material_bake.EvaluatedMaterials(obj))
             if object_changed or data_changed or update_materials:
                 _mark_dirty(obj, time.monotonic(), update_geometry, update_materials, update_data)
 
@@ -243,6 +254,14 @@ def _transform_signature(obj):
 
 
 def flush(context, link):
+    if not link.connected or context.mode != "OBJECT" or is_transforming(context):
+        return
+    from . import material_bake
+    with material_bake.ExportPolicy(getattr(link, "sync_mode", "full"), getattr(link, "uv_transforms_supported", False)):
+        _flush(context, link)
+
+
+def _flush(context, link):
     global _last_render_settings, _last_scene_settings, _last_world_settings
     if not link.connected or context.mode != "OBJECT" or is_transforming(context):
         return
@@ -287,7 +306,8 @@ def flush(context, link):
                 print(f"[BlenderLiveLink] Material change detected: object={obj.name_full!r}, "
                       f"materials={material_names!r}")
                 _material_change_logged.add(guid)
-            _mark_dirty(obj, now, update_materials=True)
+            update_geometry = material_bake.IsMeshSource(obj) and _material_uv_layout(previous_material) != _material_uv_layout(material_signature)
+            _mark_dirty(obj, now, update_geometry=update_geometry, update_materials=True)
     # New objects (including duplicates with repaired identities) must not depend on a depsgraph notification.
     for guid in current.keys() - _known_guids:
         _mark_dirty(current[guid], now - _quiet_seconds, update_geometry=True, update_materials=True,

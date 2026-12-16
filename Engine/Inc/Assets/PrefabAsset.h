@@ -2,7 +2,7 @@
 #ifndef __PREFAB_ASSET_H__
 #define __PREFAB_ASSET_H__
 
-#include "Assets/AssetDocument.h"
+#include "Assets/Documents/SceneDocuments.h"
 #include "Framework/Common/CpuPayload.h"
 #include "generated/PrefabAsset.gen.h"
 

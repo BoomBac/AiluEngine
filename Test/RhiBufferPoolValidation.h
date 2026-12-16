@@ -1,7 +1,9 @@
+#include "Render/GpuResourceRegistry.h"
 #pragma once
 
 #include "FrameResourceValidation.h"
 #include "RhiFramePoolValidation.h"
+#include "Render/ShaderInterop.h"
 #include <array>
 #include <cstring>
 #include <vector>
@@ -241,6 +243,57 @@ namespace Ailu::Tests
         for (u32 slot = 0; slot < FrameResourceManager::kFrameResourceSlotCount; ++slot)
         {
             Ailu::Tests::AdvanceStandaloneFrameForValidation(frame_pool);
+        }
+        {
+            // Exercise the actual material-table owner across both growth boundaries, retaining the old concrete versions.
+            FrameResource materials;
+            struct MaterialVersion
+            {
+                Ref<GPUBuffer> _buffer;
+                std::vector<u32> _expected;
+            };
+            std::vector<MaterialVersion> versions;
+            constexpr u64 kSceneIdentity = 0x4d4154434150u;
+            for (const u32 count : {512u, 513u, 1025u})
+            {
+                auto *buffer = materials.GetMaterialBuffer(kSceneIdentity, count);
+                check(buffer->GetRequestedSize() >= static_cast<u64>(count) * sizeof(MaterialData),
+                      "Material table owner covers its complete required count");
+                check(versions.empty() || versions.back()._buffer.get() != buffer,
+                      "Material table growth publishes a replacement wrapper instead of resizing an old version");
+                MaterialVersion version;
+                version._buffer = std::dynamic_pointer_cast<GPUBuffer>(buffer->SharedFromThis());
+                version._expected.resize(count * sizeof(MaterialData) / sizeof(u32));
+                for (u32 word = 0u; word < version._expected.size(); ++word)
+                    version._expected[word] = 0x4d000000u ^ (count * 65537u + word);
+                buffer->SetData(reinterpret_cast<const u8 *>(version._expected.data()),
+                                static_cast<u32>(version._expected.size() * sizeof(u32)));
+                versions.emplace_back(std::move(version));
+            }
+            check(materials.GetMaterialBuffer(kSceneIdentity) == versions.back()._buffer.get()
+                  && materials.GetMaterialBuffer(kSceneIdentity, 512u) == versions.back()._buffer.get(),
+                  "Material table reads and smaller requirements keep the grown current owner");
+            bool excessive_count_rejected = false;
+            try { (void)materials.GetMaterialBuffer(kSceneIdentity, UINT32_MAX); }
+            catch (const std::length_error &) { excessive_count_rejected = true; }
+            check(excessive_count_rejected && materials.GetMaterialBuffer(kSceneIdentity) == versions.back()._buffer.get(),
+                  "Unrepresentable material upload rejects before replacing the current owner");
+            bool old_bounds_rejected = false;
+            try
+            {
+                versions.front()._buffer->SetData(reinterpret_cast<const u8 *>(versions[1]._expected.data()),
+                                                static_cast<u32>(versions[1]._expected.size() * sizeof(u32)));
+            }
+            catch (const std::invalid_argument &) { old_bounds_rejected = true; }
+            check(old_bounds_rejected, "Retained 512-entry material version still rejects a 513-entry upload");
+            for (const auto &version : versions)
+            {
+                std::vector<u32> actual(version._expected.size());
+                version._buffer->ReadBack(reinterpret_cast<u8 *>(actual.data()), static_cast<u32>(actual.size() * sizeof(u32)));
+                check(actual == version._expected, "Real GPU material uploads preserve all words including first and last across owner replacement");
+            }
+            context.EndFrame();
+            context.WaitForGpu();
         }
         std::ofstream(output / "buffer-pool-summary.json")
             << "{\"status\":\"PASS\",\"checks\":" << checks << ",\"forced_hash\":17,\"original_slot\":" << original_slot

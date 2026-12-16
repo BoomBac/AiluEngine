@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __VFXASSET_GEN_H__
 //Class VfxAsset begin...........................
-#define VFXASSET_GEN_H_12_GENERATED_BODY \
+#define VFXASSET_GEN_H_14_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_VfxAsset_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -21,7 +21,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::VfxAsset>();
 //Class VfxAsset end...........................
 
 //Class VfxAssetDocument begin...........................
-#define VFXASSET_GEN_H_31_GENERATED_BODY \
+#define VFXASSET_GEN_H_33_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_VfxAssetDocument_Type();\
                                 static const Type* GetPrivateStaticClass();\

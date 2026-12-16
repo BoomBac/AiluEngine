@@ -16,27 +16,12 @@ namespace Ailu::Render
     public:
         inline static const u32 kCBufferSize = 1024u;
         static Ref<RayTracingShader> Create(const WString &sys_path,const String& name);
-        AL_FORCE_INLINE static void SetGlobalBuffer(const String &name, ConstantBuffer *buf)
-        {
-            s_global_res_registry.SetBuffer(ShaderPropertyRegistry::Get().Intern(name), buf);
-        };
-        AL_FORCE_INLINE static void SetGlobalBuffer(const String &name, GPUBuffer *buf)
-        {
-            s_global_res_registry.SetBuffer(ShaderPropertyRegistry::Get().Intern(name), buf);
-        };
-        AL_FORCE_INLINE static void SetGlobalTexture(const String &name, Texture *texture)
-        {
-            s_global_res_registry.SetTexture(ShaderPropertyRegistry::Get().Intern(name), texture);
-        };
+        static void SetGlobalBuffer(const String &name, ConstantBuffer *buf);
+        static void SetGlobalBuffer(const String &name, GPUBuffer *buf);
+        static void SetGlobalTexture(const String &name, Texture *texture);
         static void SetGlobalTexture(const String &name, RTHandle texture);
-        AL_FORCE_INLINE static void SetGlobalFloat(const String &name, f32 value)
-        {
-            s_global_floats[ShaderPropertyRegistry::Get().Intern(name)] = value;
-        };
-        AL_FORCE_INLINE static void SetGlobalInt(const String &name, i32 value)
-        {
-            s_global_ints[ShaderPropertyRegistry::Get().Intern(name)] = value;
-        };
+        static void SetGlobalFloat(const String &name, f32 value);
+        static void SetGlobalInt(const String &name, i32 value);
     public:
         RayTracingShader() = default;
         RayTracingShader(const WString &sys_path);

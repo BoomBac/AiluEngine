@@ -23,6 +23,18 @@ valid before upload and after native release. Texture2D `ReCreate` takes a canon
 existing controlled boundary, and restores imported subresource payloads; partial imported mip chains remain explicit. This lets graph declaration
 read correct mip/array/dimension metadata before upload; it does not make the native resource ready or change its fence retirement.
 
+Texture2D/CubeMap/Texture3D staging UPLOAD resources are retained by the recording `D3DCommandBuffer`, matching the existing texture-region path.
+Completed command lists release these exact natives through the existing fence-checked tracked-resource collection; staging lifetime does not wait for
+the context's unrelated periodic cleanup interval. Recorded or submitted work still owns its upload resource until cancellation or real completion.
+
+Command-local `UploadBuffer` large and prior-Reset retire pages are also reclaimed at that collection boundary, without waiting for the idle list
+to be acquired and reset twice. `ReleaseTrackedResources` accepts only an explicitly abandoned recording or a submitted recording whose actual fence
+is complete; an open or closed-but-still-submittable fence-zero recording retains all recorded owners. Started execution without a stamped successful
+submission remains pinned even after an external queue drain. `CancelRecording` and owner `Clear` supply explicit abandonment for never-submitted work,
+and abandoned recordings cannot be submitted. Small command upload pages keep their existing reusable high-water capacity; generic frame-upload `Reset`
+retains its separate slot contract. `AILU_DX12_UPLOAD_DIAGNOSTICS=1` logs buffer owner/request and command pool bytes before large staging allocation,
+and logs each upload-page native request before the driver call, so a Debug layer allocation break cannot hide its requested size and owner.
+
 Device capabilities are initialized from native feature queries. Optional AS/DXR/inline-ray features default to unsupported, and descriptor
 limits describe supported API/tier guarantees rather than allocator free space. Format/MSAA queries reuse the format/dimension/aspect cache.
 
@@ -78,6 +90,15 @@ from state maps, native/barrier retains and descriptor recordings, deduplicated 
 receives a null-to-native aliasing prelude before its initial transitions. Activation bits commit only after successful queue Signal. Cancellation and
 pre-execute failure preserve retry; post-execute failure freezes reuse until controlled owner drain/shutdown. Draw/Dispatch performs no allocator lookup.
 Queue idle/fence waits reject the device-removal sentinel before and after the event and latch failure on incomplete waits.
+
+RHI command-pool acquire checks the completion sentinel before taking its pool lock, and again before growth or capacity waiting.
+UINT64_MAX stops acquisition; it never authorizes another native allocator/list creation. Device-removal reporting runs through
+`GraphicsContext::ReportDeviceRemoval` (DX12 forwards to its existing once-only reason/DRED reporter) after releasing the pool lock.
+The generic completed-fence query remains a side-effect-free query: descriptor, queue and pool callers may hold their own locks.
+Native command creation failures log the operation HRESULT and immediate removal reason; pool Init/Get report and rethrow outside the pool lock.
+`AILU_DX12_UPLOAD_DIAGNOSTICS=1` additionally logs growth-only pool census and pre-CreateCommandAllocator/CreateCommandList markers with
+fences, removal reason and available DXGI budgets. Debug-layer breaks remain enabled and can precede API return. Initial size10, cap128,
+normal reuse/growth/wait, command retirement and IsReady semantics remain unchanged; these diagnostics do not establish an OOM root cause.
 
 FrameResourceManager creates a newly allocated ordinary 2D/3D pool texture's native version before publishing the pool lease, using existing synchronous
 resource creation without an added GPU-idle wait. Pool reuse, graph import/export and COMMON lease boundaries remain independent of physical ranges.
@@ -660,6 +681,13 @@ fixed native state; ordinary byte upload/copy/readback APIs reject it.
 GPUOnly versions copy from existing frame/persistent upload allocations and retain their native source until the
 command's Fence completes. CpuUpload updates keep a CPU shadow of requested bytes to preserve an unchanged suffix
 on prefix updates, and each recorded list owns immutable native versions selected by `(handle,generation)`.
+GPUOnly SetData before native creation stores one persistent immutable upload version, without a second heap CPU shadow.
+Version construction and its strong-owner publication share the resource metadata lock with native Upload. Native creation/recreation
+uses a value snapshot plus owner pin and copies directly from that native upload page; it does not allocate/copy a command-local staging page.
+That creation boundary invalidates the command's handle-generation dedup entry before copying/registering the initial version, because a new
+destination native can share the old handle/generation. Captured older versions can then restore their correct bytes after recreation.
+Only a persistent owner proves an initial recreation source; ephemeral frame-slot data remains governed by its captured binding/ticket lifetime.
+The requested-byte CpuUpload shadow and prefix-update behavior are unchanged.
 Returning to an older version selects its native allocation again; GPUOnly returning to an older version records
 another copy. Cancellation or Fence-ready command cleanup releases both caches. Parallel lists do not replace
 the shared GPUBuffer native pointer. Backend recording must resolve through `D3DCommandBuffer::ResolveBufferResource`

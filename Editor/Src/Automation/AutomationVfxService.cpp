@@ -1,4 +1,7 @@
 #include "Automation/AutomationVfxService.h"
+#include "Objects/Object.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetEditor.h"
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -12,7 +15,8 @@
 #include "Automation/AutomationReadModel.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/AssetSystem.h"
-#include "Scene/Component.h"
+#include "Scene/Components/VfxComponents.h"
+#include "Framework/Math/Guid.h"
 #include "Scene/Scene.h"
 #include "Vfx/VfxAsset.h"
 #include "Vfx/VfxCodec.h"

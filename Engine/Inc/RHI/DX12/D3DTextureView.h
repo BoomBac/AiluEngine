@@ -3,7 +3,7 @@
 #include "RHI/Types/TextureView.h"
 #include "RHI/DX12/D3DResource.h"
 #include "RHI/DX12/DescriptorManager.h"
-#include "Render/GpuResource.h"
+#include "Render/GpuHandle.h"
 #include <memory>
 #include <mutex>
 #include <shared_mutex>

@@ -3,7 +3,9 @@
 #define __PHYSICS_2D_COMPONENTS_H__
 
 #include "Framework/Math/ALMath.hpp"
-#include "Scene/Component.h"
+#include "Scene/ComponentTypes.h"
+#include "Framework/Core/ReflectionMacros.h"
+#include "Framework/Core/Containers/Vector.h"
 
 #include "generated/Physics2DComponents.gen.h"
 

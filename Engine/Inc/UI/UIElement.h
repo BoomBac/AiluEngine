@@ -8,16 +8,19 @@
 #include "Framework/Math/Transform2D.h"
 #include "Framework/Math/Guid.h"
 #include "Framework/Core/Delegate.h"
-#include "Objects/Serialize.h"
-#include <Render/RendererAPI.h>
-#include "Framework/Common/Allocator.hpp"
+#include "Objects/PropertyObserverHandle.h"
+#include "Objects/SerializeObject.h"
 #include "DragDrop.h"
 #include "UISlot.h"
-#include "UI/Animation/UIAnimation.h"
 #include "generated/UIElement.gen.h"
 
 namespace Ailu
 {
+    using Math::Matrix4x4f;
+    using Math::NearbyEqual;
+    using Math::Vector2f;
+    using Math::Vector4f;
+
     namespace UI
     {
         AENUM()
@@ -133,11 +136,15 @@ namespace Ailu
         using ElementEvent = Delegate<UIEvent &>;
         class UILayout;
         class Widget;
+        class UIAnimationSystem;
         class UITheme;
+        struct UITransformPresentation;
         struct UIControlVisual;
         struct UIControlVisualOverride;
         struct UITransitionStyle;
         struct UIVisualPresentation;
+        enum class EUIAnimProperty : u8;
+        enum class EUIAnimChannel : u8;
 
         enum class EUIInvalidationReason : u32
         {

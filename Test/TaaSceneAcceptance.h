@@ -1,10 +1,13 @@
 #pragma once
+#include "Render/Camera.h"
+#include "Render/Material.h"
+#include "Render/Mesh.h"
 
 // Real deferred geometry and the Renderer-owned TemporalAA feature; no direct history invalidation calls.
 class TaaSceneAcceptancePass final : public RenderPass
 {
 public:
-    TaaSceneAcceptancePass(const WString &output, Camera &camera) : RenderPass("M3SceneCapture"), _camera(camera), _output(output)
+    TaaSceneAcceptancePass(const WString &output, Ailu::Render::Camera &camera) : RenderPass("M3SceneCapture"), _camera(camera), _output(output)
     {
         _event = static_cast<ERenderPassEvent>(551u);
         _observations.open(std::filesystem::path(output) / "scene_observations.csv");
@@ -186,7 +189,7 @@ public:
     }
 
     TemporalAA *_taa = nullptr;
-    Ref<Material> _bright_material;
+    Ref<Ailu::Render::Material> _bright_material;
     ECS::TransformComponent *_rails = nullptr;
     ECS::TransformComponent *_occluder = nullptr;
     u32 _total_samples = 262u;
@@ -202,7 +205,7 @@ private:
         source._debug_name = sequence._file_prefix;
         _sessions.emplace_back(ImageCaptureService::CaptureOnce(cmd, texture, source, sequence));
     }
-    Camera &_camera;
+    Ailu::Render::Camera &_camera;
     WString _output;
     std::ofstream _observations;
     Vector<ImageCaptureSessionId> _sessions;
@@ -214,16 +217,16 @@ private:
 class TaaSceneAcceptanceFeature final : public RenderFeature
 {
 public:
-    TaaSceneAcceptanceFeature(const WString &output, Camera &camera)
+    TaaSceneAcceptanceFeature(const WString &output, Ailu::Render::Camera &camera)
         : RenderFeature("M3SceneAcceptance"), _pass(output, camera) {}
     bool SupportsView(const ResolvedRenderViewConfig &) const override { return true; }
     void AddRenderPasses(Renderer &renderer, const RenderPassContext &, const ResolvedRenderViewConfig &) override { renderer.EnqueuePass(&_pass); }
     TaaSceneAcceptancePass _pass;
 };
 
-static Ref<Mesh> CreateTaaSceneMesh(bool background)
+static Ref<Ailu::Render::Mesh> CreateTaaSceneMesh(bool background)
 {
-    auto mesh = MakeRef<Mesh>(background ? "M3DarkBackground" : "M3ThinRailsAndDiagonal");
+    auto mesh = MakeRef<Ailu::Render::Mesh>(background ? "M3DarkBackground" : "M3ThinRailsAndDiagonal");
     HeapVector<Vector3f, EMemoryTag::kResource> vertices;
     HeapVector<u32, EMemoryTag::kResource> indices;
     const f32 focal = 180.f * .866025403784f / 5.f;

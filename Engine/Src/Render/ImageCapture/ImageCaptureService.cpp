@@ -1,6 +1,9 @@
+#include <chrono>
+#include <optional>
 #include <Ext/rapidjson/inc/ostreamwrapper.h>
 #include <Ext/rapidjson/inc/writer.h>
 #include "Render/ImageCapture/ImageCaptureService.h"
+#include "Render/Texture.h"
 
 #include "Framework/Common/Log.h"
 #include "Framework/Common/ThreadPool.h"
@@ -30,6 +33,7 @@ struct ManifestFrame
     u32 _capture_index = 0u;
     u64 _engine_frame_index = 0u;
     String _file;
+    std::optional<ImageCaptureViewState> _view_state;
 };
 
 struct CaptureSession
@@ -182,6 +186,29 @@ bool WriteManifest(const WString &path, const ManifestSnapshot &session)
             writer.Key("capture_index"); writer.Uint64(frame._capture_index);
             writer.Key("engine_frame"); writer.Uint64(frame._engine_frame_index);
             writer.Key("file"); writer.String(frame._file.data(), static_cast<rapidjson::SizeType>(frame._file.size()));
+            writer.Key("view_state");
+            if (frame._view_state)
+            {
+                const auto &view = *frame._view_state;
+                writer.StartObject();
+                writer.Key("view_id"); writer.Uint64(view._view_id);
+                writer.Key("camera_id"); writer.Uint64(view._camera_id);
+                const auto write_values = [&writer](const char *name, const auto &values)
+                {
+                    writer.Key(name);
+                    writer.StartArray();
+                    for (const f32 value : values)
+                        writer.Double(value);
+                    writer.EndArray();
+                };
+                write_values("position", view._position);
+                write_values("vp_stable", view._vp_stable);
+                write_values("vp_render", view._vp_render);
+                write_values("projection_stable", view._projection_stable);
+                writer.EndObject();
+            }
+            else
+                writer.Null();
             writer.EndObject();
         }
         writer.EndArray();
@@ -437,10 +464,11 @@ bool ImageCaptureService::TryCapture(ImageCaptureSessionId session_id, CommandBu
 
     const u32 capture_index = session._status._submitted_frame_count++;
     const ImageCaptureReadbackId readback_id = s_next_readback_id++;
-    const ImageCaptureReadbackCallback callback = [session_id, readback_id](ImageCaptureReadbackData &&data)
+    const ImageCaptureReadbackCallback callback = [session_id, readback_id, view_state = texture_desc._view_state](ImageCaptureReadbackData &&data)
     {
         data._session_id = session_id;
         data._readback_id = readback_id;
+        data._view_state = view_state;
         // JobSystem waiters may execute readback callbacks while building a frame. Keep encoding and file I/O off that queue.
         std::lock_guard encoding_lock(s_encoding_mutex);
         CaptureSession *session = nullptr;
@@ -742,7 +770,7 @@ void ImageCaptureService::CompleteReadback(ImageCaptureReadbackData &&data)
         }
         session._status._completed_frame_count++;
         if (!desc._memory_sink)
-            session._frames.push_back({data._capture_index, data._engine_frame_index, file_name});
+            session._frames.push_back({data._capture_index, data._engine_frame_index, file_name, data._view_state});
         write_manifest = desc._write_manifest;
         ReleaseReadbackLocked(session, data._readback_id);
         if (session._status._state == EImageCaptureState::kCapturing &&

@@ -3,6 +3,7 @@
 #include "Vfx/VfxDependencies.h"
 
 #include "Assets/AssetEditor.h"
+#include "Assets/AssetDatabase.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Framework/Math/TransformMath.h"
@@ -10,7 +11,8 @@
 #include "Render/Material.h"
 #include "Render/Mesh.h"
 #include "Render/Texture.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/VfxComponents.h"
 #include "Scene/Scene.h"
 
 #include <algorithm>

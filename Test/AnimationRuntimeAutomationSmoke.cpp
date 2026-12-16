@@ -1,4 +1,8 @@
 #include "AnimationRuntimeFixture.h"
+#include "Render/Mesh.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Scene/Components/AnimationComponents.h"
+#include "Scene/Components/SpriteComponents.h"
 #include "Automation/AutomationAnimationService.h"
 #include "Common/Undo.h"
 

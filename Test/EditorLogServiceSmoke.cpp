@@ -1,3 +1,4 @@
+#include "Framework/Common/LogMessage.h"
 #include "Common/EditorLogService.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/TimeMgr.h"

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Framework/Core/CoreMinimal.h"
-#include "Scene/Entity.h"
+#include "Scene/EntityTypes.h"
 
 #include "generated/ScriptAudioSource.gen.h"
 

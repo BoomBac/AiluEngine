@@ -1,3 +1,4 @@
+#include "Framework/Common/LogAppender.h"
 #include "pch.h"
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Common/Assert.h"

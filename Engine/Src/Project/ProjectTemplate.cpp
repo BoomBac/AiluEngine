@@ -1,3 +1,4 @@
+#include "Framework/Common/StringConversion.h"
 #include "Project/ProjectTemplate.h"
 
 #include "Project/ProjectDescriptor.h"
@@ -6,6 +7,7 @@
 #include "Framework/Math/Guid.h"
 #include "Framework/Common/Path.h"
 #include "Objects/JsonArchive.h"
+#include "Objects/Type.h"
 
 #include <windows.h>
 #include <algorithm>

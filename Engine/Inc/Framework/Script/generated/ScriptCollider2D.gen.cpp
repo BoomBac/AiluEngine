@@ -28,7 +28,7 @@ builderIsValid._type_name = "bool() const";
 builderIsValid._offset = 0u;
 builderIsValid._is_const = true;
 builderIsValid._is_static = false;
-builderIsValid._is_public = false;
+builderIsValid._is_public = true;
 builderIsValid._ret_type_name = "bool";
 builderIsValid._meta = metaIsValid;
 builderIsValid._member_ptr = &Ailu::ScriptCollider2D::IsValid;
@@ -41,7 +41,7 @@ builderGetShapeCount._type_name = "u32() const";
 builderGetShapeCount._offset = 0u;
 builderGetShapeCount._is_const = true;
 builderGetShapeCount._is_static = false;
-builderGetShapeCount._is_public = false;
+builderGetShapeCount._is_public = true;
 builderGetShapeCount._ret_type_name = "u32";
 builderGetShapeCount._meta = metaGetShapeCount;
 builderGetShapeCount._member_ptr = &Ailu::ScriptCollider2D::GetShapeCount;
@@ -101,7 +101,8 @@ return s_enum_type_ECollisionChannel2D.get();
 #if AILU_ENABLE_LUA_SCRIPTING
 #include <sol/sol.hpp>
 #include <Framework/Script/ScriptLuaBindingRegistry.h>
-#include <Framework/Script/ScriptSystem.h>
+#include <Framework/Script/ScriptEntity.h>
+#include <Framework/Script/ScriptSystemLua.h>
 namespace Ailu { void RegisterGeneratedLuaBindings_ScriptCollider2D(sol::state &lua); }
 void Ailu::RegisterGeneratedLuaBindings_ScriptCollider2D(sol::state &lua)
 {

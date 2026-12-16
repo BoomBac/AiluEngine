@@ -5,7 +5,7 @@
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Math/Quaternion.h"
 #include "Framework/Math/Guid.h"
-#include "Scene/Entity.h"
+#include "Scene/EntityTypes.h"
 #include "Framework/Script/ScriptAnimator.h"
 #include "Framework/Script/ScriptAssetValue.h"
 #include "Framework/Script/ScriptAudioSource.h"

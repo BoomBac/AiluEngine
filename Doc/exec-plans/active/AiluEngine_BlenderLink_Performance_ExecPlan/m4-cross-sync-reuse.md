@@ -12,6 +12,54 @@
 ## Target Outcome
 在无变化、资源仍有效且可安全证明同一输入时，重复 sync 继续校验对象和资源，但不重复昂贵转换和持久化。任何变化只使依赖受影响的资源失效；miss 能回退到正确原路径。没有内存无界增长，关闭/reconnect/切换工程行为清楚。
 
+## Current Milestone / Progress（2026-12-14，已恢复）
+
+用户已明确要求继续。四份提案已配套应用，强摘要与每End checkpoint接入source_snapshot/final capture及durable fresh reopen。
+本次证据根 `F:/AiluEngine/TestArtifacts/blp4-20261213/resume-20261214/`：Debug四目标PASS，含Player匹配ABI；
+native-small01冷暖各141项source-wire-actual/10步增量恢复通过，reopen-small01 durable内容与文件证明通过，代表近景26项通过。
+>4096/共享Mesh、原前缀内存分域均已有有界证据。本次新增烘焙收窄子阶段见m4-bake-scope.md，有限二维处理、逐通道、逐槽UV与安全输出共享已通过有界验收。
+完整The Shed、原OOM与M3 cold guard仍OPEN；不把局部工作量减少当作完整场景耗时或内存峰值收益。
+下面停止记录是恢复前历史，不覆盖本段与progress的当前状态。
+
+M4资源复用实现和有界功能验收已完成，完整The Shed full03的失败前缀已在initial-version修复后恢复；真实Scene consumer Residency、
+invalid-but-alive首候选剔除及跨DLL prepared owner工厂修复已通过CPU189与entity04 native206/正常退出闭环，旧entity02/03失败证据保留。
+完整The Shed full04保持原source/2048/installed01/operator/noSDK，DRED和upload diagnostics明确开启，但659 bake后在CreateCommandList时#834失败，未收到End。
+所有owned退出、配置/source/deps恢复通过，guard未主动停止；新崩溃栈区别于旧Page析构，正在核command pool/sentinel/分配证据。
+新pool诊断/invalid-fence边界Debug/STATE25/UPLOAD2696及原前缀2512回放通过（无End），OOM仍未闭环。
+用户已要求停止并交接。shed-receiver-full01在590bake/last2361停止，无End/source refs；源/422依赖不变，全部owned/PNG worker退出，raw FAIL另记USER_STOPPED。
+当前无native/build。actual全内容SHA/每End checkpoint/strict validator三份方案仅F-only未应用；旧counts-only实际态不追认为全内容通过。
+完整cold/warm/incremental与最终验收仍未完成，恢复入口见HANDOFF-M4-20261214.md及progress.md。
+schema2 weak facts按完整编码内容/decoder/recipe共享Texture，逐incoming路径仍完整hash与短read lease，并验证current CPU/owned source；
+没有可靠跨Apply文件版本合同，故不采用计划中“每run同path仅hash一次”的推测性省略。完整hash成本在最终ABBA中计入。
+immutable版本URI避免共享Texture被一个消费者更新污染；完整source/recipe变化、外部资产变更、cache失效都走原导入回退。
+
+Blender native08 275/68cases、instance-budget01 41、Engine helper62/owner70、content-fixed01真实wire51、CPU119/101及真实DX12 texture682通过。
+最终schema2 native-small04冷暖source/wire/最终actual各56、10步增量与恢复、durable fresh reopen和原26项代表近景通过。
+四轮同binary ABBA工作审计39通过：warm Apply1043.3145→94.4995ms（-90.942%），cold1021.409→1111.226ms（+8.793%），
+完整语义及22artifact signatures parity6通过。该ABBA冻结于材质表可靠性修复前，不和新binary拼为同条件数据。
+
+full02实际FAIL暴露固定512材质表容量合同；保持稳定IDs/owner/fence和严格SetData bounds，改为按required_count几何增长的新Ref。
+新Debug整合、真实GPU BUFFER-POOL53及原失败输入material-prefix01回归通过：seq2089、513Mat、893decode/17,051,242,684B精确符合独立预期，
+Editor0/配置恢复/owned退出；仍无End，结果为MEASURED_PARTIAL。full03保持原始源、默认2048、安装包operator和内存保护，661 bake后真实FAIL：
+隔离debug/crash证明UploadBuffer::CreateLargePage的CPU-UPLOAD staging分配E_OUTOFMEMORY触发#642 BREAK，Editor2170/Blender1；guard无signal、配置/原源恢复。
+已修已确认的completed command大页过保留边界，并消除GPUOnly初始上传重复shadow/command staging；保留小页策略/generic FrameUpload、完整版本和fence合同，
+不把任一局部机制说成OOM唯一根因。相关实际GPU与独立分析通过，upload-prefix02已完整应用原失败输入：last2509/728Mat/655Mesh、
+1193decode/23,174,926,124B精确符合独立预期，queue0、Editor/observer正常退出、源/配置恢复；无End，仍仅MEASURED_PARTIAL。
+
+动态实体原entity02发现Scene组件raw Ref不形成residency demand、旧alive cache候选阻塞后续有效项；原entity03 driver206通过但Plugin卸载后
+Scene销毁Plugin创建的shared control block崩溃，整体FAIL。Scene独立consumer channel与Engine `CreateResolvedAssetSet()`工厂修复后，
+`F:/AiluEngine/TestArtifacts/blp4-20261213/build-scene-binding-engine-factory.log` 构建PASS，`scene-consumer-cpu02.log`与`scene-consumer-cpu02/result.json`记录CPU189，
+`entity-lifecycle04/scene_0/reuse_validation/m4_native_reuse.json`与根/stage summary全部PASS：driver206、Editor0/observer0、owned全退出、
+12文件/原recordingSHA恢复、native_errors0、最终timing_file_verified=true。缓存继续weak，实际需求只由Scene消费者/短pending prototype持有；
+有界生命周期与正常退出通过，不追认旧失败或完整The Shed通过。
+
+## Decision Log / Surprises & Discoveries / Validation
+
+详细证据见progress.md及history-m4-fixtures-20261213.md；旧失败不覆盖。full02的D盘system-managed pagefile确实动态增长，
+本次明确异常是buffer合同，不能把早期容量估算当实际OOM/device-removal根因。
+merged transient geometry按本阶段明确约束不强制持久化；connected会话必须验全部geometry，durable资源离线验证不能称完整Shed geometry重开成功。
+用户已明确选择保持原范围：会话内验全部geometry，离线仅验durable并列明transient限制；完整离线场景重建为follow-up，不改变该owner/serialization合同。
+
 ## Implementation / Milestones
 
 ### M4.1 — 明确生命周期与资源复用契约
@@ -36,6 +84,14 @@
 - 重复 Full Sync 时仍完整接收/处理协议并更新对象；本阶段只消除已验证不变的昂贵资源处理。Blender 大 Mesh 仍需 encode/transfer 时如实报告，未来 geometry reference protocol 另做。
 
 ### M4.4 — 最终 Benchmark 与长期回归
+
+2026-12-13冷导入准备发现两项已确认的局部资源滞留，作为大型native验收前的必要可靠性修复纳入本阶段，仍复用现有owner/fence设施：
+
+- imported Texture2D不再长期同时保留空白逐mip shadow与canonical imported bytes；保留canonical用于延迟Upload、CPU快照、ReCreate，像素读写API统一指向实际backing。
+  不因readable=false就提前释放仍被backend录制使用的canonical，不引入独立资源管理器。
+- Texture upload中间UPLOAD heap通过录制command buffer现有RetainResource保留至其真实提交fence完成，沿用已有region upload合同；不改变全局TrackResource的其它用途/周期。
+- 旧e2累计decode/stage约11.15GB，源码可证明上述副本/滞留成本，但尚不能据此认定51.9GB private或device removal的唯一根因。必须用CPU payload及真实DX12读回验证后，
+  再执行最终cold；不能只凭理论内存下降标记大型场景PASS。
 
 复用 M0 runner/schema，记录每个 run 的 fingerprint/hit/miss reason，报告 cache lookup/hash cost。保持 same input/画质/构建、相同工程 seed、硬件/存储、渲染配置。cold/warm 定义不能混用：
 

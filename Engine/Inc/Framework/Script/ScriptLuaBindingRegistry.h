@@ -4,7 +4,7 @@
 #include "Framework/Core/Containers/Vector.h"
 
 #if AILU_ENABLE_LUA_SCRIPTING
-#include <sol/sol.hpp>
+#include <sol/forward.hpp>
 #endif
 
 namespace Ailu

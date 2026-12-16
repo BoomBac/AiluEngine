@@ -1,3 +1,12 @@
+#include <algorithm>
+#include "Framework/Common/StringUtils.h"
+#include "Framework/Common/StringConversion.h"
+#include <fstream>
+#include <set>
+#include <cstring>
+#include "Render/ShaderBindingLayout.h"
+#include "Render/GpuResourceRegistry.h"
+#include "Render/ShaderNameRegistry.h"
 #include "pch.h"
 #include "RHI/DX12/D3DBuffer.h"
 #include "Render/RayTracing/RayTracingScene.h"
@@ -8,10 +17,10 @@
 #include "Framework/Common/Log.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/FileManager.h"
-#include "Framework/Common/Utils.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "RHI/DX12/D3DContext.h"
 #include "RHI/DX12/D3DPipelineCache.h"
+#include "Render/PsoCompiler.h"
 #include "RHI/DX12/D3DShader.h"
 #include "RHI/DX12/D3DShaderCompiler.h"
 #include "RHI/DX12/D3DShaderReflectionUtils.h"

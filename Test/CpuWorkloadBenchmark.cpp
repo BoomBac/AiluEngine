@@ -1,6 +1,8 @@
+#include "Framework/Common/Log.h"
 #include "Framework/Common/JobSystem.h"
+#include "Framework/Math/Vector.hpp"
 #include "Framework/Common/TimeMgr.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
 #include "Scene/TransformSystem.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include <Windows.h>

@@ -1,4 +1,6 @@
 #include "Inspector/ComponentEditors/CameraComponentEditor.h"
+#include "Scene/Components/CameraComponents.h"
+#include "Scene/Components/CameraComponents.h"
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Scene/Scene.h"

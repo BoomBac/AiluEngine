@@ -1,4 +1,11 @@
+#include "Framework/Common/Log.h"
+#include <optional>
 #include "Inspector/ComponentInspectorFields.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Guid.h"
+#include "Render/ShaderNameRegistry.h"
+#include "Assets/AssetEditor.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Render/Material.h"
 #include "Render/Mesh.h"

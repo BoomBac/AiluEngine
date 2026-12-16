@@ -1,9 +1,9 @@
+#include "Scene/Entity.h"
 #pragma once
 #ifndef __AUDIO_SYSTEM_H__
 #define __AUDIO_SYSTEM_H__
 
 #include "Audio/Audio.h"
-#include "Scene/Component.h"
 
 namespace Ailu::ECS
 {

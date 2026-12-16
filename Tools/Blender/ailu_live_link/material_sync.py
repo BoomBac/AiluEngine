@@ -1,17 +1,57 @@
 import os
+import hashlib
+import json
 import time
 import bpy
 import numpy as np
 from contextlib import contextmanager
 
-from . import identity, protocol
+from . import diagnostics, identity, protocol
 from .mesh_sync import _temp_dir
 
 _packed_image_cache = {}
+_packed_image_proofs = {}
+_export_image_proofs = {}
 _scalar_image_cache = {}
+_export_analysis_active = False
+_export_direct_cache = {}
+_export_channel_cache = {}
+_export_source_materials = set()
+_scalar_cache_revision = 0
+kScalarEncodingVersion = "scalar_noncolor_rgba_float_png_v1"
+kPackedEncodingVersion = "prepared_image_content_v1"
+kPackedCacheLimit = 4096
 
 
-def _shader_source(socket, groups=(), visited=None):
+def ClearExportAnalysis():
+    """Invalidate the current source snapshot without retaining RNA or touching pending image files."""
+    global _scalar_cache_revision
+    _scalar_cache_revision += 1
+    _export_direct_cache.clear()
+    _export_channel_cache.clear()
+    _scalar_image_cache.clear()
+    _export_image_proofs.clear()
+
+
+def BeginExportAnalysis():
+    global _export_analysis_active
+    ClearExportAnalysis()
+    _export_source_materials.clear()
+    _export_source_materials.update(material.as_pointer() for material in bpy.data.materials)
+    _export_analysis_active = True
+
+
+def EndExportAnalysis():
+    global _export_analysis_active
+    _export_analysis_active = False
+    _export_direct_cache.clear()
+    _export_channel_cache.clear()
+    _scalar_image_cache.clear()
+    _export_source_materials.clear()
+    _export_image_proofs.clear()
+
+
+def _shader_source(socket, groups=(), visited=None, with_socket=False):
     if socket is None or not socket.is_linked:
         return None
     if visited is None:
@@ -23,17 +63,17 @@ def _shader_source(socket, groups=(), visited=None):
     output = socket.links[0].from_socket
     node = output.node
     if node.type == "REROUTE":
-        return _shader_source(node.inputs[0], groups, visited)
+        return _shader_source(node.inputs[0], groups, visited, with_socket)
     if node.type == "GROUP" and node.node_tree:
         group_output = next((value for value in node.node_tree.nodes
                              if value.type == "GROUP_OUTPUT" and value.is_active_output), None)
         if group_output:
             target = next((value for value in group_output.inputs if value.identifier == output.identifier), None)
-            return _shader_source(target, groups + (node,), visited)
+            return _shader_source(target, groups + (node,), visited, with_socket)
     if node.type == "GROUP_INPUT" and groups:
         target = next((value for value in groups[-1].inputs if value.identifier == output.identifier), None)
-        return _shader_source(target, groups[:-1], visited)
-    return node, groups
+        return _shader_source(target, groups[:-1], visited, with_socket)
+    return (node, groups, output) if with_socket else (node, groups)
 
 
 def _surface_lobes(socket, groups=()):
@@ -144,18 +184,68 @@ def _opacity_source(socket, groups=(), visited=None):
 
 def invalidate_image_cache():
     _packed_image_cache.clear()
-    _scalar_image_cache.clear()
+    _packed_image_proofs.clear()
+    ClearExportAnalysis()
 
 
+def _PreparedImageInput(images, recipe):
+    from . import bake_cache_proof
+    try:
+        memo = _export_image_proofs if _export_analysis_active else {}
+        return bake_cache_proof.Digest((kPackedEncodingVersion, recipe, tuple(bake_cache_proof.Image(image, memo, bpy) for image in images)))
+    except (AttributeError, OSError, ReferenceError, RuntimeError, TypeError, ValueError):
+        diagnostics.Count("prepared_image_input_unproven")
+        return None
+
+
+def _PreparedImageHit(cache_key, input_proof):
+    from . import bake_cache_proof
+    path, proof = _packed_image_cache.get(cache_key), _packed_image_proofs.get(cache_key)
+    try:
+        if path and input_proof is not None and proof and proof[0] == input_proof and proof[1] == bake_cache_proof.File(path):
+            _packed_image_cache.pop(cache_key)
+            _packed_image_cache[cache_key] = path
+            diagnostics.Count("prepared_image_cache_hits")
+            return path
+    except OSError:
+        pass
+    _packed_image_cache.pop(cache_key, None)
+    _packed_image_proofs.pop(cache_key, None)
+    diagnostics.Count("prepared_image_cache_misses")
+    return ""
+
+
+def _RememberPreparedImage(cache_key, input_proof, path):
+    from . import bake_cache_proof
+    if input_proof is None:
+        return
+    _packed_image_cache[cache_key] = path
+    _packed_image_proofs[cache_key] = (input_proof, bake_cache_proof.File(path))
+    while len(_packed_image_cache) > kPackedCacheLimit:
+        retired = next(iter(_packed_image_cache))
+        _packed_image_cache.pop(retired)
+        _packed_image_proofs.pop(retired, None)
+        diagnostics.Count("prepared_image_cache_evictions")
+
+
+def _PreparedImageName(name, input_proof, suffix):
+    # Retain older owned files: already queued packets may still reference them.
+    import uuid
+    token = input_proof[:24] if input_proof is not None else uuid.uuid4().hex
+    return os.path.join(_temp_dir(), name.replace("/", "_") + "_" + token + suffix)
+
+
+@diagnostics.Timed("image_load_or_convert")
 def _image_path(image, data_map=False):
     if not image:
         return ""
-    if image.packed_file or image.source == "GENERATED":
+    if image.packed_file or image.source == "GENERATED" or image.is_dirty:
         cache_key = (image.as_pointer(), "packed")
-        cached_path = _packed_image_cache.get(cache_key)
-        if cached_path and os.path.isfile(cached_path):
+        input_proof = _PreparedImageInput((image,), "packed")
+        cached_path = _PreparedImageHit(cache_key, input_proof)
+        if cached_path:
             return cached_path
-        path = os.path.join(_temp_dir(), image.name_full.replace("/", "_") + ".png")
+        path = _PreparedImageName(image.name_full, input_proof, ".png")
         original_path, original_format = image.filepath_raw, image.file_format
         try:
             image.filepath_raw = path
@@ -164,15 +254,16 @@ def _image_path(image, data_map=False):
         finally:
             image.filepath_raw = original_path
             image.file_format = original_format
-        _packed_image_cache[cache_key] = path
+        _RememberPreparedImage(cache_key, input_proof, path)
         return path
     source_path = image.filepath_from_user()
     if not source_path or os.path.splitext(source_path)[1].lower() != ".exr":
         return source_path
 
     cache_key = (image.as_pointer(), "exr_data_png" if data_map else "exr_color_png")
-    cached_path = _packed_image_cache.get(cache_key)
-    if cached_path and os.path.isfile(cached_path):
+    input_proof = _PreparedImageInput((image,), cache_key[1])
+    cached_path = _PreparedImageHit(cache_key, input_proof)
+    if cached_path:
         return cached_path
 
     width, height = (int(value) for value in image.size)
@@ -204,7 +295,7 @@ def _image_path(image, data_map=False):
         )
 
     conversion_kind = "data" if data_map else "color"
-    path = os.path.join(_temp_dir(), image.name_full.replace("/", "_") + f"_exr_{conversion_kind}.png")
+    path = _PreparedImageName(image.name_full, input_proof, f"_exr_{conversion_kind}.png")
     converted = bpy.data.images.new(
         f"{image.name_full}_AiluEXR", width=width, height=height, alpha=True, float_buffer=False
     )
@@ -219,7 +310,7 @@ def _image_path(image, data_map=False):
         return ""
     finally:
         bpy.data.images.remove(converted)
-    _packed_image_cache[cache_key] = path
+    _RememberPreparedImage(cache_key, input_proof, path)
     print(
         f"[BlenderLiveLink] EXR prepared for transfer: image={image.name_full!r} "
         f"source_bytes={os.path.getsize(source_path) if os.path.isfile(source_path) else 0} "
@@ -228,7 +319,115 @@ def _image_path(image, data_map=False):
     return path
 
 
-def _image_source(socket, normal_map=False, groups=(), visited=None, approximations=None):
+def ExportUvKey(info):
+    return (info.get("active_uv", ""), info.get("render_uv", ""), bool(info.get("independent_atlas"))) if info is not None else None
+
+
+def ImageCoordinateMetadata(node, groups=()):
+    """Read coordinate/sampling facts only; never decode pixels, reload images or assign identities."""
+    image = node.image
+    result = {"image_source": image.source if image else "", "image_available": bool(image and
+        (image.packed_file or image.source == "GENERATED" or (image.filepath and
+         os.path.isfile(bpy.path.abspath(image.filepath, library=image.library))))),
+        "projection": node.projection, "extension": node.extension, "interpolation": node.interpolation}
+
+    def Coordinate(source):
+        if source is None:
+            return {"node_type": "unknown"}
+        upstream, context, output = source
+        return {"node_type": upstream.type, "node_name": upstream.name, "socket": output.name,
+                "group_path": [group.name for group in context], "from_instancer": bool(getattr(upstream, "from_instancer", False)),
+                "object_override": bool(getattr(upstream, "object", None)), "uv_map": getattr(upstream, "uv_map", "")}
+
+    vector = node.inputs["Vector"]
+    if vector.is_linked:
+        source = _shader_source(vector, groups, with_socket=True)
+        result["vector_source"] = Coordinate(source)
+        if source and source[0].type == "MAPPING":
+            mapping, context, _ = source
+            inputs = {}
+            for name in ("Location", "Rotation", "Scale"):
+                value = mapping.inputs.get(name)
+                # VECTOR Mapping has no Location socket; translation is absent by definition.
+                constant = [0, 0, 0] if value is None and name == "Location" and mapping.vector_type == "VECTOR" else None
+                if value is not None and not value.is_linked:
+                    constant = list(value.default_value)
+                inputs[name] = {"linked": bool(value and value.is_linked), "constant": constant}
+            result["mapping"] = {"vector_type": mapping.vector_type, "inputs": inputs,
+                "coordinate_source": Coordinate(_shader_source(mapping.inputs["Vector"], context, with_socket=True))}
+    return result
+
+
+def MatchingExportUv(source, info):
+    if not info or info.get("independent_atlas") or source.get("from_instancer") or source.get("object_override"):
+        return False
+    active, render, _ = ExportUvKey(info)
+    # A remaining UV-only bake copies render UV to transport UV0; require both possible paths to agree.
+    if not active or active != render:
+        return False
+    if source.get("node_type") == "TEX_COORD" and source.get("socket") == "UV":
+        return active == render
+    return source.get("node_type") == "UVMAP" and source.get("uv_map") == active
+
+
+def ImageCoordinatesCompatible(metadata, info):
+    """Restricted equivalence to the existing exported UV and image sampling contract."""
+    if (metadata.get("projection") != "FLAT" or metadata.get("extension") != "REPEAT" or metadata.get("interpolation") != "Linear"
+            or not metadata.get("image_available") or metadata.get("image_source") not in {"FILE", "GENERATED"}):
+        return False
+    source = metadata.get("vector_source", {})
+    if MatchingExportUv(source, info):
+        return True
+    mapping = metadata.get("mapping", {})
+    if (source.get("node_type") != "MAPPING" or mapping.get("vector_type") not in {"POINT", "TEXTURE", "VECTOR"}
+            or not MatchingExportUv(mapping.get("coordinate_source", {}), info)):
+        return False
+    defaults = {"Location": [0, 0, 0], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]}
+    return all(not mapping.get("inputs", {}).get(name, {}).get("linked", True) and
+               mapping["inputs"][name].get("constant") == value for name, value in defaults.items())
+
+
+def ImageUvTransform(metadata, info):
+    """Prove a source-UV scale/offset; do not enable old callers that cannot publish a per-slot transform."""
+    if (not info or info.get("independent_atlas") or not info.get("active_uv") or info["active_uv"] != info.get("render_uv")
+            or metadata.get("projection") != "FLAT" or metadata.get("extension") != "REPEAT" or metadata.get("interpolation") != "Linear"
+            or not metadata.get("image_available") or metadata.get("image_source") not in {"FILE", "GENERATED"}):
+        return None
+    source = metadata.get("vector_source")
+    if source is None or MatchingExportUv(source, info):
+        return (1.0, 1.0, 0.0, 0.0)
+    mapping = metadata.get("mapping", {})
+    kind = mapping.get("vector_type")
+    if source.get("node_type") != "MAPPING" or kind not in {"POINT", "TEXTURE", "VECTOR"}:
+        return None
+    if not MatchingExportUv(mapping.get("coordinate_source", {}), info):
+        return None
+    inputs = mapping.get("inputs", {})
+    values = {}
+    for name in ("Location", "Rotation", "Scale"):
+        entry = inputs.get(name, {})
+        value = entry.get("constant")
+        if entry.get("linked", True) or value is None or len(value) != 3 or not np.isfinite(value).all():
+            return None
+        values[name] = value
+    if any(value != 0.0 for value in values["Rotation"]):
+        return None
+    sx, sy = values["Scale"][:2]
+    ox, oy = values["Location"][:2]
+    if kind == "TEXTURE":
+        if any(value == 0.0 for value in values["Scale"]):
+            return None
+        sx, sy, ox, oy = 1.0 / sx, 1.0 / sy, -ox / sx, -oy / sy
+    elif kind == "VECTOR":
+        ox, oy = 0.0, 0.0
+    result = (sx, sy, ox, oy)
+    from . import material_bake
+    if not material_bake._uv_transform_supported and result != (1.0, 1.0, 0.0, 0.0):
+        return None
+    return result if all(abs(value) <= np.finfo(np.float32).max for value in result) else None
+
+
+def _image_source(socket, normal_map=False, groups=(), visited=None, approximations=None, recorder=None, uv_info=None):
     """Resolve a primary image branch, never a Mix factor or a texture's Vector input.
 
     Color adjustments and layered materials retain the underlying image as an explicit approximation.
@@ -240,21 +439,35 @@ def _image_source(socket, normal_map=False, groups=(), visited=None, approximati
         visited = set()
     key = (socket.as_pointer(), tuple(group.as_pointer() for group in groups))
     if key in visited or len(visited) >= 64:
+        if recorder:
+            recorder("GRAPH_LIMIT_OR_CYCLE", socket, groups)
         return None
     visited.add(key)
     output = socket.links[0].from_socket
     node = output.node
+    if recorder:
+        recorder("VISITED_NODE", socket, groups)
 
     def follow(input_socket, context=groups, is_normal=normal_map):
-        return _image_source(input_socket, is_normal, context, visited, approximations)
+        return _image_source(input_socket, is_normal, context, visited, approximations, recorder, uv_info)
 
     def matching_socket(sockets, target):
         return next((value for value in sockets if value.identifier == target.identifier), None)
 
     if node.type == "TEX_IMAGE":
         if node.image is None:
+            if recorder:
+                recorder("IMAGE_SOURCE_NOT_FOUND", socket, groups)
             return None
-        if node.inputs["Vector"].is_linked and approximations is not None:
+        explicit_coordinates = node.inputs["Vector"].is_linked
+        compatible = bool(explicit_coordinates and uv_info is not None and
+                          ImageCoordinatesCompatible(ImageCoordinateMetadata(node, groups), uv_info))
+        if recorder:
+            if explicit_coordinates and not compatible:
+                recorder("EXPLICIT_UV_CONNECTION", socket, groups)
+            if node.projection != "FLAT":
+                recorder("NON_FLAT_PROJECTION", socket, groups)
+        if explicit_coordinates and not compatible and approximations is not None:
             approximations.add("texture coordinates: original mesh UV; use BAKE for native Mapping/object coordinates")
         if node.projection != "FLAT" and approximations is not None:
             approximations.add("image projection: original mesh UV; use BAKE for native projection")
@@ -270,19 +483,30 @@ def _image_source(socket, normal_map=False, groups=(), visited=None, approximati
     if normal_map:
         if node.type == "NORMAL_MAP":
             strength = node.inputs.get("Strength")
+            if recorder:
+                for condition, code in ((node.space != "TANGENT", "NORMAL_SPACE"), (bool(node.uv_map), "NORMAL_UV_MAP"),
+                                        (strength.is_linked or strength.default_value != 1.0, "NORMAL_STRENGTH")):
+                    if condition:
+                        recorder(code, socket, groups)
             if approximations is not None and (node.space != "TANGENT" or node.uv_map
                                                or strength.is_linked or strength.default_value != 1.0):
                 approximations.add("normal map: space/UV/strength omitted")
             return follow(node.inputs.get("Color"), is_normal=False)
         if node.type == "BUMP":
+            if recorder:
+                recorder("BUMP_NODE", socket, groups)
             if approximations is not None:
                 approximations.add("BUMP: height omitted")
             return follow(node.inputs.get("Normal"))
     if not normal_map and node.type in {"HUE_SAT", "GAMMA", "BRIGHTCONTRAST", "CURVE_RGB", "INVERT", "VALTORGB"}:
+        if recorder:
+            recorder("COLOR_ADJUSTMENT", socket, groups)
         if approximations is not None:
             approximations.add(node.type + ": adjustment omitted")
         return follow(node.inputs.get("Fac") if node.type == "VALTORGB" else node.inputs.get("Color"))
     if node.type in {"MIX", "MIX_RGB"}:
+        if recorder:
+            recorder("MIX_OPERATION", socket, groups)
         if node.type == "MIX_RGB":
             factor, first, second = node.inputs[0], node.inputs[1], node.inputs[2]
         else:
@@ -300,22 +524,27 @@ def _image_source(socket, normal_map=False, groups=(), visited=None, approximati
                 return follow(first)
         return follow(first) or follow(second)
     if normal_map:
+        if recorder:
+            recorder("UNSUPPORTED_NODE", socket, groups)
         return None
     if node.type in {"SEPRGB", "SEPARATE_COLOR"}:
         source = follow(node.inputs[0])
         if source is not None and (node.type == "SEPRGB" or node.mode == "RGB"):
             channel = list(node.outputs).index(output)
             return source[0], channel
+    if recorder:
+        code = "MATH_OPERATION" if node.type == "MATH" else "PROCEDURAL_TEXTURE" if node.type.startswith("TEX_") else "UNSUPPORTED_NODE"
+        recorder(code, socket, groups)
     return None
 
 
-def _linked_image(socket, normal_map=False, approximations=None, groups=()):
-    source = _image_source(socket, normal_map=normal_map, approximations=approximations, groups=groups)
+def _linked_image(socket, normal_map=False, approximations=None, groups=(), uv_info=None):
+    source = _image_source(socket, normal_map=normal_map, approximations=approximations, groups=groups, uv_info=uv_info)
     return _image_path(source[0], data_map=normal_map) if source else ""
 
 
-def _scalar_source(socket, approximations=None, groups=()):
-    return _image_source(socket, approximations=approximations, groups=groups)
+def _scalar_source(socket, approximations=None, groups=(), uv_info=None):
+    return _image_source(socket, approximations=approximations, groups=groups, uv_info=uv_info)
 
 
 def _constant_input(socket, groups=(), visited=None):
@@ -443,51 +672,230 @@ def ObjectBoxBumpProvidesColor(material, texture):
     return False
 
 
-def _can_export_direct(material):
+def _can_export_direct(material, uv_info=None):
+    diagnostics.Count("direct_analysis_calls")
+    material_pointer = material.as_pointer()
+    key = (material_pointer, material.node_tree.as_pointer() if material.node_tree else 0, ExportUvKey(uv_info))
+    cacheable = _export_analysis_active and material_pointer in _export_source_materials
+    if cacheable and key in _export_direct_cache:
+        diagnostics.Count("direct_analysis_cache_hits")
+        return _export_direct_cache[key]
+    diagnostics.Count("direct_analysis_cache_misses")
+    result = _can_export_direct_uncached(material, uv_info=uv_info)
+    if cacheable:
+        _export_direct_cache[key] = result
+    return result
+
+
+def PlanChannels(material, uv_info, native_fallback=False):
+    """Read-only, per-channel proof for one Principled closure on the actual transported UV."""
+    key = (material.as_pointer() if material else 0, ExportUvKey(uv_info))
+    cacheable = _export_analysis_active and key[0] in _export_source_materials
+    if cacheable and key in _export_channel_cache:
+        result = _export_channel_cache[key]
+    else:
+        result = _PlanChannels(material, uv_info)
+        if cacheable and len(_export_channel_cache) < kPackedCacheLimit:
+            _export_channel_cache[key] = result
+    if native_fallback:
+        # The legacy native scalar graph consumes Red; direct scalar export uses luminance. Preserve that boundary.
+        result = {channel: route for channel, route in result.items()
+                  if not (channel in {"roughness", "metallic"} and route["kind"] == "texture"
+                          and route["recipe"]["source_channel"] is None)}
+    return result
+
+
+def _PlanChannels(material, uv_info):
+    from . import texture_processing
+    if not material or not material.use_nodes or not uv_info or uv_info.get("independent_atlas"):
+        return {}
+    if not uv_info.get("active_uv") or uv_info.get("active_uv") != uv_info.get("render_uv"):
+        return {}
+    output = next((node for node in material.node_tree.nodes if node.type == "OUTPUT_MATERIAL" and node.is_active_output), None)
+    source = _shader_source(output.inputs.get("Surface")) if output else None
+    if source is None or source[0].type != "BSDF_PRINCIPLED":
+        return {}
+    node, groups = source
+    alpha = _constant_input(node.inputs.get("Alpha"), groups)
+    strength = _constant_input(node.inputs.get("Emission Strength"), groups)
+    routes = {}
+    for channel, name in (("color", "Base Color"), ("roughness", "Roughness"), ("metallic", "Metallic"), ("emission", "Emission Color")):
+        # Native alpha/coverage still owns base packing. Other UV channels do not depend on that packing.
+        if channel == "color" and alpha != 1.0:
+            continue
+        if channel == "emission" and (strength is None or not np.isfinite(strength) or strength < 0):
+            continue
+        socket = node.inputs.get(name)
+        constant = _constant_input(socket, groups)
+        if constant is not None and np.isfinite(constant).all():
+            routes[channel] = {"kind": "constant", "value": constant}
+        elif channel == "emission" and strength == 0:
+            routes[channel] = {"kind": "constant", "value": (0.0, 0.0, 0.0, 1.0)}
+        else:
+            recipe = texture_processing.Plan(socket, uv_info, groups, scalar=channel in {"roughness", "metallic"})
+            if recipe is not None:
+                routes[channel] = {"kind": "texture", "recipe": recipe}
+        if channel == "emission" and channel in routes:
+            routes[channel]["strength"] = float(strength)
+    normal = node.inputs.get("Normal")
+    if normal is None or not normal.is_linked:
+        routes["normal"] = {"kind": "constant", "value": None}
+    else:
+        normal_source = _shader_source(normal, groups)
+        if normal_source is not None and normal_source[0].type == "NORMAL_MAP":
+            normal_node, context = normal_source
+            normal_strength = _constant_input(normal_node.inputs.get("Strength"), context)
+            recipe = texture_processing.Plan(normal_node.inputs.get("Color"), uv_info, context)
+            if (normal_node.space == "TANGENT" and not normal_node.uv_map and normal_strength == 1.0 and recipe is not None
+                    and not recipe.get("processed") and recipe.get("source_channel") is None
+                    and recipe["image"].colorspace_settings.name == "Non-Color"):
+                routes["normal"] = {"kind": "normal", "image": recipe["image"], "uv_transform": recipe.get("uv_transform", (1., 1., 0., 0.))}
+    return routes
+
+
+def ExportChannelValues(channel, route):
+    """Resolve only a proven route; callers own material identity, opacity and native fallback."""
+    from . import texture_processing
+    prefix = "base_color" if channel == "color" else channel
+    recipe = route.get("recipe")
+    sx, sy, ox, oy = (recipe or route).get("uv_transform", (1.0, 1.0, 0.0, 0.0))
+    transform = [sx, sy, ox, 1.0 - sy - oy]
+    if channel == "normal":
+        return {"normal_path": _image_path(route["image"], data_map=True) if route["kind"] == "normal" else "",
+                "normal_uv_transform": transform}
+    if route["kind"] == "constant":
+        value = route["value"]
+        value = list(value[:3]) + [1.0] if channel == "color" else list(value[:3]) if channel == "emission" else float(value)
+        result = {prefix: value, prefix + "_path": ""}
+    else:
+        path = texture_processing.Export(route["recipe"], color=channel in {"color", "emission"})
+        if not path:
+            raise RuntimeError("Proven channel texture produced no output: " + channel)
+        factor = [1.0] * (4 if channel == "color" else 3) if channel in {"color", "emission"} else 1.0
+        result = {prefix: factor, prefix + "_path": path}
+    if channel == "emission":
+        result.update(emission_strength=route["strength"], emission_texture_factor=True)
+    result[prefix + "_uv_transform"] = transform
+    diagnostics.Count("channel_route_" + route["kind"])
+    return result
+
+
+def _can_export_direct_uncached(material, recorder=None, uv_info=None):
+    routes = PlanChannels(material, uv_info)
+    if len(routes) == 5:
+        if recorder:
+            source = _shader_source(next(node for node in material.node_tree.nodes
+                if node.type == "OUTPUT_MATERIAL" and node.is_active_output).inputs["Surface"])
+            recorder.Surface("SUPPORTED_SURFACE_SHADER", source)
+            for channel, name in (("color", "Base Color"), ("roughness", "Roughness"), ("metallic", "Metallic"),
+                                  ("emission", "Emission Color"), ("normal", "Normal")):
+                route = routes[channel]
+                recorder.Channel(name, source[0].inputs.get(name), source[1])
+                recipe = route.get("recipe")
+                image = ((recipe["image"], recipe["source_channel"]) if recipe else
+                         (route["image"], None) if route["kind"] == "normal" else None)
+                recorder.Result(name, route.get("value"), image, set(), False, "")
+                recorder.channels[-1]["route"] = "processed_texture" if recipe and recipe.get("processed") else route["kind"]
+            recorder.Finish()
+        return True
+    diagnostics.Count("direct_analysis_evaluations")
     output = next((node for node in material.node_tree.nodes
                    if node.type == "OUTPUT_MATERIAL" and node.is_active_output), None)
     if not output or not output.inputs["Surface"].is_linked:
+        if recorder:
+            recorder.Surface("NO_ACTIVE_SURFACE", None)
         return True
     surface = output.inputs["Surface"]
     active = _shader_source(surface)
     if active and active[0].type == "BSDF_TRANSPARENT":
+        if recorder:
+            recorder.Surface("TRANSPARENT_SURFACE", active)
         return True
     source = _principled_source(surface)
     if not source:
+        if recorder:
+            recorder.Surface("UNSUPPORTED_SURFACE_SHADER", active, failure=True)
         return False
     node, groups = source
     # Preserve native evaluation of layered opaque shaders; a transparent/Principled image mask is direct PBR.
+    if recorder:
+        recorder.Surface("SUPPORTED_SURFACE_SHADER", source)
     if active[0].type in {"MIX_SHADER", "ADD_SHADER"} and _opacity_source(surface) is None:
-        return False
+        if recorder is None:
+            return False
+        recorder.Surface("LAYERED_SHADER", active, failure=True)
     channels = ("Base Color", "Color", "Roughness", "Metallic", "Emission Color", "Emission Strength",
                 "Strength", "Alpha")
     approximations = set()
+    failed = bool(recorder and recorder.first_failure)
     for name in channels:
         socket = node.inputs.get(name)
         linked = socket is not None and socket.is_linked
         constant = _constant_input(socket, groups)
-        if name in {"Emission Strength", "Strength"} and linked and constant is None:
+        strength_failure = name in {"Emission Strength", "Strength"} and linked and constant is None
+        if strength_failure and recorder is None:
             return False
-        if linked and constant is None and _image_source(socket, groups=groups, approximations=approximations) is None:
-            return False
+        channel_approximations = set() if recorder else approximations
+        record = recorder.Channel(name, socket, groups) if recorder else None
+        image = (_image_source(socket, groups=groups, approximations=channel_approximations, recorder=record, uv_info=uv_info)
+                 if linked and constant is None else None)
+        channel_failure = strength_failure or (linked and constant is None and image is None)
+        if recorder:
+            recorder.Result(name, constant, image, channel_approximations, channel_failure,
+                            "LINKED_EMISSION_STRENGTH" if strength_failure else "IMAGE_SOURCE_NOT_FOUND")
+            approximations.update(channel_approximations)
+        if channel_failure:
+            if recorder is None:
+                return False
+            failed = True
     normal = node.inputs.get("Normal")
-    if (normal and normal.is_linked
-            and _image_source(normal, normal_map=True, groups=groups, approximations=approximations) is None):
-        return False
+    normal_approximations = set() if recorder else approximations
+    record = recorder.Channel("Normal", normal, groups) if recorder else None
+    normal_image = (_image_source(normal, normal_map=True, groups=groups, approximations=normal_approximations, recorder=record, uv_info=uv_info)
+                    if normal and normal.is_linked else None)
+    normal_failure = bool(normal and normal.is_linked and normal_image is None)
+    if recorder:
+        recorder.Result("Normal", None, normal_image, normal_approximations, normal_failure, "IMAGE_SOURCE_NOT_FOUND")
+        approximations.update(normal_approximations)
+    if normal_failure:
+        if recorder is None:
+            return False
+        failed = True
     opacity = _opacity_source(surface)
     if opacity:
         socket, groups, _ = opacity
-        if (socket.is_linked and _constant_input(socket, groups) is None
-                and _image_source(socket, groups=groups, approximations=approximations) is None):
-            return False
-    return not approximations
+        constant = _constant_input(socket, groups)
+        opacity_approximations = set() if recorder else approximations
+        record = recorder.Channel("Opacity", socket, groups) if recorder else None
+        image = (_image_source(socket, groups=groups, approximations=opacity_approximations, recorder=record, uv_info=uv_info)
+                 if socket.is_linked and constant is None else None)
+        opacity_failure = socket.is_linked and constant is None and image is None
+        if recorder:
+            recorder.Result("Opacity", constant, image, opacity_approximations, opacity_failure, "UNSUPPORTED_OPACITY")
+            approximations.update(opacity_approximations)
+        if opacity_failure:
+            if recorder is None:
+                return False
+            failed = True
+    if recorder:
+        recorder.Finish()
+        names = {"Base Color": "color", "Roughness": "roughness", "Metallic": "metallic", "Emission Color": "emission", "Normal": "normal"}
+        for record in recorder.channels:
+            route = routes.get(names.get(record["channel"]))
+            if route:
+                recipe = route.get("recipe")
+                record["route"] = "processed_texture" if recipe and recipe.get("processed") else route["kind"]
+    return not failed and not approximations
 
 
+@diagnostics.Timed("base_alpha_pack")
 def _pack_base_alpha(material, base_source, alpha_source, base_color, invert_alpha=False):
     cache_key = (material.as_pointer(), "base_alpha", base_source[0].as_pointer() if base_source else 0,
                  alpha_source[0].as_pointer(), alpha_source[1], tuple(base_color), invert_alpha)
-    cached_path = _packed_image_cache.get(cache_key)
-    if cached_path and os.path.isfile(cached_path):
+    source_images = (base_source[0], alpha_source[0]) if base_source else (alpha_source[0],)
+    input_proof = _PreparedImageInput(source_images, cache_key)
+    cached_path = _PreparedImageHit(cache_key, input_proof)
+    if cached_path:
         return cached_path
 
     def read_pixels(image):
@@ -498,7 +906,8 @@ def _pack_base_alpha(material, base_source, alpha_source, base_color, invert_alp
         if width <= 0 or height <= 0:
             raise ValueError(f"Invalid alpha/base image dimensions: {image.name_full!r}")
         pixels = np.empty(width * height * 4, dtype=np.float32)
-        image.pixels.foreach_get(pixels)
+        with diagnostics.Measure("image_read", image.name_full, pixels.nbytes):
+            image.pixels.foreach_get(pixels)
         return pixels.reshape(height, width, 4)
 
     alpha_pixels = read_pixels(alpha_source[0])
@@ -524,7 +933,7 @@ def _pack_base_alpha(material, base_source, alpha_source, base_color, invert_alp
     y_indices = np.minimum(source_height - 1, np.arange(height) * source_height // height)
     x_indices = np.minimum(source_width - 1, np.arange(width) * source_width // width)
     pixels[:, :, 3] = np.clip(alpha[y_indices[:, None], x_indices[None, :]], 0.0, 1.0)
-    path = os.path.join(_temp_dir(), material.name_full.replace("/", "_") + "_base_alpha.png")
+    path = _PreparedImageName(material.name_full, input_proof, "_base_alpha.png")
     packed = bpy.data.images.new(f"{material.name_full}_AiluAlpha", width=width, height=height, alpha=True)
     try:
         packed.colorspace_settings.name = "Non-Color"
@@ -535,12 +944,14 @@ def _pack_base_alpha(material, base_source, alpha_source, base_color, invert_alp
         packed.save()
     finally:
         bpy.data.images.remove(packed)
-    _packed_image_cache[cache_key] = path
+    _RememberPreparedImage(cache_key, input_proof, path)
     return path
 
 
-def _export_scalar_texture(principled, material, input_name, approximations=None, groups=()):
-    source = _scalar_source(principled.inputs.get(input_name), approximations, groups)
+@diagnostics.Timed("scalar_conversion")
+def _export_scalar_texture(principled, material, input_name, approximations=None, groups=(), uv_info=None):
+    global _scalar_cache_revision
+    source = _scalar_source(principled.inputs.get(input_name), approximations, groups, uv_info)
     if source is None:
         return ""
     image, source_channel = source
@@ -554,13 +965,20 @@ def _export_scalar_texture(principled, material, input_name, approximations=None
     if width <= 0 or height <= 0:
         print(f"[BlenderLiveLink] Skip scalar image with invalid dimensions: image={image.name_full!r}")
         return ""
-    cache_key = (material.as_pointer(), input_name, image.as_pointer(), width, height, source_channel)
-    cached_path = _scalar_image_cache.get(cache_key)
+    # The caller's material/input name does not affect these pixels. Reuse only within one immutable source snapshot.
+    if not _export_analysis_active:
+        _scalar_cache_revision += 1
+    cache_key = (kScalarEncodingVersion, _scalar_cache_revision, image.as_pointer(), width, height, source_channel,
+                 image.colorspace_settings.name, bool(image.is_float))
+    cached_path = _scalar_image_cache.get(cache_key) if _export_analysis_active else None
     if cached_path and os.path.isfile(cached_path):
+        diagnostics.Count("scalar_cache_hits")
         return cached_path
+    diagnostics.Count("scalar_cache_misses")
     pixels = np.empty(width * height * 4, dtype=np.float32)
     try:
-        image.pixels.foreach_get(pixels)
+        with diagnostics.Measure("image_read", image.name_full, pixels.nbytes):
+            image.pixels.foreach_get(pixels)
     except (RuntimeError, ValueError) as error:
         print(f"[BlenderLiveLink] Skip unreadable scalar image: image={image.name_full!r}, error={error}")
         return ""
@@ -569,19 +987,25 @@ def _export_scalar_texture(principled, material, input_name, approximations=None
               else pixels[:, :, :3] @ np.array((0.2126, 0.7152, 0.0722), dtype=np.float32))
     result = np.ones((height, width, 4), dtype=np.float32)
     result[:, :, :3] = scalar[:, :, None]
-    packed = bpy.data.images.new(f"{material.name_full}_Ailu{input_name}", width=width, height=height,
+    conversion_hash = hashlib.sha256(json.dumps(cache_key, separators=(",", ":")).encode("utf-8")).hexdigest()
+    packed = bpy.data.images.new("AiluScalar_" + conversion_hash, width=width, height=height,
                                  alpha=True, float_buffer=True)
     try:
         packed.colorspace_settings.name = "Non-Color"
         packed.pixels.foreach_set(result.ravel())
-        filename = identity.get_guid(material) + "_scalar_" + input_name.lower() + ".png"
+        filename = "scalar_" + conversion_hash + ".png"
         packed.filepath_raw = os.path.join(_temp_dir(), filename)
         packed.file_format = "PNG"
         packed.save()
         path = packed.filepath_raw
     finally:
         bpy.data.images.remove(packed)
-    _scalar_image_cache[cache_key] = path
+    if not os.path.isfile(path):
+        raise RuntimeError("Scalar PNG save produced no readable output: " + path)
+    diagnostics.Count("scalar_conversion_count")
+    diagnostics.Count("scalar_png_bytes", os.path.getsize(path))
+    if _export_analysis_active:
+        _scalar_image_cache[cache_key] = path
     return path
 
 
@@ -603,21 +1027,124 @@ def temporary_image_buffers():
                     and (image.packed_file or os.path.isfile(bpy.path.abspath(image.filepath, library=image.library)))):
                 image.buffers_free()
                 released += 1
+        diagnostics.Record("source_buffer_cleanup", time.perf_counter() - cleanup_start)
+        diagnostics.Count("source_buffer_releases", released)
         if released:
             print(f"[BlenderLiveLink] Source image buffers: released={released} "
                   f"scan={(scanned - started) * 1000:.2f}ms "
                   f"free={(time.perf_counter() - cleanup_start) * 1000:.2f}ms")
 
 
+@diagnostics.Timed("material_export")
 def export_material(material, link, obj=None):
-    with temporary_image_buffers():
+    from . import material_bake
+    with material_bake.ExportPolicy(getattr(link, "sync_mode", "full"), getattr(link, "uv_transforms_supported", False)), temporary_image_buffers():
         _export_material(material, link, obj)
+
+
+def _PreviewImagePath(image):
+    """Prefer original files; extraction is reserved for images without a usable external source."""
+    if image is None:
+        return ""
+    path = bpy.path.abspath(image.filepath, library=image.library) if image.filepath else ""
+    if image.source == "TILED":
+        # The material packet has no UDIM contract. Preview deliberately uses the first existing tile.
+        for tile in image.tiles:
+            candidate = path.replace("<UDIM>", str(tile.number)).replace("<UVTILE>", f"u{(tile.number - 1001) % 10 + 1}_v{(tile.number - 1001) // 10 + 1}")
+            if os.path.isfile(candidate):
+                return candidate
+        return ""
+    if path and os.path.isfile(path) and not image.packed_file:
+        return path
+    if image.packed_file or image.source == "GENERATED":
+        return _image_path(image)
+    return ""
+
+
+@diagnostics.Timed("preview_material_export")
+def _ExportPreviewMaterial(material, link, obj):
+    from . import material_bake
+    value = {
+        "material_guid": material_bake.material_guid(material, obj), "name": material.name_full,
+        "base_color": list(material.diffuse_color), "roughness": float(material.roughness), "metallic": float(material.metallic),
+        "emission": [0.0] * 3, "emission_strength": 0.0, "emission_texture_factor": True,
+        "base_color_path": "", "normal_path": "", "emission_path": "", "roughness_path": "", "metallic_path": "",
+        "alpha_blend": False, "alpha_test": False, "alpha_cutoff": 0.5, "double_sided": not material.use_backface_culling,
+    }
+    output = next((node for node in material.node_tree.nodes if node.type == "OUTPUT_MATERIAL" and node.is_active_output), None) if material.use_nodes else None
+    surface = output.inputs.get("Surface") if output else None
+    active = _shader_source(surface)
+    if (output and not surface.is_linked) or (active and active[0].type == "BSDF_TRANSPARENT"):
+        value.update(base_color=[0.0] * 4, alpha_test=True)
+        link.send_json(protocol.MATERIAL_UPSERT, value)
+        return
+    source = _principled_source(surface)
+    approximations = {"preview: shader layers, spatial mapping and unsupported channels are approximate"}
+    if source:
+        node, groups = source
+        def get_value(name, default):
+            socket = node.inputs.get(name)
+            constant = _constant_input(socket, groups)
+            return constant if constant is not None else getattr(socket, "default_value", default)
+        def image_path(socket, normal=False):
+            image = _image_source(socket, normal_map=normal, groups=groups, approximations=approximations)
+            if image and image[1] not in {None, 0}:
+                approximations.add("image channel: original RGB/red used without conversion")
+            return _PreviewImagePath(image[0]) if image else ""
+        is_emission = node.type == "EMISSION"
+        value["base_color"] = list(get_value("Base Color", get_value("Color", material.diffuse_color)))
+        value["roughness"] = float(get_value("Roughness", material.roughness))
+        value["metallic"] = float(get_value("Metallic", material.metallic))
+        value["emission"] = list((get_value("Color", (0.0, 0.0, 0.0, 1.0)) if is_emission else
+                                  get_value("Emission Color", get_value("Emission", (0.0, 0.0, 0.0, 1.0)))))[:3]
+        value["emission_strength"] = float(get_value("Strength", 1.0) if is_emission else get_value("Emission Strength", 0.0))
+        value["base_color_path"] = "" if is_emission else image_path(node.inputs.get("Base Color", node.inputs.get("Color")))
+        value["normal_path"] = image_path(node.inputs.get("Normal"), True)
+        value["emission_path"] = image_path(node.inputs.get("Color") if is_emission else node.inputs.get("Emission Color", node.inputs.get("Emission")))
+        for channel in ("roughness", "metallic"):
+            value[channel + "_path"] = image_path(node.inputs.get(channel.title()))
+            if value[channel + "_path"]:
+                value[channel] = 1.0
+        if value["base_color_path"]:
+            value["base_color"] = [1.0] * 4
+        if value["emission_path"]:
+            value["emission"] = [1.0] * 3
+        if is_emission:
+            value["base_color"] = [0.0, 0.0, 0.0, 1.0]
+        alpha = node.inputs.get("Alpha")
+        opacity = _opacity_source(surface)
+        alpha_groups, inverted = groups, False
+        if opacity:
+            alpha, alpha_groups, inverted = opacity
+        constant = _constant_input(alpha, alpha_groups)
+        if constant is not None:
+            value["base_color"][3] = 1.0 - float(constant) if inverted else float(constant)
+        elif alpha is not None and alpha.is_linked:
+            # Only the existing base image alpha is usable without a new texture slot or full-image composition.
+            alpha_source = _image_source(alpha, groups=alpha_groups)
+            base_source = _image_source(node.inputs.get("Base Color"), groups=groups)
+            if alpha_source and base_source and alpha_source[0] == base_source[0] and alpha_source[1] == 3 and not inverted:
+                value["alpha_test"] = True
+            else:
+                approximations.add("independent alpha omitted; no base/alpha composition")
+        value.update(transmission_parameters(surface))
+    elif material.use_nodes:
+        approximations.add("unsupported surface: material viewport constants")
+    alpha_value = value["base_color"][3]
+    value["alpha_blend"] = 0.0 < alpha_value < 1.0
+    value["alpha_test"] |= alpha_value <= 0.0
+    diagnostics.Unique("preview_material_ids", value["material_guid"])
+    print(f"[BlenderLiveLink] Preview material: material={material.name_full!r}, details={', '.join(sorted(approximations))}")
+    link.send_json(protocol.MATERIAL_UPSERT, value)
 
 
 def _export_material(material, link, obj=None):
     if not material:
         return
     from . import material_bake
+    if material_bake.IsPreview():
+        _ExportPreviewMaterial(material, link, obj)
+        return
     output = next((node for node in material.node_tree.nodes
                    if node.type == "OUTPUT_MATERIAL" and node.is_active_output), None) if material.use_nodes else None
     if output and not output.inputs["Surface"].is_linked:
@@ -636,6 +1163,19 @@ def _export_material(material, link, obj=None):
     if obj is not None and material_bake.requires_bake_for_object(material, obj):
         material_bake.export(material, obj, link)
         return
+    uv_info = material_bake.EvaluatedMeshInfo(obj) if obj is not None else None
+    routes = PlanChannels(material, uv_info)
+    if len(routes) == 5:
+        value = {"material_guid": identity.get_guid(material), "name": material.name_full,
+                 "alpha_test": False, "alpha_blend": False, "alpha_cutoff": 0.5, "double_sided": not material.use_backface_culling}
+        for channel, route in routes.items():
+            value.update(ExportChannelValues(channel, route))
+        output = next(node for node in material.node_tree.nodes if node.type == "OUTPUT_MATERIAL" and node.is_active_output)
+        value.update(transmission_parameters(output.inputs["Surface"]))
+        link.send_json(protocol.MATERIAL_UPSERT, value)
+        diagnostics.Unique("direct_material_ids", identity.get_guid(material))
+        return
+    diagnostics.Unique("direct_material_ids", identity.get_guid(material))
     if not material.use_nodes:
         link.send_json(protocol.MATERIAL_UPSERT, {
             "material_guid": identity.get_guid(material), "name": material.name_full,
@@ -695,12 +1235,12 @@ def _export_material(material, link, obj=None):
         "emission_strength": float(get_value("Strength", 1.0) if is_emission else get_value("Emission Strength", 0.0)),
         "emission_texture_factor": True,
         "base_color_path": ("" if is_emission else
-                            _linked_image(base_socket, approximations=approximations, groups=groups)),
+                            _linked_image(base_socket, approximations=approximations, groups=groups, uv_info=uv_info)),
         "normal_path": _linked_image(principled.inputs.get("Normal"), normal_map=True, approximations=approximations,
-                                     groups=groups),
-        "emission_path": _linked_image(emission_socket, approximations=approximations, groups=groups),
-        "roughness_path": _export_scalar_texture(principled, material, "Roughness", approximations, groups),
-        "metallic_path": _export_scalar_texture(principled, material, "Metallic", approximations, groups),
+                                     groups=groups, uv_info=uv_info),
+        "emission_path": _linked_image(emission_socket, approximations=approximations, groups=groups, uv_info=uv_info),
+        "roughness_path": _export_scalar_texture(principled, material, "Roughness", approximations, groups, uv_info),
+        "metallic_path": _export_scalar_texture(principled, material, "Metallic", approximations, groups, uv_info),
     }
     value.update(transmission_parameters(surface))
     for channel in ("roughness", "metallic"):
@@ -719,7 +1259,7 @@ def _export_material(material, link, obj=None):
     opacity = _opacity_source(surface)
     if opacity is not None:
         alpha_socket, alpha_groups, invert_alpha = opacity
-    alpha_source = _image_source(alpha_socket, groups=alpha_groups, approximations=approximations)
+    alpha_source = _image_source(alpha_socket, groups=alpha_groups, approximations=approximations, uv_info=uv_info)
     alpha_constant = _constant_input(alpha_socket, alpha_groups)
     alpha_value = float(alpha_constant if alpha_constant is not None
                         else alpha_socket.default_value) if alpha_socket else 1.0
@@ -768,6 +1308,12 @@ def _export_material(material, link, obj=None):
 
 def send_object_materials(obj, link, sent_materials=None):
     from . import material_bake
+    with material_bake.ExportPolicy(getattr(link, "sync_mode", "full"), getattr(link, "uv_transforms_supported", False)):
+        _SendObjectMaterials(obj, link, sent_materials)
+
+
+def _SendObjectMaterials(obj, link, sent_materials=None):
+    from . import material_bake
     if sent_materials is None:
         sent_materials = set()
     with temporary_image_buffers():
@@ -775,6 +1321,7 @@ def send_object_materials(obj, link, sent_materials=None):
     for material in material_bake.EvaluatedMaterials(obj):
         if not material:
             continue
+        diagnostics.Unique("source_materials", identity.get_guid(material))
         material_guid = material_bake.material_guid(material, obj)
         if material_guid in sent_materials:
             continue

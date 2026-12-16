@@ -1,4 +1,10 @@
+#include "Framework/Common/Log.h"
+#include <optional>
+#include "Animation/Clip.h"
 #include "Framework/Core/FnvHash.h"
+#include "Objects/Object.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetEditor.h"
 #include "Automation/AutomationContentService.h"
 #include "Automation/AutomationVfxService.h"
 #include "Automation/AutomationAnimationService.h"
@@ -12,14 +18,14 @@
 #include "Automation/AutomationTransaction.h"
 #include "BuildPipeline/BuildProfileStore.h"
 #include "Project/ProjectManager.h"
-#include "Assets/AssetDocument.h"
+#include "Assets/AssetDocumentHeader.h"
 #include "Assets/PrefabAsset.h"
 #include "Assets/ScriptAsset.h"
 #include "Assets/AssetPersistence.h"
 #include "Assets/WidgetAuthoring.h"
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/AssetSystem.h"
-#include "Framework/Interface/IParser.h"
+#include "Framework/Interface/ImportSettings.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Input/InputActionAsset.h"
 #include "Input/InputComposite.h"
@@ -27,7 +33,15 @@
 #include "Render/2D/Sprite.h"
 #include "Render/Material.h"
 #include "Render/Texture.h"
-#include "Scene/Component.h"
+#include "Render/Shader.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Quaternion.h"
+#include "Framework/Math/Guid.h"
+#include "Scene/Components/CameraComponents.h"
+#include "Scene/Components/ScriptComponents.h"
+#include "Scene/Components/TerrainComponents.h"
+#include "Scene/Components/SpriteComponents.h"
 #include "Scene/PrefabSystem.h"
 #include "Scene/Scene.h"
 
@@ -38,6 +52,8 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+
+using Ailu::Render::Texture2D;
 
 namespace Ailu
 {

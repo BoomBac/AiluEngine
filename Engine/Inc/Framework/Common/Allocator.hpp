@@ -124,6 +124,7 @@ namespace Ailu
     class AILU_API Allocator
     {
     public:
+        ~Allocator();
         static void Init();
         static void Shutdown();
         static Allocator &Get();
@@ -174,26 +175,11 @@ namespace Ailu
             bool IsSystemAllocation() const { return (_flags & kFlagSystem) != 0u; }
         };
 
-        struct AllocationInfo
-        {
-            u64 _size = 0u;
-            u64 _actual_size = 0u;
-            u32 _arena_id = 0u;
-            u32 _bin_index = kInvalidAllocatorIndex;
-            u64 _thread_id = 0u;
-            u32 _alignment = 0u;
-            const char *_file = nullptr;
-            const char *_function = nullptr;
-            u16 _line = 0u;
-            bool _is_sys_alloc = false;
-            EMemoryTag _tag = EMemoryTag::kDefault;
-            ObjectId _owner_id = kInvalidObjectId;
-            u64 _allocator_charge_bytes = 0u;
-        };
+        struct AllocationTracker;
 
         void RecordMemoryEvent(const MemoryDebugEvent &event);
 
-        HashMap<void *, AllocationInfo> _allocations;
+        std::unique_ptr<AllocationTracker> _allocation_tracker;
         mutable std::mutex _mutex;
         std::atomic<u64> _total_allocated = 0u;
         std::atomic<u64> _peak_allocated = 0u;

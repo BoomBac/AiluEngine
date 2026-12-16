@@ -2,11 +2,15 @@
 // notification, target validation and the adapter write path.
 
 #include "Automation/AutomationAdapter.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Color.h"
+#include "Framework/Math/Guid.h"
 #include "Automation/AutomationCommand.h"
 #include "Automation/AutomationReadModel.h"
 #include "Automation/AutomationService.h"
 
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
 
 using namespace Ailu;
 
@@ -149,8 +153,8 @@ namespace Ailu::Editor::AutomationCommandTests
         if (ToVector3f(vector) != Vector3f(1.0f, 2.0f, 3.0f))
             return false;
 
-        const Color color_value(0.25f, 0.5f, 0.75f, 1.0f);
-        const Color roundtrip = ToColor(ToAutomationValue(color_value));
+        const Ailu::Math::Color color_value(0.25f, 0.5f, 0.75f, 1.0f);
+        const Ailu::Math::Color roundtrip = ToColor(ToAutomationValue(color_value));
         if (roundtrip.r != 0.25f || roundtrip.g != 0.5f || roundtrip.b != 0.75f)
             return false;
 

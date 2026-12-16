@@ -1,0 +1,70 @@
+{
+  "families": {
+    "Core": [
+      "TagComponent",
+      "PersistentIdComponent",
+      "TransformComponent",
+      "CHierarchy"
+    ],
+    "Mesh": [
+      "EMotionVectorType",
+      "StaticMeshComponent",
+      "CSkeletonMesh"
+    ],
+    "Camera": [
+      "CCamera"
+    ],
+    "Light": [
+      "ELightIntensityUnit",
+      "EAreaLightShape",
+      "LightData",
+      "ShadowData",
+      "ELightType",
+      "LightComponent"
+    ],
+    "Environment": [
+      "EEnvironmentSource",
+      "ProceduralSkySettings",
+      "EnvironmentComponent",
+      "ELocalFogVolumeShape",
+      "LocalFogVolumeComponent",
+      "PostprocessVolumeComponent"
+    ],
+    "GI": [
+      "CLightProbe",
+      "CLightProbeGroup",
+      "EDDGIProbeDebugMode",
+      "DDGIVolumeComponent",
+      "SurfelGIComponent",
+      "CVXGI"
+    ],
+    "Animation": [
+      "AnimatorComponent"
+    ],
+    "Physics3D": [
+      "CCharacterController3D",
+      "CRigidBody",
+      "EColliderType",
+      "CCollider"
+    ],
+    "Script": [
+      "EScriptPropertyType",
+      "ScriptPropertyData",
+      "ScriptComponent"
+    ],
+    "Audio": [
+      "AudioSourceComponent",
+      "AudioListenerComponent"
+    ],
+    "Terrain": [
+      "TerrainComponent"
+    ],
+    "Vfx": [
+      "VfxComponent"
+    ],
+    "Sprite": [
+      "SpriteRendererComponent"
+    ]
+  },
+  "aggregate_allowlist": []
+}

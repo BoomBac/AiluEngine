@@ -4,13 +4,21 @@
 #include <atomic>
 
 #include "Framework/Common/NonCopyable.h"
-#include "Camera.h"
 #include "FrameResource.h"
-#include "Renderer.h"
+#include "Render/RenderViewRequest.h"
+
+namespace Ailu::SceneManagement
+{
+    class Scene;
+}
 
 namespace Ailu::Render
 {
     using SceneManagement::Scene;
+    class Camera;
+    class Renderer;
+    class RenderPass;
+    class RenderTexture;
     class AILU_API RenderPipeline : public NonCopyable
     {
     public:

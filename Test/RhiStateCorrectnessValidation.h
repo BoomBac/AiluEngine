@@ -1,9 +1,11 @@
+#include "Render/GpuResourceRegistry.h"
 #pragma once
 #include "RhiAccessValidation.h"
 #include "RhiBaselineValidation.h"
 #include "RhiSubmissionStress.h"
 #include "RHI/DX12/D3DBuffer.h"
 #include "Render/Mesh.h"
+#include "Render/Buffer.h"
 #include <d3dcompiler.h>
 #include <atomic>
 #include <memory>
@@ -309,11 +311,11 @@ namespace Ailu::Tests
                 new_command->StateTracker().States().size(), new_command->StateTracker().Transitions().size(),
                 new_command->ValidationBarriers().size(), replaced, retired, new_tracking_valid);
             new_command->FinishValidationRecording();
-            new_recording->ReleaseTrackedResources();
+            new_recording->CancelRecording();
             RHICommandBufferPool::Release(new_recording);
 
             old_command->FinishValidationRecording();
-            old_recording->ReleaseTrackedResources();
+            old_recording->CancelRecording();
             for (const auto &witness_state : retired)
                 valid &= witness_state->load(std::memory_order_acquire);
             // The old native pointers may have retired above; do not query them after the witness fires.
@@ -374,7 +376,7 @@ namespace Ailu::Tests
                 command->StateTracker().States().size(), command->StateTracker().Transitions().size(),
                 command->ValidationBarriers().size(), false, retired, valid);
             command->FinishValidationRecording();
-            recording->ReleaseTrackedResources();
+            recording->CancelRecording();
             for (const auto &witness_state : retired)
                 valid &= witness_state->load(std::memory_order_acquire);
             // The static owner's registry slot and command reference are both released; avoid querying stale raw pointers.
@@ -651,7 +653,7 @@ namespace Ailu::Tests
             valid &= validate_heap(external_stream->NativeResource().As<ID3D12Resource>(), D3D12_HEAP_TYPE_UPLOAD) &&
                 external_command->StateTracker().States().empty() && external_command->ValidationBarriers().empty();
             external_command->FinishValidationRecording();
-            external_recording->ReleaseTrackedResources();
+            external_recording->CancelRecording();
             RHICommandBufferPool::Release(external_recording);
             check("ST-BUFFER-OWNED", valid);
         }
@@ -667,7 +669,7 @@ namespace Ailu::Tests
             const bool first_clean = first_command->StateTracker().States().empty() && first_command->StateTracker().Transitions().empty() &&
                 first_command->ValidationBarriers().empty();
             first_command->FinishValidationRecording();
-            first_recording->ReleaseTrackedResources();
+            first_recording->CancelRecording();
             RHICommandBufferPool::Release(first_recording);
             check("ST-STATE-INVALID-FIRST", first_rejected && first_clean);
 
@@ -689,7 +691,7 @@ namespace Ailu::Tests
                 satisfied_command->StateTracker().Transitions().size() == before_transition_count &&
                 satisfied_command->ValidationBarriers().size() == before_barrier_count;
             satisfied_command->FinishValidationRecording();
-            satisfied_recording->ReleaseTrackedResources();
+            satisfied_recording->CancelRecording();
             RHICommandBufferPool::Release(satisfied_recording);
             check("ST-STATE-INVALID-SATISFIED", satisfied_rejected && satisfied_clean);
         }

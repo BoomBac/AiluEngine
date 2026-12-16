@@ -1,8 +1,14 @@
+#include "Framework/Common/Log.h"
+#include <thread>
+#include <chrono>
+#include <optional>
+#include "Framework/Common/StringConversion.h"
 #include "Common/EditorTheme.h"
 #include <algorithm>
 #include <exception>
 #include <format>
 #include "EditorApp.h"
+#include "Framework/Common/Window.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/KeyCode.h"
 #include "Framework/Common/Input.h"

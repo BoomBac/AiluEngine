@@ -1,4 +1,10 @@
+#include "Objects/JsonArchive.h"
+#include <fstream>
 #include "AssetHandlerFixture.h"
+#include "Assets/Documents/MeshDocuments.h"
+#include "Assets/Documents/MaterialDocuments.h"
+#include "Assets/Documents/SceneDocuments.h"
+#include "Assets/AssetStorage.h"
 #include "Physics3DDeliveryFixture.h"
 #include "Assets/AssetHandlers.h"
 #include "Assets/MeshArtifact.h"

@@ -1,6 +1,8 @@
+#include "Framework/Common/StringConversion.h"
 #include "Launcher/ProjectBrowser.h"
 
 #include "Objects/JsonArchive.h"
+#include "Objects/Type.h"
 #include "Project/ProjectDescriptor.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"

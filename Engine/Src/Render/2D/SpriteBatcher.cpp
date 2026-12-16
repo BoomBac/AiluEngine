@@ -1,5 +1,8 @@
+#include "Render/Shader.h"
 #include "Render/2D/SpriteBatcher.h"
 #include "Render/Material.h"
+#include "Render/Buffer.h"
+#include "Render/Texture.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"

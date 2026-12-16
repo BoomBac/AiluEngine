@@ -1,5 +1,13 @@
+#include "Framework/Common/Log.h"
+#include <set>
+#include <optional>
+#include "Framework/Common/StringConversion.h"
+#include "Render/ShaderBindingLayout.h"
+#include "Render/GpuResourceRegistry.h"
+#include "Render/ShaderNameRegistry.h"
 #include "RHI/DX12/RayTracing/D3DRayTracingShader.h"
 #include "RHI/DX12/D3DContext.h"
+#include "Render/PsoCompiler.h"
 #include "RHI/DX12/dxhelper.h"
 #include "RHI/DX12/dxrhelper.h"
 #include "RHI/DX12/D3DCommandBuffer.h"

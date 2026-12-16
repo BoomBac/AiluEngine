@@ -7,6 +7,7 @@
 #include <memory>
 #include <thread>
 #include <vector>
+#include <stdexcept>
 
 using namespace Ailu;
 
@@ -24,6 +25,56 @@ namespace
         profiler.EndCPUProfile(index);
         profiler.AddCPUProfilerHierarchy(false, index);
     }
+
+    bool CheckDiagnosticCollector()
+    {
+        bool passed = CpuDiagnosticCollector::Current() == nullptr;
+        {
+            CpuDiagnosticScope disabled_scope("disabled");
+            CpuDiagnosticResourceScope disabled_resource("disabled");
+            CpuDiagnosticCollector::Count("disabled");
+        }
+        CpuDiagnosticCollector collector;
+        auto *previous = CpuDiagnosticCollector::Activate(&collector);
+        collector.SetResource("fixture", 7u);
+        {
+            CpuDiagnosticScope parent("parent");
+            {
+                CpuDiagnosticScope child("child");
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            CpuDiagnosticCollector::Count("packets", 2u);
+        }
+        try
+        {
+            CpuDiagnosticScope exception_scope("exception");
+            CpuDiagnosticResourceScope resource_scope("exception_resource");
+            throw std::runtime_error("controlled diagnostic unwind");
+        }
+        catch (const std::runtime_error &) {}
+        passed &= collector.Resource() == "fixture" && collector.Sequence() == 7u;
+        passed &= collector.Phases().at("parent")._total_us >= collector.Phases().at("child")._total_us;
+        passed &= collector.Phases().at("parent")._count == 1u && collector.Phases().at("exception")._count == 1u;
+        passed &= collector.Counters().at("packets") == 2u && !collector.Counters().contains("disabled");
+        bool worker_is_unassociated = false;
+        std::thread worker([&] { worker_is_unassociated = CpuDiagnosticCollector::Current() == nullptr; });
+        worker.join();
+        passed &= worker_is_unassociated;
+        for (u64 index = 0u; index < 30u; ++index)
+            collector.Record("bounded", index + 1000000u);
+        passed &= collector.SlowItems().size() == 10u;
+        passed &= collector.SlowItems().front()._duration_us == 1000029u && collector.SlowItems().back()._duration_us == 1000020u;
+        // A scope spanning deactivation/unload must not dereference a destroyed collector or publish into its successor.
+        auto lifetime_collector = std::make_unique<CpuDiagnosticCollector>();
+        CpuDiagnosticCollector::Activate(lifetime_collector.get());
+        CpuDiagnosticScope crossing_scope("unloaded");
+        CpuDiagnosticCollector::Activate(previous);
+        lifetime_collector.reset();
+        crossing_scope.Finish();
+        passed &= CpuDiagnosticCollector::Current() == previous;
+        std::cout << (passed ? "PASS" : "FAIL") << ": diagnostics inclusive nesting, unwind, owner context, bounded TopK and unload lifetime\n";
+        return passed;
+    }
 }
 
 int main()
@@ -39,7 +90,7 @@ int main()
     const auto *outer_profile = profiler->GetCPUProfileData(outer_index);
     constexpr u32 kScopeCount = Profiler::kMaxProfileNum * 4u;
     std::vector<u32> indices;
-    bool passed = true;
+    bool passed = CheckDiagnosticCollector();
     for (u32 scope_index = 0; scope_index < kScopeCount; ++scope_index)
     {
         const auto name = "LoadResource_" + std::to_string(scope_index);

@@ -1,9 +1,13 @@
+#include "Render/RenderingData.h"
 #include "Render/Terrain/TerrainRenderer.h"
 #include "Render/Renderer.h"
+#include "Scene/Scene.h"
 #include "Render/Buffer.h"
 #include "Render/Camera.h"
 #include "Render/CommandBuffer.h"
 #include "Render/Material.h"
+#include "Render/Shader.h"
+#include "Render/Texture.h"
 #include "Render/FrameResource.h"
 #include "Render/GraphicsContext.h"
 #include "Render/GpuCommandWorker.h"
@@ -21,6 +25,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <tuple>
 
 namespace Ailu::Render

@@ -6,12 +6,12 @@
 
 namespace Ailu::Render
 {
-    using float2 = Ailu::Math::Vector2f;
-    using float3 = Ailu::Math::Vector3f;
-    using float4 = Ailu::Math::Vector4f;
-    using float4x4 = Ailu::Math::Matrix4x4f;
-    using int4 = Ailu::Math::Vector4Int;
-    using uint = Ailu::u32;
+    using float2 = ::Ailu::Math::Vector2f;
+    using float3 = ::Ailu::Math::Vector3f;
+    using float4 = ::Ailu::Math::Vector4f;
+    using float4x4 = ::Ailu::Math::Matrix4x4f;
+    using int4 = ::Ailu::Math::Vector4Int;
+    using uint = ::Ailu::u32;
 }
 #endif
 

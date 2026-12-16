@@ -1,5 +1,7 @@
 #pragma once
 
+#include <thread>
+
 #include "Framework/Common/Log.h"
 #include "Framework/Core/Containers/Vector.h"
 

@@ -2,6 +2,7 @@
 #include "Render/GraphicsPipelineStateObject.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "RHI/DX12/D3DContext.h"
+#include "Render/Shader.h"
 #include <array>
 #include <filesystem>
 #include <fstream>

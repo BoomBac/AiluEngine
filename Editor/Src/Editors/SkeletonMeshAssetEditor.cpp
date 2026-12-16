@@ -1,4 +1,7 @@
+#include "Framework/Common/Log.h"
 #include "Editors/SkeletonMeshAssetEditor.h"
+#include "Framework/Interface/ImportSettings.h"
+#include "Assets/AssetDatabase.h"
 
 #include "Animation/Clip.h"
 #include "Animation/SkeletonAsset.h"
@@ -7,6 +10,7 @@
 #include "Framework/Common/Input.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Render/Mesh.h"
+#include "Render/Texture.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"
 #include "UI/ObjectAssetDropdown.h"
@@ -15,6 +19,8 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+
+using Ailu::Render::Mesh;
 
 namespace Ailu::Editor
 {

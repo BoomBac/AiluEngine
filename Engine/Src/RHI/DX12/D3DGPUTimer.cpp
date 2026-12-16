@@ -1,3 +1,4 @@
+#include "Framework/Common/Log.h"
 #include "pch.h"
 #include "Render/GraphicsContext.h"
 #include "RHI/DX12/D3DGPUTimer.h"

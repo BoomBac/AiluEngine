@@ -146,10 +146,26 @@ list(REMOVE_DUPLICATES SOURCE_LIST)
 # AiluMath owns these implementations; Engine and its consumers share the static target.
 list(FILTER SOURCE_LIST EXCLUDE REGEX "/Src/Framework/Math/(MatrixMath|Projection|QuaternionMatrix|TransformMath|Geometry)\\.cpp$")
 add_library (Engine SHARED ${SOURCE_LIST})
+# Export the same formatting helpers for SDK consumers that link only Engine.
+target_sources(Engine PRIVATE "${CMAKE_SOURCE_DIR}/AiluMath/VectorFormat.cpp")
+target_compile_definitions(Engine PRIVATE AILU_VECTOR_FORMAT_EXPORTS)
 target_link_libraries(Engine PUBLIC Ailu::Math)
 target_compile_definitions(Engine PRIVATE AILU_WITH_OIDN_GPU=$<BOOL:${AILU_WITH_OIDN_GPU}>)
 target_compile_definitions(Engine PRIVATE AILU_OIDN_RUNTIME_DIRECTORY="${AILU_OIDN_RUNTIME_DIRECTORY}")
-source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} FILES ${SOURCE_LIST})
+set(ENGINE_TREE_SOURCES)
+set(ENGINE_EXTERNAL_SOURCES)
+foreach(engine_source IN LISTS SOURCE_LIST)
+    cmake_path(IS_PREFIX ENGINE_ROOT_PATH "${engine_source}" NORMALIZE in_engine_tree)
+    if(in_engine_tree)
+        list(APPEND ENGINE_TREE_SOURCES "${engine_source}")
+    else()
+        list(APPEND ENGINE_EXTERNAL_SOURCES "${engine_source}")
+    endif()
+endforeach()
+source_group(TREE "${ENGINE_ROOT_PATH}" FILES ${ENGINE_TREE_SOURCES})
+if(ENGINE_EXTERNAL_SOURCES)
+    source_group("Generated" FILES ${ENGINE_EXTERNAL_SOURCES})
+endif()
 set_target_properties(Engine PROPERTIES
         CXX_SCAN_FOR_MODULES OFF
         UNITY_BUILD ${AILU_ENABLE_UNITY_BUILD}

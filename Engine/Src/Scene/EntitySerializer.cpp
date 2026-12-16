@@ -1,4 +1,5 @@
 #include "Scene/EntitySerializer.h"
+#include "Assets/Documents/SceneDocuments.h"
 
 #include "Assets/PrefabAsset.h"
 #include "Assets/AssetReferences.h"
@@ -6,9 +7,23 @@
 #include "Framework/Common/Log.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Render/2D/Sprite.h"
+#include "Render/Mesh.h"
 #include "Render/Material.h"
+#include "Terrain/TerrainAsset.h"
 #include "Physics/2D/Physics2DComponents.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Scene/Components/CameraComponents.h"
+#include "Scene/Components/LightComponents.h"
+#include "Scene/Components/EnvironmentComponents.h"
+#include "Scene/Components/GIComponents.h"
+#include "Scene/Components/AnimationComponents.h"
+#include "Scene/Components/Physics3DComponents.h"
+#include "Scene/Components/ScriptComponents.h"
+#include "Scene/Components/AudioComponents.h"
+#include "Scene/Components/TerrainComponents.h"
+#include "Scene/Components/VfxComponents.h"
+#include "Scene/Components/SpriteComponents.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneStreamingSystem.h"
 
@@ -20,6 +35,11 @@
 
 namespace Ailu::SceneManagement
 {
+    Ref<ResolvedAssetSet> CreateResolvedAssetSet()
+    {
+        return std::make_shared<ResolvedAssetSet>();
+    }
+
     using namespace Render;
     namespace
     {

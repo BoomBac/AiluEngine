@@ -1,7 +1,12 @@
+#include "Framework/Common/Log.h"
+#include <algorithm>
+#include "Render/ShaderBindingLayout.h"
+#include "Render/GpuResourceRegistry.h"
 #include "pch.h"
 #include "RHI/DX12/D3DFormat.h"
 #include "RHI/DX12/D3DPipelineDesc.h"
 #include "Render/GraphicsPipelineStateObject.h"
+#include "Render/CommandRecordingContext.h"
 #include "Render/GraphicsContext.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/EngineConfig.h"
@@ -14,6 +19,7 @@
 #include "Render/Renderer.h"
 #include "Render/RenderingStates.h"
 #include "Render/Shader.h"
+#include <mutex>
 #include <stdexcept>
 
 namespace Ailu::Render

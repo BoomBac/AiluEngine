@@ -2,8 +2,8 @@
 #ifndef __SCENE_COMMAND_H__
 #define __SCENE_COMMAND_H__
 
-#include "Entity.h"
-#include "Component.h"
+#include "Scene/EntityTypes.h"
+#include "Framework/Math/Transform.h"
 #include "Scene.h"
 
 namespace Ailu

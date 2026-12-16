@@ -1,3 +1,4 @@
+#include "Framework/Common/StringUtils.h"
 #include "Inspector/ComponentEditors/SurfelGIComponentEditor.h"
 
 #include "Inspector/ComponentEditorHelpers.h"
@@ -10,7 +11,9 @@
 #include "Render/GraphicsContext.h"
 #include "Render/RenderPipeline.h"
 #include "Render/Renderer.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Scene/Components/GIComponents.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneLifetimeReference.h"
 

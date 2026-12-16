@@ -1,4 +1,8 @@
+#include "Framework/Common/Log.h"
+#include <optional>
 #include "Inspector/ComponentEditors/TerrainComponentEditor.h"
+#include "UI/ObjectAssetDropdown.h"
+#include "Assets/AssetDatabase.h"
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Automation/AutomationCommand.h"
@@ -11,6 +15,8 @@
 #include "Render/Renderer.h"
 #include "Render/Terrain/TerrainRenderer.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/TerrainComponents.h"
+#include "Framework/Math/Guid.h"
 #include "Widgets/AssetBrowserOperations.h"
 #include "Widgets/AssetEditorRegistry.h"
 #include <set>

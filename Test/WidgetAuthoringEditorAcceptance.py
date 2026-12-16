@@ -26,10 +26,14 @@ def Fingerprint(path):
 
 
 class RpcClient:
-    def __init__(self, session, output, caller='M3WidgetAuthoringAcceptance'):
+    def __init__(self, session, output, caller='M3WidgetAuthoringAcceptance', history_limit=None):
+        if history_limit is not None and history_limit < 1:
+            raise ValueError('history_limit must be positive')
         self.session = session
         self.output = output
         self.records = []
+        self.history_limit = history_limit
+        self.request_id = 0
         self.caller = caller
         self.kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
         self.kernel32.PeekNamedPipe.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,
@@ -37,10 +41,13 @@ class RpcClient:
         self.kernel32.PeekNamedPipe.restype = wintypes.BOOL
 
     def Call(self, method, arguments=None, expect_success=True):
-        request = dict(request_id=len(self.records) + 1, method=method, arguments=arguments or {},
+        self.request_id += 1
+        request = dict(request_id=self.request_id, method=method, arguments=arguments or {},
                        context=dict(caller=self.caller))
         record = dict(request=request)
         self.records.append(record)
+        if self.history_limit is not None and len(self.records) > self.history_limit:
+            del self.records[:-self.history_limit]
         SaveJson(self.output / 'rpc.json', self.records)
         try:
             deadline = time.monotonic() + 30.0

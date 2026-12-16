@@ -1,3 +1,4 @@
+#include "Framework/Math/BVHBuilder.h"
 #include "Render/LightTransport/CpuTraceScene.h"
 
 #include <algorithm>
@@ -207,6 +208,9 @@ namespace Ailu::Render::LightTransport
             bool has_textures = false;
             for (const auto *binding : {&material._albedo_texture, &material._roughness_texture, &material._metallic_texture, &material._emission_texture})
             {
+                const auto &transform = binding->_uv_transform;
+                if (!std::isfinite(transform.x) || !std::isfinite(transform.y) || !std::isfinite(transform.z) || !std::isfinite(transform.w))
+                    return fail("CPU material texture binding contains a nonfinite UV transform");
                 if (binding->_texture_index == kNoCpuTraceTexture)
                     continue;
                 has_textures = true;
@@ -409,7 +413,7 @@ namespace Ailu::Render::LightTransport
         const auto sample = [&](const CpuMaterialTextureBinding &binding)
         {
             return binding._texture_index == kNoCpuTraceTexture ? CpuTextureTexel(1.0f, 1.0f, 1.0f, 1.0f) :
-                SampleCpuTexture(_textures[binding._texture_index], binding._sampler, uv, manual_mip_bias);
+                SampleCpuTexture(_textures[binding._texture_index], binding._sampler, ApplyMaterialUV(uv, binding._uv_transform), manual_mip_bias);
         };
         PathMaterialParameters parameters{};
         parameters._base_color = source._albedo;

@@ -1,7 +1,11 @@
+#include "Framework/Common/StringUtils.h"
 #include "Inspector/ComponentEditors/TransformComponentEditor.h"
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Guid.h"
 #include "Framework/Common/Input.h"
 #include "UI/UIFramework.h"
 #include <cmath>

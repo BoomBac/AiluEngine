@@ -1,4 +1,9 @@
 project (Test)
+# These standalone targets use the production out-of-line string utilities without linking the Engine DLL.
+# Utils.cpp also owns the compatibility UTF conversion calls, whose implementation is StringEncoding.cpp.
+set(AILU_STANDALONE_UTILS_SOURCES
+    "${CMAKE_SOURCE_DIR}/Engine/Src/Framework/Common/Utils.cpp"
+    "${CMAKE_SOURCE_DIR}/Engine/Src/Framework/Core/StringEncoding.cpp")
 add_executable(ResourceLifetimeCompilerSmoke EXCLUDE_FROM_ALL ResourceLifetimeCompilerSmoke.cpp)
 target_include_directories(ResourceLifetimeCompilerSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Inc")
 target_link_libraries(ResourceLifetimeCompilerSmoke PRIVATE Engine)
@@ -84,7 +89,7 @@ set_target_properties(ResourceLifetimeModelSmoke PROPERTIES
 add_test(NAME ResourceLifetimeModelSmoke COMMAND ResourceLifetimeModelSmoke)
 
 add_executable(RenderGraphCanvasModelSmoke EXCLUDE_FROM_ALL RenderGraphCanvasModelSmoke.cpp
-    "${CMAKE_SOURCE_DIR}/Editor/Src/Widgets/RenderGraphCanvasModel.cpp")
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Widgets/RenderGraphCanvasModel.cpp" ${AILU_STANDALONE_UTILS_SOURCES})
 target_compile_features(RenderGraphCanvasModelSmoke PRIVATE cxx_std_20)
 target_include_directories(RenderGraphCanvasModelSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Editor/Inc" "${CMAKE_SOURCE_DIR}/Engine/Inc")
 target_compile_definitions(RenderGraphCanvasModelSmoke PRIVATE AILU_BUILD_DLL UNICODE _UNICODE)
@@ -107,6 +112,30 @@ endif()
 set_target_properties(CapturedTextureImageSmoke PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
 add_test(NAME CapturedTextureImageSmoke COMMAND CapturedTextureImageSmoke)
+
+add_executable(VectorFormatSmoke VectorFormatSmoke.cpp)
+target_link_libraries(VectorFormatSmoke PRIVATE Ailu::Math)
+set_target_properties(VectorFormatSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME VectorFormatSmoke COMMAND VectorFormatSmoke)
+add_executable(VectorFormatEngineSmoke VectorFormatSmoke.cpp)
+target_compile_features(VectorFormatEngineSmoke PRIVATE cxx_std_20)
+target_include_directories(VectorFormatEngineSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Inc")
+target_link_libraries(VectorFormatEngineSmoke PRIVATE "$<TARGET_LINKER_FILE:Engine>")
+add_dependencies(VectorFormatEngineSmoke Engine)
+if(MSVC)
+    target_compile_options(VectorFormatEngineSmoke PRIVATE /utf-8)
+endif()
+set_target_properties(VectorFormatEngineSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET VectorFormatEngineSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:VectorFormatEngineSmoke>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${AILU_EXT_PACKAGES_DIR}/fbxsdk/lib/vs2019/x64/$<IF:$<CONFIG:Debug>,debug,release>/libfbxsdk.dll"
+        "${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64/dxcompiler.dll" "${AILU_EXT_PACKAGES_DIR}/dxc/bin/x64/dxil.dll"
+        "${CMAKE_SOURCE_DIR}/Engine/Ext/pix/WinPixEventRuntime.dll" "$<TARGET_FILE_DIR:VectorFormatEngineSmoke>"
+    VERBATIM)
+add_test(NAME VectorFormatEngineSmoke COMMAND VectorFormatEngineSmoke)
 
 # CPU placement algorithm is validated independently of the Engine DLL and GPU initialization.
 add_executable(SurfelPlacementSmoke SurfelPlacementSmoke.cpp
@@ -788,9 +817,10 @@ add_custom_command(TARGET EditorLogServiceSmoke POST_BUILD
 
 add_executable(ConsoleCommandRegistrySmoke ConsoleCommandRegistrySmoke.cpp
     "${CMAKE_SOURCE_DIR}/Editor/Src/Common/ConsoleCommandRegistry.cpp"
-    "${CMAKE_SOURCE_DIR}/Editor/Src/Common/TerminalTranscript.cpp")
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Common/TerminalTranscript.cpp" ${AILU_STANDALONE_UTILS_SOURCES})
 target_include_directories(ConsoleCommandRegistrySmoke PRIVATE "${EDITOR_ROOT_PATH}/Inc" "${ENGINE_ROOT_PATH}/Inc")
 target_compile_features(ConsoleCommandRegistrySmoke PRIVATE cxx_std_20)
+target_compile_definitions(ConsoleCommandRegistrySmoke PRIVATE AILU_BUILD_DLL)
 if(MSVC)
     target_compile_options(ConsoleCommandRegistrySmoke PRIVATE /utf-8)
 endif()
@@ -800,9 +830,10 @@ add_executable(AutomationConsoleBridgeSmoke AutomationConsoleBridgeSmoke.cpp
     "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationJson.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationRegistry.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationTypes.cpp"
-    "${CMAKE_SOURCE_DIR}/Editor/Src/Common/ConsoleCommandRegistry.cpp")
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Common/ConsoleCommandRegistry.cpp" ${AILU_STANDALONE_UTILS_SOURCES})
 target_include_directories(AutomationConsoleBridgeSmoke PRIVATE "${EDITOR_ROOT_PATH}/Inc" "${ENGINE_ROOT_PATH}/Inc")
 target_compile_features(AutomationConsoleBridgeSmoke PRIVATE cxx_std_20)
+target_compile_definitions(AutomationConsoleBridgeSmoke PRIVATE AILU_BUILD_DLL)
 if(MSVC)
     target_compile_options(AutomationConsoleBridgeSmoke PRIVATE /utf-8)
 endif()
@@ -945,6 +976,7 @@ add_custom_command(TARGET JobGroupLifetimeSmoke POST_BUILD
 
 add_executable(VolumetricFogSmoke VolumetricFogSmoke.cpp)
 add_executable(InspectorMultiEditSmoke InspectorMultiEditSmoke.cpp
+    ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditorHelpers.cpp
     ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/TransformPropertyCommand.cpp
     ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditorRegistry.cpp
     ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/MultiComponentEditor.cpp
@@ -957,6 +989,7 @@ add_executable(InspectorMultiEditSmoke InspectorMultiEditSmoke.cpp
     ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditors/TransformComponentEditor.cpp
     ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditors/CameraComponentEditor.cpp)
 target_sources(InspectorMultiEditSmoke PRIVATE
+    ${CMAKE_SOURCE_DIR}/Editor/Src/Common/Undo.cpp
     ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditors/LightComponentEditor.cpp
     ${ENGINE_ROOT_PATH}/Src/Scene/TransformSystem.cpp
     ${ENGINE_ROOT_PATH}/Src/Framework/Math/Transform.cpp)
@@ -1049,6 +1082,7 @@ add_custom_command(TARGET EditorProgressSmoke POST_BUILD
     VERBATIM)
 
 add_executable(AssetImportQueueSmoke AssetImportQueueSmoke.cpp
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditorHelpers.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Widgets/AssetImportController.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Common/EditorProgressService.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Common/EditorPopup.cpp")
@@ -1057,11 +1091,45 @@ add_custom_command(TARGET AssetImportQueueSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AssetImportQueueSmoke>"
     VERBATIM)
 
+add_executable(BlenderLinkControlSmoke EXCLUDE_FROM_ALL BlenderLinkControlSmoke.cpp
+    "${CMAKE_SOURCE_DIR}/Plugins/BlenderLiveLink/Src/LiveLinkControl.cpp")
+ailu_configure_test_target(BlenderLinkControlSmoke)
+target_include_directories(BlenderLinkControlSmoke PRIVATE
+    "${CMAKE_SOURCE_DIR}/Plugins/BlenderLiveLink/Inc" "${ENGINE_ROOT_PATH}/Ext/rapidjson/inc")
+set_target_properties(BlenderLinkControlSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET BlenderLinkControlSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:BlenderLinkControlSmoke>"
+    VERBATIM)
+add_test(NAME BlenderLinkControlSmoke COMMAND BlenderLinkControlSmoke)
+
 add_executable(BlenderMeshCacheSmoke BlenderMeshCacheSmoke.cpp)
 ailu_configure_test_target(BlenderMeshCacheSmoke)
 add_custom_command(TARGET BlenderMeshCacheSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:BlenderMeshCacheSmoke>"
     VERBATIM)
+
+add_executable(BlenderLiveLinkReuseSmoke EXCLUDE_FROM_ALL BlenderLiveLinkReuseSmoke.cpp)
+ailu_configure_test_target(BlenderLiveLinkReuseSmoke)
+target_include_directories(BlenderLiveLinkReuseSmoke PRIVATE "${ENGINE_ROOT_PATH}/Ext/rapidjson/inc")
+target_link_libraries(BlenderLiveLinkReuseSmoke PRIVATE advapi32)
+set_target_properties(BlenderLiveLinkReuseSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET BlenderLiveLinkReuseSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:BlenderLiveLinkReuseSmoke>"
+    VERBATIM)
+
+add_executable(BlenderMaterialIndexSmoke BlenderMaterialIndexSmoke.cpp)
+target_compile_features(BlenderMaterialIndexSmoke PRIVATE cxx_std_20)
+set_target_properties(BlenderMaterialIndexSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+if (MSVC)
+    target_compile_options(BlenderMaterialIndexSmoke PRIVATE /utf-8)
+    # This isolated CPU fault test must not fail inside MSVC's noexcept Debug iterator-proxy constructors.
+    # It does not link Engine; production targets retain their ordinary Debug STL configuration.
+    target_compile_definitions(BlenderMaterialIndexSmoke PRIVATE _ITERATOR_DEBUG_LEVEL=0)
+endif()
+add_test(NAME BlenderMaterialIndexSmoke COMMAND BlenderMaterialIndexSmoke)
 
 add_executable(BlenderPersistenceSmoke BlenderPersistenceSmoke.cpp)
 ailu_configure_test_target(BlenderPersistenceSmoke)
@@ -1198,7 +1266,10 @@ add_custom_command(TARGET GpuCommandWorkerSmoke POST_BUILD
         "${ENGINE_ROOT_PATH}/Ext/pix/WinPixEventRuntime.dll" "$<TARGET_FILE_DIR:GpuCommandWorkerSmoke>"
     VERBATIM)
 
-add_executable(RhiPipelineTypesSmoke RhiPipelineTypesSmoke.cpp ${ENGINE_ROOT_PATH}/Src/RHI/Types/FormatInfo.cpp)
+add_executable(RhiPipelineTypesSmoke RhiPipelineTypesSmoke.cpp
+    ${ENGINE_ROOT_PATH}/Src/RHI/Types/Binding.cpp
+    ${ENGINE_ROOT_PATH}/Src/RHI/Types/FormatInfo.cpp
+    ${ENGINE_ROOT_PATH}/Src/RHI/Types/PipelineDesc.cpp)
 add_executable(RhiCommandTypesSmoke RhiCommandTypesSmoke.cpp ${ENGINE_ROOT_PATH}/Src/RHI/Types/FormatInfo.cpp)
 target_include_directories(RhiCommandTypesSmoke PRIVATE "${ENGINE_ROOT_PATH}/Inc")
 target_compile_definitions(RhiCommandTypesSmoke PRIVATE AILU_BUILD_DLL)
@@ -1233,8 +1304,9 @@ add_executable(RhiPipelineNativeSmoke EXCLUDE_FROM_ALL RhiPipelineNativeSmoke.cp
 ailu_configure_test_target(RhiPipelineNativeSmoke)
 target_link_libraries(RhiPipelineNativeSmoke PRIVATE d3d12 dxgi d3dcompiler)
 
-add_executable(RhiBindingTypesSmoke RhiBindingTypesSmoke.cpp)
+add_executable(RhiBindingTypesSmoke RhiBindingTypesSmoke.cpp ${ENGINE_ROOT_PATH}/Src/RHI/Types/Binding.cpp)
 target_include_directories(RhiBindingTypesSmoke PRIVATE "${ENGINE_ROOT_PATH}/Inc")
+target_compile_definitions(RhiBindingTypesSmoke PRIVATE AILU_BUILD_DLL)
 set_target_properties(RhiBindingTypesSmoke PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
 add_test(NAME RhiBindingTypesSmoke COMMAND RhiBindingTypesSmoke)
@@ -1858,6 +1930,7 @@ set(AILU_TEST_TARGETS
     AssetImportQueueSmoke
     MaterialShaderLifetimeSmoke
     BlenderMeshCacheSmoke
+    BlenderMaterialIndexSmoke
     BlenderPersistenceSmoke
     BlenderCameraSmoke
     StreamlineDx12BridgeSmoke
@@ -1921,6 +1994,32 @@ add_custom_command(TARGET TextureExternalDecodeSmoke POST_BUILD
     VERBATIM)
 add_dependencies(ailu_test_targets TextureExternalDecodeSmoke)
 
+add_executable(TextureExternalPreviewSmoke EXCLUDE_FROM_ALL TextureExternalPreviewSmoke.cpp)
+ailu_configure_test_target(TextureExternalPreviewSmoke)
+target_link_libraries(TextureExternalPreviewSmoke PRIVATE DirectXTex ole32)
+set_target_properties(TextureExternalPreviewSmoke PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET TextureExternalPreviewSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:TextureExternalPreviewSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets TextureExternalPreviewSmoke)
+
+add_executable(TexturePrepareProbe EXCLUDE_FROM_ALL TexturePrepareProbe.cpp)
+ailu_configure_test_target(TexturePrepareProbe)
+target_link_libraries(TexturePrepareProbe PRIVATE ole32 advapi32)
+set_target_properties(TexturePrepareProbe PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET TexturePrepareProbe POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:TexturePrepareProbe>"
+    VERBATIM)
+
+add_executable(ExternalTexturePrepareSmoke EXCLUDE_FROM_ALL ExternalTexturePrepareSmoke.cpp)
+ailu_configure_test_target(ExternalTexturePrepareSmoke)
+target_link_libraries(ExternalTexturePrepareSmoke PRIVATE advapi32)
+set_target_properties(ExternalTexturePrepareSmoke PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET ExternalTexturePrepareSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:ExternalTexturePrepareSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets ExternalTexturePrepareSmoke)
+
 add_executable(AssetRegistrySmoke EXCLUDE_FROM_ALL AssetRegistrySmoke.cpp)
 ailu_configure_test_target(AssetRegistrySmoke)
 add_custom_command(TARGET AssetRegistrySmoke POST_BUILD
@@ -1951,7 +2050,7 @@ foreach(source IN ITEMS
     Automation/AutomationWriteService Automation/AutomationRegistry Automation/AutomationTypes Automation/AutomationJson
     Automation/AutomationService Automation/AutomationAdapter Automation/AutomationReadModel Automation/AutomationCommand
     Automation/AutomationTransaction Automation/AutomationSceneCommands Assets/VfxAuthoring Assets/WidgetAuthoring
-    Automation/AutomationPhysicsService Common/EditorProgressService
+    Automation/AutomationPhysicsService Common/EditorProgressService Common/Undo
     Inspector/ComponentEditorRegistry Inspector/MultiComponentEditor Inspector/ComponentInspectorFields
     Inspector/Physics3DInspectorFields Inspector/ReflectedInspectorFields Inspector/ScriptInspectorFields
     Inspector/Collider2DInspectorFields Inspector/MeshInspectorFields Inspector/TransformPropertyCommand)
@@ -2142,7 +2241,7 @@ add_executable(Physics3DAuthoringAutomationSmoke EXCLUDE_FROM_ALL Physics3DAutho
 foreach(source IN ITEMS
     Automation/AutomationPhysicsService Automation/AutomationWriteService Automation/AutomationRegistry Automation/AutomationTypes
     Automation/AutomationJson Automation/AutomationAdapter Automation/AutomationReadModel Automation/AutomationCommand
-    Automation/AutomationTransaction Automation/AutomationSceneCommands Inspector/ComponentEditorRegistry Inspector/MultiComponentEditor
+    Automation/AutomationTransaction Automation/AutomationSceneCommands Common/Undo Inspector/ComponentEditorRegistry Inspector/MultiComponentEditor
     Inspector/ComponentInspectorFields Inspector/Physics3DInspectorFields Inspector/ReflectedInspectorFields Inspector/ScriptInspectorFields
     Inspector/Collider2DInspectorFields Inspector/MeshInspectorFields Inspector/TransformPropertyCommand)
     target_sources(Physics3DAuthoringAutomationSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Editor/Src/${source}.cpp")
@@ -2291,6 +2390,42 @@ add_custom_command(TARGET SceneAssetSeparationSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:SceneAssetSeparationSmoke>"
     VERBATIM)
 add_dependencies(ailu_test_targets SceneAssetSeparationSmoke)
+# CPU Scene invalidation/ownership checks; native execution writes only to an explicit fresh F-drive task directory.
+add_executable(SceneInvalidationSmoke EXCLUDE_FROM_ALL SceneInvalidationSmoke.cpp)
+ailu_configure_test_target(SceneInvalidationSmoke)
+set_target_properties(SceneInvalidationSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET SceneInvalidationSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:SceneInvalidationSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets SceneInvalidationSmoke)
+# M3.1 durable index proof; real CPU-only persistence, explicitly run with a fresh F-drive artifact root.
+add_executable(AssetPersistedIndexSmoke EXCLUDE_FROM_ALL AssetPersistedIndexSmoke.cpp)
+ailu_configure_test_target(AssetPersistedIndexSmoke)
+set_target_properties(AssetPersistedIndexSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET AssetPersistedIndexSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AssetPersistedIndexSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets AssetPersistedIndexSmoke)
+add_executable(AssetDeferredCreationSmoke EXCLUDE_FROM_ALL AssetDeferredCreationSmoke.cpp)
+ailu_configure_test_target(AssetDeferredCreationSmoke)
+set_target_properties(AssetDeferredCreationSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET AssetDeferredCreationSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AssetDeferredCreationSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets AssetDeferredCreationSmoke)
+add_dependencies(ailu_test_targets BlenderLiveLinkReuseSmoke)
+# M3.2 bounded persistence and owned child-process journal recovery fixtures.
+add_executable(AssetBatchPersistenceSmoke EXCLUDE_FROM_ALL AssetBatchPersistenceSmoke.cpp)
+ailu_configure_test_target(AssetBatchPersistenceSmoke)
+set_target_properties(AssetBatchPersistenceSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET AssetBatchPersistenceSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AssetBatchPersistenceSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets AssetBatchPersistenceSmoke)
 add_custom_target(asset_system_m5_acceptance_targets DEPENDS asset_system_m4_acceptance_targets SceneAssetSeparationSmoke
     Physics3DSerializationSmoke Physics3DSceneSmoke Physics3DRetirementSmoke VfxSceneSmoke GameUIRuntimeSmoke)
 
@@ -2313,6 +2448,7 @@ add_dependencies(ailu_test_targets EditorSceneStreamingSmoke)
 
 # CPU-only native coverage for streaming authoring commands and caller/session runtime requests.
 add_executable(SceneStreamingAutomationSmoke EXCLUDE_FROM_ALL SceneStreamingAutomationSmoke.cpp
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Common/Undo.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationAdapter.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationCommand.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationReadModel.cpp"
@@ -2328,6 +2464,8 @@ add_dependencies(ailu_test_targets SceneStreamingAutomationSmoke)
 
 # CPU-only regression and scale checks for M8 Editor streaming UI virtualization, delta updates, inspector handle safety, and batch bounds.
 add_executable(EditorStreamingUiSmoke EXCLUDE_FROM_ALL EditorStreamingUiSmoke.cpp
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Common/Undo.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditorHelpers.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Common/SceneStreamingAuthoring.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Common/Selection.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/TransformPropertyCommand.cpp"

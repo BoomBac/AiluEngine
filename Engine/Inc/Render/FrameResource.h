@@ -14,6 +14,7 @@
 #include "Texture.h"
 #include "ResourcePool.h"
 #include "RenderFrameTicket.h"
+#include "Render/FrameResourceConstants.h"
 #include <atomic>
 #include <condition_variable>
 #include <thread>
@@ -34,8 +35,8 @@ namespace Ailu::Render
     class FrameResource : public Object, public NonCopyable
     {
     public:
-        FrameResource();
-        ~FrameResource() override;
+        AILU_API FrameResource();
+        AILU_API ~FrameResource() override;
         // Called after the frame-slot fence wait; retires idle CPU/GPU cache owners safely.
         void BeginFrame(u64 frame_index);
         // Owner extraction only, before recording jobs. Concrete versions retire with this existing fenced frame slot.
@@ -56,7 +57,7 @@ namespace Ailu::Render
         GPUBuffer *GetPrimitiveIndexBuffer() const { return _primitive_index_buffer.get(); }
         static AILU_API FrameResource *Active();
         static AILU_API void SetActive(FrameResource *frame_resource);
-        GPUBuffer *GetMaterialBuffer(u64 scene_hash);
+        AILU_API GPUBuffer *GetMaterialBuffer(u64 scene_hash, u32 required_count = 0u);
     private:
         Map<ObjectId, Ref<Object>> _asset_snapshots;
         Vector<ConstantBuffer *> _mat_cbs;
@@ -118,7 +119,7 @@ namespace Ailu::Render
         using TextureHandle = TexturePool::PoolResourceHandle;
         using BufferHandle = BufferPool::PoolResourceHandle;
         inline static constexpr u32 kMaxResourceStaleFrame = 15u;
-        inline static constexpr u32 kFrameResourceSlotCount = RenderConstants::kFrameCount + 1u;
+        inline static constexpr u32 kFrameResourceSlotCount = FrameConstants::kFrameResourceSlotCount;
     public:
         static FrameResourceManager &Get();
         static FrameResourceManager *TryGet();

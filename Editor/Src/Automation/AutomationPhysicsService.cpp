@@ -1,5 +1,7 @@
+#include "Physics/2D/Physics2DComponents.h"
+#include "Physics/3D/Physics3DCharacterTypes.h"
 #include "Automation/AutomationPhysicsService.h"
-#include "Assets/AssetDocument.h"
+#include "Assets/Documents/SceneDocuments.h"
 #include "Automation/AutomationReadModel.h"
 #include "Automation/AutomationTransaction.h"
 #include "Physics/2D/Physics2DSystem.h"
@@ -7,6 +9,12 @@
 #include "Physics/3D/Physics3DSystem.h"
 #include "Render/Mesh.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Quaternion.h"
+#include "Framework/Math/Guid.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Scene/Components/Physics3DComponents.h"
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>

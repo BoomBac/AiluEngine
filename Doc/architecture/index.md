@@ -15,6 +15,7 @@ UI 设计语言文档保存当前采纳的设计约束；其中明确区分规�
 | Object instance identity | [object-identity.md](object-identity.md) | ObjectId, Object, ObjectRegister |
 | Native SDK consumption | `native-sdk.md` | external consumer, AssetSystem runtime resources, LayerStack, diagnostics |
 | Product/build identity | `build-identity.md` | CMake component resources, `BuildIdentity`, project provenance |
+| C++ compilation boundaries | [cpp-build-boundaries.md](cpp-build-boundaries.md) | RHI implementation ownership, public includes, Lua implementation, PCH and module scanning |
 | Math library | `math-library.md` | `AiluMath`, `Engine/*/Framework/Math` |
 | Physics3D | `physics3d.md` | `Physics3DRuntime`, `Physics3DWorld`, `Physics3DSystem` |
 | Plugin foundation | `plugin-system.md` | `DynamicLibrary`, `PluginApi`, standalone plugin smoke tests |

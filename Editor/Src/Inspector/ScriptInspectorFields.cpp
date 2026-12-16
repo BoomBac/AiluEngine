@@ -1,4 +1,6 @@
 #include "Inspector/ComponentInspectorFields.h"
+#include "Scene/Components/ScriptComponents.h"
+#include "Framework/Math/Guid.h"
 #include "Assets/ScriptAsset.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Animation/Clip.h"

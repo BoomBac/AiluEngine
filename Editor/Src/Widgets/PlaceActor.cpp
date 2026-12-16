@@ -1,5 +1,7 @@
+#include "Framework/Common/Log.h"
 #include "Widgets/PlaceActor.h"
 #include "Inspector/ComponentEditorHelpers.h"
+#include "UI/Style/UITheme.h"
 #include "Common/EditorIconButton.h"
 #include "Assets/AssetDatabase.h"
 #include "Framework/Common/Input.h"

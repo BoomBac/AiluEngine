@@ -7,7 +7,7 @@
 #include "Framework/Core/String.h"
 #include "Framework/Math/ALMath.hpp"
 #include "Framework/Math/Guid.h"
-#include "Scene/Entity.h"
+#include "Scene/EntityTypes.h"
 
 #include <filesystem>
 #include <functional>

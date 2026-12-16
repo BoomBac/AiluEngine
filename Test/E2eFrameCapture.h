@@ -1,6 +1,7 @@
 #pragma once
 #include "BenchmarkGpuQueries.h"
 #include "Framework/Common/Application.h"
+#include "Framework/Common/Window.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/JobSystem.h"
 #include "RHI/DX12/D3DContext.h"
@@ -8,6 +9,7 @@
 #include "Render/CommandBuffer.h"
 #include "Render/ImageCapture/ImageCaptureService.h"
 #include "Render/RenderPipeline.h"
+#include "Render/Renderer.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/RenderingStates.h"
 #include "Scene/Scene.h"

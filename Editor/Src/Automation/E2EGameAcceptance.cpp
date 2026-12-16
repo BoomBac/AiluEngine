@@ -1,4 +1,7 @@
+#include "Framework/Common/Log.h"
+#include <chrono>
 #include "Framework/Core/FnvHash.h"
+#include "Assets/AssetDatabase.h"
 #include "Automation/E2EGameAcceptance.h"
 
 #include "Automation/AutomationJson.h"
@@ -8,7 +11,11 @@
 #include "Framework/Common/AssetSystem.h"
 #include "Physics/2D/Physics2DComponents.h"
 #include "Render/2D/Sprite.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Guid.h"
+#include "Scene/Components/ScriptComponents.h"
+#include "Scene/Components/SpriteComponents.h"
 #include "Scene/Scene.h"
 
 #include <algorithm>

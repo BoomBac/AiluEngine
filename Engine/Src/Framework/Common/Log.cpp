@@ -1,8 +1,11 @@
 #include "Framework/Common/Log.h"
+#include "Framework/Common/LogAppender.h"
+#include "Framework/Common/StringConversion.h"
+#include "Framework/Common/ThreadName.h"
+#include <iostream>
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/ThreadPool.h"
 #include "Framework/Common/TimeMgr.h"
-#include "Framework/Common/Utils.h"
 #include "Framework/Core/StringEncoding.h"
 #include "pch.h"
 
@@ -62,6 +65,23 @@ namespace Ailu
     }
 
 #pragma region LogMessage
+    String LogMessage::LogLevelToString(ELogLevel level)
+    {
+            switch (level)
+            {
+                case ELogLevel::kInfo:
+                    return "INFO";
+                case ELogLevel::kWarning:
+                    return "WARNING";
+                case ELogLevel::kError:
+                    return "ERROR";
+                case ELogLevel::kFatal:
+                    return "FATAL";
+                default:
+                    return "UNKNOWN";
+            }
+        }
+
     LogMessage::LogMessage(ELogLevel level, const std::wstring &message, const std::string &file, int line,
                            const std::string &function, ELogModule module)
         : _level(level), _message(WideLogMessageToUtf8(message)), _file(file), _line(line), _function(function), _module(module),
@@ -217,6 +237,42 @@ namespace Ailu
     {
         return _output_mark.load(std::memory_order_relaxed);
     }
+    std::string LogMgr::FormatMessageImpl(std::string_view msg, std::format_args args)
+    {
+        return std::vformat(msg, args);
+    }
+
+    void LogMgr::LogFormattedMessageImpl(ELogModule module, ELogLevel level, const std::source_location &loc, const std::string &func_name,
+                                         const std::string &message)
+    {
+        LogMsgImpl(LogMessage(level, message, loc.file_name(), loc.line(), func_name, module));
+    }
+
+    void LogMgr::LogFormatErrorImpl(ELogModule module, ELogLevel level, const std::source_location &loc, const std::string &func_name,
+                                    const std::string &msg, const std::format_error &error)
+    {
+        LogMsgImpl(LogMessage(level, std::string("[format error: ") + error.what() + "] " + msg,
+                              loc.file_name(), loc.line(), func_name, module));
+    }
+
+    std::wstring LogMgr::FormatMessageImpl(std::wstring_view msg, std::wformat_args args)
+    {
+        return std::vformat(msg, args);
+    }
+
+    void LogMgr::LogFormattedMessageImpl(ELogModule module, ELogLevel level, const std::source_location &loc, const std::string &func_name,
+                                         const std::wstring &message)
+    {
+        LogMsgImpl(LogMessage(level, message, loc.file_name(), loc.line(), func_name, module));
+    }
+
+    void LogMgr::LogFormatErrorImpl(ELogModule module, ELogLevel level, const std::source_location &loc, const std::string &func_name,
+                                    const std::wstring &msg, const std::format_error &error)
+    {
+        LogMsgImpl(LogMessage(level, L"[format error: " + ToWChar(error.what()) + L"] " + msg,
+                              loc.file_name(), loc.line(), func_name, module));
+    }
+
     void LogMgr::LogMsgImpl(const LogMessage &msg)
     {
         if (s_is_dispatching_log)

@@ -4,7 +4,7 @@ import tempfile
 from array import array
 import numpy as np
 
-from . import coordinate, identity, protocol
+from . import coordinate, diagnostics, identity, protocol
 
 _mesh_revision = {}
 _mesh_geometry_state = {}
@@ -18,15 +18,25 @@ def IsMeshSource(obj):
     return obj.type in {"MESH", "CURVE", "SURFACE", "FONT", "META"}
 
 
-def DirectMeshObjects(context, depsgraph):
+def DirectMeshObjects(context, depsgraph, max_objects=None, max_instances=None):
     # Blender exposes some converted Curve/Geometry Nodes mesh components as self instances. Do not draw them twice.
     self_instances = set()
-    for instance in depsgraph.object_instances:
+    for count, instance in enumerate(depsgraph.object_instances, 1):
+        if max_instances is not None and count > max_instances:
+            raise ValueError("analysis_too_large: evaluated instance scan exceeds bounded budget")
         if instance.is_instance and instance.object.type == "MESH" and instance.parent is not None:
             source = instance.object.original
             if source.type != "MESH" and instance.parent.original == source:
                 self_instances.add(source)
-    return {obj for obj in context.scene.objects if IsMeshSource(obj) and obj not in self_instances}
+                if max_objects is not None and len(self_instances) > max_objects:
+                    raise ValueError("analysis_too_large: converted source count exceeds bounded budget")
+    result = set()
+    for obj in context.scene.objects:
+        if IsMeshSource(obj) and obj not in self_instances:
+            result.add(obj)
+            if max_objects is not None and len(result) > max_objects:
+                raise ValueError("analysis_too_large: direct mesh count exceeds bounded budget")
+    return result
 
 
 def _temp_dir():
@@ -36,14 +46,17 @@ def _temp_dir():
     return _session_temp_dir
 
 
+@diagnostics.Timed("mesh_encode")
 def encode_mesh(obj, depsgraph, mesh_override=None, guid_override=None):
     import bpy
     from . import material_bake
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    evaluated = obj.evaluated_get(depsgraph) if mesh_override is None else None
-    baked = mesh_override is None and material_bake.object_needs_bake(obj)
-    mesh = (mesh_override if mesh_override is not None else material_bake.prepared_mesh(obj, depsgraph).copy()
-            if baked else evaluated.to_mesh(preserve_all_data_layers=True, depsgraph=depsgraph))
+    with diagnostics.Measure("depsgraph_acquire"):
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+    with diagnostics.Measure("mesh_evaluation", obj.name_full):
+        evaluated = obj.evaluated_get(depsgraph) if mesh_override is None else None
+        baked = mesh_override is None and material_bake.object_needs_bake(obj)
+        mesh = (mesh_override if mesh_override is not None else material_bake.prepared_mesh(obj, depsgraph).copy()
+                if baked else evaluated.to_mesh(preserve_all_data_layers=True, depsgraph=depsgraph))
     try:
         mesh.calc_loop_triangles()
         uv_layer = mesh.uv_layers.active
@@ -61,6 +74,8 @@ def encode_mesh(obj, depsgraph, mesh_override=None, guid_override=None):
         if not triangle_vertex_count:
             return None
         vertex_count = len(mesh.loops)
+        diagnostics.Count("mesh_loop_vertices", vertex_count)
+        diagnostics.Count("mesh_triangles", len(mesh.loop_triangles))
         triangle_loops = np.empty(triangle_vertex_count, dtype=np.int32)
         mesh.loop_triangles.foreach_get("loops", triangle_loops)
         loop_vertices = np.empty(len(mesh.loops), dtype=np.int32)
@@ -229,10 +244,10 @@ def MergeEncodedMeshes(entries, guid_override):
     return b"".join(chunks)
 
 
-def send_mesh(obj, depsgraph, link, prototype=False):
+def send_mesh(obj, depsgraph, link, prototype=False, encoded_payload=None):
     encode_start = time.perf_counter()
     guid = identity.get_guid(obj)
-    payload = encode_mesh(obj, depsgraph)
+    payload = encode_mesh(obj, depsgraph) if encoded_payload is None else encoded_payload
     _mesh_geometry_state[guid] = payload is not None
     encode_ms = (time.perf_counter() - encode_start) * 1000.0
     if payload is None:

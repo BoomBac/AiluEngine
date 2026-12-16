@@ -1,4 +1,7 @@
+#include "Common/EditorTaskService.h"
 #include "Widgets/EditorLayer.h"
+#include "UI/Style/UITheme.h"
+#include "Assets/AssetEditor.h"
 #include "Widgets/EditorDebugImGuiPanels.h"
 #include "EditorWidgetCache.h"
 #include <cstdlib>
@@ -9,16 +12,20 @@
 #include "Common/EditorStyle.h"
 #include "Common/EditorIconButton.h"
 #include "EditorApp.h"
+#include "Framework/Common/Window.h"
 #include "Framework/Common/EngineConfig.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
+#include "Framework/Common/ThreadPool.h"
 #include "Render/Features/VolumetricClouds.h"
 #include "Render/Features/RayTraceGI.h"
 #include "Render/Features/VolumetricFog.h"
 #include "Render/Gizmo.h"
 #include "Render/GraphicsContext.h"
 #include "Render/GpuResource.h"
+#include "Render/Camera.h"
+#include "Render/Texture.h"
 #include "Render/ShaderInterop.h"
 #include "Render/RenderingData.h"
 #include "UI/TextRenderer.h"
@@ -32,7 +39,13 @@
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/MemoryDebugService.h"
 #include "Render/RenderPipeline.h"
+#include "Render/Renderer.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Quaternion.h"
+#include "Framework/Math/Color.h"
+#include "Scene/Components/CameraComponents.h"
 
 #include "UI/Basic.h"
 #include "UI/Container.h"
@@ -49,6 +62,7 @@
 #include "Widgets/EditorPreferencesWindow.h"
 #include "Widgets/BuildWindow.h"
 #include "Widgets/SceneStreamingWindow.h"
+#include "Widgets/BlenderLinkWindow.h"
 #include "Widgets/SceneSettingsWindow.h"
 #include "Widgets/PlaceActor.h"
 #include "Editors/ProjectSettingsEditor.h"
@@ -771,6 +785,14 @@ namespace Ailu
                         !DockManager::Get().HasDock("Ailu.SceneStreamingWindow"))
                         DockManager::Get().AddDock(MakeRef<SceneStreamingWindow>());
                 }});
+                Vector<UI::MenuEntry> plugin_entries;
+                plugin_entries.push_back({"BlenderLink", []()
+                {
+                    if (!DockManager::Get().ActivateDock("Ailu::Editor::BlenderLinkWindow") &&
+                        !DockManager::Get().HasDock("Ailu.BlenderLinkWindow"))
+                        DockManager::Get().AddDock(MakeRef<BlenderLinkWindow>());
+                }});
+                window_entries.push_back({"Plugins", {}, false, std::move(plugin_entries)});
                 window_entries.push_back({"Asset Doctor", []() { DockManager::Get().EnsureDockVisible("Ailu::Editor::AssetDoctorWindow"); }});
                 window_entries.push_back({"Graphics Analyzer", []()
                 {

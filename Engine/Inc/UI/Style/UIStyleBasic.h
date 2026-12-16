@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Framework/Math/ALMath.hpp"
+#include "Framework/Core/String.h"
 #include "Objects/Serialize.h"
 #include "UI/UISlot.h"
 #include "generated/UIStyleBasic.gen.h"
@@ -13,6 +14,8 @@ namespace Ailu
     };
     namespace UI
     {
+        using UIStyleId = String;
+
         AENUM()
         enum class EUIBrushType: i32
         {

@@ -4,17 +4,21 @@
 
 #ifndef AILU_TYPE_H
 #define AILU_TYPE_H
-#include "Framework/Common/NonCopyable.h"
 #include "Framework/Core/Containers/Vector.h"
-#include "Framework/Core/Containers/Queue.h"
+#include "Framework/Core/Containers/Map.h"
 #include "Framework/Math/Vector.hpp"
 #include "Framework/Math/Color.h"
 #include "Object.h"
+#include "PropertyObserverHandle.h"
 #include "ReflectTemplate.h"
+#include <algorithm>
 #include <any>
+#include <cstring>
 #include <functional>
 #include <set>
-#include <tuple>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include "generated/Type.gen.h"
@@ -67,63 +71,14 @@ namespace Ailu
     {
         HashMap<String, std::variant<String, i32, f32, bool>> _values;
 
-        void Set(const String &key, String &value)
-        {
-            if (_values.contains(key) && std::holds_alternative<String>(_values[key]))
-            {
-                _values[key] = value;
-                return;
-            }
-            _values[key] = value;
-        }
-        void Set(const String &key, i32 value)
-        {
-            if (_values.contains(key) && std::holds_alternative<i32>(_values[key]))
-            {
-                _values[key] = value;
-                return;
-            }
-            _values[key] = value;
-        }
-        void Set(const String &key, f32 value)
-        {
-            if (_values.contains(key) && std::holds_alternative<f32>(_values[key]))
-            {
-                _values[key] = value;
-                return;
-            }
-            _values[key] = value;
-        }
-        void Set(const String &key, bool value)
-        {
-            if (_values.contains(key) && std::holds_alternative<bool>(_values[key]))
-            {
-                _values[key] = value;
-                return;
-            }
-            _values[key] = value;
-        }
-
-        String GetString(const String &key, const String &default_value = "") const
-        {
-            auto it = _values.find(key);
-            return it != _values.end() && std::holds_alternative<String>(it->second) ? std::get<String>(it->second) : default_value;
-        }
-        int GetInt(const String &key, i32 default_value = 0) const
-        {
-            auto it = _values.find(key);
-            return it != _values.end() && std::holds_alternative<i32>(it->second) ? std::get<i32>(it->second) : default_value;
-        }
-        float GetFloat(const String &key, f32 default_value = 0.f) const
-        {
-            auto it = _values.find(key);
-            return it != _values.end() && std::holds_alternative<f32>(it->second) ? std::get<f32>(it->second) : default_value;
-        }
-        bool GetBool(const String &key, bool default_value = false) const
-        {
-            auto it = _values.find(key);
-            return it != _values.end() && std::holds_alternative<bool>(it->second) ? std::get<bool>(it->second) : default_value;
-        }
+        void Set(const String &key, String &value);
+        void Set(const String &key, i32 value);
+        void Set(const String &key, f32 value);
+        void Set(const String &key, bool value);
+        String GetString(const String &key, const String &default_value = "") const;
+        int GetInt(const String &key, i32 default_value = 0) const;
+        float GetFloat(const String &key, f32 default_value = 0.f) const;
+        bool GetBool(const String &key, bool default_value = false) const;
     };
     class Type;
 
@@ -176,26 +131,6 @@ namespace Ailu
 
     class PropertyInfo;
     class Object;
-    class AILU_API PropertyObserverHandle : public NonCopyable
-    {
-    public:
-        PropertyObserverHandle() : _prop(nullptr), _inst(nullptr), _id(0u) {}
-        PropertyObserverHandle(PropertyInfo* prop, void* inst, u64 id)
-            : _prop(prop), _inst(inst), _id(id) {}
-
-        ~PropertyObserverHandle();
-        PropertyObserverHandle(PropertyObserverHandle&& other) noexcept
-            : _prop(std::exchange(other._prop, nullptr)),
-            _inst(std::exchange(other._inst, nullptr)),
-            _id(std::exchange(other._id, 0u))
-        {}
-
-    private:
-        PropertyInfo* _prop;
-        void* _inst;
-        u64 _id;
-    };
-
     class AILU_API PropertyInfo : public MemberInfo
     {
     public:
@@ -250,20 +185,8 @@ namespace Ailu
                     Notify(reinterpret_cast<void*>(instance), source);
             }
         }
-        PropertyObserverHandle AddObserver(void* instance, Observer cb)
-        {
-            const u64 observer_id = _next_observer_id++;
-            _observers.emplace_back(instance, observer_id, std::move(cb));
-            return PropertyObserverHandle{this, instance, observer_id};
-        }
-
-        void RemoveObserver(void* instance, u64 observer_id)
-        {
-            std::erase_if(_observers, [instance, observer_id](const auto &entry)
-            {
-                return entry._instance == instance && entry._id == observer_id;
-            });
-        }
+        PropertyObserverHandle AddObserver(void *instance, Observer cb);
+        void RemoveObserver(void *instance, u64 observer_id);
         void NotifyObject(Object *obj, EPropertyChangeSource source = EPropertyChangeSource::kDefault) const;
     public:
         SerializeFunc _serialize_fn = nullptr;
@@ -341,42 +264,8 @@ namespace Ailu
         SerializeFunc _serialize_fn = nullptr;
         DeserializeFunc _deserialize_fn = nullptr;
         Meta _meta;
-        static PropertyInfo BuildProperty(MemberBuilder &b)
-        {
-            PropertyInfo p;
-            p._member_type = EMemberType::kProperty;
-            p._name = b._name;
-            p._offset = b._offset;
-            p._flags |= b._is_const ? EMemberFlags::kConst : 0u;
-            p._flags |= b._is_static ? EMemberFlags::kStatic : 0u;
-            p._flags |= b._is_public ? EMemberFlags::kPublic : 0u;
-            p._flags |= b._is_pointer ? EMemberFlags::kPointer : 0u;
-            p._flags |= b._is_ref ? EMemberFlags::kRef : 0u;
-            const bool is_template = b._is_template || b._type_name.find('<') != String::npos;
-            p._flags |= is_template ? EMemberFlags::kTemplate : 0u;
-            p._meta = b._meta;
-
-            p._serialize_fn = b._serialize_fn;
-            p._deserialize_fn = b._deserialize_fn;
-            p._type_name = b._type_name;
-            p._template_info = TemplateParamInfo::Parse(b._type_name);
-            return p;
-        }
-        static FunctionInfo BuildFunction(MemberBuilder &b)
-        {
-            FunctionInfo f;
-            f._member_type = EMemberType::kFunction;
-            f._name = b._name;
-            f._offset = b._offset;
-            f._flags |= b._is_const ? EMemberFlags::kConst : 0u;
-            f._flags |= b._is_static ? EMemberFlags::kStatic : 0u;
-            f._flags |= b._is_public ? EMemberFlags::kPublic : 0u;
-            f._meta = b._meta;
-            f._ret_type_name = b._ret_type_name;
-            f._ret_template_info = TemplateParamInfo::Parse(b._ret_type_name);
-            f._mf_ptr = b._member_ptr;
-            return f;
-        }
+        static PropertyInfo BuildProperty(MemberBuilder &b);
+        static FunctionInfo BuildFunction(MemberBuilder &b);
     };
 
     //class AILU_API MemberInfo
@@ -566,9 +455,8 @@ namespace Ailu
         static void InitBaseTypeInfo();
 
     private:
-        inline static Map<String,Type *> s_global_types;
-        inline static HashMap<String, RegisterFunc> s_global_register;
-        inline static bool s_is_base_type_init = false;
+        struct RegistryState;
+        static RegistryState &GetRegistryState();
         SerializeFunc _serialize_fn;
         DeserializeFunc _deserialize_fn;
 
@@ -616,10 +504,7 @@ namespace Ailu
     class AILU_API ClassTypeRegister
     {
     public:
-        ClassTypeRegister(Type::RegisterFunc func, const String &name)
-        {
-            Type::s_global_register[name] = func;
-        }
+        ClassTypeRegister(Type::RegisterFunc func, const String &name);
     };
 
 
@@ -659,26 +544,14 @@ namespace Ailu
         template<class E>
         const String &GetNameByEnum(E enum_value) const
         {
-            u32 index = static_cast<u32>(enum_value);
-            if (_enum_to_str_lut.contains(index))
-            {
-                return _enum_to_str_lut.at(index)->first;
-            }
-            return kErrorEnumValue;
+            return GetNameByIndex(static_cast<u32>(enum_value));
         }
-        const String &GetNameByIndex(u32 index) const
-        {
-            if (_enum_to_str_lut.contains(index))
-            {
-                return _enum_to_str_lut.at(index)->first;
-            }
-            return kErrorEnumValue;
-        }
+        const String &GetNameByIndex(u32 index) const;
 
     private:
-        inline static Map<String, Enum *> s_global_enums;
-        inline static Queue<RegisterFunc> s_registers;
-        inline static String kErrorEnumValue = "ErrorEnumValue";
+        struct RegistryState;
+        static RegistryState &GetRegistryState();
+        static const String &GetErrorEnumValue();
 
     private:
         Map<String, u32> _str_to_enum_lut;
@@ -695,10 +568,7 @@ namespace Ailu
     class AILU_API EnumTypeRegister
     {
     public:
-        EnumTypeRegister(Enum::RegisterFunc fn)
-        {
-            Enum::s_registers.push(fn);
-        }
+        EnumTypeRegister(Enum::RegisterFunc fn);
     };
 }// namespace Ailu
 

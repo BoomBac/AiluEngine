@@ -1,6 +1,15 @@
 #pragma once
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Geometry.h"
+#include "Framework/Math/Guid.h"
 
 #include "AnimationRuntimeFixture.h"
+#include "Render/Mesh.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetEditor.h"
+#include "Assets/AssetRegistry.h"
 #include "Automation/AutomationAdapter.h"
 #include "Automation/AutomationCommand.h"
 #include "Automation/AutomationReadModel.h"
@@ -8,7 +17,7 @@
 #include "Automation/AutomationTransaction.h"
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Render/Material.h"
-#include "Assets/AssetDocument.h"
+#include "Assets/Documents/SceneDocuments.h"
 
 namespace Ailu::Tests::AnimationMeshBindingFixture
 {

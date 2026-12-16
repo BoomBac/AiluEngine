@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __SCRIPTSPRITERENDERER_GEN_H__
 //Struct ScriptSpriteRenderer begin...........................
-#define SCRIPTSPRITERENDERER_GEN_H_19_GENERATED_BODY \
+#define SCRIPTSPRITERENDERER_GEN_H_20_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ScriptSpriteRenderer_Type();\
                                 static const Type* GetPrivateStaticClass();\

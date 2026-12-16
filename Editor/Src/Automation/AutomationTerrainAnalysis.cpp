@@ -1,6 +1,6 @@
+#include "Framework/Common/StringUtils.h"
 #include "Automation/AutomationTerrainAnalysis.h"
 #include "Automation/AutomationJson.h"
-#include "Framework/Common/Utils.h"
 #include "Assets/AssetStorage.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Render/ImageCapture/PngCaptureEncoder.h"

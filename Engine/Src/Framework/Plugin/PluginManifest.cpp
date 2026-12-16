@@ -1,3 +1,4 @@
+#include "Framework/Common/StringConversion.h"
 #include "Framework/Plugin/PluginManifest.h"
 #include "Framework/Common/Log.h"
 #include "Ext/rapidjson/inc/document.h"

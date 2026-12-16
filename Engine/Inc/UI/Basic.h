@@ -3,8 +3,7 @@
 #include "UIElement.h"
 #include "Assets/AssetResidency.h"
 #include "UI/Style/UIStyles.h"
-#include "UI/Style/UITheme.h"
-#include "Render/Font.h"
+#include "Render/TextLayoutTypes.h"
 #include "generated/Basic.gen.h"
 namespace Ailu
 {

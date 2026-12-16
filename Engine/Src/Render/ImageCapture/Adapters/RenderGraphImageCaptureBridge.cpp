@@ -1,7 +1,10 @@
+#include "Framework/Common/Log.h"
 #include "Render/ImageCapture/Adapters/RenderGraphImageCaptureBridge.h"
 
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
+#include "Render/Camera.h"
+#include "Render/RenderingData.h"
 
 #include <mutex>
 #include <unordered_map>
@@ -45,7 +48,7 @@ bool MatchesPass(const RenderGraphCaptureSelector &selector, const RDG::RenderGr
 
 bool TryCapturePassResource(ImageCaptureSessionId session_id, RDG::RenderGraph &graph,
                             const RDG::CompiledRenderPass &compiled_pass, u32 resource_index, bool is_input,
-                            CommandBuffer &cmd, u64 source_frame_id)
+                            CommandBuffer &cmd, u64 source_frame_id, const RenderViewContext *view)
 {
     if (compiled_pass._pass == nullptr)
     {
@@ -70,6 +73,25 @@ bool TryCapturePassResource(ImageCaptureSessionId session_id, RDG::RenderGraph &
     }
 
     ImageCaptureTextureDesc texture_desc;
+    if (view != nullptr && view->_camera != nullptr)
+    {
+        auto &state = texture_desc._view_state.emplace();
+        const auto &camera = *view->_camera;
+        state._view_id = view->_view_id;
+        state._camera_id = camera.RuntimeId();
+        const auto &position = camera.Position();
+        state._position = {position.x, position.y, position.z};
+        for (u32 row = 0u; row < 4u; ++row)
+        {
+            for (u32 column = 0u; column < 4u; ++column)
+            {
+                const u32 index = row * 4u + column;
+                state._vp_stable[index] = camera.GetViewProjNoJitter()[row][column];
+                state._vp_render[index] = camera.GetViewProjJittered()[row][column];
+                state._projection_stable[index] = camera.GetProjNoJitter()[row][column];
+            }
+        }
+    }
     texture_desc._all_sub_resources = record._access._all_sub_resources;
     texture_desc._mip_level = record._access._mip_level;
     texture_desc._mip_count = record._access._mip_count;
@@ -109,16 +131,16 @@ bool TryCapturePassResource(ImageCaptureSessionId session_id, RDG::RenderGraph &
 
 bool RenderGraphImageCaptureBridge::TryCapturePassInput(ImageCaptureSessionId session_id, RDG::RenderGraph &graph,
                                                         const RDG::CompiledRenderPass &compiled_pass, u32 input_index,
-                                                        CommandBuffer &cmd, u64 source_frame_id)
+                                                        CommandBuffer &cmd, u64 source_frame_id, const RenderViewContext *view)
 {
-    return TryCapturePassResource(session_id, graph, compiled_pass, input_index, true, cmd, source_frame_id);
+    return TryCapturePassResource(session_id, graph, compiled_pass, input_index, true, cmd, source_frame_id, view);
 }
 
 bool RenderGraphImageCaptureBridge::TryCapturePassOutput(ImageCaptureSessionId session_id, RDG::RenderGraph &graph,
                                                          const RDG::CompiledRenderPass &compiled_pass, u32 output_index,
-                                                         CommandBuffer &cmd, u64 source_frame_id)
+                                                         CommandBuffer &cmd, u64 source_frame_id, const RenderViewContext *view)
 {
-    return TryCapturePassResource(session_id, graph, compiled_pass, output_index, false, cmd, source_frame_id);
+    return TryCapturePassResource(session_id, graph, compiled_pass, output_index, false, cmd, source_frame_id, view);
 }
 
 void RenderGraphImageCaptureBridge::SetSelector(ImageCaptureSessionId session_id, RenderGraphCaptureSelector selector)
@@ -137,7 +159,7 @@ void RenderGraphImageCaptureBridge::RemoveSelector(ImageCaptureSessionId session
 
 void RenderGraphImageCaptureBridge::TryCaptureActivePassInputs(RDG::RenderGraph &graph,
                                                                const RDG::CompiledRenderPass &compiled_pass,
-                                                               CommandBuffer &cmd, u64 view_id, u64 source_frame_id)
+                                                               CommandBuffer &cmd, u64 view_id, u64 source_frame_id, const RenderViewContext *view)
 {
     if (compiled_pass._pass == nullptr)
         return;
@@ -170,7 +192,7 @@ void RenderGraphImageCaptureBridge::TryCaptureActivePassInputs(RDG::RenderGraph 
             RemoveSelector(session_id);
             continue;
         }
-        TryCapturePassInput(session_id, graph, compiled_pass, selector._input_access_index, cmd, source_frame_id);
+        TryCapturePassInput(session_id, graph, compiled_pass, selector._input_access_index, cmd, source_frame_id, view);
         const auto status = ImageCaptureService::GetStatus(session_id);
         if (status._state == EImageCaptureState::kCompleted || status._state == EImageCaptureState::kFailed ||
             status._state == EImageCaptureState::kCancelled)
@@ -180,7 +202,7 @@ void RenderGraphImageCaptureBridge::TryCaptureActivePassInputs(RDG::RenderGraph 
 
 void RenderGraphImageCaptureBridge::TryCaptureActivePassOutputs(RDG::RenderGraph &graph,
                                                                 const RDG::CompiledRenderPass &compiled_pass,
-                                                                CommandBuffer &cmd, u64 view_id, u64 source_frame_id)
+                                                                CommandBuffer &cmd, u64 view_id, u64 source_frame_id, const RenderViewContext *view)
 {
     if (compiled_pass._pass == nullptr)
         return;
@@ -256,7 +278,7 @@ void RenderGraphImageCaptureBridge::TryCaptureActivePassOutputs(RDG::RenderGraph
         // while recording CopyTextureRegion.
         Vector<RenderTexture *> no_render_targets;
         cmd.SetRenderTargets(no_render_targets, nullptr);
-        TryCapturePassOutput(session_id, graph, compiled_pass, selector._input_access_index, cmd, source_frame_id);
+        TryCapturePassOutput(session_id, graph, compiled_pass, selector._input_access_index, cmd, source_frame_id, view);
         const auto status = ImageCaptureService::GetStatus(session_id);
         if (status._state == EImageCaptureState::kCompleted || status._state == EImageCaptureState::kFailed ||
             status._state == EImageCaptureState::kCancelled)

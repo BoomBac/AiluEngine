@@ -7,6 +7,7 @@
 #include <unordered_map>
 
 #include "Render/RenderConstants.h"
+#include "Render/PipelineState.h"
 #include "Render/Shader.h"
 #include "Render/PsoCompiler.h"
 #include "Render/ShaderArtifact.h"

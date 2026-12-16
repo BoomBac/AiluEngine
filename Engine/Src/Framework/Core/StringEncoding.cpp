@@ -1,4 +1,3 @@
-#include "pch.h"
 #include "Framework/Core/StringEncoding.h"
 
 #include <Windows.h>
@@ -30,7 +29,7 @@ namespace Ailu
 
         if (utf8.empty())
             return true;
-        if (utf8.size() > static_cast<size_t>(std::numeric_limits<int>::max()))
+        if (utf8.size() > static_cast<size_t>((std::numeric_limits<int>::max)()))
         {
             SetConversionError(out_error, EStringConversionError::kInputTooLarge);
             return false;
@@ -67,7 +66,7 @@ namespace Ailu
 
         if (wide.empty())
             return true;
-        if (wide.size() > static_cast<size_t>(std::numeric_limits<int>::max()))
+        if (wide.size() > static_cast<size_t>((std::numeric_limits<int>::max)()))
         {
             SetConversionError(out_error, EStringConversionError::kInputTooLarge);
             return false;

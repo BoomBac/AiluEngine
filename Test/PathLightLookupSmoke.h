@@ -1,4 +1,7 @@
+#include "Render/Texture.h"
 #pragma once
+#include "Render/Material.h"
+#include "Render/Mesh.h"
 
 #include "Render/RayTracing/SceneRayTracingProxy.h"
 
@@ -6,7 +9,7 @@
 static bool RunPathLightLookupSmoke(const WString &output)
 {
     auto scene = MakeRef<Scene>("PathLightLookupTemporary");
-    auto mesh = MakeRef<Mesh>("SparseEmissiveTriangles");
+    auto mesh = MakeRef<Ailu::Render::Mesh>("SparseEmissiveTriangles");
     mesh->SetVertices({{-1.f, -1.f, 0.f}, {-1.f, 1.f, 0.f}, {0.f, 1.f, 0.f},
                        {0.f, -1.f, 0.f}, {0.f, 1.f, 0.f}, {1.f, 1.f, 0.f}});
     mesh->SetNormals(HeapVector<Vector3f, EMemoryTag::kResource>(6u, Vector3f(0.f, 0.f, -1.f)));
@@ -16,7 +19,7 @@ static bool RunPathLightLookupSmoke(const WString &output)
     mesh->AddSubmesh({0u, 1u, 2u, 3u, 4u, 5u});
     mesh->SetBounds(Vector<AABB>(2u, AABB(Vector3f(-1.f, -1.f, -.01f), Vector3f(1.f, 1.f, .01f))));
     mesh->Apply();
-    auto material = Material::CreateStandard("SparseEmission");
+    auto material = Ailu::Render::Material::CreateStandard("SparseEmission");
     material->SetVector("_EmissionValue", Vector4f(.8f, .4f, .2f, 1.f));
     auto texture = Texture2D::Create(2u, 1u, ETextureFormat::kRGBA32);
     Vector<u8> pixels{0u, 0u, 0u, 255u, 255u, 255u, 255u, 255u};

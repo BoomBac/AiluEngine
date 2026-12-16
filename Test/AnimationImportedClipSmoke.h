@@ -1,6 +1,9 @@
 #pragma once
+#include "Framework/Math/Guid.h"
 
 #include "Animation/Clip.h"
+#include "Framework/Interface/ImportSettings.h"
+#include "Assets/AssetDatabase.h"
 #include "Animation/SkeletonAsset.h"
 #include "Assets/AnimationClipArtifact.h"
 #include "Assets/AssetEditor.h"
@@ -10,6 +13,7 @@
 #include "Framework/Common/AssetSystem.h"
 #include "Framework/Parser/FbxParser.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/AnimationComponents.h"
 
 #include <algorithm>
 #include <cmath>

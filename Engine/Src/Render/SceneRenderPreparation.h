@@ -7,7 +7,7 @@
 #include "Render/ShaderInterop.h"
 #include "Render/ShaderFeatureInterop.h"
 #include "Render/StaticDiffuseProbeSystem.h"
-#include "Scene/Entity.h"
+#include "Scene/EntityTypes.h"
 
 namespace Ailu::Render
 {

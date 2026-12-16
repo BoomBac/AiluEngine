@@ -2,7 +2,10 @@
 
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Inspector/ComponentEditorRegistry.h"
-#include "Scene/Component.h"
+#include "Scene/Components/EnvironmentComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Guid.h"
+#include "Framework/Math/Color.h"
 #include "UI/Basic.h"
 #include "UI/ColorPicker.h"
 #include "UI/Container.h"

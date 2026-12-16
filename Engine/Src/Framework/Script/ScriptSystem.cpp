@@ -1,5 +1,9 @@
-#include "Framework/Common/Utils.h"
+#include <optional>
+#include <algorithm>
+#include "Framework/Common/StringUtils.h"
+#include "Framework/Common/Allocator.hpp"
 #include "Framework/Script/ScriptSystem.h"
+#include "ScriptSystemImpl.h"
 #include "Framework/Math/MatrixMath.h"
 #include "Framework/Math/Transform.h"
 #include "Physics/2D/Physics2D.h"
@@ -8,6 +12,7 @@
 
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Application.h"
+#include "Input/InputSystem.h"
 #include "Framework/Common/Path.h"
 #include "Framework/Core/StringEncoding.h"
 #include "Framework/Common/FileManager.h"
@@ -17,7 +22,7 @@
 #include "Framework/Common/TimeMgr.h"
 #include "Assets/ScriptAsset.h"
 #include "Input/InputActionAsset.h"
-#include "Scene/Component.h"
+#include "Scene/Components/ScriptComponents.h"
 #include "Scene/Scene.h"
 #include "UI/Animation/UIAnimationSystem.h"
 #include "UI/UIFramework.h"
@@ -248,6 +253,9 @@ namespace Ailu
     }
 
     ScriptSystem::ScriptSystem()
+#if AILU_ENABLE_LUA_SCRIPTING
+        : _impl(MakeScope<Impl>())
+#endif
     {
         AL_ASSERT_MSG(s_script_system == nullptr, "ScriptSystem already initialized");
         s_script_system = this;
@@ -282,13 +290,35 @@ namespace Ailu
             AL_DELETE(s_script_system);
     }
 
+    ScriptInput &ScriptSystem::GetInput()
+    {
+        return _input;
+    }
+
+#if AILU_ENABLE_LUA_SCRIPTING
+    sol::state &ScriptSystem::GetState()
+    {
+        return _impl->_lua;
+    }
+
+    const sol::state &ScriptSystem::GetState() const
+    {
+        return _impl->_lua;
+    }
+
+    size_t ScriptSystem::ActiveSubscriptionCount() const
+    {
+        return _impl->_subscriptions.size();
+    }
+#endif
+
     int ScriptSystem::Initialize()
     {
         if (_is_initialized)
             return 0;
 
 #if AILU_ENABLE_LUA_SCRIPTING
-        _lua.open_libraries(sol::lib::base,
+        _impl->_lua.open_libraries(sol::lib::base,
                             sol::lib::coroutine,
                             sol::lib::debug,
                             sol::lib::math,
@@ -297,10 +327,10 @@ namespace Ailu
                             sol::lib::string,
                             sol::lib::table);
         RegisterCoreBindings();
-        _traceback = _lua["debug"]["traceback"];
+        _impl->_traceback = _impl->_lua["debug"]["traceback"];
         if (auto *application = Application::Instance(); application != nullptr && application->GetInputSystemPtr() != nullptr)
         {
-            _input_event_listener_id = application->GetInputSystem().AddActionEventListener(
+            _impl->_input_event_listener_id = application->GetInputSystem().AddActionEventListener(
                 [this](const InputActionEvent &event) { DispatchInputEvent(event); });
         }
         LOG_INFO("ScriptSystem initialized with Lua backend");
@@ -315,27 +345,27 @@ namespace Ailu
     void ScriptSystem::Finalize()
     {
 #if AILU_ENABLE_LUA_SCRIPTING
-        if (_input_event_listener_id != 0u)
+        if (_impl->_input_event_listener_id != 0u)
         {
             if (auto *application = Application::Instance(); application != nullptr && application->GetInputSystemPtr() != nullptr)
-                application->GetInputSystem().RemoveActionEventListener(_input_event_listener_id);
-            _input_event_listener_id = 0u;
+                application->GetInputSystem().RemoveActionEventListener(_impl->_input_event_listener_id);
+            _impl->_input_event_listener_id = 0u;
         }
-        for (auto &[key, instance] : _instances)
+        for (auto &[key, instance] : _impl->_instances)
         {
             InvokeComponentMethod(instance, instance._on_destroy);
             ClearSubscriptions(instance);
         }
-        _instances.clear();
-        _prototypes.clear();
-        _subscriptions.clear();
-        _collider_event_sources.clear();
-        _animator_event_sources.clear();
+        _impl->_instances.clear();
+        _impl->_prototypes.clear();
+        _impl->_subscriptions.clear();
+        _impl->_collider_event_sources.clear();
+        _impl->_animator_event_sources.clear();
         ClearPhysicsContactBridges();
-        _currently_invoking_instance = nullptr;
-        _next_subscription_id = 1u;
-        _traceback = sol::protected_function();
-        _lua = sol::state();
+        _impl->_currently_invoking_instance = nullptr;
+        _impl->_next_subscription_id = 1u;
+        _impl->_traceback = sol::protected_function();
+        _impl->_lua = sol::state();
 #endif
         _loaded_script_files.clear();
         _pending_reload_assets.clear();
@@ -350,33 +380,129 @@ namespace Ailu
 #if AILU_ENABLE_LUA_SCRIPTING
     std::optional<ScriptSystem::ScriptInstanceKey> ScriptSystem::FindInstanceKey(const ScriptInstance *instance) const
     {
-        const auto iter = std::find_if(_instances.begin(), _instances.end(), [instance](const auto &pair)
+        const auto iter = std::find_if(_impl->_instances.begin(), _impl->_instances.end(), [instance](const auto &pair)
         {
             return &pair.second == instance;
         });
-        return iter != _instances.end() ? std::optional<ScriptInstanceKey>(iter->first) : std::nullopt;
+        return iter != _impl->_instances.end() ? std::optional<ScriptInstanceKey>(iter->first) : std::nullopt;
     }
 
     ScriptSubscriptionHandle ScriptSystem::RegisterSubscription(const ScriptInstanceKey &owner, std::function<void()> unsubscribe)
     {
-        const ScriptSubscriptionHandle subscription_id = _next_subscription_id++;
-        _subscriptions.emplace(subscription_id, ScriptSubscription{std::move(unsubscribe)});
-        auto instance_iter = _instances.find(owner);
-        if (instance_iter != _instances.end())
+        const ScriptSubscriptionHandle subscription_id = _impl->_next_subscription_id++;
+        _impl->_subscriptions.emplace(subscription_id, ScriptSubscription{std::move(unsubscribe)});
+        auto instance_iter = _impl->_instances.find(owner);
+        if (instance_iter != _impl->_instances.end())
             instance_iter->second._subscriptions.emplace_back(subscription_id);
         return subscription_id;
     }
 
+    std::shared_ptr<void> ScriptSystem::CaptureCurrentCallbackContext(const sol::protected_function &callback) const
+    {
+        if (_impl->_currently_invoking_instance == nullptr || !callback.valid())
+        {
+            return {};
+        }
+        const auto owner = FindInstanceKey(_impl->_currently_invoking_instance);
+        if (!owner.has_value())
+        {
+            return {};
+        }
+        const Weak<ScriptCallbackEpoch> epoch = _impl->_currently_invoking_instance->_callback_epoch;
+        if (epoch.expired())
+        {
+            return {};
+        }
+        auto context = MakeRef<Impl::CallbackContext>();
+        context->_owner = *owner;
+        context->_epoch = epoch;
+        return context;
+    }
+
+    ScriptSubscriptionHandle ScriptSystem::RegisterSubscription(const std::shared_ptr<void> &opaque_context,
+                                                                  std::function<void()> unsubscribe)
+    {
+        if (!opaque_context)
+        {
+            return 0u;
+        }
+        const auto context = std::static_pointer_cast<Impl::CallbackContext>(opaque_context);
+        const auto epoch = context->_epoch.lock();
+        const auto instance = _impl->_instances.find(context->_owner);
+        if (epoch == nullptr || instance == _impl->_instances.end() || instance->second._callback_epoch != epoch)
+        {
+            return 0u;
+        }
+        return RegisterSubscription(context->_owner, std::move(unsubscribe));
+    }
+
+    ScriptSystem::CallbackInvocationToken ScriptSystem::BeginExternalLuaCallback(const std::shared_ptr<void> &opaque_context,
+                                                                                  sol::protected_function &callback)
+    {
+        if (!opaque_context)
+        {
+            return {};
+        }
+        const auto context = std::static_pointer_cast<Impl::CallbackContext>(opaque_context);
+        auto epoch = context->_epoch.lock();
+        const auto instance_iter = _impl->_instances.find(context->_owner);
+        if (epoch == nullptr || instance_iter == _impl->_instances.end() || instance_iter->second._callback_epoch != epoch ||
+            instance_iter->second._faulted || !instance_iter->second._is_enabled)
+        {
+            return {};
+        }
+        CallbackInvocationToken token;
+        token._previous_instance = _impl->_currently_invoking_instance;
+        token._active_epoch = std::move(epoch);
+        token._is_valid = true;
+        _impl->_currently_invoking_instance = &instance_iter->second;
+        if (_impl->_traceback.valid())
+        {
+            callback.set_error_handler(_impl->_traceback);
+        }
+        return token;
+    }
+
+    void ScriptSystem::FinishExternalLuaCallback(const std::shared_ptr<void> &opaque_context,
+                                                 sol::protected_function_result result,
+                                                 const CallbackInvocationToken &token)
+    {
+        if (!token._is_valid)
+        {
+            return;
+        }
+        _impl->_currently_invoking_instance = token._previous_instance;
+        if (result.valid())
+        {
+            return;
+        }
+        if (!opaque_context)
+        {
+            return;
+        }
+        const auto context = std::static_pointer_cast<Impl::CallbackContext>(opaque_context);
+        const auto &epoch = token._active_epoch;
+        const auto instance_iter = _impl->_instances.find(context->_owner);
+        if (epoch == nullptr || instance_iter == _impl->_instances.end() || instance_iter->second._callback_epoch != epoch)
+        {
+            return;
+        }
+        sol::error error = result;
+        ScriptInstance &instance = instance_iter->second;
+        ReportError(instance._resolved_script_path.empty() ? instance._script_asset.ToString() : instance._resolved_script_path, error);
+        instance._faulted = true;
+    }
+
     bool ScriptSystem::Unsubscribe(ScriptSubscriptionHandle subscription_id)
     {
-        const auto subscription_iter = _subscriptions.find(subscription_id);
-        if (subscription_iter == _subscriptions.end())
+        const auto subscription_iter = _impl->_subscriptions.find(subscription_id);
+        if (subscription_iter == _impl->_subscriptions.end())
             return false;
 
         if (subscription_iter->second._unsubscribe)
             subscription_iter->second._unsubscribe();
-        _subscriptions.erase(subscription_iter);
-        for (auto &[key, instance] : _instances)
+        _impl->_subscriptions.erase(subscription_iter);
+        for (auto &[key, instance] : _impl->_instances)
         {
             std::erase(instance._subscriptions, subscription_id);
         }
@@ -385,16 +511,16 @@ namespace Ailu
 
     void ScriptSystem::OwnWidget(UI::GameUIHandle widget)
     {
-        if (_currently_invoking_instance != nullptr && widget.IsValid())
-            _currently_invoking_instance->_owned_widgets.push_back(widget);
+        if (_impl->_currently_invoking_instance != nullptr && widget.IsValid())
+            _impl->_currently_invoking_instance->_owned_widgets.push_back(widget);
     }
 
     void ScriptSystem::OwnUIList(UI::GameUIListHandle list)
     {
-        const auto owner = FindInstanceKey(_currently_invoking_instance);
+        const auto owner = FindInstanceKey(_impl->_currently_invoking_instance);
         if (!owner.has_value())
             return;
-        auto &instance = _instances.at(*owner);
+        auto &instance = _impl->_instances.at(*owner);
         if (instance._callback_epoch == nullptr)
             return;
         auto *service = UI::GameUIService::Get();
@@ -408,10 +534,10 @@ namespace Ailu
 
     void ScriptSystem::OwnUIAnimation(UI::GameUIElementHandle target, UI::UIAnimationHandle animation)
     {
-        const auto owner = FindInstanceKey(_currently_invoking_instance);
+        const auto owner = FindInstanceKey(_impl->_currently_invoking_instance);
         if (!owner.has_value())
             return;
-        auto &instance = _instances.at(*owner);
+        auto &instance = _impl->_instances.at(*owner);
         if (instance._callback_epoch == nullptr)
             return;
         auto *manager = UI::UIManager::Get();
@@ -510,7 +636,7 @@ namespace Ailu
         const String path_key = NormalizeScriptKey(*resolved);
         if (!ReadScriptSource(*resolved, source))
             return false;
-        sol::load_result chunk = _lua.load(source, "@" + path_key);
+        sol::load_result chunk = _impl->_lua.load(source, "@" + path_key);
         if (!ExecuteChunk(std::move(chunk), path_key))
             return false;
 
@@ -530,7 +656,7 @@ namespace Ailu
         }
 
 #if AILU_ENABLE_LUA_SCRIPTING
-        sol::load_result chunk = _lua.load(code, chunk_name);
+        sol::load_result chunk = _impl->_lua.load(code, chunk_name);
         return ExecuteChunk(std::move(chunk), chunk_name);
 #else
         LOG_WARNING("ScriptSystem::RunString ignored because Lua backend is disabled: {}", chunk_name);
@@ -545,7 +671,7 @@ namespace Ailu
             Initialize();
 
 #if AILU_ENABLE_LUA_SCRIPTING
-        sol::load_result chunk = _lua.load(source, "@" + chunk_name);
+        sol::load_result chunk = _impl->_lua.load(source, "@" + chunk_name);
         if (!chunk.valid())
         {
             sol::error load_error = chunk;
@@ -566,7 +692,7 @@ namespace Ailu
 #if AILU_ENABLE_LUA_SCRIPTING
         if (!_is_initialized)
             return fallback;
-        return _lua[name].get_or(fallback);
+        return _impl->_lua[name].get_or(fallback);
 #else
         (void) name;
         return fallback;
@@ -578,7 +704,7 @@ namespace Ailu
 #if AILU_ENABLE_LUA_SCRIPTING
         if (!_is_initialized)
             return fallback;
-        return _lua[name].get_or(fallback);
+        return _impl->_lua[name].get_or(fallback);
 #else
         (void) name;
         return fallback;
@@ -590,7 +716,7 @@ namespace Ailu
 #if AILU_ENABLE_LUA_SCRIPTING
         if (!_is_initialized)
             return fallback;
-        return _lua[name].get_or(fallback);
+        return _impl->_lua[name].get_or(fallback);
 #else
         (void) name;
         return fallback;
@@ -612,7 +738,7 @@ namespace Ailu
         {
 #if AILU_ENABLE_LUA_SCRIPTING
             // RunFile also tracks paths here; only asset-backed prototypes have a reloadable GUID.
-            if (!_prototypes.contains(script_asset_key))
+            if (!_impl->_prototypes.contains(script_asset_key))
                 continue;
 #endif
             if (NormalizeScriptKey(loaded_path) != path_key)
@@ -685,8 +811,8 @@ namespace Ailu
 #if AILU_ENABLE_LUA_SCRIPTING
     void ScriptSystem::RegisterCoreBindings()
     {
-        ScriptLuaBindingRegister::RegisterAll(_lua);
-        sol::table asset_value = _lua["ScriptAssetValue"];
+        ScriptLuaBindingRegister::RegisterAll(_impl->_lua);
+        sol::table asset_value = _impl->_lua["ScriptAssetValue"];
         const Vector<std::pair<String, String>> asset_factories = {
             {"Sprite", "sprite"}, {"Texture2D", "texture2d"}, {"Material", "material"}, {"Mesh", "mesh"},
             {"SkeletonMesh", "skeleton_mesh"}, {"AnimationClip", "animation_clip"}, {"AudioClip", "audio_clip"},
@@ -697,27 +823,27 @@ namespace Ailu
             {
                 return ScriptAssetValue::FromReference(asset_type, reference.value_or(String{}));
             };
-            _lua.set_function(global_name, factory);
+            _impl->_lua.set_function(global_name, factory);
             asset_value.set_function(factory_name, factory);
         }
-        _lua.new_usertype<Vector2f>("Vector2f", "x", &Vector2f::x, "y", &Vector2f::y);
-        _lua.set_function("Vec2", sol::overload([]() { return Vector2f{}; }, [](f32 x, f32 y) { return Vector2f{x, y}; }));
-        _lua.new_usertype<Vector3f>("Vector3f", "x", &Vector3f::x, "y", &Vector3f::y, "z", &Vector3f::z);
-        _lua.set_function("Vec3", sol::overload([]() { return Vector3f{}; }, [](f32 x, f32 y, f32 z) { return Vector3f{x, y, z}; }));
-        _lua.new_usertype<Vector4f>("Vector4f", "x", &Vector4f::x, "y", &Vector4f::y, "z", &Vector4f::z, "w", &Vector4f::w);
-        _lua.set_function("Vec4", sol::overload([]() { return Vector4f{}; }, [](f32 x, f32 y, f32 z, f32 w) { return Vector4f{x, y, z, w}; }));
-        _lua["Vector2"] = _lua["Vec2"];
-        _lua["Vector3"] = _lua["Vec3"];
-        _lua["Vector4"] = _lua["Vec4"];
-        _lua.new_usertype<Math::Quaternion>("Quaternion", "x", &Math::Quaternion::x, "y", &Math::Quaternion::y,
+        _impl->_lua.new_usertype<Vector2f>("Vector2f", "x", &Vector2f::x, "y", &Vector2f::y);
+        _impl->_lua.set_function("Vec2", sol::overload([]() { return Vector2f{}; }, [](f32 x, f32 y) { return Vector2f{x, y}; }));
+        _impl->_lua.new_usertype<Vector3f>("Vector3f", "x", &Vector3f::x, "y", &Vector3f::y, "z", &Vector3f::z);
+        _impl->_lua.set_function("Vec3", sol::overload([]() { return Vector3f{}; }, [](f32 x, f32 y, f32 z) { return Vector3f{x, y, z}; }));
+        _impl->_lua.new_usertype<Vector4f>("Vector4f", "x", &Vector4f::x, "y", &Vector4f::y, "z", &Vector4f::z, "w", &Vector4f::w);
+        _impl->_lua.set_function("Vec4", sol::overload([]() { return Vector4f{}; }, [](f32 x, f32 y, f32 z, f32 w) { return Vector4f{x, y, z, w}; }));
+        _impl->_lua["Vector2"] = _impl->_lua["Vec2"];
+        _impl->_lua["Vector3"] = _impl->_lua["Vec3"];
+        _impl->_lua["Vector4"] = _impl->_lua["Vec4"];
+        _impl->_lua.new_usertype<Math::Quaternion>("Quaternion", "x", &Math::Quaternion::x, "y", &Math::Quaternion::y,
                                              "z", &Math::Quaternion::z, "w", &Math::Quaternion::w);
-        _lua.set_function("Quaternion", sol::overload([]() { return Math::Quaternion{}; },
+        _impl->_lua.set_function("Quaternion", sol::overload([]() { return Math::Quaternion{}; },
                                                        [](f32 x, f32 y, f32 z, f32 w) { return Math::Quaternion{x, y, z, w}; }));
-        _lua.new_usertype<Math::Color>("Color", "r", &Math::Color::r, "g", &Math::Color::g, "b", &Math::Color::b,
+        _impl->_lua.new_usertype<Math::Color>("Color", "r", &Math::Color::r, "g", &Math::Color::g, "b", &Math::Color::b,
                                        "a", &Math::Color::a);
-        _lua.set_function("Color", sol::overload([]() { return Math::Color{}; },
+        _impl->_lua.set_function("Color", sol::overload([]() { return Math::Color{}; },
                                                    [](f32 r, f32 g, f32 b, f32 a) { return Math::Color{r, g, b, a}; }));
-        sol::table gameplay = _lua.create_named_table("gameplay");
+        sol::table gameplay = _impl->_lua.create_named_table("gameplay");
         gameplay.set_function("has_event_sink", [this]() { return static_cast<bool>(_gameplay_event_sink); });
         gameplay.set_function("emit_event", [this](const String &type, sol::optional<String> payload)
         {
@@ -731,9 +857,9 @@ namespace Ailu
             return;
 
         String entity_guid;
-        if (_currently_invoking_instance != nullptr)
+        if (_impl->_currently_invoking_instance != nullptr)
         {
-            const auto owner = FindInstanceKey(_currently_invoking_instance);
+            const auto owner = FindInstanceKey(_impl->_currently_invoking_instance);
             if (owner.has_value() && owner->_scene != nullptr)
             {
                 const Guid *guid = owner->_scene->FindEntityGuid(owner->_entity);
@@ -755,31 +881,31 @@ namespace Ailu
         }
 
         const String prototype_key = script_asset.ToString();
-        auto prototype_iter = _prototypes.find(prototype_key);
-        if (prototype_iter == _prototypes.end())
+        auto prototype_iter = _impl->_prototypes.find(prototype_key);
+        if (prototype_iter == _impl->_prototypes.end())
         {
             ScriptPrototype prototype;
             if (!LoadPrototype(script_asset, *resolved, prototype))
                 return false;
-            prototype_iter = _prototypes.find(prototype_key);
+            prototype_iter = _impl->_prototypes.find(prototype_key);
         }
 
         ScriptInstance instance;
         instance._script_asset = script_asset;
         instance._resolved_script_path = prototype_key;
         instance._loaded_script_version = prototype_iter->second._version;
-        instance._instance = _lua.create_table();
+        instance._instance = _impl->_lua.create_table();
         instance._instance["entity"] = MakeScriptEntity(key._scene, key._entity);
         instance._instance["scene"] = MakeScriptScene(key._scene);
         SynchronizeScriptProperties(component, prototype_iter->second);
         InjectScriptProperties(component, key._scene, instance._instance);
-        sol::table metatable = _lua.create_table();
+        sol::table metatable = _impl->_lua.create_table();
         metatable["__index"] = prototype_iter->second._prototype;
         instance._instance[sol::metatable_key] = metatable;
         CacheLifecycleFunctions(instance);
         instance._is_initialized = true;
         _loaded_script_files[instance._resolved_script_path] = *resolved;
-        _instances.insert_or_assign(key, std::move(instance));
+        _impl->_instances.insert_or_assign(key, std::move(instance));
         LOG_INFO("ScriptComponent instance created for entity '{}' with script '{}'",
                  entity.GetName(), NormalizeScriptKey(*resolved));
         return true;
@@ -795,9 +921,9 @@ namespace Ailu
         }
 
         sol::protected_function function = chunk;
-        if (_traceback.valid())
+        if (_impl->_traceback.valid())
         {
-            function.set_error_handler(_traceback);
+            function.set_error_handler(_impl->_traceback);
         }
         sol::protected_function_result result = function();
         if (!result.valid())
@@ -827,20 +953,20 @@ namespace Ailu
             return false;
 
         const ScriptInstanceKey key{scene, entity};
-        auto instance_iter = _instances.find(key);
-        const bool needs_reload = instance_iter != _instances.end() && !instance_iter->second._resolved_script_path.empty() &&
+        auto instance_iter = _impl->_instances.find(key);
+        const bool needs_reload = instance_iter != _impl->_instances.end() && !instance_iter->second._resolved_script_path.empty() &&
                                   _script_versions[instance_iter->second._resolved_script_path] > instance_iter->second._loaded_script_version;
-        if (instance_iter == _instances.end() || needs_reload)
+        if (instance_iter == _impl->_instances.end() || needs_reload)
         {
             if (!LoadComponentInstance(key, component, handle))
                 return false;
 
-            instance_iter = _instances.find(key);
+            instance_iter = _impl->_instances.find(key);
             if (!InvokeComponentMethod(instance_iter->second, instance_iter->second._on_create))
                 return false;
         }
 
-        return SynchronizeComponentEnabledState(_instances.at(key),
+        return SynchronizeComponentEnabledState(_impl->_instances.at(key),
                                                 scene->GetRegister().IsComponentEnabled<ECS::ScriptComponent>(entity) &&
                                                     scene->IsEntityEnabled(entity));
     }
@@ -956,11 +1082,11 @@ namespace Ailu
             return {};
 
         const ScriptInstanceKey key{scene, entity};
-        auto event_source_iter = _collider_event_sources.find(key);
-        if (event_source_iter == _collider_event_sources.end())
+        auto event_source_iter = _impl->_collider_event_sources.find(key);
+        if (event_source_iter == _impl->_collider_event_sources.end())
         {
             auto event_source = MakeScope<ScriptColliderEventSource>();
-            event_source_iter = _collider_event_sources.emplace(key, std::move(event_source)).first;
+            event_source_iter = _impl->_collider_event_sources.emplace(key, std::move(event_source)).first;
         }
 
         ScriptColliderEventSource &event_source = *event_source_iter->second;
@@ -975,11 +1101,11 @@ namespace Ailu
             return {};
 
         const ScriptInstanceKey key{scene, entity};
-        auto event_source_iter = _animator_event_sources.find(key);
-        if (event_source_iter == _animator_event_sources.end())
+        auto event_source_iter = _impl->_animator_event_sources.find(key);
+        if (event_source_iter == _impl->_animator_event_sources.end())
         {
             auto event_source = MakeScope<ScriptAnimatorEventSource>();
-            event_source_iter = _animator_event_sources.emplace(key, std::move(event_source)).first;
+            event_source_iter = _impl->_animator_event_sources.emplace(key, std::move(event_source)).first;
         }
         return event_source_iter->second->_on_event.GetEventView();
     }
@@ -999,7 +1125,7 @@ namespace Ailu
             return false;
 
         const String prototype_key = script_asset.ToString();
-        _prototypes.at(prototype_key)._version = ++_script_versions[prototype_key];
+        _impl->_prototypes.at(prototype_key)._version = ++_script_versions[prototype_key];
         RebuildInstancesForPrototype(script_asset);
         return true;
     }
@@ -1007,7 +1133,7 @@ namespace Ailu
     void ScriptSystem::RebuildInstancesForPrototype(const Guid &script_asset)
     {
         Vector<ScriptInstanceKey> instance_keys;
-        for (const auto &[key, instance] : _instances)
+        for (const auto &[key, instance] : _impl->_instances)
         {
             if (instance._script_asset == script_asset)
                 instance_keys.emplace_back(key);
@@ -1020,11 +1146,11 @@ namespace Ailu
             auto *component = key._scene->GetRegister().GetComponent<ECS::ScriptComponent>(key._entity);
             if (component == nullptr || component->_script_asset != script_asset)
                 continue;
-            ClearSubscriptions(_instances.at(key));
+            ClearSubscriptions(_impl->_instances.at(key));
             if (!LoadComponentInstance(key, *component, MakeScriptEntity(key._scene, key._entity)))
                 continue;
 
-            ScriptInstance &instance = _instances.at(key);
+            ScriptInstance &instance = _impl->_instances.at(key);
             if (!instance._on_reload.valid())
                 InvokeComponentMethod(instance, instance._on_create);
             else
@@ -1038,7 +1164,7 @@ namespace Ailu
         const String path_key = NormalizeScriptKey(resolved_path);
         if (!ReadScriptSource(resolved_path, source))
             return false;
-        sol::load_result chunk = _lua.load(source, "@" + path_key);
+        sol::load_result chunk = _impl->_lua.load(source, "@" + path_key);
         if (!chunk.valid())
         {
             sol::error error = chunk;
@@ -1047,8 +1173,8 @@ namespace Ailu
         }
 
         sol::protected_function function = chunk;
-        if (_traceback.valid())
-            function.set_error_handler(_traceback);
+        if (_impl->_traceback.valid())
+            function.set_error_handler(_impl->_traceback);
         sol::protected_function_result result = function();
         if (!result.valid())
         {
@@ -1072,13 +1198,13 @@ namespace Ailu
             prototype._property_declarations = AnalyzeScriptDeclarations(source)._properties;
         }
         _loaded_script_files[prototype._resolved_path] = resolved_path;
-        _prototypes.insert_or_assign(prototype._resolved_path, std::move(prototype));
+        _impl->_prototypes.insert_or_assign(prototype._resolved_path, std::move(prototype));
         return true;
     }
 
     void ScriptSystem::PruneInvalidInstances()
     {
-        for (auto iter = _instances.begin(); iter != _instances.end();)
+        for (auto iter = _impl->_instances.begin(); iter != _impl->_instances.end();)
         {
             const ScriptInstanceKey &key = iter->first;
             const bool is_valid = key._scene != nullptr && key._scene->IsValidEntity(key._entity) &&
@@ -1091,14 +1217,14 @@ namespace Ailu
 
             InvokeComponentMethod(iter->second, iter->second._on_destroy);
             ClearSubscriptions(iter->second);
-            iter = _instances.erase(iter);
+            iter = _impl->_instances.erase(iter);
         }
-        for (auto iter = _collider_event_sources.begin(); iter != _collider_event_sources.end();)
+        for (auto iter = _impl->_collider_event_sources.begin(); iter != _impl->_collider_event_sources.end();)
         {
             const ScriptInstanceKey &key = iter->first;
             if (key._scene == nullptr || !key._scene->IsValidEntity(key._entity) ||
                 !key._scene->GetRegister().HasComponent<ECS::Collider2DComponent>(key._entity))
-                iter = _collider_event_sources.erase(iter);
+                iter = _impl->_collider_event_sources.erase(iter);
             else
                 ++iter;
         }
@@ -1112,32 +1238,32 @@ namespace Ailu
         if (physics_system == nullptr)
             return;
         Physics2DWorld *world = &physics_system->World();
-        if (_physics_contact_bridges.contains(world))
+        if (_impl->_physics_contact_bridges.contains(world))
             return;
 
         const u32 handle = world->_OnContact.Subscribe([this, scene](const PhysicsContact2D &contact)
         {
             DispatchPhysicsContact(scene, contact);
         });
-        _physics_contact_bridges.emplace(world, handle);
+        _impl->_physics_contact_bridges.emplace(world, handle);
     }
 
     void ScriptSystem::ClearPhysicsContactBridges()
     {
-        for (const auto &[world, handle] : _physics_contact_bridges)
+        for (const auto &[world, handle] : _impl->_physics_contact_bridges)
         {
             if (world == nullptr)
                 continue;
             world->_OnContact.Unsubscribe(handle);
         }
-        _physics_contact_bridges.clear();
+        _impl->_physics_contact_bridges.clear();
     }
 
     void ScriptSystem::OnSceneDestroyed(SceneManagement::Scene *scene)
     {
         if (scene == nullptr)
             return;
-        for (auto iter = _instances.begin(); iter != _instances.end();)
+        for (auto iter = _impl->_instances.begin(); iter != _impl->_instances.end();)
         {
             if (iter->first._scene != scene)
             {
@@ -1147,19 +1273,19 @@ namespace Ailu
 
             InvokeComponentMethod(iter->second, iter->second._on_destroy);
             ClearSubscriptions(iter->second);
-            iter = _instances.erase(iter);
+            iter = _impl->_instances.erase(iter);
         }
-        for (auto iter = _collider_event_sources.begin(); iter != _collider_event_sources.end();)
+        for (auto iter = _impl->_collider_event_sources.begin(); iter != _impl->_collider_event_sources.end();)
         {
             if (iter->first._scene == scene)
-                iter = _collider_event_sources.erase(iter);
+                iter = _impl->_collider_event_sources.erase(iter);
             else
                 ++iter;
         }
-        for (auto iter = _animator_event_sources.begin(); iter != _animator_event_sources.end();)
+        for (auto iter = _impl->_animator_event_sources.begin(); iter != _impl->_animator_event_sources.end();)
         {
             if (iter->first._scene == scene)
-                iter = _animator_event_sources.erase(iter);
+                iter = _impl->_animator_event_sources.erase(iter);
             else
                 ++iter;
         }
@@ -1167,11 +1293,11 @@ namespace Ailu
         if (physics_system == nullptr)
             return;
         Physics2DWorld *world = &physics_system->World();
-        const auto bridge_iter = _physics_contact_bridges.find(world);
-        if (bridge_iter == _physics_contact_bridges.end())
+        const auto bridge_iter = _impl->_physics_contact_bridges.find(world);
+        if (bridge_iter == _impl->_physics_contact_bridges.end())
             return;
         world->_OnContact.Unsubscribe(bridge_iter->second);
-        _physics_contact_bridges.erase(bridge_iter);
+        _impl->_physics_contact_bridges.erase(bridge_iter);
     }
 
     void ScriptSystem::DispatchPhysicsContact(SceneManagement::Scene *scene, const PhysicsContact2D &contact)
@@ -1190,32 +1316,32 @@ namespace Ailu
         const ECollisionChannel2D target_channel_b =
             static_cast<ECollisionChannel2D>(static_cast<u8>(contact._object_type_a));
 
-        const auto event_source_a = _collider_event_sources.find({scene, contact._entity_a});
-        const auto event_source_b = _collider_event_sources.find({scene, contact._entity_b});
+        const auto event_source_a = _impl->_collider_event_sources.find({scene, contact._entity_a});
+        const auto event_source_b = _impl->_collider_event_sources.find({scene, contact._entity_b});
         switch (contact._type)
         {
         case EPhysicsContact2DType::kCollisionBegin:
-            if (event_source_a != _collider_event_sources.end())
+            if (event_source_a != _impl->_collider_event_sources.end())
                 event_source_a->second->_on_collision_enter.Invoke(target_channel_a, other_a, hit_a);
-            if (event_source_b != _collider_event_sources.end())
+            if (event_source_b != _impl->_collider_event_sources.end())
                 event_source_b->second->_on_collision_enter.Invoke(target_channel_b, other_b, hit_b);
             break;
         case EPhysicsContact2DType::kCollisionEnd:
-            if (event_source_a != _collider_event_sources.end())
+            if (event_source_a != _impl->_collider_event_sources.end())
                 event_source_a->second->_on_collision_exit.Invoke(target_channel_a, other_a, hit_a);
-            if (event_source_b != _collider_event_sources.end())
+            if (event_source_b != _impl->_collider_event_sources.end())
                 event_source_b->second->_on_collision_exit.Invoke(target_channel_b, other_b, hit_b);
             break;
         case EPhysicsContact2DType::kTriggerBegin:
-            if (event_source_a != _collider_event_sources.end())
+            if (event_source_a != _impl->_collider_event_sources.end())
                 event_source_a->second->_on_trigger_enter.Invoke(target_channel_a, other_a, hit_a);
-            if (event_source_b != _collider_event_sources.end())
+            if (event_source_b != _impl->_collider_event_sources.end())
                 event_source_b->second->_on_trigger_enter.Invoke(target_channel_b, other_b, hit_b);
             break;
         case EPhysicsContact2DType::kTriggerEnd:
-            if (event_source_a != _collider_event_sources.end())
+            if (event_source_a != _impl->_collider_event_sources.end())
                 event_source_a->second->_on_trigger_exit.Invoke(target_channel_a, other_a, hit_a);
-            if (event_source_b != _collider_event_sources.end())
+            if (event_source_b != _impl->_collider_event_sources.end())
                 event_source_b->second->_on_trigger_exit.Invoke(target_channel_b, other_b, hit_b);
             break;
         default:
@@ -1232,8 +1358,8 @@ namespace Ailu
             return;
         for (const AnimationEventMessage &event : events)
         {
-            const auto source_iter = _animator_event_sources.find({scene, event._entity});
-            if (source_iter != _animator_event_sources.end())
+            const auto source_iter = _impl->_animator_event_sources.find({scene, event._entity});
+            if (source_iter != _impl->_animator_event_sources.end())
                 source_iter->second->_on_event.Invoke(event._event_id, event._event_id);
         }
 #else
@@ -1262,7 +1388,7 @@ namespace Ailu
         if (!EnsureComponentReady(scene, entity, component))
             return;
         PROFILE_BLOCK_CPU("Script.FixedUpdate")
-        auto instance_iter = _instances.find({scene, entity});
+        auto instance_iter = _impl->_instances.find({scene, entity});
         InvokeComponentMethod(instance_iter->second, instance_iter->second._on_fixed_update, fixed_delta_time);
 #else
         (void) scene;
@@ -1282,7 +1408,7 @@ namespace Ailu
         if (!EnsureComponentReady(scene, entity, component))
             return;
         PROFILE_BLOCK_CPU("Script.Update")
-        auto instance_iter = _instances.find({scene, entity});
+        auto instance_iter = _impl->_instances.find({scene, entity});
         InvokeComponentMethod(instance_iter->second, instance_iter->second._on_update, delta_time);
 #else
         (void) scene;
@@ -1304,7 +1430,7 @@ namespace Ailu
         if (!EnsureComponentReady(scene, entity, component))
             return;
         PROFILE_BLOCK_CPU("Script.LateUpdate")
-        auto instance_iter = _instances.find({scene, entity});
+        auto instance_iter = _impl->_instances.find({scene, entity});
         InvokeComponentMethod(instance_iter->second, instance_iter->second._on_late_update, delta_time, render_alpha);
 #else
         (void) scene;
@@ -1319,12 +1445,12 @@ namespace Ailu
     {
 #if AILU_ENABLE_LUA_SCRIPTING
         (void) component;
-        const auto iter = _instances.find({scene, entity});
-        if (iter != _instances.end())
+        const auto iter = _impl->_instances.find({scene, entity});
+        if (iter != _impl->_instances.end())
         {
             InvokeComponentMethod(iter->second, iter->second._on_destroy);
             ClearSubscriptions(iter->second);
-            _instances.erase(iter);
+            _impl->_instances.erase(iter);
         }
 #else
         (void) scene;

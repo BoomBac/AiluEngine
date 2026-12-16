@@ -1,4 +1,7 @@
+#include "Render/RenderingData.h"
 #include "Automation/AutomationVfxPreviewService.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetEditor.h"
 
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
@@ -11,6 +14,8 @@
 #include "Render/ImageCapture/ImageCaptureService.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/RenderPipeline.h"
+#include "Render/Renderer.h"
+#include "Scene/Scene.h"
 #include "Render/Vfx/VfxRenderFeature.h"
 #include "Vfx/VfxAsset.h"
 #include "Vfx/VfxPreview.h"

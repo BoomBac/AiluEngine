@@ -1,4 +1,13 @@
-#include "Assets/AssetDocument.h"
+#include "Animation/RootMotion.h"
+#include <algorithm>
+#include "Objects/JsonArchive.h"
+#include "Objects/Type.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Guid.h"
+#include "Assets/Documents/SceneDocuments.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetEditor.h"
+#include "Assets/AssetRegistry.h"
 #include "Assets/AssetLoader.h"
 #include "Assets/WidgetAsset.h"
 #include "Assets/PrefabAsset.h"
@@ -17,6 +26,12 @@
 #include "Scene/EntityReference.h"
 #include "Scene/EntitySerializer.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/EnvironmentComponents.h"
+#include "Scene/Components/AnimationComponents.h"
+#include "Scene/Components/Physics3DComponents.h"
+#include "Scene/Components/ScriptComponents.h"
+#include "Scene/Components/SpriteComponents.h"
 #include "Scene/ComponentManager.h"
 #if defined(_WIN32) && defined(_DEBUG)
 #include <crtdbg.h>
@@ -40,6 +55,7 @@ namespace
     bool s_scene_hud_metadata_verified = false;
     bool s_animator_roundtrip_verified = false;
     bool s_prefab_refresh_demand_verified = false;
+    bool s_scene_binding_channels_verified = false;
 
     void Require(bool condition, const char *message)
     {
@@ -562,6 +578,93 @@ namespace
         std::cout << "prefab_refresh_demand=PASS refreshes=18 source_switch=preserved override=preserved detached_consumer=preserved "
                      "dependency_pins_returned_to_baseline=1\n";
     }
+    void CheckSceneBindingChannels(AssetSystem &resources)
+    {
+        const auto clip_a = SaveCpuAnimationClip(resources, "project://Animation/M4SceneChannelA.alasset", "M4 Scene channel A");
+        const auto clip_b = SaveCpuAnimationClip(resources, "project://Animation/M4SceneChannelB.alasset", "M4 Scene channel B");
+        const auto clip_c = SaveCpuAnimationClip(resources, "project://Animation/M4SceneChannelC.alasset", "M4 Scene channel C");
+        const auto handle_a = resources.GetHandle<AnimationClip>(clip_a);
+        const auto handle_b = resources.GetHandle<AnimationClip>(clip_b);
+        const auto handle_c = resources.GetHandle<AnimationClip>(clip_c);
+        constexpr size_t kConsumerIndex = static_cast<size_t>(EAssetPinReason::kConsumer);
+        const auto consumer = [&](const auto &handle) { return resources.GetAssetRegistry().QueryResidency(handle)._counts[kConsumerIndex]; };
+        const auto base_a = consumer(handle_a), base_b = consumer(handle_b), base_c = consumer(handle_c);
+        const auto total_a = resources.GetAssetRegistry().QueryResidency(handle_a)._pin_count;
+        const auto total_b = resources.GetAssetRegistry().QueryResidency(handle_b)._pin_count;
+        const auto total_c = resources.GetAssetRegistry().QueryResidency(handle_c)._pin_count;
+        const auto demand = [&](const Guid &guid)
+        {
+            auto assets = CreateResolvedAssetSet();
+            Require(assets && assets.use_count() == 1u && assets->_bindings.empty(),
+                    "Engine prepared-owner factory returns a fresh independently owned bundle");
+            auto binding = resources.BindAssetReference(guid, EAssetPinReason::kConsumer);
+            Require(binding._pin && binding._handle.IsValid(), "Scene channel uses an actual registered owner residency binding");
+            assets->_bindings.push_back(std::move(binding));
+            return assets;
+        };
+        const auto pins = [&](u64 a, u64 b, u64 c)
+        {
+            return consumer(handle_a) == base_a + a && consumer(handle_b) == base_b + b && consumer(handle_c) == base_c + c;
+        };
+        {
+            Scene scene("Independent demand channels", false);
+            const auto first = scene.AddObject("First channel consumer", Guid::Generate());
+            const auto second = scene.AddObject("Second channel consumer", Guid::Generate());
+            const ECS::Entity first_owner[] = {first};
+            const ECS::Entity both_owners[] = {first, second};
+            scene.RetainAssets(demand(clip_a), first_owner);
+            scene.RetainAssets(demand(clip_b), first_owner, "live_link");
+            scene.RetainAssets(demand(clip_c), first_owner, "other_feature");
+            Require(pins(1u, 1u, 1u), "default and two named Scene demand channels coexist without replacing one another");
+            scene.RetainAssets(demand(clip_a), first_owner, "live_link");
+            Require(pins(2u, 0u, 1u), "replacing one named Scene channel releases only its old asset demand");
+            scene.RetainAssets(demand(clip_b), first_owner);
+            Require(pins(1u, 1u, 1u), "legacy default-channel replacement preserves both named Scene demand channels");
+            scene.RetainAssets(nullptr, first_owner, "live_link");
+            Require(pins(0u, 1u, 1u), "clearing one named Scene channel preserves unrelated default and feature demand");
+            scene.RetainAssets(nullptr, first_owner);
+            Require(pins(0u, 0u, 1u), "clearing the default Scene channel does not clear an independent feature channel");
+            scene.RetainAssets(nullptr, first_owner, "other_feature");
+            Require(pins(0u, 0u, 0u), "clearing the final entity channel returns real consumer pins to their original baseline");
+            bool rejected_global_channel = false;
+            try
+            {
+                scene.RetainAssets(demand(clip_c), {}, "invalid_global_channel");
+            }
+            catch (const std::invalid_argument &)
+            {
+                rejected_global_channel = true;
+            }
+            Require(rejected_global_channel && pins(0u, 0u, 0u), "named Scene demand requires explicit consumers and leaks no rejected binding");
+            scene.RetainAssets(demand(clip_a));
+            auto prepared = demand(clip_b);
+            std::weak_ptr<ResolvedAssetSet> prepared_owner = prepared;
+            scene.RetainAssets(prepared, both_owners, "shared_consumer_bundle");
+            Require(prepared.use_count() == 3u, "Scene retains the exact Engine factory owner for both consumers without cloning");
+            prepared.reset();
+            Require(pins(1u, 1u, 0u), "two Scene consumers may share one prepared binding while legacy global demand remains owned");
+            resources.EvictUnused();
+            Require(handle_a.ReadState()._state == EAssetLoadState::kReady && handle_b.ReadState()._state == EAssetLoadState::kReady &&
+                        pins(1u, 1u, 0u), "forced residency trim respects actual Scene-owned demand without budget or grace changes");
+            scene.RemoveObject(first);
+            scene.FixedUpdate(0.0f);
+            Require(!scene.IsValidEntity(first) && scene.IsValidEntity(second) && pins(1u, 1u, 0u) && !prepared_owner.expired(),
+                    "deleting one shared-bundle consumer preserves the surviving actual Scene demand");
+            scene.RemoveObject(second);
+            scene.FixedUpdate(0.0f);
+            Require(!scene.IsValidEntity(second) && pins(1u, 0u, 0u) && prepared_owner.expired(),
+                    "deleting the last shared consumer releases its binding while legacy global Scene demand remains");
+        }
+        Require(pins(0u, 0u, 0u) && resources.GetAssetRegistry().QueryResidency(handle_a)._pin_count == total_a &&
+                    resources.GetAssetRegistry().QueryResidency(handle_b)._pin_count == total_b &&
+                    resources.GetAssetRegistry().QueryResidency(handle_c)._pin_count == total_c,
+                "Scene destruction releases all remaining global/channel ownership and restores exact total pin baselines");
+        resources.EvictUnused();
+        Require(handle_a.ReadState()._state == EAssetLoadState::kUnloaded && handle_b.ReadState()._state == EAssetLoadState::kUnloaded &&
+                    handle_c.ReadState()._state == EAssetLoadState::kUnloaded,
+                "assets with no surviving Scene consumer can be normally evicted after the final demand is released");
+        s_scene_binding_channels_verified = true;
+    }
     void CheckEditing(AssetSystem &resources)
     {
         auto document = Document("Editor source");
@@ -717,6 +820,7 @@ int main(int argc, char **argv)
         CheckAnimatorRoundTrip(resources);
         CheckPrefabRefreshDemand(resources);
         CheckEditing(resources);
+        CheckSceneBindingChannels(resources);
         resources.BeginShutdown();
         resources.Drain();
         resources.ReleaseRuntimeResources();
@@ -726,6 +830,7 @@ int main(int argc, char **argv)
                << ",\"component_postconstruction_rejections\":" << s_component_postconstruction_rejections
                << ",\"animator_roundtrip_verified\":" << (s_animator_roundtrip_verified ? "true" : "false")
                << ",\"prefab_refresh_demand_verified\":" << (s_prefab_refresh_demand_verified ? "true" : "false")
+               << ",\"scene_binding_channels_verified\":" << (s_scene_binding_channels_verified ? "true" : "false")
                << ",\"scene_hud_metadata_verified\":" << (s_scene_hud_metadata_verified ? "true" : "false")
                << ",\"save_listener_dirty_preserved\":" << (s_save_listener_dirty_preserved ? "true" : "false")
                << ",\"component_fault_size_exclusions\":false,\"scope\":\"CPU document-only flight, independent instances, hierarchy/subset rejection, explicit editor save and Play/Simulate\"}";

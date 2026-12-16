@@ -66,7 +66,7 @@ namespace Ailu::Render::LightTransport
             if (binding._texture_index == kNoCpuTraceTexture)
                 return emitter._radiance;
             return emitter._radiance * SampleCpuTexture(access._scene->Textures()[binding._texture_index], binding._sampler,
-                                                        uv, access._material_mip_bias).xyz;
+                                                        ApplyMaterialUV(uv, binding._uv_transform), access._material_mip_bias).xyz;
         }
 
         float3 EmitterNormal(const CpuTransportSceneAccess &access, const CpuTransportEmitter &emitter)

@@ -1,6 +1,10 @@
 //
 // Created by 22292 on 2024/10/11.
 //
+#include "Framework/Common/Log.h"
+#include <thread>
+#include <chrono>
+#include "Framework/Common/ThreadName.h"
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Profiler.h"

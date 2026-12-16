@@ -1,8 +1,15 @@
+#include "Framework/Common/Log.h"
+#include <cstring>
+#include "Render/RenderingData.h"
+#include "Objects/Type.h"
+#include "Render/ShaderNameRegistry.h"
 #include "Framework/Core/FnvHash.h"
 #include "Render/Features/VolumetricFog.h"
 #include "Render/Renderer.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Material.h"
+#include "Render/Shader.h"
+#include "Render/Texture.h"
 #include "Render/CommandBuffer.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/ShaderInterop.h"
@@ -10,7 +17,8 @@
 #include <cmath>
 #include <iterator>
 #include "Scene/Scene.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/EnvironmentComponents.h"
 #include "Render/Gizmo.h"
 
 namespace Ailu

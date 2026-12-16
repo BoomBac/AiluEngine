@@ -1,3 +1,11 @@
+#include "Render/Shader.h"
+#include "Framework/Common/Log.h"
+#include "Render/RenderFrameContext.h"
+#include "Render/Mesh.h"
+#include "Render/ShaderBindingLayout.h"
+#include "Render/ShaderNameRegistry.h"
+#include "Render/GpuResourceRegistry.h"
+#include "Render/RenderTexturePool.h"
 #include "pch.h"
 #include "Render/RenderDefaults.h"
 #include "Framework/Common/EngineRuntime.h"
@@ -10,6 +18,8 @@
 #include <algorithm>
 #include <optional>
 #include <limits>
+#include <cstdlib>
+#include <string_view>
 #include <stdexcept>
 #include "Render/GfxCommand.h"
 #include "Render/Material.h"
@@ -20,6 +30,7 @@
 #include <Framework/Common/Application.h>
 #include <Framework/Common/AssetSystem.h>
 #include <Render/GraphicsPipelineStateObject.h>
+#include "Render/RendererAPI.h"
 #include "Framework/Common/Profiler.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/FrameResource.h"
@@ -1563,6 +1574,14 @@ namespace Ailu::Render
     {
         return _impl->_render_graph != nullptr;
     }
+    bool CommandBuffer::IsResourceUploadOnly() const
+    {
+        return !_impl->_render_graph && !_impl->_standalone_allocator && _impl->_released_temp_rts.empty() &&
+               std::all_of(_impl->_commands.begin(), _impl->_commands.end(), [](const auto *command)
+               {
+                   return command != nullptr && command->GetCmdType() == EGpuCommandType::kResourceUpload;
+               });
+    }
 #if AILU_ENABLE_FRAME_DEBUGGER
     void CommandBuffer::SetCapturePassMetadata(const Render::FrameDebugger::CapturePassMetadata &metadata)
     {
@@ -2004,7 +2023,17 @@ namespace Ailu::Render
         {
             Ref<RHICommandBuffer> cmd = nullptr;
             if (RendererAPI::GetAPI() == RendererAPI::ERenderAPI::kDirectX12)
-                cmd = MakeRef<RHI::DX12::D3DCommandBuffer>("noname",ECommandBufferType::kCommandBufTypeDirect);
+            {
+                try
+                {
+                    cmd = MakeRef<RHI::DX12::D3DCommandBuffer>("noname",ECommandBufferType::kCommandBufTypeDirect);
+                }
+                catch (...)
+                {
+                    GraphicsContext::Get().ReportDeviceRemoval("Initial command buffer creation failed; see native operation/HRESULT marker");
+                    throw;
+                }
+            }
             else
             {
                 AL_ASSERT(true);
@@ -2019,8 +2048,15 @@ namespace Ailu::Render
     Ref<RHICommandBuffer> RHICommandBufferPool::Get(const String &name, ECommandBufferType type)
     {
         auto &pool = *s_pRHICommandBufferPool;
+        auto &context = GraphicsContext::Get();
         for (;;)
         {
+            // Never turn a lost-device completion sentinel into another native allocator/list creation.
+            if (context.GetFenceValueGPU() == std::numeric_limits<u64>::max())
+            {
+                context.ReportDeviceRemoval("Command pool acquire observed device-removal fence sentinel");
+                throw std::runtime_error("GPU device removal is not command buffer completion");
+            }
             Ref<RHICommandBuffer> cmd_buf;
             u64 wait_fence = 0u;
             {
@@ -2036,20 +2072,76 @@ namespace Ailu::Render
                     }
                 }
 
+                // IsReady queries can observe a later device loss. Recheck before either growing or waiting.
+                const u64 completed_fence = !cmd_buf ? context.GetFenceValueGPU() : 0u;
+                if (!cmd_buf && completed_fence == std::numeric_limits<u64>::max())
+                {
+                    lock.unlock();
+                    context.ReportDeviceRemoval("Command pool growth/wait observed device-removal fence sentinel");
+                    throw std::runtime_error("GPU device removal is not command buffer completion");
+                }
                 if (!cmd_buf && pool._cmd_buffers.size() < pool.kMaximumPoolSize)
                 {
-                    if (RendererAPI::GetAPI() == RendererAPI::ERenderAPI::kDirectX12)
-                        cmd_buf = MakeRef<RHI::DX12::D3DCommandBuffer>(name, type);
-                    else
-                        AL_ASSERT(true);
+                    const char *diagnostics = std::getenv("AILU_DX12_UPLOAD_DIAGNOSTICS");
+                    if (diagnostics != nullptr && std::string_view(diagnostics) == "1")
+                    {
+                        size_t matching = 0u, available_count = 0u, ready = 0u, pending = 0u, checked_out = 0u, unstamped = 0u;
+                        u64 oldest_pending = std::numeric_limits<u64>::max();
+                        for (const auto &[available, candidate] : pool._cmd_buffers)
+                        {
+                            if (candidate->GetCommandBufferType() != type)
+                                continue;
+                            ++matching;
+                            if (!available)
+                            {
+                                ++checked_out;
+                                continue;
+                            }
+                            ++available_count;
+                            const u64 candidate_fence = candidate->GetCompletionFenceValue();
+                            if (candidate->IsReady())
+                                ++ready;
+                            else if (candidate_fence != 0u && candidate_fence > completed_fence)
+                            {
+                                ++pending;
+                                oldest_pending = std::min(oldest_pending, candidate_fence);
+                            }
+                            else
+                                ++unstamped;
+                        }
+                        const auto budget = context.QueryDxgiVideoMemoryStats();
+                        LOG_INFO("[RHICommandPoolGrow] owner='{}' type={} pool_size={} pool_cap={} matching={} available={} ready={} "
+                                 "pending={} checked_out={} unstamped={} completed_fence={} cpu_fence={} oldest_pending={} "
+                                 "dxgi_available={} local_usage={} local_budget={} nonlocal_usage={} nonlocal_budget={}",
+                                 name, static_cast<u32>(type), pool._cmd_buffers.size(), pool.kMaximumPoolSize, matching, available_count,
+                                 ready, pending, checked_out, unstamped, completed_fence, context.GetFenceValueCPU(),
+                                 oldest_pending == std::numeric_limits<u64>::max() ? 0u : oldest_pending, budget._available,
+                                 budget._local_current_usage_bytes, budget._local_budget_bytes,
+                                 budget._non_local_current_usage_bytes, budget._non_local_budget_bytes);
+                    }
+                    if (context.GetFenceValueGPU() == std::numeric_limits<u64>::max())
+                    {
+                        lock.unlock();
+                        context.ReportDeviceRemoval("Command pool pre-create observed device-removal fence sentinel");
+                        throw std::runtime_error("GPU device removal is not command buffer completion");
+                    }
+                    try
+                    {
+                        if (RendererAPI::GetAPI() == RendererAPI::ERenderAPI::kDirectX12)
+                            cmd_buf = MakeRef<RHI::DX12::D3DCommandBuffer>(name, type);
+                        else
+                            AL_ASSERT(true);
+                    }
+                    catch (...)
+                    {
+                        lock.unlock();
+                        context.ReportDeviceRemoval("Command pool native creation failed; see native operation/HRESULT marker");
+                        throw;
+                    }
                     pool._cmd_buffers.emplace_back(false, cmd_buf);
                 }
                 else if (!cmd_buf)
                 {
-                    const u64 completed_fence = GraphicsContext::Get().GetFenceValueGPU();
-                    if (completed_fence == std::numeric_limits<u64>::max())
-                        throw std::runtime_error("GPU device removal is not command buffer completion");
-
                     u64 oldest_fence = std::numeric_limits<u64>::max();
                     size_t oldest_index = pool._cmd_buffers.size();
                     for (size_t index = 0u; index < pool._cmd_buffers.size(); ++index)

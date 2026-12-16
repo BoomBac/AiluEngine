@@ -1,4 +1,8 @@
+#include "Framework/Common/Log.h"
+#include <optional>
 #include "Editors/Widget/WidgetEditor.h"
+#include "Objects/Object.h"
+#include "Assets/AssetEditor.h"
 
 #include "Assets/WidgetAsset.h"
 #include "Common/EditorPopup.h"
@@ -9,6 +13,7 @@
 #include "Inspector/ReflectedPropertyPanel.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Objects/JsonArchive.h"
+#include "Objects/Type.h"
 #include "UI/Basic.h"
 #include "UI/ColorPicker.h"
 #include "UI/Container.h"

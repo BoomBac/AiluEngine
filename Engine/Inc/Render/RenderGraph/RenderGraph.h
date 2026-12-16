@@ -10,6 +10,10 @@
 #include "RenderGraphSnapshot.h"
 
 #include <algorithm>
+#include <atomic>
+#include <functional>
+#include <mutex>
+#include <utility>
 #include <variant>
 
 namespace Ailu::Render
@@ -433,93 +437,23 @@ namespace Ailu::Render::RDG
     {
     public:
         RenderGraphBuilder(RenderGraph &graph, RenderPass &pass) : _graph(&graph), _pass(&pass) {};
-        void Read(RGHandle handle,ResourceAccess accessor)
-        {
-            if (auto node = _graph->GetResourceNode(handle); node != nullptr)
-            {
-                if (handle._version >= node->_versions.size())
-                {
-                    LOG_ERROR("RenderGraphBuilder::Read: invalid version!");
-                    return;
-                }
+        void Read(RGHandle handle, ResourceAccess accessor);
 
-                auto& ver = node->_versions[handle._version];
-                ver._consumers.push_back(_pass);
-
-                _pass->Read(handle);
-                _pass->_input_access_records.push_back({handle, accessor});
-                return;
-            }
-            LOG_ERROR("RenderGraphBuilder::Read: Attempted to read from a resource that does not exist in the graph.");
-        }
-
-        [[nodiscard]] RGHandle Write(RGHandle handle, ResourceAccess accessor)
-        {
-            if (auto node = _graph->GetResourceNode(handle); node != nullptr)
-            {
-                u32 new_version = ++node->_handle_ptr->_version;
-                RGHandle new_handle = *node->_handle_ptr;
-                node->_versions.emplace_back();
-                auto& ver = node->_versions.back();
-                ver._handle = new_handle;
-                ver._producer = _pass;
-                _pass->Write(new_handle);
-                _pass->_output_access_records.push_back({new_handle, accessor});
-                return new_handle;
-            }
-            LOG_ERROR("RenderGraphBuilder::Write: Attempted to write to a resource that does not exist in the graph.");
-            return RGHandle(0u);
-        }
+        [[nodiscard]] RGHandle Write(RGHandle handle, ResourceAccess accessor);
 
         // Adds a write-after-write dependency without declaring a GPU read access.
-        [[nodiscard]] RGHandle WriteAfter(RGHandle handle, ResourceAccess accessor)
-        {
-            if (auto node = _graph->GetResourceNode(handle); node != nullptr)
-            {
-                if (handle._version >= node->_versions.size())
-                {
-                    LOG_ERROR("RenderGraphBuilder::WriteAfter: invalid version!");
-                    return RGHandle(0u);
-                }
+        [[nodiscard]] RGHandle WriteAfter(RGHandle handle, ResourceAccess accessor);
 
-                node->_versions[handle._version]._consumers.push_back(_pass);
-                return Write(handle, accessor);
-            }
-            LOG_ERROR("RenderGraphBuilder::WriteAfter: Attempted to write to a resource that does not exist in the graph.");
-            return RGHandle(0u);
-        }
+        void Read(RGHandle handle, EResourceUsage usage = EResourceUsage::kReadSRV);
 
-        void Read(RGHandle handle,EResourceUsage usage = EResourceUsage::kReadSRV)
-        {
-            ResourceAccess accessor;
-            accessor._usage = usage;
-            Read(handle, accessor);
-        }
+        void ReadRange(RGHandle handle, EResourceUsage usage, u32 mip_level, u32 mip_count, u32 array_slice = 0u, u32 array_slice_count = 1u);
 
-        void ReadRange(RGHandle handle, EResourceUsage usage, u32 mip_level, u32 mip_count, u32 array_slice = 0u, u32 array_slice_count = 1u)
-        {
-            Read(handle, ResourceAccess::MipRange(usage, mip_level, mip_count, array_slice, array_slice_count));
-        }
+        [[nodiscard]] RGHandle Write(RGHandle handle, EResourceUsage usage = EResourceUsage::kWriteRTV);
 
-        [[nodiscard]] RGHandle Write(RGHandle handle, EResourceUsage usage = EResourceUsage::kWriteRTV)
-        {
-            ResourceAccess accessor;
-            accessor._usage = usage;
-            return Write(handle, accessor);
-        }
-
-        [[nodiscard]] RGHandle WriteAfter(RGHandle handle, EResourceUsage usage = EResourceUsage::kWriteRTV)
-        {
-            ResourceAccess accessor;
-            accessor._usage = usage;
-            return WriteAfter(handle, accessor);
-        }
+        [[nodiscard]] RGHandle WriteAfter(RGHandle handle, EResourceUsage usage = EResourceUsage::kWriteRTV);
 
         [[nodiscard]] RGHandle WriteRange(RGHandle handle, EResourceUsage usage, u32 mip_level, u32 mip_count,
-                                          u32 array_slice = 0u, u32 array_slice_count = 1u)
-        {
-            return Write(handle, ResourceAccess::MipRange(usage, mip_level, mip_count, array_slice, array_slice_count));
-        }
+                                          u32 array_slice = 0u, u32 array_slice_count = 1u);
 
         RGHandle GetTexture(const String &name)
         {
@@ -538,33 +472,17 @@ namespace Ailu::Render::RDG
         {
             _pass->SetCallback(std::move(callback));
         }
-        RGHandle AllocTexture(const TextureDesc &desc, const String &name)
-        {
-            return _graph->CreateResource(desc, name);
-        }
-        RGHandle AllocBuffer(const BufferDesc &desc, const String &name)
-        {
-            return _graph->CreateResource(desc, name);
-        }
-        RGHandle AllocTexture(const TextureCreateDesc &desc, const String &name) { return _graph->CreateResource(desc, name); }
-        RGHandle AllocBuffer(const BufferCreateDesc &desc, const String &name) { return _graph->CreateResource(desc, name); }
+        RGHandle AllocTexture(const TextureDesc &desc, const String &name);
+        RGHandle AllocBuffer(const BufferDesc &desc, const String &name);
+        RGHandle AllocTexture(const TextureCreateDesc &desc, const String &name);
+        RGHandle AllocBuffer(const BufferCreateDesc &desc, const String &name);
 
         void SetGlobalTextureAfterPass(ShaderPropertyId property_id, RGHandle handle)
         {
             _graph->PublishGlobalTexture(property_id, handle, _pass);
         }
 
-        RGHandle ReadGlobalTexture(ShaderPropertyId property_id, EResourceUsage usage = EResourceUsage::kReadSRV)
-        {
-            const RGHandle handle = _graph->ReadGlobalTexture(property_id);
-            if (!handle.IsValid())
-            {
-                LOG_ERROR("RenderGraphBuilder::ReadGlobalTexture: global texture property={} is not available", property_id);
-                return {};
-            }
-            Read(handle, usage);
-            return handle;
-        }
+        RGHandle ReadGlobalTexture(ShaderPropertyId property_id, EResourceUsage usage = EResourceUsage::kReadSRV);
 
     private:
         RenderGraph *_graph;

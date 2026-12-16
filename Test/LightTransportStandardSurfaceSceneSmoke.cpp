@@ -1,3 +1,7 @@
+#include "Render/Shader.h"
+#include "Render/ShaderBindingLayout.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Guid.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/AssetSystem.h"
@@ -8,6 +12,8 @@
 #include "Render/Mesh.h"
 #include "Render/Texture.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/MeshComponents.h"
 #include "Scene/TransformSystem.h"
 
 #include <cmath>
@@ -132,9 +138,9 @@ namespace
         auto shader = MakeRef<FixtureStandardShader>();
         auto material = MakeRef<Material>(shader.get(), "AlphaTestGlass");
         material->SurfaceType(ESurfaceType::kAlphaTest);
-        Texture2D albedo(MakeTextureDesc());
-        albedo.SetPixel(0u, 0u, {0.5f, 0.75f, 1.0f, 0.4f}, 0u);
-        material->SetTexture(ETextureUsage::kAlbedo, &albedo);
+        auto albedo = MakeRef<Texture2D>(MakeTextureDesc());
+        albedo->SetPixel(0u, 0u, {0.5f, 0.75f, 1.0f, 0.4f}, 0u);
+        material->SetTexture(ETextureUsage::kAlbedo, albedo.get());
 
         auto mesh = MakeRef<Mesh>("StandardSurfaceTriangle");
         mesh->SetVertices(HeapVector<Vector3f, EMemoryTag::kResource>{{-1.0f, -1.0f, 0.0f}, {1.0f, -1.0f, 0.0f}, {0.0f, 1.0f, 0.0f}});

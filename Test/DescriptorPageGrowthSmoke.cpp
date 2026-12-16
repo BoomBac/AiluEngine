@@ -1,4 +1,5 @@
 #include "Framework/Common/Application.h"
+#include "Framework/Common/Window.h"
 #include "Framework/Common/Log.h"
 #include "RHI/DX12/D3DContext.h"
 #include "RHI/DX12/DescriptorManager.h"

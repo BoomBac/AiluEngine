@@ -28,6 +28,16 @@ SHARED_STATE = (ROOT / "FileAppender_log.txt", ROOT / "imgui.ini", ROOT / "rende
 END_PACKET = 11
 BEGIN_PACKET = 10
 PACKET_HEADER = struct.Struct("<IHHIQ")
+
+
+def shared_state_paths(editor):
+    # Runtime-side configs take precedence over the repository seed and may be saved during Editor shutdown.
+    return tuple(dict.fromkeys((*SHARED_STATE, Path(editor).parent / 'EngineConfig.json', Path(editor).parent / 'EditorConfig.json')))
+
+
+def selected_engine_config(editor):
+    runtime = Path(editor).parent / 'EngineConfig.json'
+    return runtime if runtime.is_file() else ROOT / 'Editor/EngineConfig.json'
 RUN_LOCK = None
 
 
@@ -161,6 +171,9 @@ def release_run_lock():
 def acquire_run_lock(path):
     global RUN_LOCK
     import msvcrt
+    # One machine-wide lock shared by performance and validation runners, irrespective of evidence directory.
+    path = Path(os.environ.get("AILU_BLENDER_RUN_LOCK", "F:/AiluEngine/TestArtifacts/.blender_link_runner.lock"))
+    path.parent.mkdir(parents=True, exist_ok=True)
     RUN_LOCK = path.open("a+b")
     if RUN_LOCK.tell() == 0:
         RUN_LOCK.write(b"0")
@@ -251,11 +264,15 @@ def run(args):
     source_blend = getattr(args, "source_blend", None)
     if source_blend and (args.fixture_kind != "materials" or not source_blend.is_file()):
         raise ValueError("--source-blend requires an existing .blend and --fixture-kind materials")
+    invalidation = getattr(args, "scene_invalidation", False)
+    if invalidation and (args.fixture_kind != "materials" or source_blend):
+        raise ValueError("--scene-invalidation requires the generated materials fixture")
     node_executable = shutil.which("node") if args.fixture_kind in {"m1", "m2", "materials"} else None
     if args.fixture_kind in {"m1", "m2", "materials"} and node_executable is None:
         raise FileNotFoundError("Node.js is required for Editor automation in M1/M2 mode")
-    if args.output.resolve().parent != editor.parent:
-        raise ValueError("Evidence directory must be beside the selected Editor.exe")
+    artifact_root = Path("F:/AiluEngine/TestArtifacts").resolve()
+    if not args.output.resolve().is_relative_to(artifact_root):
+        raise ValueError("Evidence directory must be under F:/AiluEngine/TestArtifacts")
     if args.dry_run:
         print(json.dumps({"status": "PASS", "mode": "dry-run", "side_effects": False,
                           "blender": str(blender), "editor": str(editor), "project_template": str(template)}, indent=2))
@@ -326,15 +343,25 @@ def run(args):
         for path in SHARED_STATE:
             if path.name in {"FileAppender_log.txt", "crash.log"} and path.exists():
                 path.write_bytes(b"")
-        env = dict(os.environ, AILU_BLENDER_LIVE_LINK_PORT=str(port))
+        temporary_directory = stage / "temp"
+        temporary_directory.mkdir()
+        env = dict(os.environ, AILU_BLENDER_LIVE_LINK_PORT=str(port), PYTHONDONTWRITEBYTECODE="1",
+                   TEMP=str(temporary_directory), TMP=str(temporary_directory),
+                   AILU_BLENDER_PERF_TEMP=str(temporary_directory), AILU_BLENDER_PERF_TIMEOUT=str(args.timeout),
+                   AILU_BLENDER_DIAGNOSTICS_DIR=str(stage / "diagnostics"))
         if args.fixture_kind == "materials":
             env["AILU_BLENDER_VALIDATION_MATERIALS"] = "1"
+        if invalidation:
+            env["AILU_BLENDER_VALIDATION_INVALIDATION"] = "1"
+        editor_command = [str(editor), str(project)]
+        if args.fixture_kind in {"m1", "m2", "materials"}:
+            editor_command.append("--automation-grant=safe_write,external_effect")
         with (stage / "editor/editor.log").open("wb") as editor_log:
             if getattr(args, "capture_debug_output", False):
                 from windows_debug_output import start_editor
-                editor_process = start_editor([str(editor), str(project)], ROOT, editor_log, env, stage / "editor/debug_output.log")
+                editor_process = start_editor(editor_command, ROOT, editor_log, env, stage / "editor/debug_output.log")
             else:
-                editor_process = start_hidden([str(editor), str(project)], ROOT, editor_log, env)
+                editor_process = start_hidden(editor_command, ROOT, editor_log, env)
             run_summary["owned_pids"].append(editor_process.pid)
             start_offset = 0
             log_path = ROOT / "FileAppender_log.txt"
@@ -356,6 +383,8 @@ def run(args):
             if args.fixture_kind in {"m1", "m2", "materials"}:
                 oracle_log_stream = (stage / "editor/oracle.log").open("wb")
                 driver_name = {"m1":"capture_m1_snapshot.mjs", "m2":"capture_m2_render.mjs", "materials":"capture_material_bindings.mjs"}[args.fixture_kind]
+                if invalidation:
+                    driver_name = "m2_scene_invalidation_observer.mjs"
                 sync_sentinel_name = args.fixture_kind + "_sync_applied"
                 driver_args = [str(ROOT / "Test/BlenderLinkValidation" / driver_name),
                                str(project_root), str(stage), str(editor_process.pid), str(stage / sync_sentinel_name)]
@@ -384,8 +413,6 @@ def run(args):
         export = json.loads((stage / "fixture/export.json").read_text(encoding="utf-8"))
         release_path = stage / "fixture/release"
         release_path.touch(exist_ok=True)
-        if blender_process and blender_process.poll() is None:
-            blender_process.wait(timeout=15)
         packets = read_packets(stage / "fixture/packets.bin")
         begins = [packet for packet in packets if packet["type"] == BEGIN_PACKET]
         ends = [packet for packet in packets if packet["type"] == END_PACKET]
@@ -403,12 +430,15 @@ def run(args):
             oracle_log_stream = None
             if oracle_process.returncode:
                 raise RuntimeError(f"{args.fixture_kind.upper()} Editor oracle failed (exit {oracle_process.returncode}); see editor/oracle.log")
+        if blender_process and blender_process.poll() is None:
+            blender_process.wait(timeout=15)
         if args.fixture_kind == "materials":
             commands = [
                 [sys.executable, str(ROOT / "Test/BlenderLinkValidation/validate_material_bindings.py"),
                  str(stage / "material_reference.json"), str(stage / ("fixture/packets_baseline.bin" if (stage / "fixture/packets_baseline.bin").exists() else "fixture/packets.bin")), str(stage / "material_engine_snapshot.json"), str(stage)],
-                [sys.executable, str(ROOT / "Test/BlenderLinkValidation/analyze_material_capture.py"), str(stage)],
             ]
+            if not invalidation:
+                commands.append([sys.executable, str(ROOT / "Test/BlenderLinkValidation/analyze_material_capture.py"), str(stage)])
             for command in commands:
                 comparison = subprocess.run(command, cwd=ROOT, capture_output=True, text=True,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -417,9 +447,15 @@ def run(args):
                 if comparison.returncode:
                     raise RuntimeError("Material source/wire/Engine/image assertion failed; see material_*assertions.json")
             bindings = json.loads((stage / "material_assertions.json").read_text(encoding="utf-8"))
-            images = json.loads((stage / "material_image_assertions.json").read_text(encoding="utf-8"))
             run_summary["material_bindings"] = {key:bindings[key] for key in ("status", "check_count", "failure_count", "seeded_corruptions")}
-            run_summary["material_images"] = {"status":images["status"], "check_count":len(images["checks"]), "failure_count":len(images["failures"])}
+            if invalidation:
+                invalidation_report = json.loads((stage / "m2_scene_invalidation.json").read_text(encoding="utf-8"))
+                run_summary["scene_invalidation"] = invalidation_report
+                if invalidation_report["status"] != "PASS":
+                    raise RuntimeError("M2 per-step Scene invalidation oracle failed")
+            else:
+                images = json.loads((stage / "material_image_assertions.json").read_text(encoding="utf-8"))
+                run_summary["material_images"] = {"status":images["status"], "check_count":len(images["checks"]), "failure_count":len(images["failures"])}
             if (stage / "material_mutation_reference.json").exists():
                 mutation_output = stage / "incremental"
                 comparison = subprocess.run([sys.executable,str(ROOT / "Test/BlenderLinkValidation/validate_material_bindings.py"),
@@ -661,6 +697,7 @@ def main():
     parser.add_argument("--inject-failure", action="store_true", help="raise after native apply to verify cleanup")
     parser.add_argument("--fixture-kind", choices=("empty", "cube", "m1", "m2", "materials"), default="empty")
     parser.add_argument("--source-blend", type=Path, help="Read an original scene and save only an isolated materials fixture copy")
+    parser.add_argument("--scene-invalidation", action="store_true", help="Run M2 per-step invalidation oracle on the generated materials fixture")
     parser.add_argument("--capture-debug-output", action="store_true", help="Capture owned Editor OutputDebugString when Info file logs are filtered")
     parser.add_argument("--m1-variant", choices=("suite", "full", "hierarchy_mesh", "nested_instances", "directional_light",
         "point_light", "spot_light", "area_light", "lights", "cameras", "perspective_camera",

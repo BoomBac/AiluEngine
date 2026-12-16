@@ -1,4 +1,6 @@
+#include "Render/Mesh.h"
 #include "Framework/Common/FileManager.h"
+#include "Framework/Interface/ImportSettings.h"
 #include "Framework/Common/Path.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Parser/GltfParser.h"
@@ -8,6 +10,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+
+using Ailu::Render::Mesh;
 
 namespace
 {

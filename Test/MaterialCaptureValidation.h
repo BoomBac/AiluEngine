@@ -1,3 +1,5 @@
+#include "Render/Shader.h"
+#include "Render/ShaderBindingLayout.h"
 #pragma once
 
 #include "Render/FrameResource.h"

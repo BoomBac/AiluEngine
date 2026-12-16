@@ -1,4 +1,9 @@
+#include "Objects/JsonArchive.h"
 #include "Assets/VfxAuthoring.h"
+#include "Objects/Object.h"
+#include "Assets/AssetStorage.h"
+#include "Assets/AssetEditor.h"
+#include "Assets/AssetDatabase.h"
 #include <algorithm>
 #include <format>
 #include <initializer_list>

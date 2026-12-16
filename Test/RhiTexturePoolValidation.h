@@ -1,3 +1,5 @@
+#include "Render/GpuResourceRegistry.h"
+#include "Render/RenderTexturePool.h"
 #pragma once
 
 #include "RhiFramePoolValidation.h"

@@ -4,10 +4,13 @@
 #include <cmath>
 
 #include "Framework/Math/MathConstants.h"
-#include "Scene/Component.h"
+#include "Framework/Math/Vector.hpp"
+#include "Scene/Components/LightComponents.h"
 
 namespace Ailu::ECS
 {
+    using Math::Vector3f;
+
     constexpr f32 kLuminousEfficacyLmPerWatt = 683.0f;
     constexpr f32 kFourPi = 12.566370614359172f;
 

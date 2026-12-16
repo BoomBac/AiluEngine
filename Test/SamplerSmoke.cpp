@@ -1,7 +1,11 @@
+#include <limits>
+#include "Render/ShaderBindingLayout.h"
+#include "Render/ShaderNameRegistry.h"
 #include "FrameResourceValidation.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/CrashHandler.h"
+#include "RHI/DX12/D3DContext.h"
 #include "Platform/WinWindow.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Texture.h"
@@ -11,13 +15,15 @@
 #include "Render/Shader.h"
 #include "Render/Material.h"
 #include "Render/FrameResource.h"
+#include "Render/FrameAllocator.h"
 #include "Render/Camera.h"
 #include "Render/ImageCapture/ImageCaptureService.h"
 #include <thread>
 #include <chrono>
-#include "Assets/AssetDocument.h"
+#include <algorithm>
+#include <array>
+#include "Assets/Documents/MaterialDocuments.h"
 #include <cmath>
-#include "RHI/DX12/D3DContext.h"
 #include <d3d12sdklayers.h>
 #include "Objects/JsonArchive.h"
 #include "Objects/SerializeSpecializations.h"
@@ -31,7 +37,14 @@ static void Require(bool value, const char *message) { if (!value) throw std::ru
 class SmokeApplication final : public Application
 {
 public:
-    void Flush() { RenderEditor(); PresentFrame(); GraphicsContext::Get().WaitForGpu(); }
+    void Flush()
+    {
+        auto &context = GraphicsContext::Get();
+        Ailu::Tests::AdvanceStandaloneFrameForValidation(FrameResourceManager::Get());
+        RenderEditor();
+        context.Present();
+        context.WaitForGpu();
+    }
 };
 static void CheckRasterSampling(SmokeApplication &app, Texture2D *input, u32 sampler_index, const std::filesystem::path &directory)
 {
@@ -126,18 +139,73 @@ static void CheckGpuSampling(SmokeApplication &app, const std::filesystem::path 
     context.ReadBack(output.get(), reinterpret_cast<u8 *>(values), sizeof(values));
     CommandBufferPool::Release(cmd);
     const Vector4f expected[]{Vector4f(1,0,0,1), Vector4f(0,1,0,1), Vector4f(1,0,0,1),
-        Vector4f(.5f,.5f,0,1), Vector4f(0,0,1,1), Vector4f(1,1,1,1)};
+        Vector4f(.5f,.5f,0,1), Vector4f(0,0,1,1), Vector4f(1,1,1,1),
+        Vector4f(1,0,0,1), Vector4f(0,1,0,1), Vector4f(1,0,0,1), Vector4f(0,1,0,1), Vector4f(1,0,0,1), Vector4f(0,1,0,1),
+        Vector4f(1,0,0,1), Vector4f(1,0,0,1), Vector4f(0.25f * 1e-9f, 0.25f * 1e-12f, 0, 1), Vector4f(0,1,0,1)};
     std::ofstream report(directory / "gpu_samples.txt");
-    for (u32 i = 0; i < 6u; ++i)
+    for (u32 i = 0; i < 16u; ++i)
     {
         report << i << ": " << values[i].x << ',' << values[i].y << ',' << values[i].z << ',' << values[i].w << '\n';
         const auto delta = values[i] - expected[i];
         Require(std::abs(delta.x) + std::abs(delta.y) + std::abs(delta.z) + std::abs(delta.w) < .02f,
             "GPU sampler address/filter/mip result differs from expected color");
     }
+    Require(values[14].x > 0.0f && values[14].y > 0.0f &&
+        std::abs(values[14].x / expected[14].x - 1.0f) < 1e-5f && std::abs(values[14].y / expected[14].y - 1.0f) < 1e-5f,
+        "GPU UV transform must preserve tiny finite scales without delta quantization");
+    report.flush();
     CheckRasterSampling(app, input.get(), repeat, directory);
     auto material = Material::CreateStandard("SamplerPolicy");
     Require(material != nullptr, "standard material must be available");
+    const std::array<ETextureUsage, 6u> uv_usages{ETextureUsage::kAlbedo, ETextureUsage::kNormal, ETextureUsage::kRoughness,
+        ETextureUsage::kMetallic, ETextureUsage::kSpecular, ETextureUsage::kEmission};
+    for (const auto usage : uv_usages)
+        Require(material->GetTextureUVTransform(usage) == Vector4f(1, 1, 0, 0), "legacy material UV authoring defaults to identity");
+    MaterialAssetDocument uv_document;
+    for (size_t slot = 0u; slot < uv_usages.size(); ++slot)
+    {
+        const auto &name = StandardMaterialProperty::GetInfoByUsage(uv_usages[slot])._uv_name;
+        const Vector4f transform(slot == 0u ? 1e-9f : -float(slot), 0.0f, 0.125f * float(slot), -0.25f * float(slot));
+        material->SetVector(name, transform);
+        Require(material->GetTextureUVTransform(uv_usages[slot]) == transform, "authoring must retain full per-slot transforms");
+        AssetNamedVectorProperty vector_property;
+        vector_property._name = name;
+        vector_property._value = transform;
+        uv_document._vector_properties.push_back(vector_property);
+    }
+    FrameAllocator uv_allocator;
+    const auto uv_block = material->GetPropertyBlockForFrame(0u, 0u, 1u, uv_allocator, false);
+    Require(uv_block._size == 256u, "UV mask must reuse old raster CB padding so six transforms still fit one 256-byte block");
+    const auto *uv_layout = material->GetShader()->GetBindingLayout(0u, material->ActiveVariantHash(0u));
+    const auto *uv_mask = uv_layout == nullptr ? nullptr : uv_layout->Find(ShaderPropertyRegistry::Get().Intern("_TextureUVTransformMask"));
+    Require(uv_mask != nullptr && *reinterpret_cast<const u32 *>(uv_block._data + uv_mask->_buffer_offset) == 0x3fu,
+        "baked Standard Lit constants must derive every UV slot's zero-safe enable bit");
+    const auto authored_vectors = material->GetAllVectorValue();
+    for (size_t slot = 0u; slot < uv_usages.size(); ++slot)
+    {
+        const auto &property = uv_document._vector_properties[slot];
+        const auto found = std::find_if(authored_vectors.begin(), authored_vectors.end(), [&](const auto &row) { return std::get<0>(row) == property._name; });
+        Require(found != authored_vectors.end() && std::get<1>(*found) == property._value,
+            "material save enumeration must expose full authored transforms after frame baking");
+        const auto *binding = uv_layout->Find(ShaderPropertyRegistry::Get().Intern(property._name));
+        Require(binding != nullptr && *reinterpret_cast<const Vector4f *>(uv_block._data + binding->_buffer_offset) == property._value,
+            "baked UV constants preserve the full transform without aliasing another slot");
+    }
+    JsonArchive uv_writer;
+    const String uv_name = "material";
+    SerializerWrapper<MaterialAssetDocument>::Serialize(&uv_document, uv_writer, &uv_name);
+    JsonArchive uv_reader;
+    Require(uv_reader.LoadFromString(uv_writer.SaveToString()), "UV material document JSON must parse");
+    MaterialAssetDocument uv_loaded;
+    SerializerWrapper<MaterialAssetDocument>::Deserialize(&uv_loaded, uv_reader, &uv_name);
+    auto uv_reopened = Material::CreateStandard("ReopenedUVAuthoring");
+    for (const auto &property : uv_loaded._vector_properties)
+        uv_reopened->SetVector(property._name, property._value);
+    auto uv_instance = material->CreateInstance();
+    for (const auto usage : uv_usages)
+        Require(uv_reopened->GetTextureUVTransform(usage) == material->GetTextureUVTransform(usage) &&
+            uv_instance->GetTextureUVTransform(usage) == material->GetTextureUVTransform(usage),
+            "material vector serialization and instances preserve UV transforms");
     const auto property = ShaderPropertyRegistry::Get().Intern("_AlbedoTex");
     material->SetTexture(property, input.get());
     SamplerDesc texture_default;
@@ -215,8 +283,11 @@ int wmain(int argc, wchar_t **argv)
     init._enable_audio = false;
     init._graphics_mode = EApplicationGraphicsMode::kHiddenCompat;
     std::filesystem::create_directories(directory / "Engine/Inc/Render");
-    std::filesystem::copy_file(std::filesystem::path(Application::GetAiluRoot()) / "Engine/Inc/Render/ShaderInterop.h",
-                               directory / "Engine/Inc/Render/ShaderInterop.h");
+    for (const char *header : {"ShaderInterop.h", "ShaderFeatureInterop.h", "ShaderInteropTypes.h"})
+    {
+        std::filesystem::copy_file(std::filesystem::path(Application::GetAiluRoot()) / "Engine/Inc/Render" / header,
+                                   directory / "Engine/Inc/Render" / header);
+    }
     std::filesystem::copy(std::filesystem::path(Application::GetAiluRoot()) / "Engine/Res", directory / "Engine/Res",
                           std::filesystem::copy_options::recursive);
     init._runtime_engine_root = (directory / "Engine/Res").wstring();

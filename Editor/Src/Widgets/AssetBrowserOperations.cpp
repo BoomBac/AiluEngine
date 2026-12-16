@@ -1,4 +1,9 @@
+#include "Framework/Common/Log.h"
+#include <optional>
+#include "Framework/Common/StringUtils.h"
+#include "Framework/Common/StringConversion.h"
 #include "Widgets/AssetBrowserOperations.h"
+#include "Assets/AssetEditor.h"
 #include "Terrain/TerrainAsset.h"
 #include "Inspector/ComponentEditorHelpers.h"
 
@@ -18,7 +23,6 @@
 #include "Framework/Common/FileWatcher.h"
 #include "Framework/Common/Path.h"
 #include "Framework/Common/AssetSystem.h"
-#include "Framework/Common/Utils.h"
 #include "Graph/GraphAsset.h"
 #include "Graph/GraphDocument.h"
 #include "Input/InputActionAsset.h"
@@ -28,7 +32,10 @@
 #include "Render/Shader.h"
 #include "Scene/PrefabSystem.h"
 #include "Scene/Scene.h"
-#include "Assets/AssetDocument.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Guid.h"
+#include "Assets/Documents/SceneDocuments.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"
 

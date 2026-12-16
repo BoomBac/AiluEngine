@@ -4,7 +4,8 @@
 #include "Animation/AnimationInstance.h"
 #include "Animation/Skeleton/SkeletonAnimationBinding.h"
 #include "Animation/SpriteAnimationBinding.h"
-#include "Scene/Component.h"
+#include "Scene/Components/SpriteComponents.h"
+#include "Framework/Math/Guid.h"
 
 #include <algorithm>
 #include <cmath>

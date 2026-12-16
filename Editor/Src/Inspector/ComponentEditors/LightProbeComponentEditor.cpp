@@ -1,7 +1,7 @@
 #include "Inspector/ComponentEditors/LightProbeComponentEditor.h"
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Inspector/ComponentEditorHelpers.h"
-#include "Scene/Component.h"
+#include "Scene/Components/GIComponents.h"
 
 using namespace Ailu;
 using namespace Ailu::UI;

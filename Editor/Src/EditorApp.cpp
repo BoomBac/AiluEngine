@@ -1,6 +1,17 @@
+#include "Render/BillboardMaterials.h"
+#include "Common/EditorLogService.h"
+#include "Common/ConsoleCommandRegistry.h"
+#include "Common/EditorTaskService.h"
+#include "Framework/Common/Log.h"
+#include <thread>
+#include <chrono>
+#include <optional>
 #include "Common/EditorTheme.h"
+#include "Framework/Interface/ImportSettings.h"
 #include <limits>
 #include "EditorApp.h"
+#include "Framework/Events/Event.h"
+#include "Framework/Events/WindowEvent.h"
 #include "Assets/VfxFileReload.h"
 #include "Widgets/GraphicsAnalyzerPreviewState.h"
 #include "Automation/AgentDockService.h"
@@ -16,13 +27,18 @@
 #include "Common/Undo.h"
 #include "Framework/Common/BuildIdentity.h"
 #include "Framework/Common/Allocator.hpp"
+#include "Framework/Common/TimeMgr.h"
+#include "Framework/Common/Window.h"
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Plugin/PluginManager.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Objects/Type.h"
 #include "Render/Camera.h"
+#include "Render/RenderPipeline.h"
+#include "Render/Renderer.h"
 #include "Render/Material.h"
 #include "Render/Texture.h"
+#include "Render/Shader.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneStreamingSystem.h"
 

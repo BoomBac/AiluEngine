@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "Animation/Skeleton.h"
 #include "pch.h"
 
@@ -140,76 +141,6 @@ namespace Ailu
     const Joint &Skeleton::operator[](u32 index) const
     {
         return _joints[index];
-    }
-
-    Archive &operator<<(Archive &ar, const Joint &c)
-    {
-        ar.IncreaseIndent();
-        ar.InsertIndent();
-        ar << "_name:" << c._name << std::endl;
-        ar.InsertIndent();
-        ar << "_parent:" << c._parent << std::endl;
-        ar.InsertIndent();
-        ar << "_self:" << c._self << std::endl;
-        ar.InsertIndent();
-        ar << "_inv_bind_pos:" << c._inv_bind_pos.ToString() << std::endl;
-        ar.DecreaseIndent();
-        //ar.NewLine();
-        return ar;
-    }
-    Archive &operator>>(Archive &ar, Joint &c)
-    {
-        Array<String, 4> bufs;
-        Map<String, String> kvs;
-        for (u16 i = 0; i < bufs.size(); i++)
-        {
-            ar >> bufs[i];
-            auto str_list = su::Split(bufs[i], ":");
-            kvs[str_list[0]] = str_list[1];
-        }
-        AL_ASSERT(su::BeginWith(bufs[0], "_name"));
-        c._name = kvs["_name"];
-        c._parent = (u16)std::stoul(kvs["_parent"]);
-        c._self = (u16)std::stoul(kvs["_self"]);
-        c._inv_bind_pos.FromString(kvs["_inv_bind_pos"]);
-        return ar;
-    }
-    Archive &operator<<(Archive &ar, const Skeleton &sk)
-    {
-        ar.IncreaseIndent();
-        ar.InsertIndent();
-        ar << "_name:" << sk._name << std::endl;
-        ar.InsertIndent();
-        ar << "_joint_num:" << sk.JointNum() << std::endl;
-        ar.InsertIndent();
-        ar << "_joints:" << std::endl;
-        for (u16 i = 0; i < sk._joints.size(); ++i)
-        {
-            ar << sk._joints[i];
-            if (i + 1u < sk._joints.size())
-                ar.NewLine();
-        }
-        ar.DecreaseIndent();
-        return ar;
-    }
-    Archive &operator>>(Archive &ar, Skeleton &sk)
-    {
-        Array<String, 3> bufs;
-        Map<String, String> kvs;
-        for (u16 i = 0; i < bufs.size(); i++)
-        {
-            ar >> bufs[i];
-            auto str_list = su::Split(bufs[i], ":");
-            kvs[str_list[0]] = str_list[1];
-        }
-        AL_ASSERT(su::BeginWith(bufs[0], "_name"));
-        sk._name = kvs["_name"];
-        sk._joints.resize(std::stoul(kvs["_joint_num"]));
-        AL_ASSERT(su::BeginWith(bufs[2], "_joints"));
-        for (auto &j: sk._joints)
-            ar >> j;
-        sk.Rebuild();
-        return ar;
     }
 
 }// namespace Ailu

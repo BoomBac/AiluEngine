@@ -1,4 +1,5 @@
 #include "Automation/AutomationTerrainService.h"
+#include "Assets/AssetDatabase.h"
 
 #include "Assets/AssetEditor.h"
 #include "Assets/AssetStorage.h"

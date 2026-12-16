@@ -7,12 +7,17 @@
 #define __PHYSICS_SYSTEM__
 
 #include "Scene/Entity.h"
-#include "Scene/Component.h"
 #include "Physics/Collision.h"
+#include "Framework/Math/Matrix.hpp"
+#include "Framework/Math/Vector.hpp"
 namespace Ailu
 {
     namespace ECS
     {
+        struct CCollider;
+        using Math::Matrix4x4f;
+        using Math::Vector3f;
+
         class PhysicsSystem : public System
         {
             DECLARE_SYSTEM(PhysicsSystem)

@@ -1,5 +1,7 @@
 #include "Terrain/TerrainInstanceQuery.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/TerrainComponents.h"
 
 #include <cmath>
 

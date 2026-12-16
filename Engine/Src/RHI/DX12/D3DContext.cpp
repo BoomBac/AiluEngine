@@ -1,7 +1,27 @@
+#include <thread>
+#include <optional>
+#include <algorithm>
+#include "Framework/Common/StringConversion.h"
+#include "Render/GpuResourceRegistry.h"
+#include "Render/GfxCommand.h"
+#include "Render/ShaderNameRegistry.h"
+#include "Render/RenderTexturePool.h"
 #include "RHI/DX12/D3DFormat.h"
 #include "RHI/DX12/D3DDeviceCaps.h"
 #include "RHI/DX12/D3DContext.h"
+#include <d3dx12.h>
+#include "RHI/DX12/D3DGpuMemoryAllocator.h"
+#include "RHI/DX12/DescriptorManager.h"
+#include "RHI/DX12/D3DPipelineCache.h"
+#include "Render/PsoCompiler.h"
 #include "Render/GpuCommandWorker.h"
+#include "Render/FrameResource.h"
+#include "Platform/WinWindow.h"
+#include "Framework/Common/TimeMgr.h"
+#include "Framework/Math/ALMath.hpp"
+#include "Framework/Common/Container.hpp"
+#include "RHI/DX12/UploadBuffer.h"
+#include "Render/Shader.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/MemoryDebugService.h"
 //#include "Ext/imgui/backends/imgui_impl_dx12.h"
@@ -842,6 +862,41 @@ namespace Ailu::RHI::DX12
         return static_cast<u32>(_render_windows.size());
     }
 
+    u32 D3DContext::GetSamplerIndex(const Render::SamplerDesc &desc)
+    {
+        return D3DDescriptorMgr::Get().GetSamplerIndex(desc);
+    }
+
+    SamplerHandle D3DContext::GetOrCreateSampler(const RHI::SamplerDesc &desc)
+    {
+        return D3DDescriptorMgr::Get().GetOrCreateSampler(desc);
+    }
+
+    const SamplerCapabilities &D3DContext::GetSamplerCapabilities() const
+    {
+        return D3DDescriptorMgr::Get().GetSamplerCapabilities();
+    }
+
+    u32 D3DContext::GetSamplerIndex(SamplerHandle handle) const
+    {
+        return D3DDescriptorMgr::Get().ResolveSamplerIndex(handle);
+    }
+
+    void D3DContext::CollectRetiredResourceStates()
+    {
+        std::lock_guard lock(_command_submit_mtx);
+        const u64 completed_fence = _p_cmd_buffer_fence->GetCompletedValue();
+        if (completed_fence == UINT64_MAX)
+        {
+            _submission_failed = true;
+            if (_gpu_memory_allocator) _gpu_memory_allocator->MarkSubmissionFailed();
+            throw std::runtime_error("GPU device removal is not allocation completion");
+        }
+        if (_submission_failed) return;
+        _queue_state_tracker.CollectRetiredStates(completed_fence, _fence_value);
+        if (_gpu_memory_allocator) _gpu_memory_allocator->Collect(completed_fence, _fence_value);
+    }
+
 #if defined(_DEBUG)
     void D3DContext::EnableGpuActivationTrace(bool enabled)
     {
@@ -1156,6 +1211,8 @@ namespace Ailu::RHI::DX12
                 static constexpr const char *kReasons[] = {"none", "large", "budget", "unsupported", "disabled", "rtds", "msaa",
                     "acceleration_structure", "non_default_heap", "upload", "readback", "external"};
                 out_info->_allocation_id = allocation._allocation_id;
+                out_info->_resource_object_id = allocation._resource_object_id;
+                out_info->_owner_object_id = allocation._owner_object_id;
                 out_info->_heap_id = allocation._heap_id;
                 out_info->_heap_offset = allocation._offset;
                 out_info->_allocation_size = allocation._size;
@@ -1748,6 +1805,11 @@ namespace Ailu::RHI::DX12
         if (is_async_error)
             ReportDeviceRemoved(S_OK, reason);
         GraphicsContext::OnWorkerAbortFrame(is_async_error, reason);
+    }
+
+    void D3DContext::ReportDeviceRemoval(const char *operation)
+    {
+        ReportDeviceRemoved(S_OK, operation);
     }
 
     u64 D3DContext::GetFenceValueGPU()

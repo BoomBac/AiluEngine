@@ -1,6 +1,9 @@
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Objects/JsonArchive.h"
+#include "Objects/SerializeObject.h"
+#include <charconv>
+#include <format>
 #include <stdexcept>
 
 #include <Ext/rapidjson/inc/document.h>
@@ -12,6 +15,33 @@
 
 namespace Ailu
 {
+    FArchive &JsonArchive::operator<<(Object &obj)
+    {
+        if (auto sob = dynamic_cast<SerializeObject *>(&obj); sob != nullptr)
+        {
+            sob->Serialize(*this);
+        }
+        else
+        {
+            SerializeReflectedProperties(obj.GetType(), &obj, *this);
+        }
+        return *this;
+    }
+
+    FArchive &JsonArchive::operator>>(Object &obj)
+    {
+        if (auto sob = dynamic_cast<SerializeObject *>(&obj); sob != nullptr)
+        {
+            sob->Deserialize(*this);
+            sob->PostDeserialize();
+        }
+        else
+        {
+            DeserializeReflectedProperties(obj.GetType(), &obj, *this);
+        }
+        return *this;
+    }
+
     // Save-side compatibility helpers. Load-side navigation uses the RapidJSON node stack below.
     static Vector<String> SplitPath(const String &path)
     {

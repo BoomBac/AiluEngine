@@ -1,7 +1,10 @@
+#include "Framework/Common/Log.h"
+#include "Framework/Common/StringUtils.h"
+#include "Framework/Common/StringConversion.h"
+#include "Framework/Common/Profiler.h"
 #include "Assets/TextureImporter.h"
 #include "pch.h"
 #include <DirectXTex.h>
-#include "Framework/Common/Utils.h"
 #include "Render/LegacyFormat.h"
 #define TINYEXR_IMPLEMENTATION
 #include "Ext/tinyexr.h"
@@ -10,6 +13,7 @@
 #include <filesystem>
 #include <limits>
 #include <mutex>
+#include <stdexcept>
 #include <objbase.h>
 #include <wincodec.h>
 #include <wrl/client.h>
@@ -18,6 +22,18 @@ namespace Ailu
 {
     namespace
     {
+        void InitializeWicFactory()
+        {
+            // Call only after COM initialization. Every DirectXTex WIC user shares the publication gate.
+            static std::once_flag s_wic_factory_initialized;
+            std::call_once(s_wic_factory_initialized, []
+            {
+                bool is_wic2 = false;
+                if (!DirectX::GetWICFactory(is_wic2))
+                    throw std::runtime_error("DirectXTex WIC factory initialization failed");
+            });
+        }
+
         HRESULT LoadExr(const WString &source_path, DirectX::ScratchImage &decoded)
         {
             float *pixels = nullptr;
@@ -45,6 +61,8 @@ namespace Ailu
         }
         HRESULT LoadSourceImage(const WString &source_path, const String &extension, DirectX::ScratchImage &decoded, bool raw_ldr = false)
         {
+            CpuDiagnosticScope diagnostic_scope("texture.source_decode");
+            PROFILE_BLOCK_CPU("texture.source_decode");
             if (source_path.empty() || source_path.find(L'\0') != WString::npos) return E_INVALIDARG;
             if (extension == ".exr") return LoadExr(source_path, decoded);
             if (extension == ".dds") return DirectX::LoadFromDDSFile(source_path.c_str(), DirectX::DDS_FLAGS_NONE, nullptr, decoded);
@@ -166,6 +184,7 @@ namespace Ailu
         bool BuildArtifact(const DirectX::ScratchImage &image, const TextureImportSetting &setting,
                            DXGI_FORMAT final_format, TextureArtifact &artifact)
         {
+            CpuDiagnosticScope diagnostic_scope("texture.pack_artifact");
             const auto &meta = image.GetMetadata();
             artifact = {};
             if (!IsSingleTexture2D(meta)) return false;
@@ -233,6 +252,8 @@ namespace Ailu
 
     bool TextureImporter::DecodeExternal(const WString &source_path, const TextureImportSetting &setting, TextureArtifact &out_artifact)
     {
+        CpuDiagnosticScope diagnostic_scope("texture.decode_external");
+        PROFILE_BLOCK_CPU("texture.decode_external");
         out_artifact = {};
         const String extension = StringUtils::ToLowerAscii(ToChar(std::filesystem::path(source_path).extension().wstring()));
         if (extension != ".dds" && extension != ".hdr" && extension != ".exr" && extension != ".png" &&
@@ -255,6 +276,9 @@ namespace Ailu
         const bool generate_mips = setting._generate_mipmap && source_meta.mipLevels == 1u && (source_meta.width > 1u || source_meta.height > 1u);
         if (generate_mips)
         {
+            InitializeWicFactory();
+            CpuDiagnosticScope mip_scope("texture.generate_mips");
+            PROFILE_BLOCK_CPU("texture.generate_mips");
             const bool is_compressed = DirectX::IsCompressed(format);
             if (is_compressed)
             {
@@ -262,8 +286,12 @@ namespace Ailu
                     return false;
                 working = &decompressed;
             }
-            if (FAILED(DirectX::GenerateMipMaps(working->GetImages(), working->GetImageCount(), working->GetMetadata(),
-                                               DirectX::TEX_FILTER_DEFAULT, 0u, mipmapped))) return false;
+            CpuDiagnosticScope filter_scope("texture.filter_mips");
+            const HRESULT mip_result = DirectX::GenerateMipMaps(working->GetImages(), working->GetImageCount(), working->GetMetadata(),
+                                                               DirectX::TEX_FILTER_DEFAULT, 0u, mipmapped);
+            filter_scope.Finish();
+            if (FAILED(mip_result))
+                return false;
             working = &mipmapped;
             if (is_compressed)
             {
@@ -277,7 +305,182 @@ namespace Ailu
                 working = &compressed;
             }
         }
-        return BuildArtifact(*working, decoded_setting, format, out_artifact);
+        const bool built = BuildArtifact(*working, decoded_setting, format, out_artifact);
+        if (built)
+        {
+            CpuDiagnosticCollector::Count("texture.decoded_pixels", source_meta.width * source_meta.height);
+            CpuDiagnosticCollector::Count("texture.decoded_mips", out_artifact._subresources.size());
+            CpuDiagnosticCollector::Count("texture.decoded_bytes", out_artifact._pixel_data.size());
+        }
+        return built;
+    }
+
+    bool TextureImporter::DecodeExternalPreview(const WString &source_path, const TextureImportSetting &setting, u32 max_dimension,
+                                                TextureArtifact &out_artifact)
+    {
+        CpuDiagnosticScope diagnostic_scope("texture.decode_external_preview");
+        PROFILE_BLOCK_CPU("texture.decode_external_preview");
+        out_artifact = {};
+        if (max_dimension == 0u || max_dimension > 16384u || source_path.empty() || source_path.find(L'\0') != WString::npos)
+            return false;
+        const String extension = StringUtils::ToLowerAscii(ToChar(std::filesystem::path(source_path).extension().wstring()));
+        if (extension != ".dds" && extension != ".hdr" && extension != ".exr" && extension != ".png" &&
+            extension != ".jpg" && extension != ".jpeg" && extension != ".tga")
+            return false;
+        DirectX::ScratchImage decoded;
+        if (FAILED(LoadSourceImage(source_path, extension, decoded, true)) || !IsSingleTexture2D(decoded.GetMetadata()))
+            return false;
+        const auto source_meta = decoded.GetMetadata();
+        const DXGI_FORMAT format = setting._is_srgb ? DirectX::MakeSRGB(source_meta.format) : DirectX::MakeLinear(source_meta.format);
+        if (ToAlgFormat(format) == EALGFormat::kALGFormatUNKOWN || !decoded.OverrideFormat(format))
+            return false;
+        const auto *base = decoded.GetImage(0u, 0u, 0u);
+        if (base == nullptr)
+            return false;
+        DirectX::ScratchImage decompressed;
+        if (DirectX::IsCompressed(format))
+        {
+            // Decompress only mip zero. Resize/GenerateMipMaps cannot filter BC blocks, and previews do not pay for BC recompression.
+            if (FAILED(DirectX::Decompress(*base, DXGI_FORMAT_UNKNOWN, decompressed)))
+                return false;
+            base = decompressed.GetImage(0u, 0u, 0u);
+            decoded.Release();
+        }
+        const size_t longest = std::max(source_meta.width, source_meta.height);
+        const size_t width = longest <= max_dimension ? source_meta.width : std::max(size_t{1u}, source_meta.width * max_dimension / longest);
+        const size_t height = longest <= max_dimension ? source_meta.height : std::max(size_t{1u}, source_meta.height * max_dimension / longest);
+        DirectX::ScratchImage resized;
+        // DirectXTex's non-WIC filtering honors typed sRGB during averaging; do not scale encoded color samples via a WIC scaler.
+        // Non-WIC FANT aliases BOX, whose Resize implementation accepts only exact 2x reduction on both axes.
+        // Triangle filtering supports arbitrary reductions and still averages linear-light sRGB samples.
+        const auto resize_filter = static_cast<DirectX::TEX_FILTER_FLAGS>(((width * 2u == base->width && height * 2u == base->height)
+            ? DirectX::TEX_FILTER_BOX : DirectX::TEX_FILTER_TRIANGLE) | DirectX::TEX_FILTER_FORCE_NON_WIC);
+        CpuDiagnosticScope resize_scope("texture.preview_resize");
+        const HRESULT resized_result = width == base->width && height == base->height
+            ? resized.InitializeFromImage(*base) : DirectX::Resize(*base, width, height, resize_filter, resized);
+        resize_scope.Finish();
+        if (FAILED(resized_result))
+        {
+            LOG_ERROR(L"External preview resize failed: {} ({}x{} -> {}x{}, HRESULT=0x{:08x})", source_path,
+                      source_meta.width, source_meta.height, width, height, static_cast<u32>(resized_result));
+            return false;
+        }
+        decoded.Release();
+        decompressed.Release();
+        DirectX::ScratchImage mipmapped;
+        const DirectX::ScratchImage *working = &resized;
+        if (setting._generate_mipmap && (width > 1u || height > 1u))
+        {
+            // Let DirectXTex select BOX for power-of-two inputs and LINEAR for other shapes; forcing BOX rejects NPOT mips.
+            CpuDiagnosticScope mip_scope("texture.filter_mips");
+            const HRESULT mip_result = DirectX::GenerateMipMaps(*resized.GetImage(0u, 0u, 0u), DirectX::TEX_FILTER_FORCE_NON_WIC, 0u, mipmapped);
+            mip_scope.Finish();
+            if (FAILED(mip_result))
+            {
+                LOG_ERROR(L"External preview mip generation failed: {} ({}x{}, HRESULT=0x{:08x})", source_path,
+                          width, height, static_cast<u32>(mip_result));
+                return false;
+            }
+            working = &mipmapped;
+        }
+        TextureImportSetting decoded_setting = setting;
+        const auto preview_format = working->GetMetadata().format;
+        decoded_setting._is_srgb = DirectX::IsSRGB(preview_format);
+        const bool built = BuildArtifact(*working, decoded_setting, preview_format, out_artifact);
+        if (built)
+        {
+            CpuDiagnosticCollector::Count("texture.preview_source_pixels", source_meta.width * source_meta.height);
+            CpuDiagnosticCollector::Count("texture.preview_pixels", width * height);
+            CpuDiagnosticCollector::Count("texture.preview_bytes", out_artifact._pixel_data.size());
+        }
+        return built;
+    }
+
+    bool TextureImporter::EstimateExternalDecodeMemory(const WString &source_path, const TextureImportSetting &setting, u32 max_dimension,
+                                                       u64 &out_peak_bytes)
+    {
+        out_peak_bytes = 0u;
+        (void) setting; // Include complete mip/artifact storage even when mip generation is disabled.
+        if (max_dimension > 16384u || source_path.empty() || source_path.find(L'\0') != WString::npos)
+            return false;
+        std::error_code error_code;
+        const auto file_bytes = std::filesystem::file_size(source_path, error_code);
+        if (error_code)
+            return false;
+        const String extension = StringUtils::ToLowerAscii(ToChar(std::filesystem::path(source_path).extension().wstring()));
+        DirectX::TexMetadata metadata{};
+        HRESULT result = E_FAIL;
+        if (extension == ".dds")
+            result = DirectX::GetMetadataFromDDSFile(source_path.c_str(), DirectX::DDS_FLAGS_NONE, metadata);
+        else if (extension == ".hdr")
+            result = DirectX::GetMetadataFromHDRFile(source_path.c_str(), metadata);
+        else if (extension == ".tga")
+            result = DirectX::GetMetadataFromTGAFile(source_path.c_str(), metadata);
+        else if (extension == ".exr")
+        {
+            const auto path = ToChar(source_path);
+            EXRVersion version{};
+            if (ParseEXRVersionFromFile(&version, path.c_str()) != TINYEXR_SUCCESS || version.multipart || version.non_image)
+                return false;
+            EXRHeader header;
+            InitEXRHeader(&header);
+            const char *error = nullptr;
+            const int parsed = ParseEXRHeaderFromFile(&header, &version, path.c_str(), &error);
+            const i64 width = static_cast<i64>(header.data_window.max_x) - header.data_window.min_x + 1;
+            const i64 height = static_cast<i64>(header.data_window.max_y) - header.data_window.min_y + 1;
+            const bool valid = parsed == TINYEXR_SUCCESS && header.num_channels > 0 && header.num_channels <= 4 &&
+                               width > 0 && height > 0 && width <= 16384 && height <= 16384;
+            FreeEXRHeader(&header);
+            if (error != nullptr)
+                FreeEXRErrorMessage(error);
+            if (!valid)
+                return false;
+            metadata.width = static_cast<size_t>(width);
+            metadata.height = static_cast<size_t>(height);
+            metadata.depth = metadata.arraySize = metadata.mipLevels = 1u;
+            metadata.dimension = DirectX::TEX_DIMENSION_TEXTURE2D;
+            metadata.format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+            result = S_OK;
+        }
+        else if (extension == ".png" || extension == ".jpg" || extension == ".jpeg")
+        {
+            const HRESULT com_result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            if (FAILED(com_result) && com_result != RPC_E_CHANGED_MODE)
+                return false;
+            struct ComScope
+            {
+                bool _initialized;
+                ~ComScope() { if (_initialized) CoUninitialize(); }
+            } com_scope{SUCCEEDED(com_result)};
+            Microsoft::WRL::ComPtr<IWICImagingFactory> factory;
+            Microsoft::WRL::ComPtr<IWICBitmapDecoder> decoder;
+            Microsoft::WRL::ComPtr<IWICBitmapFrameDecode> frame;
+            UINT width = 0u, height = 0u;
+            if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.GetAddressOf()))) ||
+                FAILED(factory->CreateDecoderFromFilename(source_path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, decoder.GetAddressOf())) ||
+                FAILED(decoder->GetFrame(0u, frame.GetAddressOf())) || FAILED(frame->GetSize(&width, &height)))
+                return false;
+            metadata.width = width;
+            metadata.height = height;
+            metadata.depth = metadata.arraySize = metadata.mipLevels = 1u;
+            metadata.dimension = DirectX::TEX_DIMENSION_TEXTURE2D;
+            metadata.format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            result = S_OK;
+        }
+        if (FAILED(result) || !IsSingleTexture2D(metadata) || ToAlgFormat(metadata.format) == EALGFormat::kALGFormatUNKOWN)
+            return false;
+        const u64 longest = std::max(metadata.width, metadata.height);
+        const u64 width = max_dimension == 0u || longest <= max_dimension ? metadata.width : std::max(u64{1u}, metadata.width * max_dimension / longest);
+        const u64 height = max_dimension == 0u || longest <= max_dimension ? metadata.height : std::max(u64{1u}, metadata.height * max_dimension / longest);
+        // Known-pipeline estimate including mip/artifact copies: byte images 32 B/source pixel, float/EXR/DDS 64 B/source pixel.
+        // DDS budgets float decompression conservatively. Preview output gets extra bounded filter/mip/copy headroom;
+        // full output is already included in the source weight. Codec internals are not a hard process-commit bound.
+        const u64 source_weight = extension == ".exr" || extension == ".hdr" || extension == ".dds" ? 64u : 32u;
+        const u64 pixel_budget = metadata.width * metadata.height * source_weight + (max_dimension == 0u ? 0u : width * height * 64u);
+        if (file_bytes > (std::numeric_limits<u64>::max() - pixel_budget) / 2u)
+            return false;
+        out_peak_bytes = pixel_budget + file_bytes * 2u;
+        return true;
     }
 
     bool TextureImporter::Import(const WString &source_path, const TextureImportSetting &setting, TextureArtifact &out_artifact)
@@ -297,12 +500,7 @@ namespace Ailu
         } com_scope{SUCCEEDED(com_result)};
         // DirectXTex's factory has a fast raw-pointer lookup; publish its one-time initialization
         // through this gate before concurrent worker decoders enter the existing WIC path.
-        static std::once_flag s_wic_factory_initialized;
-        std::call_once(s_wic_factory_initialized, []
-        {
-            bool is_wic2 = false;
-            (void) DirectX::GetWICFactory(is_wic2);
-        });
+        InitializeWicFactory();
         const String extension = su::ToLower(ToChar(std::filesystem::path(source_path).extension().wstring()));
         DirectX::ScratchImage decoded;
         const HRESULT load_result = LoadSourceImage(source_path, extension, decoded);

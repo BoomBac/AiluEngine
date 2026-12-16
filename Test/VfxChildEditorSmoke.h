@@ -1,6 +1,10 @@
 #pragma once
+#include "Assets/AssetDocumentHeader.h"
 
 #include "VfxMeshEditorSmoke.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetStorage.h"
+#include "Assets/AssetEditor.h"
 #include "Vfx/VfxDependencies.h"
 #include "Framework/Common/Input.h"
 #include <map>

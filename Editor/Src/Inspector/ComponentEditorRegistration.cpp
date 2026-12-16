@@ -20,7 +20,19 @@
 #include "Inspector/ComponentEditors/TagComponentEditor.h"
 #include "Inspector/ComponentEditors/PostprocessVolumeComponentEditor.h"
 #include "Physics/2D/Physics2DComponents.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Scene/Components/CameraComponents.h"
+#include "Scene/Components/LightComponents.h"
+#include "Scene/Components/EnvironmentComponents.h"
+#include "Scene/Components/GIComponents.h"
+#include "Scene/Components/AnimationComponents.h"
+#include "Scene/Components/Physics3DComponents.h"
+#include "Scene/Components/ScriptComponents.h"
+#include "Scene/Components/AudioComponents.h"
+#include "Scene/Components/TerrainComponents.h"
+#include "Scene/Components/VfxComponents.h"
+#include "Scene/Components/SpriteComponents.h"
 
 namespace Ailu
 {

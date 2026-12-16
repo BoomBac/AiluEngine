@@ -24,6 +24,10 @@ bool IsPathMaterialTransmissive(MaterialData material_data)
 
 Material CreatePathMaterial(MaterialData material_data, float2 uv)
 {
+    const float2 base_color_uv = ResolveMaterialUV(uv, material_data._base_color_uv, material_data._uv_transform_mask, 0u);
+    const float2 roughness_uv = ResolveMaterialUV(uv, material_data._roughness_uv, material_data._uv_transform_mask, 2u);
+    const float2 metallic_uv = ResolveMaterialUV(uv, material_data._metallic_uv, material_data._uv_transform_mask, 3u);
+    const float2 emission_uv = ResolveMaterialUV(uv, material_data._emission_uv, material_data._uv_transform_mask, 5u);
     PathMaterialParameters parameters;
     parameters._base_color = material_data._base_color;
     parameters._opacity = material_data._opacity;
@@ -36,12 +40,12 @@ Material CreatePathMaterial(MaterialData material_data, float2 uv)
     parameters._emission = material_data._emission;
     parameters._emission_strength = material_data._emission_strength;
     parameters._alpha_blend = (material_data._flags & AL_MATERIAL_FLAG_ALPHA_BLEND) != 0u;
-    float4 base_sample = SamplePathTexture2D(material_data._base_color_tex, material_data._base_color_sampler, 0.0f, uv);
-    float roughness_sample = SamplePathTexture2D(material_data._roughness_tex, material_data._roughness_sampler, 0.0f, uv).r;
-    float metallic_sample = SamplePathTexture2D(material_data._metallic_tex, material_data._metallic_sampler, 0.0f, uv).r;
+    float4 base_sample = SamplePathTexture2D(material_data._base_color_tex, material_data._base_color_sampler, 0.0f, base_color_uv);
+    float roughness_sample = SamplePathTexture2D(material_data._roughness_tex, material_data._roughness_sampler, 0.0f, roughness_uv).r;
+    float metallic_sample = SamplePathTexture2D(material_data._metallic_tex, material_data._metallic_sampler, 0.0f, metallic_uv).r;
     float3 emission = material_data._emission;
     if (valid_bindless_handle(material_data._emission_tex))
-        emission = SamplePathTexture2D(material_data._emission_tex, material_data._emission_sampler, 0.0f, uv).rgb;
+        emission = SamplePathTexture2D(material_data._emission_tex, material_data._emission_sampler, 0.0f, emission_uv).rgb;
     return EvaluatePathMaterialSamples(parameters, base_sample.rgb, base_sample.a, roughness_sample, metallic_sample,
                                        emission, valid_bindless_handle(material_data._emission_tex));
 }

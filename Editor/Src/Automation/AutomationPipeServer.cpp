@@ -1,9 +1,10 @@
+#include <thread>
+#include "Framework/Common/StringConversion.h"
 #include "Automation/AutomationPipeServer.h"
 
 #include "Automation/AutomationJson.h"
 #include "Automation/AutomationService.h"
 #include "Framework/Common/Log.h"
-#include "Framework/Common/Utils.h"
 #include "Framework/Math/Guid.h"
 
 #include <aclapi.h>

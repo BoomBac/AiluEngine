@@ -4,8 +4,11 @@ import threading
 import time
 import errno
 import select
+import json
+import uuid
+from collections import deque
 
-from . import protocol
+from . import diagnostics, protocol
 
 
 class LinkConnection:
@@ -37,6 +40,56 @@ class LinkConnection:
         self._diagnostic_active_batch = None
         self._diagnostic_batches = {}
         self._diagnostic_packets = {}
+        self._connection_epoch = 0
+        self._control_requests = queue.Queue(maxsize=4)
+        self._recent_control_ids = deque(maxlen=32)
+        self.control_supported = False
+        self.control_busy = False
+        self.control_request_id = ""
+        self.sync_modes_supported = False
+        self.uv_transforms_supported = False
+        self.sync_mode = "full"
+
+    @property
+    def connection_epoch(self):
+        return self._connection_epoch
+
+    def pop_control_request(self):
+        """Return transport metadata only; the add-on timer owns all bpy work."""
+        try:
+            return self._control_requests.get_nowait()
+        except queue.Empty:
+            return None
+
+    def clear_control_requests(self):
+        while self.pop_control_request() is not None:
+            pass
+
+    def _queue_control_request(self, payload):
+        if not self.control_supported or len(payload) > 4096:
+            raise ValueError("Invalid or unnegotiated manual control request")
+        value = json.loads(payload)
+        if not isinstance(value, dict) or value.get("action") not in {"analyze", "sync"}:
+            raise ValueError("Invalid manual control action")
+        request_id = value.get("request_id")
+        if not isinstance(request_id, str) or len(request_id) != 36 or str(uuid.UUID(request_id)) != request_id.lower():
+            raise ValueError("Invalid manual control request ID")
+        error = ""
+        mode = value.get("mode", "full") if value["action"] == "sync" else "full"
+        if not isinstance(mode, str) or mode not in {"preview", "full"}:
+            error = "Invalid sync mode; expected preview or full"
+        elif mode == "preview" and not self.sync_modes_supported:
+            error = "Preview sync requires negotiated sync_modes_v1"
+        if request_id in self._recent_control_ids:
+            error = "Duplicate control request"
+        elif self.control_busy or not self._control_requests.empty():
+            error = "Blender is busy with another control request"
+        self._recent_control_ids.append(request_id)
+        try:
+            self._control_requests.put_nowait({"request_id": request_id, "action": value["action"],
+                                              "epoch": self._connection_epoch, "error": error, "mode": mode})
+        except queue.Full:
+            raise ValueError("Manual control request queue is full") from None
 
     @property
     def connected(self):
@@ -62,6 +115,13 @@ class LinkConnection:
         self._close_socket()
         self._drain_outgoing()
         self._set_status("Disconnected")
+
+    def reset_scene_connection(self):
+        """One explicit re-handshake clears remote scene analysis without changing reconnect preferences."""
+        self._close_socket()
+        self._drain_outgoing()
+        self._retry_at = 0.0
+        self._set_status("Reconnecting")
 
     def send(self, message_type, payload=b""):
         # Full Sync can occupy one timer callback for a long time. Advance transport between generated packets.
@@ -123,14 +183,28 @@ class LinkConnection:
 
     def _wait_for_send_capacity(self, packet_bytes):
         max_bytes = 256 * 1024 * 1024
-        while self._running and self.connected and not self._overflow:
-            with self._outgoing.mutex, self._queue_lock:
-                if self._outgoing._qsize() < 4096 and self._queued_bytes + packet_bytes <= max_bytes:
-                    return True
-            self.poll()
-            if self._running and self.connected and not self._overflow:
-                time.sleep(0.001)
-        return False
+        started = None
+        try:
+            while self._running and self.connected and not self._overflow:
+                with self._outgoing.mutex, self._queue_lock:
+                    if self._outgoing._qsize() < 4096 and self._queued_bytes + packet_bytes <= max_bytes:
+                        return True
+                if started is None:
+                    started = time.perf_counter()
+                self.poll()
+                if self._running and self.connected and not self._overflow:
+                    time.sleep(0.001)
+            return False
+        finally:
+            if started is not None:
+                elapsed = time.perf_counter() - started
+                diagnostics.Record("capacity_wait", elapsed)
+                with self._diagnostic_lock:
+                    batch = self._diagnostic_batches.get(self._diagnostic_active_batch)
+                    if batch:
+                        batch["capacity_wait_us"] += elapsed * 1e6
+                        batch["capacity_wait_count"] += 1
+                        batch["capacity_wait_max_us"] = max(batch["capacity_wait_max_us"], elapsed * 1e6)
 
     def begin_diagnostic_batch(self, name):
         with self._diagnostic_lock:
@@ -141,6 +215,11 @@ class LinkConnection:
                 "queue_wait_ms": 0.0, "queue_wait_max_ms": 0.0,
                 "send_ms": 0.0, "send_max_ms": 0.0, "coalesced": 0,
                 "types": {}, "generation_ms": 0.0, "phases": {}, "ended": False, "failed": False,
+                "run": diagnostics.Current(), "generation_end": None, "last_sent": None,
+                "capacity_wait_us": 0.0, "capacity_wait_max_us": 0.0, "capacity_wait_count": 0,
+                "socket_would_block_count": 0, "packet_inflight_us": 0.0, "packet_inflight_max_us": 0.0,
+                "queue_count_highwater": 0, "queue_bytes_highwater": 0,
+                "send_syscall_count": 0, "send_syscall_us": 0.0, "send_syscall_max_us": 0.0,
             }
             self._diagnostic_active_batch = batch_id
             return batch_id
@@ -154,6 +233,7 @@ class LinkConnection:
             batch["phases"] = phases
             batch["counts"] = counts or {}
             batch["ended"] = True
+            batch["generation_end"] = time.perf_counter()
             if self._diagnostic_active_batch == batch_id:
                 self._diagnostic_active_batch = None
             self._finish_diagnostic_batch(batch_id)
@@ -170,6 +250,16 @@ class LinkConnection:
                 return
             self._diagnostic_packets[sequence] = (batch_id, enqueue_time, message_type, len(data))
             batch["pending"] += 1
+            run = batch.get("run")
+            if run:
+                run.counters["generated_packets"] = run.counters.get("generated_packets", 0) + 1
+                run.counters["generated_packet_bytes"] = run.counters.get("generated_packet_bytes", 0) + len(data)
+                if message_type in {protocol.MESH_UPSERT, protocol.MESH_PROTOTYPE_UPSERT, protocol.MESH_STATIC_BATCH_UPSERT}:
+                    run.counters["mesh_packets"] = run.counters.get("mesh_packets", 0) + 1
+            # _queued_bytes excludes the in-flight packet. Count its remaining bytes exactly once here.
+            inflight = len(self._wire_packet) - self._wire_offset if self._wire_packet is not None else 0
+            batch["queue_count_highwater"] = max(batch["queue_count_highwater"], self._outgoing._qsize() + bool(inflight))
+            batch["queue_bytes_highwater"] = max(batch["queue_bytes_highwater"], self._queued_bytes + inflight)
 
     def _drop_diagnostic_packet(self, data):
         if data is None or len(data) < protocol.HEADER.size:
@@ -201,6 +291,11 @@ class LinkConnection:
             batch["queue_wait_max_ms"] = max(batch["queue_wait_max_ms"], queue_wait_ms)
             batch["send_ms"] += elapsed_ms
             batch["send_max_ms"] = max(batch["send_max_ms"], elapsed_ms)
+            now = time.perf_counter()
+            inflight_us = max(0, now - started) * 1e6
+            batch["packet_inflight_us"] += inflight_us
+            batch["packet_inflight_max_us"] = max(batch["packet_inflight_max_us"], inflight_us)
+            batch["last_sent"] = now
             stats = batch["types"].setdefault(message_type, [0, 0])
             stats[0] += 1
             stats[1] += packet_bytes
@@ -221,10 +316,24 @@ class LinkConnection:
             f"status={'failed' if batch['failed'] else 'ok'} counts[{count_text}] "
             f"phases[{phase_text}] messages[{type_text}]"
         )
+        run = batch.get("run")
+        if run:
+            transport = {key: value for key, value in batch.items() if key not in {"run", "generation_end", "last_sent"}}
+            transport["final_drain_us"] = (max(0, batch["last_sent"] - batch["generation_end"]) * 1e6
+                                            if batch["last_sent"] is not None and batch["generation_end"] is not None else None)
+            transport["queue_definition"] = "highwater includes queued packets plus remaining in-flight bytes; queue wait is accumulated per packet"
+            transport["packet_inflight_definition"] = "first successful send syscall start to last successful send completion; includes partial-write gaps"
+            run.TransportComplete(transport, batch["failed"])
         del self._diagnostic_batches[batch_id]
 
     def send_json(self, message_type, value):
         import json
+        if message_type == protocol.MATERIAL_UPSERT:
+            for name, path in value.items():
+                if name.endswith("_path") and path:
+                    diagnostics.Unique("textures", path)
+        elif message_type == protocol.INSTANCE_BATCH_UPSERT:
+            diagnostics.Count("instances", len(value.get("instances", [])))
         return self.send(message_type, json.dumps(value, separators=(",", ":")).encode("utf-8"))
 
     def poll(self):
@@ -248,7 +357,8 @@ class LinkConnection:
                 self._connecting = False
                 hello = {"client": "Blender", "features": [
                     protocol.INSTANCE_BATCH_FEATURE, protocol.MESH_PROTOTYPE_FEATURE,
-                    protocol.MESH_STATIC_BATCH_FEATURE, protocol.SCENE_DISPLAY_FEATURE, protocol.WORLD_FEATURE]}
+                    protocol.MESH_STATIC_BATCH_FEATURE, protocol.SCENE_DISPLAY_FEATURE, protocol.WORLD_FEATURE,
+                    protocol.MANUAL_CONTROL_FEATURE, protocol.SYNC_MODES_FEATURE]}
                 self._wire_packet = protocol.json_packet(protocol.HELLO, self._sequence, hello)
                 self._sequence += 1
                 self._wire_offset = 0
@@ -305,6 +415,14 @@ class LinkConnection:
         return (message_type, payload[first + 1:end]) if end >= 0 else None
 
     def _close_socket(self):
+        self._connection_epoch += 1
+        self.control_supported = False
+        self.control_request_id = ""
+        self.sync_modes_supported = False
+        self.uv_transforms_supported = False
+        self.sync_mode = "full"
+        self.clear_control_requests()
+        self._recent_control_ids.clear()
         if self._active_socket:
             self._active_socket.close()
         self._active_socket = None
@@ -342,6 +460,8 @@ class LinkConnection:
             magic, version, kind, size, _ = protocol.HEADER.unpack_from(self._incoming)
             if magic != protocol.MAGIC or version != protocol.VERSION or size > 256 * 1024 * 1024:
                 raise ValueError("Invalid Ailu Live Link packet")
+            if kind == protocol.CONTROL_REQUEST and size > 4096:
+                raise ValueError("Manual control request exceeds byte limit")
             packet_size = protocol.HEADER.size + size
             if len(self._incoming) < packet_size:
                 break
@@ -358,9 +478,14 @@ class LinkConnection:
                                      protocol.SCENE_DISPLAY_FEATURE, protocol.WORLD_FEATURE}
                 if not isinstance(features, list) or not required_features.issubset(features):
                     raise ValueError("Ailu plugin lacks required Live Link capabilities; update the Engine plugin")
+                self.control_supported = protocol.MANUAL_CONTROL_FEATURE in features
+                self.sync_modes_supported = protocol.SYNC_MODES_FEATURE in features
+                self.uv_transforms_supported = "material_uv_transform_v1" in features
                 self._set_status("Connected")
                 self._overflow = False
                 self._retry_delay = 0.25
+            elif kind == protocol.CONTROL_REQUEST:
+                self._queue_control_request(payload)
 
     def _flush(self):
         # A slow peer must never block Blender. Retain partial packets until the next poll.
@@ -386,12 +511,15 @@ class LinkConnection:
                 end = self._wire_offset + min(remaining, 262144)
                 sent = self._active_socket.send(memoryview(data)[self._wire_offset:end])
             except BlockingIOError:
+                self._RecordSocketCall(data, time.perf_counter() - started, blocked=True)
                 return
+            elapsed = time.perf_counter() - started
+            self._RecordSocketCall(data, elapsed)
             if not sent:
                 raise ConnectionError("Ailu closed the connection")
             if self._wire_started is None:
                 self._wire_started = started
-            self._wire_send_ms += (time.perf_counter() - started) * 1000.0
+            self._wire_send_ms += elapsed * 1000.0
             self._wire_offset += sent
             remaining -= sent
             if self._wire_offset == len(data):
@@ -399,6 +527,18 @@ class LinkConnection:
                     self._record_diagnostic_send(data, self._wire_started, self._wire_send_ms)
                 self._wire_packet = None
                 self._wire_offset = 0
+
+    def _RecordSocketCall(self, data, elapsed, blocked=False):
+        if self._wire_hello:
+            return
+        with self._diagnostic_lock:
+            packet = self._diagnostic_packets.get(int.from_bytes(data[12:20], "little"))
+            batch = self._diagnostic_batches.get(packet[0]) if packet else None
+            if batch:
+                batch["send_syscall_count"] += 1
+                batch["send_syscall_us"] += max(0, elapsed) * 1e6
+                batch["send_syscall_max_us"] = max(batch["send_syscall_max_us"], elapsed * 1e6)
+                batch["socket_would_block_count"] += int(blocked)
 
 
 connection = LinkConnection()

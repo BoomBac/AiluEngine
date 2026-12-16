@@ -1,3 +1,4 @@
+#include "Framework/Common/Profiler.h"
 #include "BinaryBlob.h"
 #include "Assets/TextureArtifact.h"
 
@@ -152,6 +153,9 @@ namespace Ailu
 
     Ref<Render::Texture2D> CreateTextureFromArtifact(const TextureArtifact &artifact)
     {
+        CpuDiagnosticScope diagnostic_scope("texture.create_from_artifact");
+        PROFILE_BLOCK_CPU("texture.create_from_artifact");
+        CpuDiagnosticCollector::Count("texture.artifact_staging_bytes", artifact._pixel_data.size());
         if (artifact._desc._dimension != Render::ETextureDimension::kTex2D || artifact._desc._array_size != 1u || artifact._desc._depth != 1u ||
             artifact._desc._mip_count == 0u || artifact._subresources.size() != artifact._desc._mip_count)
             return nullptr;

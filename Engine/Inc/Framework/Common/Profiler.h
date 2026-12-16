@@ -15,6 +15,11 @@
 #include <deque>
 #include <optional>
 #include <queue>
+#include <chrono>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
 
 #if defined(TRACY_ENABLE)
 // Use Tracy C++ API so we can keep a zone object as a class member.
@@ -23,6 +28,82 @@
 
 namespace Ailu
 {
+    // Optional, explicitly owned diagnostic aggregation on the activating thread only. Nested scopes are inclusive wall time.
+    // Worker work is deliberately unassociated unless that worker installs its own collector.
+    class AILU_API CpuDiagnosticCollector final
+    {
+    public:
+        struct Phase
+        {
+            u64 _count = 0u;
+            u64 _total_us = 0u;
+            u64 _max_us = 0u;
+            u64 _bytes = 0u;
+        };
+        struct SlowItem
+        {
+            std::string _phase;
+            std::string _resource;
+            u64 _sequence = 0u;
+            u64 _duration_us = 0u;
+            u64 _bytes = 0u;
+        };
+        using Checkpoint = void (*)(void *) noexcept;
+        static CpuDiagnosticCollector *Current() noexcept;
+        static CpuDiagnosticCollector *Activate(CpuDiagnosticCollector *collector) noexcept;
+        static u64 ActivationEpoch() noexcept;
+        static void Count(const char *name, u64 value = 1u) noexcept;
+        void Record(const char *phase, u64 duration_us, u64 bytes = 0u) noexcept;
+        void SetResource(std::string resource, u64 sequence) noexcept;
+        void Enter(const char *phase) noexcept;
+        void SetCheckpoint(Checkpoint checkpoint, void *context) noexcept { _checkpoint = checkpoint; _checkpoint_context = context; }
+        const std::map<std::string, Phase, std::less<>> &Phases() const noexcept { return _phases; }
+        const std::map<std::string, u64, std::less<>> &Counters() const noexcept { return _counters; }
+        const std::vector<SlowItem> &SlowItems() const noexcept { return _slow_items; }
+        const std::string &Resource() const noexcept { return _resource; }
+        const char *CurrentPhase() const noexcept { return _current_phase; }
+        u64 Sequence() const noexcept { return _sequence; }
+    private:
+        std::map<std::string, Phase, std::less<>> _phases;
+        std::map<std::string, u64, std::less<>> _counters;
+        std::vector<SlowItem> _slow_items;
+        std::string _resource;
+        const char *_current_phase = "idle";
+        u64 _sequence = 0u;
+        Checkpoint _checkpoint = nullptr;
+        void *_checkpoint_context = nullptr;
+    };
+
+    class AILU_API CpuDiagnosticScope final
+    {
+    public:
+        explicit CpuDiagnosticScope(const char *phase, u64 bytes = 0u) noexcept;
+        ~CpuDiagnosticScope() noexcept;
+        CpuDiagnosticScope(const CpuDiagnosticScope &) = delete;
+        CpuDiagnosticScope &operator=(const CpuDiagnosticScope &) = delete;
+        void Finish() noexcept;
+    private:
+        CpuDiagnosticCollector *_collector = nullptr;
+        const char *_phase = nullptr;
+        u64 _bytes = 0u;
+        u64 _activation_epoch = 0u;
+        std::chrono::steady_clock::time_point _started{};
+    };
+
+    class AILU_API CpuDiagnosticResourceScope final
+    {
+    public:
+        explicit CpuDiagnosticResourceScope(std::string_view resource) noexcept;
+        ~CpuDiagnosticResourceScope() noexcept;
+        CpuDiagnosticResourceScope(const CpuDiagnosticResourceScope &) = delete;
+        CpuDiagnosticResourceScope &operator=(const CpuDiagnosticResourceScope &) = delete;
+    private:
+        CpuDiagnosticCollector *_collector = nullptr;
+        std::string _previous_resource;
+        u64 _sequence = 0u;
+        u64 _activation_epoch = 0u;
+    };
+
     struct ProfileData
     {
         static const u32 kFilterSize = 64u;

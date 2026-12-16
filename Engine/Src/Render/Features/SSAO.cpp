@@ -1,3 +1,5 @@
+#include "Render/Shader.h"
+#include "Render/RenderingData.h"
 #include "Render/Features/SSAO.h"
 #include "Framework/Common/Profiler.h"
 #include "Render/GraphicsContext.h"

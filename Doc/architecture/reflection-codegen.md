@@ -89,6 +89,38 @@ Root CMake 当前：
 - 使用 build-tree stamp，避免 clean 删除 source-tree generated files；
 - Engine/Editor target 依赖 codegen。
 
+Generated Lua binding sources include `Framework/Script/ScriptSystemLua.h` for their opt-in event template definitions.
+`AiluHeadTool/main.cpp` tracks the output-contract version in the tool runtime directory's `generated-output-version.txt`.
+Missing/mismatched versions force the existing full-regeneration path, independently of header hashes and the CMake-touched
+`cache.txt` timestamp. Changing generator include contracts must update this version so unchanged input headers do not retain stale outputs.
+
+A reflected type can move to another owning header while its previous compatibility header keeps its same-stem generated include.
+When such a header has no remaining reflected declarations and its final include is exactly `generated/<stem>.gen.h`, AHT writes
+valid empty outputs instead of leaving stale registration definitions. Ordinary unmarked headers remain skipped. SerializeObject
+now belongs to `Objects/SerializeObject.h`; the legacy texture dimension/target-format enums belong to `Render/TextureTypes.h`.
+
+Default ECS reflected components/enums belong to their owning `Scene/Components/*Components.h` headers, each with its own last generated include.
+Component.h is an unmarked compatibility aggregate with no generated include; AHT skips it and does not automatically retire its old generated pair.
+When moving such declarations, first compare the normally generated replacement metadata and bindings, then remove only the confirmed superseded pair.
+Engine's recursive source collection discovers the new generated CPP files on its next normal CMake regeneration; checked-in build-tree project files
+must not be treated as refreshed before that regeneration. Splitting a generated TU does not establish a cross-TU static initialization order contract.
+Generated Lua registration includes are selected by actual script declarations: empty bindings emit no block, ordinary bindings
+need sol2/registry, and event bindings opt into ScriptSystemLua. Required usertype/function instantiations remain.
+The generator source also emits ScriptEntity.h when an actual Lua signature uses ScriptEntity: public forward declarations
+are insufficient for sol2 type traits. This is an implementation-TU dependency, avoiding a public ScriptCollider2D/ScriptEntity include cycle.
+The output contract is `script-binding-complete-types-v4-reflection-access-v5`; the matching tool and outputs must be rebuilt through the normal flow.
+
+Current NamespaceTracker pushes qualified namespace segments separately but pops one frame per closing brace. In reflected headers,
+use individually nested namespace blocks for forward declarations preceding later reflected declarations. Otherwise generated names
+can acquire a spurious Ailu prefix. This is a current parser limitation, not a change to the C++ types' intended namespace.
+
+For a newly added reflected header whose generated CPP does not yet exist, CMake supplies a build-directory forwarding CPP that
+includes the expected normal generated source. Engine/Editor still depend on codegen before compilation. Missing outputs are not
+added as unowned file dependencies; they trigger the existing `-force` generation path. Existing outputs remain stamp dependencies.
+On a later configure, the real generated CPP replaces its forwarding source in the deduplicated target source list. Source-tree
+generated files are not marked GENERATED or made custom-command OUTPUT/BYPRODUCTS, preserving their existing clean policy.
+Build-directory sources receive a separate IDE source group rather than being passed to a source-tree-only TREE group.
+
 因此 generated file 的存在与 CMake dependency 是构建链的一部分。
 
 修改 codegen 时需要检查：
@@ -185,3 +217,12 @@ registry is invalid; cleanup requires a coordinated registry/cache/generated-own
 - Type 指针生命周期。
 
 这些属于 plugin architecture 任务，不是当前系统已经解决的事实。
+
+## Reflected source access
+
+AHT tracks authored access independently for each class/struct body: class defaults to private and struct defaults to public.
+Explicit public/private/protected labels apply to their owning type; leaving an ordinary nested type restores the outer access.
+Comments, literals, template parameter declarations, forward declarations and preprocessor lines do not supply access labels or type-body braces.
+The output contract is `script-binding-complete-types-v4-reflection-access-v5`; updating the tool requires normal regeneration so cached headers
+do not retain older file-level access flags. This corrects `_is_public` metadata without changing field names, type identities, serialization keys or Lua binding declarations.
+This is an authored-source parser contract; nested reflected-type ownership remains subject to the existing parser limitations.

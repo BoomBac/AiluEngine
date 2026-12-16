@@ -1,3 +1,4 @@
+#include "Framework/Common/Log.h"
 #include "RHI/DX12/UploadBuffer.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "RHI/DX12/D3DBufferFactory.h"
@@ -5,6 +6,8 @@
 #include "RHI/DX12/dxhelper.h"
 #include "pch.h"
 #include <limits>
+#include <cstdlib>
+#include <string_view>
 #include <stdexcept>
 using namespace Ailu::Render;
 
@@ -109,6 +112,20 @@ namespace Ailu::RHI::DX12
         }
     }
 
+    void UploadBuffer::ReleaseCompletedPages()
+    {
+        std::lock_guard lock(m_PagePoolMutex);
+        m_CurrentPage.store(std::shared_ptr<Page>{}, std::memory_order_release);
+        m_LargePagePool.clear();
+        m_RetirePages.clear();
+        // Preserve the existing small-page high-water reuse policy; only completed large allocations stop carrying history.
+        m_AvailablePages = m_PagePool;
+        for (const auto &page : m_AvailablePages)
+        {
+            page->Reset();
+        }
+    }
+
     UploadBuffer::Stats UploadBuffer::CaptureStats() const
     {
         std::lock_guard lock(m_PagePoolMutex);
@@ -169,6 +186,15 @@ namespace Ailu::RHI::DX12
 
         auto device = static_cast<D3DContext *>(g_pGfxContext)->GetDevice();
         const ::Ailu::RHI::BufferDesc desc{m_PageSize, EBufferUsage::kCopySource, EMemoryUsage::kCpuUpload};
+        const char *diagnostics = std::getenv("AILU_DX12_UPLOAD_DIAGNOSTICS");
+        if (diagnostics != nullptr && std::string_view(diagnostics) == "1")
+        {
+            const auto budget = static_cast<D3DContext *>(g_pGfxContext)->QueryDxgiVideoMemoryStats();
+            LOG_INFO("[DX12UploadPageCreate] owner='{}' requested_bytes={} dxgi_available={} local_usage={} local_budget={} "
+                     "nonlocal_usage={} nonlocal_budget={}", name, m_PageSize, budget._available,
+                     budget._local_current_usage_bytes, budget._local_budget_bytes, budget._non_local_current_usage_bytes,
+                     budget._non_local_budget_bytes);
+        }
         const auto result = CreateCommittedBuffer(device, desc, m_d3d12Resource.GetAddressOf());
         if (!result)
         {

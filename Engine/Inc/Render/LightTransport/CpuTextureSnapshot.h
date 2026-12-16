@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Framework/Core/Containers/Vector.h"
+#include "Framework/Math/Vector.hpp"
 #include "Render/LightTransport/TransportMath.h"
 
 #include <algorithm>
@@ -7,7 +9,7 @@
 
 namespace Ailu::Render::LightTransport
 {
-    using CpuTextureTexel = Ailu::Math::Vector4f;
+    using CpuTextureTexel = ::Ailu::Math::Vector4f;
 
     struct CpuTextureMip
     {

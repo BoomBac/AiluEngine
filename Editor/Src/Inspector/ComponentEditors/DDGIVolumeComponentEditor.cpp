@@ -2,7 +2,7 @@
 
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Inspector/ComponentEditorRegistry.h"
-#include "Scene/Component.h"
+#include "Scene/Components/GIComponents.h"
 
 #include <algorithm>
 #include <cmath>

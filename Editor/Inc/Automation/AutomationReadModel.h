@@ -10,7 +10,7 @@
 #include "Framework/Math/Transform.h"
 #include "Framework/Math/Vector.hpp"
 #include "Objects/Type.h"
-#include "Scene/Component.h"
+#include "Scene/ComponentTypes.h"
 
 #include <functional>
 
@@ -18,6 +18,11 @@ namespace Ailu
 {
     namespace Editor
     {
+        using Math::Color;
+        using Math::Quaternion;
+        using Math::Vector2f;
+        using Math::Vector3f;
+        using Math::Vector4f;
         // ---- Type name helpers ----
         // "Ailu::Render::Material" -> "Ailu.Render.Material"
         String NormalizeTypeName(StringView full_name);
@@ -64,7 +69,7 @@ namespace Ailu
         Vector3f ToVector3f(const AutomationValue &value, const Vector3f &default_value = Vector3f::kZero);
         Vector4f ToVector4f(const AutomationValue &value, const Vector4f &default_value = Vector4f::kZero);
         Quaternion ToQuaternion(const AutomationValue &value, const Quaternion &default_value = Quaternion::Identity());
-        Color ToColor(const AutomationValue &value, const Color &default_value = Colors::kWhite);
+        Color ToColor(const AutomationValue &value, const Color &default_value = Math::Colors::kWhite);
 
         // ---- Component read/write descriptors ----
         // ECS components are not reflected types, so their fields are described

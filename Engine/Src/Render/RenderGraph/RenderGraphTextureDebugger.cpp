@@ -1,3 +1,4 @@
+#include "Render/RenderingData.h"
 #include "pch.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/EngineRuntime.h"
@@ -5,6 +6,7 @@
 #include "RenderGraphTextureDebugger.h"
 
 #include "Framework/Common/AssetSystem.h"
+#include "Assets/AssetDatabase.h"
 #include "Render/Camera.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
@@ -16,6 +18,7 @@
 #include "Render/Features/MiscPasses.h"
 
 #include <algorithm>
+#include <mutex>
 #include <cmath>
 #include <format>
 

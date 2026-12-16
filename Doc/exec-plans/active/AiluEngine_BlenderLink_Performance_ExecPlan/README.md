@@ -1,6 +1,13 @@
 # Blender Live Link — 大场景性能与诊断 ExecPlan
 
-> 状态：PROPOSED / M0 NOT STARTED。目标场景：Poly Haven The Shed。本文是实施契约，不是已执行报告。
+> 状态：**M4 RESUMED（2026-12-14）**。用户明确要求继续；当前先集成 actual 指纹与每 End checkpoint，并补齐 Player ABI。最新状态见 progress。
+> 本次收窄烘焙子阶段已交付有限二维recipe/逐通道路由、Standard Lit逐槽UV与有证明的输出共享，见m4-bake-scope.md；R8未做，完整M4门槛仍OPEN。
+> 交接入口：[HANDOFF-M4-20261214.md](HANDOFF-M4-20261214.md)。M3 historical scoped PASS保留，M4及整体计划尚未完成。
+> entity04 driver206及正常退出、CPU189通过；完整The Shed full04在CreateCommandList时再次#834失败，无End。新诊断边界Debug/STATE25/UPLOAD2696及原前缀2512回放通过，仍不证明OOM已解决。
+> shed-receiver-full01已按用户停止：590bake/2360完整records/last2361，无End/source refs；原始FAIL/WinError10054保留并另记USER_STOPPED，不是新的自然故障。
+> actual四流/拓扑摘要、每End checkpoint与strict durable reopen已应用并Debug构建：本次小场景冷暖各141项、10步增量、fresh durable reopen和代表近景26项通过；完整The Shed仍待完成。
+> 旧schema2受控cohort（早于后续RHI/consumer修复）warm Apply降低90.942%，cold增加8.793%；新无SDK M3 cold guard FAIL保留。固定512材质表缺陷经GPU53和原失败前缀回归通过。
+> 不追认旧M2总成本或完整The Shed成功。M0–M2用户放行原限制保留，真实运行、owned状态和恢复入口见`progress.md`。
 > 执行入口：先读本文件、`progress.md`、当前 `mX-*.md`，以及其中列出的真实代码和现有架构文档。不要一次加载全部里程碑。
 
 ## Purpose
@@ -17,7 +24,9 @@
 
 ## Non-goals
 
-不降低默认质量，不改变 shader 表达能力、光照、UV 语义、坐标转换、透明度或实例协议；不引入新渲染器/全局 GPU Scene 架构；不将 Blender bpy/Cycles 移到线程；不默认 GPU Bake、BC 压缩、多 Blender 进程；不全面重写 AssetSystem、Registry 或 RHI；不以禁用 Residency、关闭渲染、无限队列、无限缓存来换取数据；不强制迁移历史项目文件，不修改原始 `.blend`。不以 UI 进度条结束代替实际完成。
+不降低默认质量；除用户2026-12-14明确授权的Standard Lit纹理UV缩放/偏移外，不改变shader表达能力、光照、UV语义、坐标转换、透明度或实例协议。
+不引入新渲染器/全局GPU Scene架构，不将bpy/Cycles移到线程，不默认GPU Bake/BC压缩/多Blender进程，不全面重写AssetSystem/Registry/RHI。
+不以禁用Residency、关闭渲染、无限队列/缓存换取数据；不强制迁移旧项目，不修改原blend，不以UI进度条代替完成。本次R8明确暂不做。
 
 ## Architecture Constraints
 
@@ -65,7 +74,8 @@
 
 ## Current Milestone
 
-M0 NOT STARTED。具体状态只在 `progress.md` 更新。
+M4 — Cross-sync Reuse / RESUMED。已按用户要求继续；full04真实FAIL与receiver用户停止均保留。
+consumer/cache及跨DLL工厂、诊断组件与前缀已有验证；本次actual摘要与小场景重开已闭环，完整native验收及内存诊断继续，参阅progress。
 
 ## 全局规则 / Validation
 
@@ -86,7 +96,9 @@ M0 NOT STARTED。具体状态只在 `progress.md` 更新。
 
 ## Outcomes
 
-未开始。最终交付实际修改、各 gate、结构化诊断报告、性能对比、质量验证、剩余瓶颈、失败/恢复证据和已知限制。
+M0/M1/M2均由用户放行，原FAIL/完整验收OPEN不改为PASS。M3最新scoped验收记录为
+`F:/AiluEngine/TestArtifacts/blp3-resume-20261213/m3-scoped-acceptance.json`；旧FAIL不覆盖。M4已按用户2026-12-14要求恢复，
+actual强指纹及有界内存诊断已推进，最新状态见progress.md。最终完整场景尚未验收，计划未完成。
 
 ## Resume Protocol
 

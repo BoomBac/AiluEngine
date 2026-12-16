@@ -1,4 +1,9 @@
+#include "Scene/Scene.h"
 #include "Inspector/TransformPropertyCommand.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Quaternion.h"
+#include "Scene/Components/CoreComponents.h"
 #include <cmath>
 
 namespace Ailu::Editor

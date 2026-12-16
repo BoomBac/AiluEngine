@@ -4,6 +4,10 @@
 
 本文档定义 AiluEngine RenderGraph 的长期使用边界。
 
+RenderGraph ImageCapture 的每帧 manifest 可包含 `view_state`：在所选 pass 录制时复制所属 view 的 camera position、stable/render VP、
+stable projection 和 view/camera ID，经同一个 readback 回调按 capture index / submission frame 关联。后台只持有值，不持有 Camera 或 frame borrow。
+没有 Camera 的独立图路径写 null。它用于逐帧诊断，是 CPU recording snapshot，不是 GPU 常量读回，也不单独证明像素差异的原因。
+
 主要代码：
 
 ```text
@@ -76,6 +80,9 @@ relative-size calculation and remains compatibility data, not a signal to reinte
 - pass-local working resource。
 
 ## Access declaration
+
+`RenderGraphBuilder` 的普通 Read/Write/WriteAfter、范围访问、资源分配与 global texture 读取实现在 `RenderGraph.cpp`，调用者链接匹配的 Engine。
+公共头保留 ResourceAccess、资源池句柄和创建描述符等值契约；消费者边、producer/version 与实际访问记录仍由同一套 Builder 操作更新。
 
 Pass 在 record/setup 阶段应显式声明：
 

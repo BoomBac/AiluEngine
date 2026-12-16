@@ -1,3 +1,6 @@
+#include "Framework/Common/Log.h"
+#include "Framework/Common/StringUtils.h"
+#include "Framework/Common/StringConversion.h"
 #include "Framework/Core/FnvHash.h"
 #include "BuildPipeline/PackageManifest.h"
 
@@ -8,12 +11,11 @@
 #include "BuildPipeline/BuildPipeline.h"
 #include "BuildPipeline/RuntimeSupportFiles.h"
 #include "BuildPipeline/RuntimeSuite.h"
-#include "Assets/AssetDocument.h"
+#include "Assets/AssetDocumentHeader.h"
 
 #include "Framework/Common/Path.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
-#include "Framework/Common/Utils.h"
 #include "Project/Project.h"
 
 #include <Ext/rapidjson/inc/document.h>

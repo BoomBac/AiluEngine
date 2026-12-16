@@ -11,11 +11,12 @@
 #ifndef __WIN_INPUT_BACKEND_H__
 #define __WIN_INPUT_BACKEND_H__
 
-#include "Input/InputSystem.h"
+#include "Framework/Core/CoreMinimal.h"
 
 namespace Ailu
 {
     class Window;
+    class InputSystem;
 
     class AILU_API WinInputBackend
     {

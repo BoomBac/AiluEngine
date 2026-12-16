@@ -2,6 +2,7 @@
 #include "RhiDescriptorValidation.h"
 #include "RHI/DX12/D3DBuffer.h"
 #include "RHI/DX12/D3DTexture.h"
+#include "RHI/DX12/DescriptorManager.h"
 #include <bit>
 #include <unordered_set>
 

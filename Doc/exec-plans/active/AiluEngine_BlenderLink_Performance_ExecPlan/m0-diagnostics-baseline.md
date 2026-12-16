@@ -1,5 +1,7 @@
 # M0 — 端到端性能诊断与基准
 
+> 2026-12-12 当前状态：BLOCKED，未进入M1。生产端71.9min后按用户指令停止；保持路径身份的Engine真实前缀测量发生device removal与`0xC0000005`退出。当前GPU cohort已停止。实际修改、证据和恢复约束见 `progress.md`；耗时/工作量/内存/失败边界见 `m0-results.md`。下列内容为未全部通过的实施与验收契约，不是PASS声明。
+
 ## Purpose / Scope
 在不改变生产路由和同步行为的前提下，让 Full Sync 的主要成本全部可解释，并能独立运行 Blender export 和 Engine replay。优先复用现有计时、测试 runner、Tracy 以及 progress/report 机制。
 

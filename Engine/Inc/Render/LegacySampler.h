@@ -1,5 +1,5 @@
 #pragma once
-#include "Render/Texture.h"
+#include "Render/SamplerTypes.h"
 #include "RHI/Types/Sampler.h"
 #include <algorithm>
 #include <cmath>

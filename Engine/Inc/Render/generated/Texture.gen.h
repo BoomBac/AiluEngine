@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __TEXTURE_GEN_H__
 //Class Texture begin...........................
-#define TEXTURE_GEN_H_638_GENERATED_BODY \
+#define TEXTURE_GEN_H_398_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_Texture_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -21,7 +21,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::Render::Texture>(
 //Class Texture end...........................
 
 //Class Texture2D begin...........................
-#define TEXTURE_GEN_H_785_GENERATED_BODY \
+#define TEXTURE_GEN_H_545_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_Texture2D_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -37,7 +37,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::Render::Texture2D
 //Class Texture2D end...........................
 
 //Class Texture3D begin...........................
-#define TEXTURE_GEN_H_835_GENERATED_BODY \
+#define TEXTURE_GEN_H_595_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_Texture3D_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -53,7 +53,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::Render::Texture3D
 //Class Texture3D end...........................
 
 //Class CubeMap begin...........................
-#define TEXTURE_GEN_H_873_GENERATED_BODY \
+#define TEXTURE_GEN_H_633_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_CubeMap_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -69,7 +69,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::Render::CubeMap>(
 //Class CubeMap end...........................
 
 //Class RenderTexture begin...........................
-#define TEXTURE_GEN_H_907_GENERATED_BODY \
+#define TEXTURE_GEN_H_659_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_RenderTexture_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -83,65 +83,6 @@ class RenderTexture ;
 template<>
 AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::Render::RenderTexture>();
 //Class RenderTexture end...........................
-
-//Struct SamplerDesc begin...........................
-#define TEXTURE_GEN_H_172_GENERATED_BODY \
-                            private: \
-                                friend const Type* Z_Construct_SamplerDesc_Type();\
-                                static const Type* GetPrivateStaticClass();\
-                            public:\
-                                static const Type *StaticType() {return GetPrivateStaticClass();};\
-                                const Type  *GetType();
-                            namespace Ailu {class Type;}
-namespace Ailu::Render{
-struct SamplerDesc ;
-}
-template<>
-AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::Render::SamplerDesc>();
-//Struct SamplerDesc end...........................
-
-//Struct TextureSamplingSettings begin...........................
-#define TEXTURE_GEN_H_196_GENERATED_BODY \
-                            private: \
-                                friend const Type* Z_Construct_TextureSamplingSettings_Type();\
-                                static const Type* GetPrivateStaticClass();\
-                            public:\
-                                static const Type *StaticType() {return GetPrivateStaticClass();};\
-                                const Type  *GetType();
-                            namespace Ailu {class Type;}
-namespace Ailu::Render{
-struct TextureSamplingSettings ;
-}
-template<>
-AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::Render::TextureSamplingSettings>();
-//Struct TextureSamplingSettings end...........................
-
-//Enum ETextureDimension begin...........................
-const Ailu::Enum* Z_Construct_Enum_Ailu_Render_ETextureDimension_Type();
-namespace Ailu::Render {
-enum class ETextureDimension : i32;
-}
-template<>
-AILU_API const Ailu::Enum* Ailu::StaticEnum<Ailu::Render::ETextureDimension>();
-//Enum ETextureDimension end...........................
-
-//Enum EFilterMode begin...........................
-const Ailu::Enum* Z_Construct_Enum_Ailu_Render_EFilterMode_Type();
-namespace Ailu::Render {
-enum class EFilterMode : i32;
-}
-template<>
-AILU_API const Ailu::Enum* Ailu::StaticEnum<Ailu::Render::EFilterMode>();
-//Enum EFilterMode end...........................
-
-//Enum EWrapMode begin...........................
-const Ailu::Enum* Z_Construct_Enum_Ailu_Render_EWrapMode_Type();
-namespace Ailu::Render {
-enum class EWrapMode : i32;
-}
-template<>
-AILU_API const Ailu::Enum* Ailu::StaticEnum<Ailu::Render::EWrapMode>();
-//Enum EWrapMode end...........................
 
 //Enum ETextureFormat begin...........................
 const Ailu::Enum* Z_Construct_Enum_Ailu_Render_ETextureFormat_Type();
@@ -160,15 +101,6 @@ enum class ECubemapFace : i32;
 template<>
 AILU_API const Ailu::Enum* Ailu::StaticEnum<Ailu::Render::ECubemapFace>();
 //Enum ECubemapFace end...........................
-
-//Enum ERenderTargetFormat begin...........................
-const Ailu::Enum* Z_Construct_Enum_Ailu_Render_ERenderTargetFormat_Type();
-namespace Ailu::Render {
-enum class ERenderTargetFormat : i32;
-}
-template<>
-AILU_API const Ailu::Enum* Ailu::StaticEnum<Ailu::Render::ERenderTargetFormat>();
-//Enum ERenderTargetFormat end...........................
 
 #undef CURRENT_FILE_ID
 #define CURRENT_FILE_ID TEXTURE_GEN_H

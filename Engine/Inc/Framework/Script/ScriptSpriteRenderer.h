@@ -1,8 +1,9 @@
 #pragma once
 
 #include "Framework/Core/CoreMinimal.h"
+#include "Framework/Math/ALMath.hpp"
 #include "Framework/Script/ScriptAssetValue.h"
-#include "Scene/Entity.h"
+#include "Scene/EntityTypes.h"
 
 #include "generated/ScriptSpriteRenderer.gen.h"
 

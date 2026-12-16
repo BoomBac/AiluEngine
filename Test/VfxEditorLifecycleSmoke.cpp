@@ -1,4 +1,6 @@
 #include "VfxEditorLifecycleSmoke.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetEditor.h"
 #if defined(AILU_ENABLE_EDITOR_TEST_HARNESSES) && AILU_ENABLE_EDITOR_TEST_HARNESSES
 #include "VfxEditorTimelineSmoke.h"
 #include "VfxComponentEditorSmoke.h"

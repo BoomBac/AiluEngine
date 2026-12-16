@@ -1,3 +1,6 @@
+#include "Render/Terrain/TerrainRenderStatus.h"
+#include "Framework/Common/StringConversion.h"
+#include "Render/GpuResourceRegistry.h"
 #include "Automation/AutomationCaptureService.h"
 #include "Automation/AutomationReadModel.h"
 #include "Automation/ViewCaptureService.h"
@@ -13,13 +16,13 @@
 #include "Render/RenderingStates.h"
 #include "Render/RenderPipeline.h"
 #include "Render/Renderer.h"
-#include "Render/Terrain/TerrainRenderer.h"
 #include "Physics/3D/Physics3DSystem.h"
 #include "Render/Features/RayTraceGI.h"
 #include "Render/Features/Surfel/SurfelGI.h"
 #include "Render/Features/VolumetricFog.h"
 #include "Render/LightTransport/SurfelReferenceFill.h"
-#include "Scene/Component.h"
+#include "Scene/Components/GIComponents.h"
+#include "Framework/Math/Vector.hpp"
 #include "Scene/Scene.h"
 
 #include <filesystem>

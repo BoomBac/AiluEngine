@@ -1,10 +1,12 @@
 #pragma once
+#include <d3dx12.h>
 
 #include "FrameResourceValidation.h"
 #include "Framework/Common/Application.h"
 #include "Assets/TextureArtifact.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/RenderingData.h"
+#include "Render/RenderTexturePool.h"
 #include "RhiFramePoolValidation.h"
 #include <algorithm>
 #include <array>
@@ -126,10 +128,11 @@ namespace Ailu::Tests
                 });
             command->RequireState(texture, EResourceState::kCommon);
             context.ExecuteCommandBufferSync(command);
-            CommandBufferPool::Release(command);
             const auto submitted = context.GetFenceValueCPU();
             context.WaitForFence(submitted);
             RequirePool(context.GetFenceValueGPU() >= submitted, "Integration readback mapped before GPU completion");
+            command->Clear();
+            CommandBufferPool::Release(command);
             const D3D12_RANGE range{0, static_cast<SIZE_T>(total_bytes)}, no_write{0, 0};
             u8 *mapped = nullptr;
             RequirePool(SUCCEEDED(readback->Map(0, &range, reinterpret_cast<void **>(&mapped))), "Integration readback Map failed");
@@ -230,8 +233,85 @@ namespace Ailu::Tests
         require(partial_texture->MipmapLevel() == 2u && partial_texture->GetPhysicalTextureDesc()._mip_levels == 2u &&
                     partial_texture->ImportedSubresources().size() == 2u,
                 "Texture recreation retains imported subresources and their partial mip count");
-        partial_texture->ApplySync();
-        context.WaitForGpu();
+        {
+            using namespace RHI::DX12;
+            auto &native_context = static_cast<D3DContext &>(context);
+            auto recording = RHICommandBufferPool::Get("TEX tagged initial upload lifetime");
+            const auto texture_id = partial_texture->ID();
+            const auto owner_id = partial_texture->AllocationOwnerId();
+            std::ofstream upload_observations(directory / "texture-initial-upload-lifetime.csv");
+            upload_observations << "phase,texture_id,allocation_id,helper_count,helper_bytes,primary_count,submitted,completed\n";
+            const auto count_allocations = [owner_id](const GpuMemorySnapshot &snapshot, bool upload)
+            {
+                return std::count_if(snapshot._allocations.begin(), snapshot._allocations.end(), [owner_id, upload](const auto &allocation)
+                {
+                    return allocation._owner_object_id == owner_id && (allocation._fallback_reason == "upload") == upload;
+                });
+            };
+            try
+            {
+                partial_texture->Upload(&context, recording.get(), nullptr);
+                auto *native = partial_texture->NativeResource().As<ID3D12Resource>();
+                require(native != nullptr, "Tagged texture upload must create a primary native resource");
+                std::optional<u64> primary_bytes;
+                u64 primary_backing = 0u;
+                bool primary_dedicated = false;
+                GpuNativeAllocationInfo primary_info;
+                context.QueryNativeResourceBackingInfo(native, primary_bytes, primary_backing, primary_dedicated, &primary_info);
+                require(primary_info._managed && primary_info._resource_object_id == texture_id && primary_info._owner_object_id == owner_id,
+                        "Primary native backing projection lost the resource or frozen owner identity");
+                require(primary_bytes.has_value() && *primary_bytes == primary_info._allocation_size && primary_info._allocation_id != 0u,
+                        "Primary native backing projection disagrees with its actual managed allocation");
+                const auto native_desc = native->GetDesc();
+                UINT64 copy_footprint_bytes = 0u;
+                native_context.GetDevice()->GetCopyableFootprints(&native_desc, 0u, native_desc.MipLevels, 0u, nullptr, nullptr, nullptr,
+                                                                 &copy_footprint_bytes);
+                const auto opened = context.QueryGpuMemorySnapshot(true);
+                require(opened._available && opened._details_included && count_allocations(opened, true) == 1 &&
+                            count_allocations(opened, false) == 1,
+                        "Open texture upload must expose one helper and one primary allocation for its actual owner");
+                const auto upload = *std::find_if(opened._allocations.begin(), opened._allocations.end(), [owner_id](const auto &allocation)
+                {
+                    return allocation._owner_object_id == owner_id && allocation._fallback_reason == "upload";
+                });
+                require(owner_id == texture_id && upload._resource_object_id == texture_id && upload._managed && !upload._placed &&
+                            !upload._retiring && upload._heap_class == "buffer" && copy_footprint_bytes != 0u &&
+                            upload._allocation_size >= copy_footprint_bytes,
+                        "Tagged initial upload helper identity, committed buffer kind or native allocation footprint is incorrect");
+                upload_observations << "open," << texture_id << ',' << upload._allocation_id << ",1," << upload._allocation_size
+                                    << ",1,0," << context.GetFenceValueGPU() << '\n';
+                RHICommandBufferPool::ReleaseCompletedTrackedResources();
+                native_context.CollectRetiredResourceStates();
+                const auto still_open = context.QueryGpuMemorySnapshot(true);
+                require(count_allocations(still_open, true) == 1 && std::any_of(still_open._allocations.begin(), still_open._allocations.end(),
+                            [&upload](const auto &allocation) { return allocation._allocation_id == upload._allocation_id && !allocation._retiring; }),
+                        "A collector released staging retained by an open checked-out command");
+                upload_observations << "open_after_collect," << texture_id << ',' << upload._allocation_id << ",1," << upload._allocation_size
+                                    << ",1,0," << context.GetFenceValueGPU() << '\n';
+                const auto submitted = context.ExecuteRHICommandBuffers({recording.get()});
+                partial_texture->SetCreatedFence(submitted);
+                context.WaitForFence(submitted);
+                require(submitted != 0u && submitted != UINT64_MAX && context.GetFenceValueGPU() >= submitted,
+                        "Tagged initial upload lifetime requires an actual completed submission fence");
+                RHICommandBufferPool::Release(recording);
+                RHICommandBufferPool::ReleaseCompletedTrackedResources();
+                native_context.CollectRetiredResourceStates();
+                const auto completed = context.QueryGpuMemorySnapshot(true);
+                require(count_allocations(completed, true) == 0 && std::none_of(completed._allocations.begin(), completed._allocations.end(),
+                            [&upload](const auto &allocation) { return allocation._allocation_id == upload._allocation_id; }),
+                        "Completed initial upload staging remained live or retiring after command and allocator collection");
+                require(count_allocations(completed, false) == 1 && partial_texture->NativeResource().As<ID3D12Resource>() == native,
+                        "Initial upload helper retirement must preserve its primary texture native allocation");
+                upload_observations << "completed_collected," << texture_id << ',' << upload._allocation_id << ",0,0,1," << submitted << ','
+                                    << context.GetFenceValueGPU() << '\n' << std::flush;
+                require(upload_observations.good(), "Tagged initial upload lifetime observations were not persisted");
+            }
+            catch (...)
+            {
+                RHICommandBufferPool::Release(recording);
+                throw;
+            }
+        }
         const auto partial_native = partial_texture->NativeResource().As<ID3D12Resource>();
         require(partial_native && partial_native->GetDesc().MipLevels == 2u,
                 "Production texture upload allocates the retained imported physical mip chain");
@@ -382,6 +462,10 @@ namespace Ailu::Tests
             TextureIntegrationDetail::CheckFloatClear(physical_target, expected_color, checks);
             TextureIntegrationDetail::CheckFloatClear(external.get(), expected_color, checks);
             graph.EndFrame();
+            std::ofstream(directory / ("texture-external-owner-" + std::to_string(iteration) + ".json"))
+                << "{\"external_id_same\":" << (external->ID() == external_id ? "true" : "false")
+                << ",\"external_native_same\":" << (external->NativeResource().As<ID3D12Resource>() == external_native ? "true" : "false")
+                << ",\"owner_baseline\":" << owner_references << ",\"owner_current\":" << external.use_count() << "}\n";
             require(external->ID() == external_id && external->NativeResource().As<ID3D12Resource>() == external_native &&
                     external.use_count() == owner_references, "Graph EndFrame destroyed, recreated or retained external ownership");
             require(backbuffer->NativeResource().As<ID3D12Resource>() == backbuffer_native,

@@ -1,3 +1,6 @@
+#include "Framework/Common/JobSystem.h"
+#include <optional>
+#include "Render/RenderingData.h"
 #include "Framework/Core/FnvHash.h"
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -18,7 +21,7 @@
 #include "Render/Renderer.h"
 #include "Render/Texture.h"
 #include "Render/LightTransport/CpuTraceSceneAdapter.h"
-#include "Scene/Component.h"
+#include "Scene/Components/GIComponents.h"
 #include "Scene/Scene.h"
 
 #include <algorithm>

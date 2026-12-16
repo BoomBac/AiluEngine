@@ -1,10 +1,12 @@
 #pragma once
 #include "Render/Camera.h"
-#include "Render/Texture.h"
+#include "Render/RenderingData.h"
 #include <functional>
 
 namespace Ailu::Render
 {
+    class RenderTexture;
+
     // Camera is an owned value snapshot. Output retains the wrapper until commands have been recorded;
     // the RHI command packets retain native resources through submission/fence completion.
     struct RenderViewRequest

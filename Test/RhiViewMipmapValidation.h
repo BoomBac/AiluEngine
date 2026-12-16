@@ -1,4 +1,5 @@
 #pragma once
+#include <d3dx12.h>
 #include "RhiFramePoolValidation.h"
 #include <array>
 #include <cstring>

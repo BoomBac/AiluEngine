@@ -1,3 +1,6 @@
+#include "Framework/Common/Log.h"
+#include <chrono>
+#include "Framework/Common/LogAppender.h"
 #include "Common/EditorLogService.h"
 
 #include <atomic>

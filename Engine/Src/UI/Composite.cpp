@@ -1,3 +1,6 @@
+#include "Framework/Common/Log.h"
+#include <optional>
+#include "Framework/Common/StringUtils.h"
 #include "UI/Composite.h"
 #include "UI/Basic.h"
 #include "UI/ColorPicker.h"

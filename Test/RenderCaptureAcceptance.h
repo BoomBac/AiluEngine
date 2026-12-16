@@ -1,13 +1,22 @@
 #pragma once
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Geometry.h"
 
 #include "Render/SphericalHarmonicsProjector.h"
+#include "Render/Features/CommonPasses.h"
+#include "Render/Material.h"
+#include "Render/Texture.h"
+#include "Render/Camera.h"
 #include "Render/RenderPipeline.h"
+#include "Render/Mesh.h"
+#include "Render/Renderer.h"
 #include "Render/Features/MiscPasses.h"
 #include <cmath>
 #include <fstream>
 #include <limits>
 #include "RHI/DX12/D3DCommandBuffer.h"
-#include "Scene/Component.h"
+#include "Scene/Components/EnvironmentComponents.h"
+#include "Scene/Scene.h"
 #include <array>
 #include <atomic>
 #include <vector>
@@ -18,7 +27,7 @@ namespace
 
     struct CaptureTextureReadback
     {
-        Ref<RenderTexture> _texture;
+        Ref<Ailu::Render::RenderTexture> _texture;
         std::array<Microsoft::WRL::ComPtr<ID3D12Resource>, 6> _readbacks;
         std::array<D3D12_PLACED_SUBRESOURCE_FOOTPRINT, 6> _footprints{};
         std::array<u64, 6> _sizes{};
@@ -26,8 +35,8 @@ namespace
 
     struct CaptureJobObservation
     {
-        Ref<RenderTexture> _cube;
-        Ref<CubeMapGenPass> _filter;
+        Ref<Ailu::Render::RenderTexture> _cube;
+        Ref<Ailu::Render::CubeMapGenPass> _filter;
         Ref<SphericalHarmonicsProjector> _projector;
         std::array<CaptureTextureReadback, 3> _textures;
         SphericalHarmonicsL2 _sh{};
@@ -44,7 +53,7 @@ namespace
         {
             const auto normal = normals[face], up = ups[face], right = CrossProduct(up, normal);
             const auto center = normal * 2.0f;
-            auto mesh = MakeRef<Mesh>(std::format("M4 capture room face {}", face));
+            auto mesh = MakeRef<Ailu::Render::Mesh>(std::format("M4 capture room face {}", face));
             mesh->SetVertices(HeapVector<Vector3f, EMemoryTag::kResource>{center - right * 2.0f - up * 2.0f, center - right * 2.0f + up * 2.0f,
                                                center + right * 2.0f + up * 2.0f, center + right * 2.0f - up * 2.0f});
             mesh->SetNormals(HeapVector<Vector3f, EMemoryTag::kResource>(4u, -normal));
@@ -54,7 +63,7 @@ namespace
             mesh->AddSubmesh(HeapVector<u32, EMemoryTag::kResource>{0u, 1u, 2u, 0u, 2u, 3u});
             mesh->SetBounds(Vector<AABB>(2u, AABB(Vector3f(-2.01f), Vector3f(2.01f))));
             mesh->Apply();
-            auto material = Material::CreateStandard(std::format("M4 emissive room face {}", face));
+            auto material = Ailu::Render::Material::CreateStandard(std::format("M4 emissive room face {}", face));
             material->SetCullMode(ECullMode::kNone);
             material->SetVector("_AlbedoValue", Vector4f(0.0f, 0.0f, 0.0f, 1.0f));
             const auto &color = kCaptureFaceColors[face];
@@ -63,7 +72,7 @@ namespace
         }
     }
 
-    bool PrepareCaptureReadback(CaptureTextureReadback &readback, const Ref<RenderTexture> &texture, ID3D12Device *device)
+    bool PrepareCaptureReadback(CaptureTextureReadback &readback, const Ref<Ailu::Render::RenderTexture> &texture, ID3D12Device *device)
     {
         readback._texture = texture;
         auto *native = texture->NativeResource().As<ID3D12Resource>();
@@ -179,8 +188,8 @@ namespace
 
     struct VolumePreviewObservation
     {
-        Ref<RenderTexture> _color;
-        Ref<RenderTexture> _depth;
+        Ref<Ailu::Render::RenderTexture> _color;
+        Ref<Ailu::Render::RenderTexture> _depth;
         std::array<Microsoft::WRL::ComPtr<ID3D12Resource>, 2> _readbacks;
         std::array<D3D12_PLACED_SUBRESOURCE_FOOTPRINT, 2> _footprints{};
         std::array<u64, 2> _sizes{};
@@ -241,7 +250,7 @@ namespace
                     }) == 2u;
             }
             auto *device = static_cast<RHI::DX12::D3DContext &>(GraphicsContext::Get()).GetDevice();
-            const Ref<RenderTexture> textures[] = {observation->_color, observation->_depth};
+            const Ref<Ailu::Render::RenderTexture> textures[] = {observation->_color, observation->_depth};
             for (u32 index = 0u; index < 2u; ++index)
             {
                 if (observation->_readbacks[index] != nullptr)
@@ -279,7 +288,7 @@ namespace
                 commands->RecordNativeCallback([observation](RHICommandBuffer *recording)
                 {
                     auto *native_commands = static_cast<RHI::DX12::D3DCommandBuffer *>(recording)->NativeCmdList();
-                    const Ref<RenderTexture> textures[] = {observation->_color, observation->_depth};
+                    const Ref<Ailu::Render::RenderTexture> textures[] = {observation->_color, observation->_depth};
                     for (u32 index = 0u; index < 2u; ++index)
                     {
                         D3D12_TEXTURE_COPY_LOCATION source{}, destination{};
@@ -352,7 +361,7 @@ namespace
         return color_matches >= 16u && depth_written >= 16u;
     }
 
-    bool VerifyCaptureJobs(AcceptanceApplication &app, RenderPipeline &pipeline, Scene &scene, Camera &main_camera,
+    bool VerifyCaptureJobs(AcceptanceApplication &app, RenderPipeline &pipeline, Scene &scene, Ailu::Render::Camera &main_camera,
                            const std::filesystem::path &directory)
     {
         const bool previous_async = g_engine_config._enable_async_pso_compilation;
@@ -379,9 +388,9 @@ namespace
         {
             auto &observation = observations[index];
             observation = MakeRef<CaptureJobObservation>();
-            observation->_cube = RenderTexture::Create(16u, std::format("M4Capture{}", index), ERenderTargetFormat::kDefaultHDR, false, false, false);
+            observation->_cube = Ailu::Render::RenderTexture::Create(16u, std::format("M4Capture{}", index), ERenderTargetFormat::kDefaultHDR, false, false, false);
             context.CreateResourceSync(observation->_cube.get());
-            observation->_filter = MakeRef<CubeMapGenPass>(observation->_cube.get(), 16u);
+            observation->_filter = MakeRef<Ailu::Render::CubeMapGenPass>(observation->_cube.get(), 16u);
             observation->_projector = MakeRef<SphericalHarmonicsProjector>();
             context.CreateResourceSync(observation->_filter->_radiance_map.get());
             context.CreateResourceSync(observation->_filter->_prefilter_cubemap.get());
@@ -413,7 +422,7 @@ namespace
         volume->_view_size = {64, 64};
         volume->_slice_mat->SetVector("_Color", Vector4f::kOne);
         volume->_slice_mat->SetFloat("_Mipmap", 0.0f);
-        volume->_on_target_ready = [volume_observation](RenderTexture *target)
+        volume->_on_target_ready = [volume_observation](Ailu::Render::RenderTexture *target)
         {
             ++volume_observation->_target_callbacks;
             volume_observation->_callback_main_thread &= Application::IsMainThread() && target != nullptr &&
@@ -488,7 +497,7 @@ namespace
             }
             if (frame != 30u)
                 return;
-            Camera temporary(1.0f, 0.1f, 10.0f);
+            Ailu::Render::Camera temporary(1.0f, 0.1f, 10.0f);
             temporary.Position(Vector3f::kZero);
             temporary._anti_aliasing = EAntiAliasing::kNone;
             temporary._postprocess_enabled = false;

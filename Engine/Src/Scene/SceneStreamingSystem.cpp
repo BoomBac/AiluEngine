@@ -1,8 +1,21 @@
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Scene/Components/LightComponents.h"
+#include "Scene/Components/EnvironmentComponents.h"
+#include "Scene/Components/GIComponents.h"
+#include "Scene/Components/AnimationComponents.h"
+#include "Scene/Components/ScriptComponents.h"
+#include "Scene/Components/VfxComponents.h"
+#include "Scene/Components/SpriteComponents.h"
 #include "Scene/SceneStreamingSystem.h"
 #include "Scene/Scene.h"
+#include "Assets/Documents/SceneDocuments.h"
+#include "Assets/AssetDatabase.h"
 #include "Framework/Math/Transform.h"
 #include "Render/Material.h"
 #include "Render/Mesh.h"
+#include "Objects/Object.h"
+#include "Objects/Type.h"
 
 #include <algorithm>
 #include <chrono>
@@ -14,6 +27,9 @@
 
 namespace Ailu::SceneManagement
 {
+    using Render::Material;
+    using Render::Mesh;
+
     namespace
     {
         f32 DistanceSquared(const Vector3f &point, const AABB &bounds)

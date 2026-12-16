@@ -1,3 +1,4 @@
+#include "Framework/Common/Log.h"
 #include "FrameResourceValidation.h"
 #include "BenchmarkGpuQueries.h"
 #include "Framework/Common/Application.h"
@@ -6,6 +7,7 @@
 #include "Framework/Common/Profiler.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "RHI/DX12/D3DContext.h"
+#include <d3dx12.h>
 #include "Render/FrameResource.h"
 #include "Render/Material.h"
 #include "Render/RenderGraph/RenderGraph.h"

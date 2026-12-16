@@ -78,6 +78,15 @@ GPU queues
 
 如果 worker 需要修改 main-thread-owned state，优先考虑 queue/dispatcher，而不是直接加锁后修改任意对象。
 
+`CpuDiagnosticCollector` in `Framework/Common/Profiler.h` is an explicitly owned, optional scope aggregate. Its active
+borrow and activation epoch are thread-local; activation does not publish context to JobSystem, background or render
+workers. The owner restores the previous collector before destroying it. Scope destructors check both the current borrow
+and activation epoch, so scopes spanning deactivation, replacement or unload are omitted instead of accessing a retired
+collector or charging a successor run. With no active collector, diagnostic scopes avoid clocks, string copies and maps.
+Recorded durations are inclusive wall time on that thread; nested durations and worker/GPU intervals cannot be added.
+Blender Live Link owns one collector on Main across its active Full Sync and the separately reported next-Tick maintenance
+boundary. This diagnostic ownership does not grant additional Scene, asset, renderer or GPU mutation rights.
+
 ## Asset owner thread
 
 `AssetDatabase` restricts every query/mutation to its constructing owner thread. Runtime uses the AssetSystem owner; CPU Build may construct a local
@@ -154,6 +163,10 @@ Jobs can also be submitted before the application starts its clock. Built-in CPU
 - work stealing。
 
 `JobGroup` 适合“一组并行工作 + 一个明确 join point”。
+
+`Framework/Common/JobGroup.h` 是独立的计数与等待值契约，只依赖基础类型、atomic、mutex 和 condition_variable，
+不包含 JobSystem 调度器、JobPool 或 future。只持有 JobGroup 的 owner（例如 EditorApp）包含该窄头；实际派发或等待任务的实现包含 JobSystem.h。
+JobGroup 的非复制/非移动约束、原子计数、锁与条件变量布局不变；析构、Add、Done 和 IsDone 的实现仍归 JobSystem.cpp。
 
 `JobGroup::Done()` 在 `_wait_mutex` 锁内递减计数并完成通知；`IsDone()` 和 `Wait(group)` 的完成判断通过同一把锁同步。
 因此 `Wait(group)` 返回后可销毁 group，不会与最后一个 worker 的条件变量通知并发。等待线程在锁外执行 `WorkOnce()`。
@@ -277,6 +290,14 @@ WaitForSubmissionFrame(id) is thread-safe and checks that exact admitted outcome
 IDs never become success through a completed watermark. Sparse POD outcome ranges preserve gaps caused by standalone allocation epochs.
 DrainSubmissionFrames captures a finite begun set, excludes unbegun reservations and rejects unsealed targets. Neither operation implies GPU completion.
 Direct context users retain a separate legacy terminal lifecycle; compatibility no-argument waits prioritize that selected lifecycle over old normal success.
+
+`GraphicsContext::ExecuteCommandBuffer` keeps normal frame submission asynchronous. An unbound non-upload buffer submitted by the Main owner
+between producing frames uses the backend's ordered `ExecuteCommandBufferSync` boundary instead of entering the resource-only Prelude.
+That boundary drains earlier CPU submission work, records/submits immediately and does not wait for GPU completion. Successful automatic immediate
+submission consumes its command packets while preserving frontend binding authoring state. Unbound resource uploads retain their existing Prelude
+path; tagged, reserved and terminal-following frame packets retain Worker admission validation. Sticky Worker failure, in-progress Stop and foreign-thread
+restrictions are not bypassed; completed explicit Stop/reset retains the existing synchronous recovery contract. Frequent standalone preview submissions
+can introduce additional CPU drain waits.
 
 FlushPendingCommands and scoped pauses require the nonreentrant Main owner. They capture a fixed admitted sequence, complete older sealed heads,
 join recording, and release pump/Registry readers before acknowledging ownership. An unsealed current terminal is left untouched; a requested future

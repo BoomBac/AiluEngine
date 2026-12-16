@@ -1,4 +1,7 @@
-#include "Assets/AssetDocument.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/Physics3DComponents.h"
+#include "Scene/Components/TerrainComponents.h"
+#include "Assets/Documents/SceneDocuments.h"
 #include "Framework/Common/Log.h"
 #include "Physics/3D/Physics3DWorld.h"
 #include <algorithm>

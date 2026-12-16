@@ -30,6 +30,9 @@ As with other static libraries, consumers must match architecture, CRT, compiler
 
 `Transform` serialization, reflected `Transform2D`, Guid, Random and BVH remain owned by Engine.
 Their presence in the Math directory does not make them part of the standalone SDK.
+Transform.h contains only the math value and operations; modern Transform serialization lives in SerializerWrapper<Transform>.
+The unused Archive class and Transform/Camera/Skeleton/Joint text operators are removed. Camera and Skeleton assets use
+modern JsonArchive/FArchive documents; their current serialized fields and legacy JSON defaults remain unchanged.
 No generated reflection files or asset serialization formats are changed for this separation.
 
 ## Validation scope

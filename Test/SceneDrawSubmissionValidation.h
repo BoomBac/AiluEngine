@@ -1,3 +1,6 @@
+#include "Render/ShaderBindingLayout.h"
+#include "Render/Shader.h"
+#include "Render/Material.h"
 #pragma once
 
 #include "Render/SceneDrawSubmission.h"

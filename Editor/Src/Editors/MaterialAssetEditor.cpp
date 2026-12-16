@@ -1,5 +1,7 @@
+#include "Framework/Common/StringUtils.h"
 #include "Editors/MaterialAssetEditor.h"
 
+#include "Render/Texture.h"
 #include "Assets/AssetEditor.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Framework/Common/Input.h"

@@ -1,4 +1,7 @@
 #include "Inspector/ComponentEditors/VfxComponentEditor.h"
+#include "UI/ObjectAssetDropdown.h"
+#include "Scene/Components/VfxComponents.h"
+#include "Framework/Math/Guid.h"
 
 #include "Automation/AutomationCommand.h"
 #include "Framework/Common/Input.h"

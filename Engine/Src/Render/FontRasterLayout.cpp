@@ -1,4 +1,5 @@
 #include "Render/Font.h"
+#include "Render/FontRasterCache.h"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>

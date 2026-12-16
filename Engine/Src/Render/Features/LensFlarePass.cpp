@@ -1,3 +1,4 @@
+#include "Framework/Common/Log.h"
 #include "Render/Features/LensFlarePass.h"
 
 #include "Framework/Common/AssetSystem.h"
@@ -6,6 +7,7 @@
 #include "Render/Camera.h"
 #include "Render/CommandBuffer.h"
 #include "Render/Material.h"
+#include "Render/Shader.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/RenderingData.h"
 #include "Render/Texture.h"

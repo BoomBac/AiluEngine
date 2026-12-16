@@ -1,3 +1,6 @@
+#include <thread>
+#include <limits>
+#include <algorithm>
 #include "Framework/Core/Containers/Array.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/ScratchAllocator.h"
@@ -33,6 +36,28 @@ namespace
 
 namespace Ailu
 {
+    struct Allocator::AllocationTracker
+    {
+        struct AllocationInfo
+        {
+            u64 _size = 0u;
+            u64 _actual_size = 0u;
+            u32 _arena_id = 0u;
+            u32 _bin_index = kInvalidAllocatorIndex;
+            u64 _thread_id = 0u;
+            u32 _alignment = 0u;
+            const char *_file = nullptr;
+            const char *_function = nullptr;
+            u16 _line = 0u;
+            bool _is_sys_alloc = false;
+            EMemoryTag _tag = EMemoryTag::kDefault;
+            ObjectId _owner_id = kInvalidObjectId;
+            u64 _allocator_charge_bytes = 0u;
+        };
+
+        HashMap<void *, AllocationInfo> _allocations;
+    };
+
     namespace
     {
         class BinMapper
@@ -656,8 +681,14 @@ namespace Ailu
 
     Allocator::Allocator()
     {
+#ifdef _DEBUG
+        // Use the system heap to avoid recursing through the allocator being initialized.
+        _allocation_tracker = std::make_unique<AllocationTracker>();
+#endif
         _events.resize(kMemoryDebugEventCapacity);
     }
+
+    Allocator::~Allocator() = default;
 
     void Allocator::Init()
     {
@@ -739,7 +770,7 @@ namespace Ailu
 #ifdef _DEBUG
         try
         {
-            AllocationInfo info;
+            AllocationTracker::AllocationInfo info;
             info._size = size;
             info._actual_size = allocation_size;
             info._arena_id = header->_arena_id;
@@ -753,7 +784,7 @@ namespace Ailu
             info._tag = tag;
             info._owner_id = owner_id;
             info._allocator_charge_bytes = allocator_charge_bytes;
-            _allocations.emplace(user_ptr, info);
+            _allocation_tracker->_allocations.emplace(user_ptr, info);
         }
         catch (...)
         {
@@ -816,8 +847,8 @@ namespace Ailu
 
         std::unique_lock<std::mutex> lock(_mutex);
 #ifdef _DEBUG
-        const auto allocation_it = _allocations.find(ptr);
-        if (allocation_it == _allocations.end())
+        const auto allocation_it = _allocation_tracker->_allocations.find(ptr);
+        if (allocation_it == _allocation_tracker->_allocations.end())
         {
             lock.unlock();
             LOG_ERROR("Ignoring invalid or double allocator free at {}", PtrToAddress(ptr));
@@ -862,7 +893,7 @@ namespace Ailu
         file = allocation_it->second._file;
         function = allocation_it->second._function;
         line = allocation_it->second._line;
-        _allocations.erase(allocation_it);
+        _allocation_tracker->_allocations.erase(allocation_it);
 #endif
         _total_allocated.fetch_sub(requested_size);
         ++_total_free_count;
@@ -925,14 +956,14 @@ namespace Ailu
     {
 #ifdef _DEBUG
         std::lock_guard<std::mutex> lock(_mutex);
-        if (_allocations.empty())
+        if (_allocation_tracker->_allocations.empty())
         {
             LOG_INFO("No memory leaks detected.");
             return;
         }
 
-        LOG_WARNING("Detected {} memory leak(s).", _allocations.size());
-        for (const auto &[ptr, info]: _allocations)
+        LOG_WARNING("Detected {} memory leak(s).", _allocation_tracker->_allocations.size());
+        for (const auto &[ptr, info]: _allocation_tracker->_allocations)
         {
             LOG_WARNING("Leak {} bytes at {}, {}:{} ({})", info._size, PtrToAddress(ptr), info._file, info._line, info._function);
         }
@@ -953,7 +984,9 @@ namespace Ailu
         snapshot = AllocatorGlobalSnapshot{};
         snapshot._requested_bytes = _total_allocated.load();
         snapshot._peak_requested_bytes = _peak_allocated.load();
-        snapshot._active_allocation_count = static_cast<u64>(_allocations.size());
+#ifdef _DEBUG
+        snapshot._active_allocation_count = static_cast<u64>(_allocation_tracker->_allocations.size());
+#endif
         snapshot._total_allocation_count = _total_allocation_count;
         snapshot._total_free_count = _total_free_count;
         snapshot._system_allocation_count = _active_system_allocation_count;
@@ -989,7 +1022,7 @@ namespace Ailu
         stats._peak_reserved_bytes = _peak_reserved_bytes;
 #ifdef _DEBUG
         stats._detailed_tracking_available = true;
-        stats._active_allocation_count = static_cast<u64>(_allocations.size());
+        stats._active_allocation_count = static_cast<u64>(_allocation_tracker->_allocations.size());
 #else
         stats._detailed_tracking_available = false;
         stats._detailed_unavailable_reason = "Per-allocation tracking is disabled in non-Debug builds";
@@ -1002,7 +1035,7 @@ namespace Ailu
         std::lock_guard<std::mutex> lock(_mutex);
         _page_mgr.CaptureBinSnapshots(snapshots);
 #ifdef _DEBUG
-        for (const auto &[ptr, info]: _allocations)
+        for (const auto &[ptr, info]: _allocation_tracker->_allocations)
         {
             (void) ptr;
             if (info._bin_index < snapshots.size())
@@ -1043,8 +1076,8 @@ namespace Ailu
         std::lock_guard<std::mutex> lock(_mutex);
         snapshots.clear();
 #ifdef _DEBUG
-        snapshots.reserve(_allocations.size());
-        for (const auto &[ptr, info]: _allocations)
+        snapshots.reserve(_allocation_tracker->_allocations.size());
+        for (const auto &[ptr, info]: _allocation_tracker->_allocations)
         {
             AllocatorAllocationSnapshot snapshot;
             snapshot._address = reinterpret_cast<u64>(ptr);
@@ -1077,7 +1110,7 @@ namespace Ailu
             by_tag[i]._owner_id = owner_id;
             by_tag[i]._tag = static_cast<EMemoryTag>(i);
         }
-        for (const auto &[ptr, info] : _allocations)
+        for (const auto &[ptr, info] : _allocation_tracker->_allocations)
         {
             (void)ptr;
             if (info._owner_id != owner_id || static_cast<size_t>(info._tag) >= by_tag.size()) continue;
@@ -1101,12 +1134,12 @@ namespace Ailu
         snapshot = AllocatorOwnerCaptureSnapshot{};
 #ifdef _DEBUG
         snapshot._available = true;
-        snapshot._source_allocation_count = static_cast<u64>(_allocations.size());
+        snapshot._source_allocation_count = static_cast<u64>(_allocation_tracker->_allocations.size());
         using TagStats = std::array<AllocatorOwnerTagStats, static_cast<size_t>(EMemoryTag::kCount)>;
         const u32 owner_limit = std::min<u32>(max_owner_count, kMemoryInventoryMaxExportLimit);
         std::unordered_map<ObjectId, TagStats> by_owner;
-        by_owner.reserve(std::min<size_t>(owner_limit, _allocations.size()));
-        for (const auto &[ptr, info] : _allocations)
+        by_owner.reserve(std::min<size_t>(owner_limit, _allocation_tracker->_allocations.size()));
+        for (const auto &[ptr, info] : _allocation_tracker->_allocations)
         {
             (void)ptr;
             if (info._owner_id == kInvalidObjectId)

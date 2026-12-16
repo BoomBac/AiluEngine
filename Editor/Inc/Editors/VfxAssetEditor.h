@@ -6,6 +6,7 @@
 #include <unordered_set>
 namespace Ailu::UI
 {
+    class UIElement;
     class VerticalBox;
     class Image;
     class Text;

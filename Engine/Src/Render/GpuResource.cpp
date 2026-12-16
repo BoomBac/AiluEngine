@@ -1,5 +1,7 @@
+#include <thread>
 #include "pch.h"
 #include "Render/GpuResource.h"
+#include "Render/GpuResourceRegistry.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Texture.h"
 #include "Render/Buffer.h"
@@ -959,3 +961,21 @@ namespace Ailu::Render
         return _name;
     }
 }// namespace Ailu
+
+namespace Ailu::Render::Detail
+{
+    GpuResourceHandle AddGpuResource(std::unique_ptr<GpuResource> resource)
+    {
+        return GpuResourceRegistry::Get().Add(std::move(resource));
+    }
+
+    void ReleaseGpuResource(GpuResourceHandle handle)
+    {
+        GpuResourceRegistry::Get().Release(handle);
+    }
+
+    bool PublishGpuResourceHandle(GpuResourceHandle handle)
+    {
+        return GpuResourceRegistry::Get().Publish(handle);
+    }
+}

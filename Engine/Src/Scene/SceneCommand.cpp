@@ -1,3 +1,4 @@
+#include "Scene/Components/CoreComponents.h"
 #include "Scene/SceneCommand.h"
 
 

@@ -2,7 +2,10 @@
 // Created by 22292 on 2024/10/28.
 //
 
+#include "Framework/Common/Log.h"
+#include <algorithm>
 #include "UI/UIElement.h"
+#include "Objects/Type.h"
 #include "UI/UIRenderer.h"
 #include "Framework/Common/Profiler.h"
 #include "UI/TextRenderer.h"

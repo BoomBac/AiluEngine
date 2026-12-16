@@ -3,7 +3,7 @@
 #include "Automation/AutomationService.h"
 #include "EditorApp.h"
 #include "Framework/Common/AssetSystem.h"
-#include "Framework/Interface/IParser.h"
+#include "Framework/Interface/ImportSettings.h"
 #include "Render/Texture.h"
 #include "UI/Basic.h"
 #include "UI/Container.h"

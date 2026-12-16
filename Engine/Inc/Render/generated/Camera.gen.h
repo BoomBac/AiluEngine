@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __CAMERA_GEN_H__
 //Struct PhysicalCameraSettings begin...........................
-#define CAMERA_GEN_H_50_GENERATED_BODY \
+#define CAMERA_GEN_H_61_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_PhysicalCameraSettings_Type();\
                                 static const Type* GetPrivateStaticClass();\

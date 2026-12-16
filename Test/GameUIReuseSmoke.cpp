@@ -1,4 +1,8 @@
 #include "AssetHandlerFixture.h"
+#include "Objects/Type.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetStorage.h"
+#include "Assets/AssetRegistry.h"
 #include "Assets/AssetHandlers.h"
 #include "Assets/WidgetAsset.h"
 #include "Framework/Common/Allocator.hpp"

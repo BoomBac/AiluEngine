@@ -1,4 +1,8 @@
+#include "Framework/Common/StringUtils.h"
 #include "UI/Icon.h"
+#include "Render/Texture.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetEditor.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Editors/SpriteAssetEditor.h"
 #include "UI/Basic.h"

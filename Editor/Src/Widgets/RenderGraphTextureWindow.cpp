@@ -3,6 +3,7 @@
 #include "Widgets/GraphicsAnalyzerPreviewState.h"
 #include "UI/Basic.h"
 #include "UI/UISlot.h"
+#include "UI/Widget.h"
 
 namespace Ailu::Editor
 {

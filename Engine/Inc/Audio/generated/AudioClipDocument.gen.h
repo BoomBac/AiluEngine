@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __AUDIOCLIPDOCUMENT_GEN_H__
 //Class AudioClipDocument begin...........................
-#define AUDIOCLIPDOCUMENT_GEN_H_14_GENERATED_BODY \
+#define AUDIOCLIPDOCUMENT_GEN_H_15_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_AudioClipDocument_Type();\
                                 static const Type* GetPrivateStaticClass();\

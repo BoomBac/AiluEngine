@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Automation/AutomationCommand.h"
+#include "Scene/Components/VfxComponents.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/KeyCode.h"
 #include "Inspector/ComponentEditors/VfxComponentEditor.h"

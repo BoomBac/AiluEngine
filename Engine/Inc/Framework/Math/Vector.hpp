@@ -2,12 +2,31 @@
 #include "Framework/Math/MathCommon.hpp"
 #include <cassert>
 
+#if defined(AILU_VECTOR_FORMAT_EXPORTS)
+#include "Framework/Platform/Api.h"
+#define AILU_VECTOR_FORMAT_API AILU_API
+#else
+#define AILU_VECTOR_FORMAT_API
+#endif
+
 namespace Ailu
 {
 #pragma warning(push)
 #pragma warning(disable : 4244)
     namespace Math
     {
+        namespace VectorFormatDetail
+        {
+            AILU_VECTOR_FORMAT_API std::string FormatVector2(float x, float y, int precision);
+            AILU_VECTOR_FORMAT_API std::string FormatVector2(double x, double y, int precision);
+            AILU_VECTOR_FORMAT_API std::string FormatVector3(float x, float y, float z, int precision);
+            AILU_VECTOR_FORMAT_API std::string FormatVector3(double x, double y, double z, int precision);
+            AILU_VECTOR_FORMAT_API std::string FormatVector4(float x, float y, float z, float w, int precision);
+            AILU_VECTOR_FORMAT_API std::string FormatVector4(double x, double y, double z, double w, int precision);
+        }
+
+#undef AILU_VECTOR_FORMAT_API
+
         template<template<typename> class TT, typename T, int... Indexes>
         struct Swizzle
         {
@@ -233,7 +252,7 @@ namespace Ailu
             {
                 if constexpr (std::is_same<T, float>::value || std::is_same<T, double>::value)
                 {
-                    return std::format("{:.{}f},{:.{}f}", data[0], precision, data[1], precision);
+                    return VectorFormatDetail::FormatVector2(data[0], data[1], precision);
                 }
                 else
                 {
@@ -492,7 +511,7 @@ namespace Ailu
             {
                 if constexpr (std::is_same<T, float>::value || std::is_same<T, double>::value)
                 {
-                    return std::format("{:.{}f},{:.{}f},{:.{}f}", data[0], precision, data[1], precision, data[2], precision);
+                    return VectorFormatDetail::FormatVector3(data[0], data[1], data[2], precision);
                 }
                 else
                 {
@@ -663,7 +682,7 @@ namespace Ailu
             {
                 if constexpr (std::is_same<T, float>::value || std::is_same<T, double>::value)
                 {
-                    return std::format("{:.{}f},{:.{}f},{:.{}f},{:.{}f}", data[0], precision, data[1], precision, data[2], precision, data[3], precision);
+                    return VectorFormatDetail::FormatVector4(data[0], data[1], data[2], data[3], precision);
                 }
                 else
                 {

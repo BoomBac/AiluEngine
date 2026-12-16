@@ -1,9 +1,15 @@
+#include <optional>
+#include "Framework/Common/StringUtils.h"
+#include "Render/Shader.h"
+#include "Scene/Components/Physics3DComponents.h"
 #include "Framework/Core/FnvHash.h"
+#include "Render/ShaderNameRegistry.h"
 #include "AssetDocumentHelpers.h"
 #include "Assets/AssetHandlers.h"
 #include "Assets/AssetDatabase.h"
 #include "Assets/AssetRegistry.h"
 #include "Assets/AssetStorage.h"
+#include <mutex>
 #include <fstream>
 #include "Animation/AnimationControllerAsset.h"
 #include "Animation/BlendSpace.h"
@@ -39,7 +45,7 @@
 #include "Framework/Core/Containers/Map.h"
 #include "Framework/Core/Containers/List.h"
 #include "Framework/Common/Assert.h"
-#include "Framework/Interface/IParser.h"
+#include "Framework/Interface/ImportSettings.h"
 #include "Framework/Math/Guid.h"
 #include "Framework/Parser/AssetParser.h"
 #include "Framework/Parser/GltfParser.h"

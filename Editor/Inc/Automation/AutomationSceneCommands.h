@@ -3,6 +3,12 @@
 #define __AUTOMATION_SCENE_COMMANDS_H__
 
 #include "Automation/AutomationCommand.h"
+#include "Physics/3D/Physics3DCharacterTypes.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Transform.h"
+#include "Framework/Math/Guid.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Scene/Components/Physics3DComponents.h"
 #include <span>
 
 #include <optional>

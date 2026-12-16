@@ -1,3 +1,8 @@
+#include "Framework/Common/Log.h"
+#include <limits>
+#include <cstring>
+#include <algorithm>
+#include "Framework/Common/StringConversion.h"
 #include "pch.h"
 #include "RHI/DX12/D3DFormat.h"
 #include "Render/LegacyFormat.h"
@@ -7,11 +12,13 @@
 #include "Framework/Common/Application.h"
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "RHI/DX12/D3DContext.h"
+#include "RHI/DX12/D3DGpuMemoryAllocator.h"
 #include "RHI/DX12/D3DShader.h"
 #include "RHI/DX12/dxhelper.h"
 #ifdef DEAR_IMGUI
 #include "Render/ImGuiRenderer.h"
 #include "Ext/imgui/imgui.h"
+#include <stdexcept>
 #endif
 
 using namespace Ailu::Render;
@@ -364,6 +371,8 @@ namespace Ailu::RHI::DX12
             auto upload_buf_desc = CD3DX12_RESOURCE_DESC::Buffer(uploadBufferSize);
             ThrowIfFailed(p_device->CreateCommittedResource(&heap_prop, D3D12_HEAP_FLAG_NONE, &upload_buf_desc, D3D12_RESOURCE_STATE_GENERIC_READ,
                                                             nullptr, IID_PPV_ARGS(pTextureUpload.GetAddressOf())));
+            ThrowIfFailed(d3d_ctx->GpuMemoryAllocator().TagCommittedResource(
+                pTextureUpload.Get(), EGpuFallbackReason::kUpload, GpuResourceIdentity{ID(), AllocationOwnerId()}));
             SetDebugResourceName(pTextureUpload.Get(), DebugTextureName("tex2d_upload", _name));
             Vector<D3D12_SUBRESOURCE_DATA> subres_datas = {};
             const auto &imported_pixel_data = ImportedPixelData();
@@ -403,7 +412,7 @@ namespace Ailu::RHI::DX12
             constexpr auto shader_resource_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
                                                     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
             d3dcmd->RequireState(_p_d3dres, D3DConvertUtils::ToALResState(shader_resource_state));
-            d3d_ctx->TrackResource(pTextureUpload);
+            d3dcmd->RetainResource(pTextureUpload.Get());
         }
         {
             auto *main_view = _view_cache.GetOrCreate(p_device, _p_d3dres, _pool_key._resource, Handle(), Render::DefaultTextureViewDesc(_pool_key));
@@ -630,7 +639,7 @@ namespace Ailu::RHI::DX12
         constexpr auto shader_resource_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
                                                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         d3dcmd->RequireState(_p_d3dres, D3DConvertUtils::ToALResState(shader_resource_state));
-        d3d_ctx->TrackResource(pTextureUpload);
+        d3dcmd->RetainResource(pTextureUpload.Get());
         //Main srv
         {
             auto *main_view = _view_cache.GetOrCreate(p_device, _p_d3dres, _pool_key._resource, Handle(), Render::DefaultTextureViewDesc(_pool_key));
@@ -801,7 +810,7 @@ namespace Ailu::RHI::DX12
             constexpr auto shader_resource_state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
                                                     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
             d3dcmd->RequireState(_p_d3dres, D3DConvertUtils::ToALResState(shader_resource_state));
-            d3d_ctx->TrackResource(uploadBuffer);
+            d3dcmd->RetainResource(uploadBuffer.Get());
         }
         {
             auto *main_view = _view_cache.GetOrCreate(p_device, _p_d3dres, _pool_key._resource, Handle(), Render::DefaultTextureViewDesc(_pool_key));

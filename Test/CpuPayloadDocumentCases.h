@@ -1,4 +1,6 @@
 #pragma once
+#include "Framework/Common/CpuPayloadContext.h"
+#include "Scene/Components/ScriptComponents.h"
 
 #include "Assets/ScriptAsset.h"
 #include "Assets/PrefabAsset.h"

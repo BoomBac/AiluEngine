@@ -1,6 +1,10 @@
 #pragma once
+#include "Framework/Math/Transform.h"
+#include "Framework/Math/Guid.h"
 
 #include "Animation/AnimationSystem.h"
+#include "Render/Texture.h"
+#include "Animation/Clip.h"
 #include "Assets/AssetEditor.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/EngineConfig.h"
@@ -9,9 +13,14 @@
 #include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
 #include "Framework/Common/ThreadPool.h"
+#include "Objects/Type.h"
 #include "Render/2D/Sprite.h"
 #include "Render/Mesh.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Scene/Components/AnimationComponents.h"
+#include "Scene/Components/SpriteComponents.h"
 
 #include <algorithm>
 #include <cmath>

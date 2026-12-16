@@ -1,8 +1,8 @@
 #pragma once
 
-#include "Assets/AssetRegistry.h"
+#include "Assets/AssetHandle.h"
+#include "Assets/AssetResidency.h"
 #include <functional>
-#include <mutex>
 
 namespace Ailu
 {

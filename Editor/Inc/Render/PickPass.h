@@ -1,17 +1,34 @@
 #pragma once
 #ifndef __PICK_PASS__
 #define __PICK_PASS__
+#include "Render/CoreType.h"
+#include <functional>
+#include <utility>
 #include "Assets/AssetRef.h"
-#include "Render/Features/CommonPasses.h"
+#include "Render/BillboardMaterials.h"
 #include <Render/Features/RenderFeature.h>
 #include <Render/2D/SpriteBatcher.h>
 #include <Render/2D/SpriteRenderData.h>
-#include <Scene/Component.h>
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Scene/Components/LightComponents.h"
 
 namespace Ailu
 {
+    namespace SceneManagement
+    {
+        class Scene;
+    }
+
     namespace Render
     {
+        class Camera;
+        class CommandBuffer;
+        class ComputeShader;
+        class GPUBuffer;
+        class Material;
+        class RenderTexture;
+
         class PickPass : public Render::RenderPass
         {
         public:

@@ -1,9 +1,18 @@
 #pragma once
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Guid.h"
 
 #include "Framework/Common/JobSystem.h"
+#include "Render/Camera.h"
+#include "Scene/Components/GIComponents.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetEditor.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Render/StaticDiffuseProbeData.h"
+#include "Render/RenderPipeline.h"
+#include "Render/Renderer.h"
 #include "Scene/RenderSystem.h"
+#include "Scene/Scene.h"
 #include <fstream>
 #include <set>
 #include <iterator>
@@ -39,7 +48,7 @@ namespace
         return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
     }
 
-    bool VerifyStaticProbeBake(AcceptanceApplication &app, RenderPipeline &pipeline, Scene &scene, Camera &main_camera,
+    bool VerifyStaticProbeBake(AcceptanceApplication &app, RenderPipeline &pipeline, Scene &scene, Ailu::Render::Camera &main_camera,
                                const std::filesystem::path &directory)
     {
         const auto evidence_root = std::filesystem::weakly_canonical("F:/AiluEngine/TestArtifacts");
@@ -196,7 +205,7 @@ namespace
                     // This deliberate late switch follows UpdateScenes; tick the new owner before its first render.
                     SceneMgr::Get().OpenTemporaryScene(destination);
                     SceneMgr::Get().Tick(0.0f);
-                    Camera::sCurrent = Camera::sScene = Camera::sMain = &main_camera;
+                    Ailu::Render::Camera::sCurrent = Ailu::Render::Camera::sScene = Ailu::Render::Camera::sMain = &main_camera;
                     app._dispatcher.PumpTasks();
                     const auto data = baked_data(scene, source_group);
                     source_rejected = destination->GetRegister().GetComponent<ECS::CLightProbeGroup>(destination_group)->_baked_data.IsEmpty() &&
@@ -321,7 +330,7 @@ namespace
         app._dispatcher.PumpTasks();
         if (source != nullptr && SceneMgr::Get().ActiveScene() != source.get())
             SceneMgr::Get().OpenTemporaryScene(source);
-        Camera::sCurrent = Camera::sScene = Camera::sMain = &main_camera;
+        Ailu::Render::Camera::sCurrent = Ailu::Render::Camera::sScene = Ailu::Render::Camera::sMain = &main_camera;
         QuailtySetting::s_static_probe_bake_pass_count = previous_pass_count;
         g_engine_config._enable_async_pso_compilation = previous_async;
         passed &= stage == 6u && initial_revisions.size() == 2u && first_clear_rejected && restart_rejected && source_rejected && destination_completed &&

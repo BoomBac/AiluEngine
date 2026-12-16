@@ -1,3 +1,4 @@
+#include "Render/GpuResourceRegistry.h"
 #pragma once
 #include "RhiBaselineValidation.h"
 #include "RHI/DX12/D3DBuffer.h"

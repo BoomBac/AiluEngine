@@ -1,5 +1,6 @@
 #include "Assets/WidgetAsset.h"
 #include "Framework/Common/Application.h"
+#include "Framework/Common/Window.h"
 #include "Framework/Common/CrashHandler.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Log.h"

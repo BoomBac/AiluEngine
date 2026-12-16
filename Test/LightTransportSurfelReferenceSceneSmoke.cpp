@@ -1,4 +1,7 @@
 #include "Framework/Common/Allocator.hpp"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Color.h"
+#include "Framework/Math/Guid.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/AssetSystem.h"
@@ -10,7 +13,9 @@
 #include "Render/LightTransport/SurfelReferenceFill.h"
 #include "Render/Material.h"
 #include "Render/Mesh.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Scene/Components/LightComponents.h"
 #include "Scene/Scene.h"
 #include "Scene/TransformSystem.h"
 

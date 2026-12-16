@@ -5,7 +5,7 @@
 #ifndef __RENDERER_H__
 #define __RENDERER_H__
 
-#include "./Features/CommonPasses.h"
+#include "Render/BillboardMaterials.h"
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Common/NonCopyable.h"
 #include "Framework/Common/Allocator.hpp"
@@ -14,19 +14,26 @@
 #include "Framework/Core/Containers/List.h"
 #include "Framework/Core/Containers/Queue.h"
 #include "RendererAPI.h"
-#include "Texture.h"
 #include <functional>
 #include <atomic>
 #include "Render/RenderGraph/DebugTexturePreviewTypes.h"
 #include "RenderingData.h"
+#include "Render/RenderFrameContext.h"
 #include "RenderViewRequest.h"
 #include "Render/Environment.h"
 #include "Render/ShadowSystem.h"
-#include "Render/Terrain/TerrainRenderer.h"
-#include "Scene/Scene.h"
+#include "Render/Terrain/TerrainRenderStatus.h"
 #include "generated/Renderer.gen.h"
 
 
+
+namespace Ailu
+{
+    namespace SceneManagement
+    {
+        class Scene;
+    }
+}
 
 namespace Ailu
 {
@@ -39,6 +46,23 @@ namespace Ailu
             kWireframe = 2,
             kLitWireframe = 3
         };
+        class GraphicsContext;
+        class RenderTexture;
+        class TerrainRenderer;
+        class RenderPass;
+        class RenderFeature;
+        class ShadowCastPass;
+        class DeferredGeometryPass;
+        class CopyDepthPass;
+        class DeferredLightingPass;
+        class SkyPass;
+        class MotionVectorPass;
+        class ForwardPass;
+        class CopyColorPass;
+        class GizmoPass;
+        class WireFramePass;
+        class HZBPass;
+        class DepthOnlyPass;
         class PostprocessStack;
         class SSAOPass;
         class Camera;
@@ -110,7 +134,7 @@ namespace Ailu
             bool AddFeature(RenderFeature *feature);
             bool RemoveFeature(RenderFeature *feature);
             void SetShadingMode(EShadingMode mode) { _mode = mode; }
-            void SetMotionVectorDebugView(bool active) { _motion_vector_pass->SetDebugViewActive(active); }
+            void SetMotionVectorDebugView(bool active);
             void SetupFrameResource(FrameResource *prev_fr, const RenderFrameContext &frame);
             void SetRenderGraphDebugEnabled(bool enabled);
             void SetRenderGraphLifetimeDebugEnabled(bool enabled);

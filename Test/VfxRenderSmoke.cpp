@@ -1,5 +1,11 @@
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "FrameResourceValidation.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Geometry.h"
+#include "Framework/Math/Color.h"
+#include "Framework/Math/Guid.h"
+#include "Assets/AssetEditor.h"
+#include "Assets/AssetRegistry.h"
 #include "Ext/stb/stb_image_write.h"
 
 #include "Assets/AssetDatabase.h"
@@ -28,7 +34,8 @@
 #include "Render/Texture.h"
 #include "Render/Vfx/VfxRenderPass.h"
 #include "Scene/Scene.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/VfxComponents.h"
 #include "Vfx/VfxAsset.h"
 #include "Vfx/VfxSystem.h"
 

@@ -1,3 +1,5 @@
+#include "Framework/Common/Log.h"
+#include <thread>
 #include "Render/RenderingStates.h"
 //
 // Created by 22292 on 2024/11/7.
@@ -137,17 +139,26 @@ namespace Ailu::Render
         return entry._buffer.get();
     }
 
-    GPUBuffer *FrameResource::GetMaterialBuffer(u64 hash)
+    GPUBuffer *FrameResource::GetMaterialBuffer(u64 hash, u32 required_count)
     {
         auto &entry = _scene_buffers[hash];
         entry._last_used_frame = _frame_index;
-        if (entry._materials == nullptr)
+        constexpr u32 kMaxCapacity = std::numeric_limits<u32>::max() / sizeof(MaterialData);
+        const u32 required = std::max(static_cast<u32>(RenderConstants::kMaxMaterialDataCount), required_count);
+        if (required > kMaxCapacity)
+            throw std::length_error("Material buffer exceeds the frontend upload byte-size limit");
+        const u32 previous_capacity = entry._materials ? static_cast<u32>(entry._materials->GetRequestedSize() / sizeof(MaterialData)) : 0u;
+        if (previous_capacity < required)
         {
+            u32 capacity = std::max(static_cast<u32>(RenderConstants::kMaxMaterialDataCount), previous_capacity);
+            while (capacity < required)
+                capacity = std::min(capacity * 2u, kMaxCapacity);
             BufferDesc desc{};
-            desc._element_num = RenderConstants::kMaxMaterialDataCount;
+            desc._element_num = capacity;
             desc._element_size = sizeof(MaterialData);
             desc._size = desc._element_num * desc._element_size;
             desc._target = EGPUBufferTarget::kStructured;
+            // Extraction precedes this slot's recording. Replace the owner, never resize a native captured by older work.
             entry._materials = GPUBuffer::CreateSync(desc, std::format("GetMaterialBuffer_{}_Frame{}", hash, _frame_slot));
         }
         return entry._materials.get();

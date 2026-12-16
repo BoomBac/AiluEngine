@@ -1,7 +1,8 @@
 #include "Framework/Script/ScriptAudioSource.h"
 
 #include "Audio/Audio.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/AudioComponents.h"
 #include "Scene/Scene.h"
 
 namespace Ailu

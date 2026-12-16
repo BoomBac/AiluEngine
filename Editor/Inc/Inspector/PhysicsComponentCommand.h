@@ -1,5 +1,9 @@
 #pragma once
+#include "Scene/Scene.h"
 #include "Common/Undo.h"
+#include "Scene/Components/Physics3DComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Guid.h"
 #include <optional>
 
 namespace Ailu::Editor

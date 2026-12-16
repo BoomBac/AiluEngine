@@ -78,16 +78,4 @@ namespace Ailu::Render
 	// 
 	// 
 	// 
-	//------------------------------------------------------------------------------------VertexBufferLayout--------------------------------------------------------------------------------------------------
-	VertexBufferLayout::VertexBufferLayout(const std::initializer_list<VertexBufferLayoutDesc>& desc_list) : _buffer_descs(desc_list)
-	{
-		CalculateSizeAndStride();
-		_hash = _s_hash_obj.GenHash(*this);
-	}
-	VertexBufferLayout::VertexBufferLayout(const Vector<VertexBufferLayoutDesc>& desc_list, bool absolute_offsets) : _buffer_descs(desc_list)
-	{
-		CalculateSizeAndStride(absolute_offsets);
-		_hash = _s_hash_obj.GenHash(*this);
-	}
-	//------------------------------------------------------------------------------------VertexBufferLayout--------------------------------------------------------------------------------------------------
 }

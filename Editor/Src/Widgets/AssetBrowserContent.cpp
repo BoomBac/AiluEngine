@@ -1,3 +1,5 @@
+#include <optional>
+#include "Framework/Common/StringUtils.h"
 #include "Widgets/AssetBrowserContent.h"
 #include "UI/UIFramework.h"
 #include "Common/EditorIconButton.h"
@@ -5,7 +7,6 @@
 #include "Assets/AssetDatabase.h"
 #include "Framework/Common/Path.h"
 #include "Framework/Common/AssetSystem.h"
-#include "Framework/Common/Utils.h"
 #include "Project/ProjectManager.h"
 
 #include <algorithm>

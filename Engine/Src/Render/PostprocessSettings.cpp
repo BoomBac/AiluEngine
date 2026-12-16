@@ -1,6 +1,6 @@
 #include "Render/PostprocessSettings.h"
 
-#include "Scene/Component.h"
+#include "Scene/Components/EnvironmentComponents.h"
 #include "Scene/Scene.h"
 
 #include <algorithm>

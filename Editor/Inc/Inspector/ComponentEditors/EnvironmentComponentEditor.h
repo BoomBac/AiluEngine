@@ -2,7 +2,7 @@
 #define INSPECTOR_COMPONENTEDITORS_ENVIRONMENTCOMPONENTEDITOR_H
 
 #include "Inspector/IComponentEditor.h"
-#include "Scene/Component.h"
+#include "Scene/Components/EnvironmentComponents.h"
 
 namespace Ailu::Editor
 {

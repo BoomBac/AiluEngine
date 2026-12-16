@@ -9,7 +9,8 @@ New RHI requests reject invalid enums, nonfinite values, reversed LOD intervals 
 normalization/cache lookup. Normalization removes signed zero and inactive comparison/border fields. Mip `None` is
 explicitly unsupported; callers can constrain the LOD interval instead. Min/max filtering is capability gated.
 
-`Texture` owns the default legacy authoring `Render::SamplerDesc`. GPU resource release/recreation preserves these authoring settings.
+`Render/SamplerTypes.h` declares the reflected legacy filter/wrap enums, `SamplerDesc` and `TextureSamplingSettings`, independently of Texture.
+These authoring types remain distinct from `RHI::SamplerDesc`. `Texture` owns the default legacy authoring `Render::SamplerDesc`. GPU resource release/recreation preserves these authoring settings.
 `FilterMode` and `WrapMode` remain compatibility accessors over the same descriptor. Defaults are trilinear/repeat,
 matching the previous Standard Lit raster sampler. Texture assets persist defaults in `TextureImportSetting::_sampler_desc`.
 Sampling changes do not change pixel data and are intentionally excluded from the texture pixel-artifact hash.
@@ -53,7 +54,7 @@ Shader artifact keys include the sampler-binding ABI version so old root signatu
 
 Standard Lit uploads six sampler indices (albedo, normal, roughness, metallic, specular, emission) and an automatic-bias
 mask into each draw's material constants. Texture sampler revisions invalidate frame constant-block caches.
-The transient Compute/DXR `MaterialData` has a 128-byte stride and five sampler indices; existing prefix offsets stay
+The transient Compute/DXR `MaterialData` has a 240-byte stride and five sampler indices; the original 128-byte prefix offsets stay
 unchanged. GI material and triangle-light emission evaluations use these samplers consistently.
 
 Custom shaders can include `material_sampling.hlsli`, obtain indices through `Material::GetTextureSamplerIndex` or
@@ -66,6 +67,31 @@ single mip/slice. This is necessary for mip bias and explicit LOD to work on ord
 Physical textures created by `RHIDevice::CreateTexture` bind through explicit typed views and `BindingSetDesc`;
 they do not provide legacy default views. The old Compute texture setters and reflected legacy 3D bindings require
 the `Texture3D` wrapper and explicitly reject a physical 3D texture instead of casting its dimension to a wrapper type.
+
+### Standard Lit per-slot UV transforms
+
+Standard Lit owns six full `(scale.x, scale.y, offset.x, offset.y)` vector properties: `_AlbedoTexUV`, `_NormalTexUV`,
+`_RoughnessTexUV`, `_MetallicTexUV`, `_SpecularTexUV`, and `_EmissionTexUV`. Missing properties default to `(1,1,0,0)`;
+`Material::GetTextureUVTransform` also returns identity when an older/custom shader does not declare that property.
+Existing material vector serialization stores these full values without changing texture import recipes or sampler state.
+
+The frame material block derives a six-bit `_TextureUVTransformMask` in the same slot order as the raster sampler indices.
+`MaterialData` appends six float4 transforms followed by this mask and alignment padding. `ResolveMaterialUV` uses the original
+UV when a slot's bit is unset, so a zero-initialized legacy GPU block remains identity. An enabled slot evaluates
+`uv * scale + offset`, including zero, negative and tiny finite scales. Scale-minus-one encoding is deliberately avoided:
+subtracting one from a tiny float scale can round to minus one and destroy that scale when reconstructed.
+
+Forward/deferred/voxel shading, depth/shadow/motion-vector alpha tests, existing Compute/DXR material slots, GI and triangle-light
+emission sampling use the matching slot transform. CPU trace bindings own full transforms in the immutable material snapshot;
+surface and triangle-emitter evaluations apply them before texture addressing/filtering. CPU/GPU emissive-triangle candidate
+filters use transformed UV corners, and the existing candidate cache includes the emission transform. Normal/specular maps
+remain outside the current CPU/Compute/DXR path-material evaluator; this change does not add new normal/BSDF behavior.
+Original Object/BOX height/color evaluation retains its source object-coordinate contract and does not consume these UV0 transforms.
+
+Live Link accepts optional `base_color_uv_transform`, `normal_uv_transform`, `roughness_uv_transform`, `metallic_uv_transform`,
+and `emission_uv_transform` fields in Engine UV coordinates. Present fields require exactly four finite float-representable
+numbers; absent fields and Specular remain identity. The complete authored input and current material transforms qualify
+reuse proofs. The server advertises `material_uv_transform_v1` so producers can retain baking for older peers.
 
 ## Bias policy
 
@@ -98,7 +124,7 @@ Mode two also samples base color from this same original image when an opaque si
 is exactly the height texture's Color output (including a zero-factor RGB Mix). It keeps the baked albedo as fallback
 for existing Compute/DXR material consumers. Color adjustments, layered closures and linked alpha retain baking.
 
-The transient 128-byte `MaterialData` retains its layout. It accepts only tangent normal handles, so Renderer omits
+The transient `MaterialData` retains its original prefix layout. It accepts only tangent normal handles, so Renderer omits
 the Normal handle when a raster material uses BOX height mode. Current Compute/DXR consumers do not apply normal
 textures; adding height evaluation there requires an explicit matching contract. This feature does not establish
 general Blender closure/lighting parity.

@@ -12,11 +12,10 @@
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Core/Containers/Array.h"
 #include "Objects/Object.h"
-#include "Render/Buffer.h"
 #include <string>
 #include <span>
 #include <unordered_map>
-#include "Framework/Math/BVHBuilder.h"
+#include "Framework/Math/BVHNode.h"
 #include "generated/Mesh.gen.h"
 
 
@@ -27,6 +26,9 @@ namespace Ailu
 
     namespace Render
     {
+        class VertexBuffer;
+        class IndexBuffer;
+        enum class EVertexSemantic : u8;
         struct TriangleData;
 
         ACLASS()
@@ -100,6 +102,7 @@ namespace Ailu
                                             HeapVector<HeapVector<u32, EMemoryTag::kResource>, EMemoryTag::kResource> &&submeshes,
                                             const AABB &bounds, bool build_derived_data = true);
             virtual void Apply();
+            // Rebuilds local triangles/BVH. Owners must also publish matching bounds via SetBounds after position/layout changes.
             virtual void BuildDerivedData();
             virtual void UploadGpuResources();
             virtual void Clear();
@@ -131,11 +134,11 @@ namespace Ailu
             //-----------------------------------------
             // Accessors
             //-----------------------------------------
-            [[nodiscard]] std::span<const Vector3f> GetVertices() const noexcept { return _vertices; }
-            [[nodiscard]] std::span<const Vector3f> GetNormals() const noexcept { return _normals; }
-            [[nodiscard]] std::span<const Vector4f> GetTangents() const noexcept { return _tangents; }
-            [[nodiscard]] std::span<const Color> GetColors() const noexcept { return _colors; }
-            [[nodiscard]] std::span<const Vector2f> GetUVs(uint8_t channel = 0) const noexcept { return _uvs.at(channel); }
+            [[nodiscard]] std::span<const Vector3f> GetVertices() const noexcept;
+            [[nodiscard]] std::span<const Vector3f> GetNormals() const noexcept;
+            [[nodiscard]] std::span<const Vector4f> GetTangents() const noexcept;
+            [[nodiscard]] std::span<const Color> GetColors() const noexcept;
+            [[nodiscard]] std::span<const Vector2f> GetUVs(uint8_t channel = 0) const noexcept;
 
             [[nodiscard]] std::span<const u32> GetIndices(u16 submesh_index = 0) const noexcept;
             [[nodiscard]] i32 GetIndicesCount(u16 submesh_index = 0) const noexcept;
@@ -156,13 +159,15 @@ namespace Ailu
             [[nodiscard]] u32 GetBVHNodeStart(u16 submesh_index) const noexcept;
             [[nodiscard]] u32 GetBVHNodeCount(u16 submesh_index) const noexcept;
 
-            [[nodiscard]] std::span<const AABB> GetTriangleBounds() const noexcept { return _triangle_bounds; }
+            [[nodiscard]] std::span<const AABB> GetTriangleBounds() const noexcept;
             [[nodiscard]] std::span<const TriangleData> GetTriangleData() const noexcept;
-            [[nodiscard]] std::span<const BVHNode> GetBVHNodes() const noexcept { return _bvh_nodes; }
+            [[nodiscard]] std::span<const BVHNode> GetBVHNodes() const noexcept;
 
             u32 GetVertexCount() const noexcept { return _vertex_count; }
             u32 GetTriangleCount() const noexcept { return _triangle_count; }
             [[nodiscard]] bool HasDerivedData() const noexcept { return _derived_data_ready; }
+            // Owner-thread revision of local tracing data/bounds; independent of asset publication and GPU completion.
+            [[nodiscard]] u64 GeometryRevision() const noexcept { return _geometry_revision; }
             //-----------------------------------------
             // Imported Material Cache (Import Stage Only)
             //-----------------------------------------
@@ -214,6 +219,7 @@ namespace Ailu
             u32 _vertex_count = 0u;
             u32 _triangle_count = 0u;
             bool _derived_data_ready = false;
+            u64 _geometry_revision = 0u;
         };
 
         AILU_API String GetImportedMaterialLocalId(const Mesh::ImportedMaterialInfo &material);
@@ -241,9 +247,9 @@ namespace Ailu
                                         Vector<Matrix4x4f> &out_palette) const;
             void BuildMeshSpaceJointPositions(std::span<const Matrix4x4f> global_pose_palette,
                                               Vector<Vector3f> &out_positions) const;
-            [[nodiscard]] std::span<const Vector4D<u32>> GetBoneIndices() const noexcept { return _bone_indices; };
-            [[nodiscard]] std::span<const Vector4f> GetBoneWeights() const noexcept { return _bone_weights; };
-            [[nodiscard]] std::span<const Vector3f> GetPreviousVertices() const noexcept { return _previous_vertices; };
+            [[nodiscard]] std::span<const Vector4D<u32>> GetBoneIndices() const noexcept;
+            [[nodiscard]] std::span<const Vector4f> GetBoneWeights() const noexcept;
+            [[nodiscard]] std::span<const Vector3f> GetPreviousVertices() const noexcept;
             [[nodiscard]] const Matrix4x4f &GetMeshBindGlobalTransform() const noexcept { return _mesh_bind_global; };
             [[nodiscard]] const Matrix4x4f &GetMeshCurrentGlobalInverseTransform() const noexcept
             {

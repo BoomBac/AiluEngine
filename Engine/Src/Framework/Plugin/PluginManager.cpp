@@ -1,3 +1,4 @@
+#include "Framework/Common/StringConversion.h"
 #include "Framework/Plugin/PluginManager.h"
 #include "Framework/Platform/DynamicLibrary.h"
 #include "Framework/Common/Log.h"

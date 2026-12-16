@@ -4,12 +4,14 @@
 #include "BuildPipeline/RuntimeSuite.h"
 #include "BuildPipeline/PackageVerification.h"
 
-#include "Assets/AssetDocument.h"
+#include "Assets/Documents/SceneDocuments.h"
 #include "Scene/Scene.h"
 #include "Framework/Common/Log.h"
 #include "Assets/MeshArtifact.h"
 #include "Objects/JsonArchive.h"
+#include "Objects/Type.h"
 #include "Render/PsoRecipeArtifact.h"
+#include "Render/Mesh.h"
 
 #include <Windows.h>
 #include <filesystem>

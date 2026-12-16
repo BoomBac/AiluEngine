@@ -1,8 +1,15 @@
+#include "Framework/Common/StringConversion.h"
+#include "Render/Shader.h"
 #include "pch.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/EngineRuntime.h"
 #include "Render/RenderDefaults.h"
 #include "Render/Features/CommonPasses.h"
+#include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/CameraComponents.h"
+#include "Scene/Components/LightComponents.h"
+#include "Scene/Components/GIComponents.h"
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/ScratchAllocator.h"
@@ -16,6 +23,8 @@
 #include "Render/Gizmo.h"
 #include "Render/GraphicsPipelineStateObject.h"
 #include "Render/Material.h"
+#include "Render/Mesh.h"
+#include "Render/Texture.h"
 #include "Render/RenderConstants.h"
 #include "Render/ShaderInterop.h"
 #include "Render/ShaderFeatureInterop.h"
@@ -30,6 +39,7 @@
 
 #include <cmath>
 #include <limits>
+#include <ranges>
 #include <stdexcept>
 
 /* 模版说明

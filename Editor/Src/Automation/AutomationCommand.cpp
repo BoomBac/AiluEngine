@@ -2,7 +2,8 @@
 
 #include "Assets/AssetEditor.h"
 #include "Framework/Common/AssetSystem.h"
-#include "Scene/Component.h"
+#include "Render/Mesh.h"
+#include "Scene/Components/MeshComponents.h"
 #include "Terrain/TerrainAuthoring.h"
 #include "Terrain/TerrainEditSession.h"
 

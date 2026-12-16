@@ -2,6 +2,7 @@
 #include "Render/GraphicsContext.h"
 
 #include "RhiGpuHeapValidation.h"
+#include "RHI/DX12/D3DGpuMemoryAllocator.h"
 #include <algorithm>
 #include <array>
 #include <bit>

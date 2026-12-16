@@ -1,5 +1,5 @@
+#include "Framework/Common/StringUtils.h"
 #include "UI/Icon.h"
-#include "Framework/Common/Utils.h"
 #include "Widgets/EditorPreferencesWindow.h"
 
 #include "EditorApp.h"

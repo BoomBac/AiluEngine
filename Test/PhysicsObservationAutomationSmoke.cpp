@@ -1,4 +1,8 @@
 #include "Automation/AutomationPhysicsService.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Quaternion.h"
+#include "Framework/Math/Geometry.h"
+#include "Framework/Math/Guid.h"
 #include "Automation/AutomationReadModel.h"
 #include "Common/Undo.h"
 #include "Framework/Common/Allocator.hpp"
@@ -8,6 +12,8 @@
 #include "Physics/2D/Physics2DSystem.h"
 #include "Physics/3D/Physics3DSystem.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/Physics3DComponents.h"
 #include <cmath>
 #include <filesystem>
 #include <fstream>

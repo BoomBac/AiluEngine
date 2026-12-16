@@ -28,7 +28,7 @@ builderGetPoint._type_name = "Vector2f() const";
 builderGetPoint._offset = 0u;
 builderGetPoint._is_const = true;
 builderGetPoint._is_static = false;
-builderGetPoint._is_public = false;
+builderGetPoint._is_public = true;
 builderGetPoint._ret_type_name = "Vector2f";
 builderGetPoint._meta = metaGetPoint;
 builderGetPoint._member_ptr = &Ailu::ScriptContact2D::GetPoint;
@@ -41,7 +41,7 @@ builderGetNormal._type_name = "Vector2f() const";
 builderGetNormal._offset = 0u;
 builderGetNormal._is_const = true;
 builderGetNormal._is_static = false;
-builderGetNormal._is_public = false;
+builderGetNormal._is_public = true;
 builderGetNormal._ret_type_name = "Vector2f";
 builderGetNormal._meta = metaGetNormal;
 builderGetNormal._member_ptr = &Ailu::ScriptContact2D::GetNormal;
@@ -54,7 +54,7 @@ builderGetSelfShape._type_name = "u32() const";
 builderGetSelfShape._offset = 0u;
 builderGetSelfShape._is_const = true;
 builderGetSelfShape._is_static = false;
-builderGetSelfShape._is_public = false;
+builderGetSelfShape._is_public = true;
 builderGetSelfShape._ret_type_name = "u32";
 builderGetSelfShape._meta = metaGetSelfShape;
 builderGetSelfShape._member_ptr = &Ailu::ScriptContact2D::GetSelfShape;
@@ -67,7 +67,7 @@ builderGetOtherShape._type_name = "u32() const";
 builderGetOtherShape._offset = 0u;
 builderGetOtherShape._is_const = true;
 builderGetOtherShape._is_static = false;
-builderGetOtherShape._is_public = false;
+builderGetOtherShape._is_public = true;
 builderGetOtherShape._ret_type_name = "u32";
 builderGetOtherShape._meta = metaGetOtherShape;
 builderGetOtherShape._member_ptr = &Ailu::ScriptContact2D::GetOtherShape;
@@ -80,7 +80,7 @@ builderGetOtherObjectType._type_name = "u32() const";
 builderGetOtherObjectType._offset = 0u;
 builderGetOtherObjectType._is_const = true;
 builderGetOtherObjectType._is_static = false;
-builderGetOtherObjectType._is_public = false;
+builderGetOtherObjectType._is_public = true;
 builderGetOtherObjectType._ret_type_name = "u32";
 builderGetOtherObjectType._meta = metaGetOtherObjectType;
 builderGetOtherObjectType._member_ptr = &Ailu::ScriptContact2D::GetOtherObjectType;
@@ -109,7 +109,6 @@ ClassTypeRegister s_register_ScriptContact2D(&Ailu::ScriptContact2D::StaticType,
 #if AILU_ENABLE_LUA_SCRIPTING
 #include <sol/sol.hpp>
 #include <Framework/Script/ScriptLuaBindingRegistry.h>
-#include <Framework/Script/ScriptSystem.h>
 namespace Ailu { void RegisterGeneratedLuaBindings_ScriptContact2D(sol::state &lua); }
 void Ailu::RegisterGeneratedLuaBindings_ScriptContact2D(sol::state &lua)
 {

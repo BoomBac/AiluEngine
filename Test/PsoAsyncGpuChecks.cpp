@@ -1,6 +1,7 @@
 #include "Framework/Common/EngineConfig.h"
 #include "Render/GraphicsPipelineStateObject.h"
 #include "Render/RayTracing/RayTracingShader.h"
+#include "Render/PsoCompiler.h"
 #include "RHI/DX12/D3DContext.h"
 #include "RHI/DX12/D3DShader.h"
 #include "RHI/DX12/D3DCommandBuffer.h"

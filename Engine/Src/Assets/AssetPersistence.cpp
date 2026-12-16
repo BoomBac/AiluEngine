@@ -1,3 +1,4 @@
+#include "Framework/Common/Profiler.h"
 #include "Assets/AssetPersistence.h"
 
 #include "Framework/Math/Guid.h"
@@ -27,8 +28,11 @@ namespace Ailu
             try
             {
                 if (write(temporary))
+                {
+                    CpuDiagnosticScope replacement_scope("asset.atomic_replacement");
                     saved = exists ? ReplaceFileW(path.c_str(), temporary.c_str(), nullptr, 0u, nullptr, nullptr) != FALSE
                                    : MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH) != FALSE;
+                }
             }
             catch (...)
             {
@@ -49,6 +53,8 @@ namespace Ailu
 
     bool SaveAssetTextAtomically(StringView text, const Path &path)
     {
+        CpuDiagnosticScope diagnostic_scope("asset.write_atomic_text");
+        PROFILE_BLOCK_CPU("asset.write_atomic_text");
         return SaveAtomically(path, [text](const Path &temporary)
         {
             std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
@@ -56,6 +62,13 @@ namespace Ailu
             output.flush();
             const bool written = output.good();
             output.close();
+            if (written && !output.fail())
+            {
+                CpuDiagnosticCollector::Count("asset.file_write.completed");
+                CpuDiagnosticCollector::Count("asset.file_write.bytes", text.size());
+            }
+            else
+                CpuDiagnosticCollector::Count("asset.file_write.failures");
             return written && !output.fail();
         });
     }

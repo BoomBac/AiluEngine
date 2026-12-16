@@ -1,3 +1,4 @@
+#include "Render/RenderingData.h"
 #include "Render/Features/TemporalAA.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
@@ -7,6 +8,7 @@
 #include "Framework/Common/AssetSystem.h"
 #include "Render/Camera.h"
 #include "Render/Renderer.h"
+#include "Render/Shader.h"
 #include "Render/RenderGraph/RenderGraph.h"
 
 namespace Ailu::Render

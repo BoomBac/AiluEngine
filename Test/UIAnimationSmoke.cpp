@@ -1,4 +1,8 @@
+#include "Render/Features/RenderFeature.h"
 #include "Framework/Common/Application.h"
+#include "UI/DrawerBlock.h"
+#include "Render/Font.h"
+#include "Render/FontRasterCache.h"
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/TimeMgr.h"
@@ -37,6 +41,7 @@
 #include <stdexcept>
 #include <vector>
 #include <Windows.h>
+#undef DrawText
 
 using namespace Ailu;
 using namespace Ailu::UI;

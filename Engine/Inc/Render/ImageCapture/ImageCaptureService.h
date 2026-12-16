@@ -6,6 +6,7 @@
 namespace Ailu::Render
 {
 class CommandBuffer;
+class Texture;
 
 // Source identity is independent of the backend progress used for capture timeouts.
 enum class EImageCaptureFrameDomain : u8

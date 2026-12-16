@@ -1,4 +1,6 @@
+#include "Render/Texture.h"
 #include "Assets/TextureImporter.h"
+#include "Framework/Interface/ImportSettings.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/TimeMgr.h"
@@ -10,6 +12,8 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+
+using Ailu::Render::Texture2D;
 
 namespace
 {
@@ -267,6 +271,57 @@ namespace
         Require(!CreateTextureFromArtifact(invalid), "Texture2D factory rejects cube metadata before any GPU allocation");
     }
 
+    void CheckCanonicalImportedPng(const fs::path &root)
+    {
+        Render::TextureDesc desc;
+        desc._width = 2u;
+        desc._height = 1u;
+        desc._format = EALGFormat::kALGFormatR8G8B8A8_UNORM;
+        desc._is_readable = false;
+        Render::Texture2D texture(desc);
+        HeapVector<u8, EMemoryTag::kResource> expected{255u, 0u, 0u, 255u, 0u, 255u, 0u, 128u};
+        texture.SetImportedPixelData(expected, {{0u, expected.size()}});
+        const auto path = root / "canonical-imported.png";
+        texture.EncodeToPng(path);
+        TextureImportSetting setting;
+        setting._is_srgb = false;
+        setting._generate_mipmap = false;
+        setting._compression = ETextureCompression::kNone;
+        TextureArtifact decoded;
+        Require(TextureImporter::DecodeExternal(path.wstring(), setting, decoded), "independently decode PNG encoded from imported texture backing");
+        Require(decoded._pixel_data.size() == expected.size() && std::memcmp(decoded._pixel_data.data(), expected.data(), expected.size()) == 0,
+                "PNG encoding reads canonical imported pixels instead of a redundant zero-filled shadow");
+        const auto reject_unsupported = [&](Render::Texture2D &unsupported, const char *name)
+        {
+            const auto output = root / name;
+            bool rejected = false;
+            try
+            {
+                unsupported.EncodeToPng(output);
+            }
+            catch (const std::invalid_argument &error)
+            {
+                rejected = String(error.what()).find("RGBA8") != String::npos;
+            }
+            Require(rejected && !fs::exists(output), "PNG encoder rejects unsupported channel/byte layouts before writing a file");
+        };
+        desc._format = EALGFormat::kALGFormatR8_UNORM;
+        Render::Texture2D single_channel(desc);
+        single_channel.SetImportedPixelData({255u, 128u}, {{0u, 2u}});
+        reject_unsupported(single_channel, "unsupported-r8.png");
+        desc._format = EALGFormat::kALGFormatR32_FLOAT;
+        Render::Texture2D floating(desc);
+        const std::array<f32, 2u> float_values{1.0f, 2.0f};
+        HeapVector<u8, EMemoryTag::kResource> float_bytes(sizeof(float_values));
+        std::memcpy(float_bytes.data(), float_values.data(), sizeof(float_values));
+        floating.SetImportedPixelData(std::move(float_bytes), {{0u, sizeof(float_values)}});
+        reject_unsupported(floating, "unsupported-r32f.png");
+        desc._format = EALGFormat::kALGFormatB8G8R8A8_UNORM;
+        Render::Texture2D bgra(desc);
+        bgra.SetImportedPixelData(expected, {{0u, expected.size()}});
+        reject_unsupported(bgra, "unsupported-bgra.png");
+    }
+
     void CheckLtc(const fs::path &source_root)
     {
         TextureImportSetting settings;
@@ -304,6 +359,7 @@ int wmain(int argc, wchar_t **argv)
         CheckFloatDds(root);
         CheckHdrAndSrgbMips(root);
         CheckCompressedAndInvalid(root);
+        CheckCanonicalImportedPng(root);
         CheckLtc(source_root);
         std::cout << "TextureExternalDecodeSmoke PASS checks=" << s_checks << '\n';
     }

@@ -2,22 +2,25 @@
 #ifndef __BUFFER_H__
 #define __BUFFER_H__
 
-#include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Hash.hpp"
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/String.h"
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Core/Containers/Array.h"
 #include "GpuResource.h"
-#include "PipelineState.h"
+#include "Render/BufferDataTypes.h"
+#include "Render/VertexInputLayout.h"
 #include "Framework/Common/NonCopyable.h"
 #include "Framework/Math/ALMath.hpp"
 #include "RHI/Types/Buffer.h"
 #include "RHI/Types/BufferView.h"
+#include <algorithm>
 #include <atomic>
+#include <format>
 #include <functional>
 #include <optional>
 #include <stdexcept>
+#include <type_traits>
 
 namespace Ailu
 {
@@ -59,39 +62,6 @@ namespace Ailu
             a = a | b;
             return a;
         }
-
-        struct FrameUploadAllocation
-        {
-            GpuResource *_owner = nullptr;
-            void *_cpu_ptr = nullptr;
-            u64 _gpu_handle = 0u;
-            NativeHandle _native_page{};
-            u32 _offset = 0u;
-            u32 _size = 0u;
-            u32 _frame_slot = 0u;
-        };
-
-        // Recording-owned uploads never borrow a frontend frame slot. The caller retains owner through native recording.
-        AILU_API FrameUploadAllocation AllocPersistentUpload(u32 size, u32 alignment, Ref<GpuResource> &owner, const String &name);
-
-        struct BufferDataVersion
-        {
-            FrameUploadAllocation _upload;
-            u64 _generation = 0u;
-            u32 _size = 0u;
-            bool _persistent_upload = false;
-
-            [[nodiscard]] Ref<GpuResource> PinUploadOwner() const
-            {
-                return _persistent_upload && _upload._owner != nullptr
-                    ? std::dynamic_pointer_cast<GpuResource>(_upload._owner->SharedFromThis()) : Ref<GpuResource>{};
-            }
-
-            [[nodiscard]] bool IsValid() const
-            {
-                return _upload._owner != nullptr && _upload._native_page._res != nullptr && _size != 0u;
-            }
-        };
 
         struct DispatchArguments
         {

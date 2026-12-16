@@ -1,10 +1,15 @@
 #pragma once
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Guid.h"
 
-#include "Assets/AssetDocument.h"
+#include "Assets/Documents/SceneDocuments.h"
 #include "Objects/JsonArchive.h"
 #include "Physics/3D/Physics3D.h"
 #include "Scene/EntitySerializer.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/CameraComponents.h"
+#include "Scene/Components/Physics3DComponents.h"
 #include <algorithm>
 #include <array>
 #include <cmath>

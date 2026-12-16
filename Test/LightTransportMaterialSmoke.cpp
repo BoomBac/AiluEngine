@@ -1,4 +1,5 @@
 #include "Render/LightTransport/PathIntegrator.h"
+#include "Render/ShaderInterop.h"
 
 #include <array>
 #include <cmath>
@@ -140,6 +141,66 @@ namespace
                 "material alpha and scalar clamps differ");
         Require(Near(material._emission.x, 0.4f) && Near(material._emission.y, 0.8f) && Near(material._emission.z, 1.2f),
                 "emission texture must replace the emission color before strength");
+    }
+
+    void TestUVTransforms()
+    {
+        using Ailu::Render::ApplyMaterialUV;
+        using Ailu::Render::ResolveMaterialUV;
+        using Ailu::Render::float4;
+        const float2 uv(0.25f, 0.25f);
+        const Ailu::Render::MaterialData legacy{};
+        Require(sizeof(legacy) == 240u && ResolveMaterialUV(uv, legacy._base_color_uv, legacy._uv_transform_mask, 0u) == uv,
+                "legacy zero GPU material must retain identity UVs with the new stride");
+        const float4 transform(-2.0f, 0.0f, 0.75f, 0.5f);
+        for (uint slot = 0u; slot < 6u; ++slot)
+        {
+            Require(ResolveMaterialUV(uv, transform, 1u << slot, slot) == float2(0.25f, 0.5f),
+                    "all six enabled slots preserve negative/zero scales and offsets");
+            Require(ResolveMaterialUV(uv, transform, 0x3fu ^ (1u << slot), slot) == uv,
+                    "UV slot mask does not leak a transform from a different slot");
+        }
+        const auto tiny = ApplyMaterialUV(uv, float4(1e-9f, 1e-12f, 0.0f, 0.0f));
+        Require(tiny.x == 0.25f * 1e-9f && tiny.y == 0.25f * 1e-12f && tiny.x > 0.0f && tiny.y > 0.0f,
+                "small finite scales must not collapse through scale-minus-one quantization");
+        std::array<CpuTextureSnapshot, 1u> textures{MakeTexture()};
+        std::array<CpuTraceMaterial, 1u> materials{};
+        auto &material = materials[0];
+        material._albedo = {0.8f, 0.4f, 0.2f};
+        material._roughness = 0.6f;
+        material._metallic = 0.8f;
+        material._has_textures = true;
+        material._alpha_blend = true;
+        material._is_opaque = false;
+        for (auto *binding : {&material._albedo_texture, &material._roughness_texture, &material._metallic_texture, &material._emission_texture})
+        {
+            Require(binding->_uv_transform == float4(1.0f, 1.0f, 0.0f, 0.0f), "old CPU bindings default to full identity");
+            binding->_texture_index = 0u;
+            binding->_sampler._filter = CpuTextureFilter::kPoint;
+        }
+        material._albedo_texture._uv_transform = {1.0f, 1.0f, 0.5f, 0.0f};
+        material._roughness_texture._uv_transform = {1.0f, 1.0f, 0.0f, 0.5f};
+        material._metallic_texture._uv_transform = {0.0f, 0.0f, 0.25f, 0.25f};
+        material._emission_texture._uv_transform = {1.0f, 1.0f, 0.5f, 0.5f};
+        CpuTraceTriangle triangle;
+        triangle._positions[0] = {0.0f, 0.0f, 0.0f};
+        triangle._positions[1] = {1.0f, 0.0f, 0.0f};
+        triangle._positions[2] = {0.0f, 1.0f, 0.0f};
+        triangle._material_index = 0u;
+        for (auto &normal : triangle._normals)
+            normal = {0.0f, 0.0f, 1.0f};
+        const std::array<CpuTraceTriangle, 1u> triangles{triangle};
+        CpuTraceScene scene;
+        String error;
+        CpuTraceSceneInput input{triangles, materials, {}, 801u, textures, CpuTraceSceneProfile::kStandardSurface};
+        Require(scene.Build(input, error), error.c_str());
+        const auto sampled = scene.EvaluateMaterial(0u, uv);
+        Require(sampled._albedo.x == 0.0f && Near(sampled._albedo.y, 0.4f) && sampled._albedo.z == 0.0f && Near(sampled._opacity, 0.5f),
+                "base color and alpha must sample the same independently transformed coordinates");
+        Require(sampled._roughness == 0.0f && Near(sampled._metallic, 0.8f), "roughness and metallic must use their own transforms");
+        Require(sampled._emission == float3(1.0f, 1.0f, 1.0f), "emission must sample its own transformed coordinates");
+        material._roughness_texture._uv_transform.x = std::numeric_limits<float>::infinity();
+        Require(!scene.Build(input, error) && scene.SnapshotRevision() == 801u, "invalid CPU UV transforms must fail transactionally");
     }
 
     void TestSceneMaterialAndPath()
@@ -316,6 +377,7 @@ int main(int argc, char **argv)
         std::filesystem::create_directories(root);
         TestSampling();
         TestSharedMaterial();
+        TestUVTransforms();
         TestSceneMaterialAndPath();
         TestTexturedScattering();
         std::ofstream report(root / "material-cpu.json");

@@ -28,7 +28,7 @@ builderGetDeltaTime._type_name = "f32() const";
 builderGetDeltaTime._offset = 0u;
 builderGetDeltaTime._is_const = true;
 builderGetDeltaTime._is_static = false;
-builderGetDeltaTime._is_public = false;
+builderGetDeltaTime._is_public = true;
 builderGetDeltaTime._ret_type_name = "f32";
 builderGetDeltaTime._meta = metaGetDeltaTime;
 builderGetDeltaTime._member_ptr = &Ailu::ScriptTime::GetDeltaTime;
@@ -41,7 +41,7 @@ builderGetFixedDeltaTime._type_name = "f32() const";
 builderGetFixedDeltaTime._offset = 0u;
 builderGetFixedDeltaTime._is_const = true;
 builderGetFixedDeltaTime._is_static = false;
-builderGetFixedDeltaTime._is_public = false;
+builderGetFixedDeltaTime._is_public = true;
 builderGetFixedDeltaTime._ret_type_name = "f32";
 builderGetFixedDeltaTime._meta = metaGetFixedDeltaTime;
 builderGetFixedDeltaTime._member_ptr = &Ailu::ScriptTime::GetFixedDeltaTime;
@@ -54,7 +54,7 @@ builderGetRenderAlpha._type_name = "f32() const";
 builderGetRenderAlpha._offset = 0u;
 builderGetRenderAlpha._is_const = true;
 builderGetRenderAlpha._is_static = false;
-builderGetRenderAlpha._is_public = false;
+builderGetRenderAlpha._is_public = true;
 builderGetRenderAlpha._ret_type_name = "f32";
 builderGetRenderAlpha._meta = metaGetRenderAlpha;
 builderGetRenderAlpha._member_ptr = &Ailu::ScriptTime::GetRenderAlpha;
@@ -67,7 +67,7 @@ builderGetTime._type_name = "f32() const";
 builderGetTime._offset = 0u;
 builderGetTime._is_const = true;
 builderGetTime._is_static = false;
-builderGetTime._is_public = false;
+builderGetTime._is_public = true;
 builderGetTime._ret_type_name = "f32";
 builderGetTime._meta = metaGetTime;
 builderGetTime._member_ptr = &Ailu::ScriptTime::GetTime;
@@ -96,7 +96,6 @@ ClassTypeRegister s_register_ScriptTime(&Ailu::ScriptTime::StaticType, "Ailu::Sc
 #if AILU_ENABLE_LUA_SCRIPTING
 #include <sol/sol.hpp>
 #include <Framework/Script/ScriptLuaBindingRegistry.h>
-#include <Framework/Script/ScriptSystem.h>
 namespace Ailu { void RegisterGeneratedLuaBindings_ScriptTime(sol::state &lua); }
 void Ailu::RegisterGeneratedLuaBindings_ScriptTime(sol::state &lua)
 {

@@ -2,6 +2,32 @@
 
 namespace Ailu
 {
+    BVHBuilder::BVHBuilder(const Vector<AABB> &tri_aabbs) : _tri_aabbs(tri_aabbs)
+    {
+        i32 n = (i32) tri_aabbs.size();
+        _refs.resize(n);
+        for (i32 i = 0; i < n; ++i)
+        {
+            _refs[i]._tri_index = i;
+            _refs[i]._aabb = tri_aabbs[i];
+            // centroid
+            for (i32 k = 0; k < 3; ++k)
+                _refs[i]._centroid[k] = 0.5f * (tri_aabbs[i]._min[k] + tri_aabbs[i]._max[k]);
+        }
+        _nodes.reserve(n * 2);
+    }
+
+    BVHBuilder::Result BVHBuilder::Build(i32 max_leaf_size, i32 bin_count)
+    {
+        _max_leaf_size = max_leaf_size;
+        _bin_count = bin_count;
+        BuildRange(0, (i32) _refs.size());
+        Vector<u32> indices(_refs.size());
+        for (i32 i = 0; i < _refs.size(); ++i)
+            indices[i] = _refs[i]._tri_index;
+        return {_nodes, indices};
+    }
+
     i32 BVHBuilder::BuildRange(i32 begin, i32 end)
     {
         // create node index

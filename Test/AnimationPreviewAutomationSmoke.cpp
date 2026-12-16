@@ -1,12 +1,19 @@
+#include "Animation/AnimationEvent.h"
 #include "AnimationPreviewSampleFixture.h"
+#include "Animation/Clip.h"
+#include "Objects/Object.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetEditor.h"
+#include "Assets/AssetRegistry.h"
 #include "AnimationMeshBindingFixture.h"
 #include "Automation/AutomationAnimationService.h"
 #include "Automation/AutomationAnimationPreviewService.h"
 #include "BuildPipeline/BuildAssetGraph.h"
 #include "BuildPipeline/CookPipeline.h"
-#include "Assets/AssetDocument.h"
+#include "Assets/Documents/MeshDocuments.h"
 #include "Assets/MeshArtifact.h"
 #include "Objects/JsonArchive.h"
+#include "Objects/Type.h"
 
 #include <cmath>
 #include <iterator>

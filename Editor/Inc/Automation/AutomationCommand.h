@@ -3,7 +3,7 @@
 #define __AUTOMATION_COMMAND_H__
 
 #include "Automation/AutomationAdapter.h"
-#include "Assets/AssetEditor.h"
+#include "Assets/AssetEditSession.h"
 #include "Automation/AutomationTypes.h"
 #include "Framework/Common/NonCopyable.h"
 #include "Framework/Core/Delegate.h"
@@ -17,6 +17,11 @@
 
 namespace Ailu
 {
+    namespace Render
+    {
+        class SkeletonMesh;
+        class Material;
+    }
 
     namespace Editor
     {

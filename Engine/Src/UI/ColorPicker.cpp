@@ -1,4 +1,7 @@
+#include "Framework/Common/StringUtils.h"
 #include "UI/ColorPicker.h"
+#include "UI/Style/UITheme.h"
+#include "Render/Texture.h"
 #include "Render/Material.h"
 #include "UI/Basic.h"
 #include "Framework/Common/Input.h"

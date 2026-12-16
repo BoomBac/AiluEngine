@@ -3,7 +3,8 @@
 #ifndef __WIDGET_ASSET_H__
 #define __WIDGET_ASSET_H__
 
-#include "Assets/AssetDocument.h"
+#include "Assets/AssetDocumentHeader.h"
+#include "Objects/Object.h"
 #include "Framework/Common/CpuPayload.h"
 #include "UI/UIElement.h"
 #include "UI/Widget.h"

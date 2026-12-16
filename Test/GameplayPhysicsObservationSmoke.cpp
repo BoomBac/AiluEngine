@@ -1,11 +1,15 @@
 #include "Framework/Common/Application.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Guid.h"
+#include "Render/Camera.h"
 #include "Framework/Common/Log.h"
 #include "Gameplay/GameplayRunSession.h"
 #include "Input/InputSystem.h"
 #include "Physics/2D/Physics2DSystem.h"
 #include "Physics/3D/Physics3DSystem.h"
 #include "Render/RenderPipeline.h"
-#include "Scene/Component.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/Physics3DComponents.h"
 #include "Scene/Scene.h"
 #include <algorithm>
 #include <cmath>

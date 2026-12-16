@@ -1,4 +1,9 @@
+#include <set>
+#include "Framework/Common/Log.h"
 #include "Widgets/ResourceBrowser.h"
+#include "Objects/Object.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetEditor.h"
 
 #include "Ext/imgui/imgui.h"
 #include "Framework/Common/AssetSystem.h"

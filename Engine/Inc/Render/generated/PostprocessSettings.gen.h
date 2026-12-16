@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __POSTPROCESSSETTINGS_GEN_H__
 //Struct BloomSettings begin...........................
-#define POSTPROCESSSETTINGS_GEN_H_42_GENERATED_BODY \
+#define POSTPROCESSSETTINGS_GEN_H_41_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_BloomSettings_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -21,7 +21,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::Render::BloomSet
 //Struct BloomSettings end...........................
 
 //Struct ToneMappingSettings begin...........................
-#define POSTPROCESSSETTINGS_GEN_H_57_GENERATED_BODY \
+#define POSTPROCESSSETTINGS_GEN_H_56_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ToneMappingSettings_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -37,7 +37,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::Render::ToneMapp
 //Struct ToneMappingSettings end...........................
 
 //Struct AutoExposureSettings begin...........................
-#define POSTPROCESSSETTINGS_GEN_H_79_GENERATED_BODY \
+#define POSTPROCESSSETTINGS_GEN_H_78_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_AutoExposureSettings_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -53,7 +53,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::Render::AutoExpo
 //Struct AutoExposureSettings end...........................
 
 //Struct DepthOfFieldSettings begin...........................
-#define POSTPROCESSSETTINGS_GEN_H_114_GENERATED_BODY \
+#define POSTPROCESSSETTINGS_GEN_H_113_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_DepthOfFieldSettings_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -69,7 +69,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::Render::DepthOfF
 //Struct DepthOfFieldSettings end...........................
 
 //Struct LensFlareElementSettings begin...........................
-#define POSTPROCESSSETTINGS_GEN_H_144_GENERATED_BODY \
+#define POSTPROCESSSETTINGS_GEN_H_143_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_LensFlareElementSettings_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -85,7 +85,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::Render::LensFlar
 //Struct LensFlareElementSettings end...........................
 
 //Struct LensFlareSettings begin...........................
-#define POSTPROCESSSETTINGS_GEN_H_192_GENERATED_BODY \
+#define POSTPROCESSSETTINGS_GEN_H_191_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_LensFlareSettings_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -101,7 +101,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::Render::LensFlar
 //Struct LensFlareSettings end...........................
 
 //Struct PostprocessSettings begin...........................
-#define POSTPROCESSSETTINGS_GEN_H_215_GENERATED_BODY \
+#define POSTPROCESSSETTINGS_GEN_H_214_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_PostprocessSettings_Type();\
                                 static const Type* GetPrivateStaticClass();\

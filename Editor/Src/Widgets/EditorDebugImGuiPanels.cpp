@@ -1,3 +1,7 @@
+#include "Framework/Common/Utils.h"
+#include <thread>
+#include <algorithm>
+#include "Render/GpuResourceRegistry.h"
 #include "Widgets/EditorLayer.h"
 #include "Widgets/EditorDebugImGuiPanels.h"
 #include "EditorWidgetCache.h"
@@ -17,6 +21,9 @@
 #include "Framework/Common/Log.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/TimeMgr.h"
+#include "Framework/Math/Random.hpp"
+#include "Framework/Math/Color.h"
+#include "Framework/Math/TransformMath.h"
 #include "Render/Features/VolumetricClouds.h"
 #include "Render/Features/RayTraceGI.h"
 #include "Render/Features/VolumetricFog.h"
@@ -24,6 +31,9 @@
 #include "Render/GraphicsContext.h"
 #include "Render/FrameResource.h"
 #include "Render/GpuResource.h"
+#include "Render/Camera.h"
+#include "Render/Mesh.h"
+#include "Render/Texture.h"
 #include "Render/ShaderInterop.h"
 #include "Render/RenderingData.h"
 #include "UI/TextRenderer.h"
@@ -37,7 +47,16 @@
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/MemoryDebugService.h"
 #include "Render/RenderPipeline.h"
+#include "Render/Renderer.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CoreComponents.h"
+#include "Framework/Math/Vector.hpp"
+#include "Framework/Math/Quaternion.h"
+#include "Framework/Math/Matrix.hpp"
+#include "Framework/Math/Geometry.h"
+#include "Framework/Math/Color.h"
+#include "Scene/Components/MeshComponents.h"
+#include "Scene/Components/CameraComponents.h"
 
 #include "UI/Basic.h"
 #include "UI/Container.h"
@@ -80,6 +99,10 @@
 namespace Ailu::Editor
 {
     using namespace Render;
+    using Math::Color;
+    using Math::MatrixScale;
+    using Math::TransformCoord;
+    namespace Colors = Math::Colors;
     using SceneManagement::SceneMgr;
     static bool show = false;
     static bool s_show_plot_demo = false;

@@ -1,5 +1,14 @@
+#include <optional>
+#include "Framework/Common/StringUtils.h"
+#include <set>
+#include "Render/GpuResourceRegistry.h"
+#include "Assets/AssetResidency.h"
+#include "Framework/Common/Profiler.h"
+#include "Framework/Common/CpuPayloadContext.h"
+#include "Objects/Type.h"
 #include "Src/Assets/AssetDocumentHelpers.h"
-#include "Framework/Common/AssetSystem.h"
+#include "Src/Assets/AssetSystemImpl.h"
+#include "Framework/Interface/ImportSettings.h"
 #include "Animation/Clip.h"
 #include "Animation/SkeletonAsset.h"
 #include "Animation/Clip.h"
@@ -16,7 +25,9 @@
 #include "Framework/Common/Application.h"
 #include "Assets/AssetArtifact.h"
 #include "Assets/TextureImporter.h"
-#include "Assets/AssetDocument.h"
+#include "Assets/Documents/MeshDocuments.h"
+#include "Assets/Documents/SceneDocuments.h"
+#include "Assets/Documents/SpriteDocuments.h"
 #include "Assets/ScriptAsset.h"
 #include "Assets/WidgetAsset.h"
 #include "Vfx/VfxAsset.h"
@@ -48,6 +59,7 @@
 #include "pch.h"
 
 #include "Objects/JsonArchive.h"
+#include "Objects/Object.h"
 #include "Objects/Serialize.h"
 #include "Project/ProjectManager.h"
 #include "Input/InputActionAsset.h"
@@ -58,6 +70,7 @@
 #include "Assets/AssetReferences.h"
 #include "Assets/PrefabAsset.h"
 #include <cstdlib>
+#include <chrono>
 #include <cctype>
 #include <cwctype>
 #include <unordered_set>
@@ -65,6 +78,8 @@
 #include <algorithm>
 #include <cmath>
 #include <type_traits>
+#include <mutex>
+#include <stdexcept>
 #include "Framework/Common/CpuPayload.h"
 #include "Render/Buffer.h"
 #include <Ext/rapidjson/inc/document.h>
@@ -190,25 +205,155 @@ namespace Ailu
 		}
 	}// namespace
 
-        AssetSystem::AssetSystem() : _editor(*this), _loader(std::make_unique<AssetLoader>(*this))
-        {
-                AL_ASSERT_MSG(s_asset_system == nullptr, "ResourceMgr already init!");
-                Type::GetAllTypes();
-                s_asset_system = this;
-        }
+    const std::set<String> AssetSystem::kLDRImageExt = {".png", ".PNG", ".tga", ".TGA", ".jpg", ".JPG", ".JPEG"};
+    const std::set<String> AssetSystem::kHDRImageExt = {".exr", ".EXR", ".hdr", ".HDR"};
+    const std::set<String> AssetSystem::kMeshExt = {".obj", ".OBJ", ".fbx", ".FBX", ".gltf", ".GLTF"};
+    const std::set<String> AssetSystem::kAudioExt = {".wav", ".WAV", ".mp3", ".MP3", ".flac", ".FLAC", ".ogg", ".OGG"};
+    const Array<String, 3> AssetSystem::kPathScheme = {"engine://", "editor://", "project://"};
 
-        AssetSystem::~AssetSystem()
+    const AssetDatabase &AssetSystem::Database() const { return _impl->_database; }
+    const AssetStorage &AssetSystem::Storage() const { return _impl->_storage; }
+    AssetEditor &AssetSystem::Authoring() { return _impl->_editor; }
+    const AssetEditor &AssetSystem::Authoring() const { return _impl->_editor; }
+    const AssetRegistry &AssetSystem::GetAssetRegistry() const { return _impl->_asset_registry; }
+    u64 AssetSystem::AssetNum() const { return _impl->_database.Size(); }
+    u64 AssetSystem::HandlerLoadCount() const { return _impl->_handler_load_count; }
+    bool AssetSystem::IsCpuOnly() const { return _impl->_cpu_only; }
+
+    u64 AssetSystem::AddPublishedListener(AssetPublishedListener listener)
+    {
+        return _impl->_asset_registry.AddPublishedListener(std::move(listener));
+    }
+
+    void AssetSystem::RemovePublishedListener(u64 id) { _impl->_asset_registry.RemovePublishedListener(id); }
+
+    u64 AssetSystem::AddPublishedGroupListener(AssetPublishedGroupListener listener)
+    {
+        return _impl->_asset_registry.AddPublishedGroupListener(std::move(listener));
+    }
+
+    void AssetSystem::RemovePublishedGroupListener(u64 id) { _impl->_asset_registry.RemovePublishedGroupListener(id); }
+
+    const Path &AssetSystem::EngineResRootPath() { return Get()._impl->_storage.Root(EAssetDomain::kEngine); }
+    const Path &AssetSystem::EditorResRootPath() { return Get()._impl->_storage.Root(EAssetDomain::kEditor); }
+    const Path &AssetSystem::ProjectRootPath() { return Get()._impl->_storage.ProjectRoot(); }
+    const Path &AssetSystem::ProjectLibraryRootPath() { return Get()._impl->_storage.ProjectLibraryRoot(); }
+    bool AssetSystem::HasRuntimeManifest() { return !Get()._impl->_storage.ManifestPath().empty(); }
+
+    AssetHandleBase AssetSystem::FindHandleInternal(const Guid &guid) const
+    {
+        const auto record = _impl->_database.IsOwnerThread() ? _impl->_database.Find(guid) : std::optional<AssetRecord>{};
+        return _impl->_asset_registry.FindHandle(record ? record->_guid : guid);
+    }
+
+    AssetHandleBase AssetSystem::FindHandleInternal(const String &uri) const
+    {
+        if (!_impl->_database.IsOwnerThread())
         {
-                _loader->BeginShutdown();
-                _loader->Drain();
-                _loader.reset();
-                if (s_asset_system == this)
-                {
-                        AssetReferenceRuntime::SetHandleResolver({});
-                AssetReferenceRuntime::SetBindingResolver({});
-                        s_asset_system = nullptr;
-                }
+            return {};
         }
+        const auto record = _impl->_database.Find(NormalizeAssetPath(uri));
+        return record ? FindHandleInternal(record->_guid) : AssetHandleBase{};
+    }
+
+    AssetHandleBase AssetSystem::FindHandleInternal(ObjectId object_id) const
+    {
+        return FindHandleInternal(_impl->_asset_registry.FindCurrent(object_id)._guid);
+    }
+
+    Ref<Object> AssetSystem::LoadSnapshotInternal(const Guid &guid, const ImportSetting *setting, const Type *type)
+    {
+        const auto record = _impl->_database.Find(guid);
+        if (!record)
+        {
+            return nullptr;
+        }
+        if (record->_sub_asset)
+        {
+            return LoadSubAsset(record->_guid, type);
+        }
+        return Load(record->_uri, setting, type);
+    }
+
+    AssetReferenceBinding AssetSystem::BindLoadedUriInternal(const String &uri, bool loaded)
+    {
+        const auto record = _impl->_database.Find(NormalizeAssetPath(uri));
+        return record && loaded ? BindAssetReference(record->_guid) : AssetReferenceBinding{};
+    }
+
+    std::optional<Guid> AssetSystem::FindLoadGuidInternal(const Guid &guid)
+    {
+        RequireOwner();
+        const auto record = _impl->_database.Find(guid);
+        return record ? std::optional<Guid>{record->_guid} : std::nullopt;
+    }
+
+    AssetSystem::AcquirePreparation AssetSystem::PrepareAcquireInternal(const Guid &guid, const Type *type, EAssetPinReason reason)
+    {
+        RequireOwner();
+        const auto record = _impl->_database.Find(guid);
+        if (!record || !IsTypeCompatible(type, record->_type))
+        {
+            return {};
+        }
+        return {record->_guid, BindAssetReference(record->_guid, reason)};
+    }
+
+    void AssetSystem::RequestAcquireInternal(const Guid &canonical_guid, const Type *type, AssetLoadOptions options)
+    {
+        _impl->_loader->Request(canonical_guid, type, options, {}, false, false, EAssetUpdateReason::kInitialLoad, true);
+    }
+
+    void AssetSystem::LoadAsyncInternal(const String &uri, const ImportSetting *setting, const Type *type, AssetLoadCompletion callback)
+    {
+        RequireOwner();
+        String error;
+        const auto record = ResolveLoadRecord(uri, type, error);
+        if (!record)
+        {
+            _impl->_loader->Reject({}, error, std::move(callback), true);
+            return;
+        }
+        AssetLoadOptions options;
+        if (const auto *shader_setting = dynamic_cast<const ShaderImportSetting *>(setting))
+        {
+            options._defer_shader_compile = shader_setting->_defer_compile;
+        }
+        _impl->_loader->Request(record->_guid, type, options, std::move(callback), setting && setting->_is_reimport,
+                               setting && setting->_is_reimport, EAssetUpdateReason::kInitialLoad, true);
+    }
+
+    void AssetSystem::LoadAsyncInternal(const Guid &guid, const ImportSetting *setting, const Type *type, AssetLoadCompletion callback)
+    {
+        RequireOwner();
+        AssetLoadOptions options;
+        if (const auto *shader_setting = dynamic_cast<const ShaderImportSetting *>(setting))
+        {
+            options._defer_shader_compile = shader_setting->_defer_compile;
+        }
+        _impl->_loader->Request(guid, type, options, std::move(callback), setting && setting->_is_reimport,
+                               setting && setting->_is_reimport, EAssetUpdateReason::kInitialLoad, true);
+    }
+
+    AssetSystem::AssetSystem() : _impl(MakeScope<Impl>(*this))
+    {
+        AL_ASSERT_MSG(s_asset_system == nullptr, "ResourceMgr already init!");
+        Type::GetAllTypes();
+        s_asset_system = this;
+    }
+
+    AssetSystem::~AssetSystem()
+    {
+        _impl->_loader->BeginShutdown();
+        _impl->_loader->Drain();
+        _impl->_loader.reset();
+        if (s_asset_system == this)
+        {
+            AssetReferenceRuntime::SetHandleResolver({});
+            AssetReferenceRuntime::SetBindingResolver({});
+            s_asset_system = nullptr;
+        }
+    }
 
         void AssetSystem::Init()
         {
@@ -235,7 +380,7 @@ namespace Ailu
 
     Path AssetSystem::GetResSysPath(const String &source)
     {
-        return Get()._storage.ResolvePath(source);
+        return Get()._impl->_storage.ResolvePath(source);
     }
 
     Path AssetSystem::GetResSysPath(EAssetDomain domain, const String &relative_path)
@@ -249,7 +394,7 @@ namespace Ailu
 
     String AssetSystem::GetAssetUri(const Path &path)
     {
-        return Get()._storage.GetUri(path);
+        return Get()._impl->_storage.GetUri(path);
     }
 
     String AssetSystem::NormalizeAssetPath(const String &asset_path, EAssetDomain default_domain)
@@ -280,7 +425,7 @@ namespace Ailu
 
     bool AssetSystem::TryResolveAssetUri(StringView input, Path &out_path, EAssetDomain default_domain)
     {
-        return Get()._storage.Resolve(input, out_path, default_domain);
+        return Get()._impl->_storage.Resolve(input, out_path, default_domain);
     }
 
 
@@ -319,14 +464,14 @@ namespace Ailu
 			initialize_stage_timer.MarkLocal();
 		};
         String storage_error;
-        if (!_storage.Configure(config, storage_error))
+        if (!_impl->_storage.Configure(config, storage_error))
         {
             LOG_ERROR("ResourceMgr: {}", storage_error);
             return -1;
         }
-        _cpu_only = config._cpu_only;
-        _read_only = config._read_only;
-        _project_mounted = config._mount_project;
+        _impl->_cpu_only = config._cpu_only;
+        _impl->_read_only = config._read_only;
+        _impl->_project_mounted = config._mount_project;
         Render::ShaderArtifactCache::Get().ConfigurePackage({}, {});
         AssetReferenceRuntime::SetBindingResolver([this](const Guid &guid, EAssetPinReason reason)
         {
@@ -336,42 +481,45 @@ namespace Ailu
         {
             return AssetSystem::Get().GetHandle<Object>(guid);
         });
-		FileManager::SetCurPath(_storage.Root(EAssetDomain::kEngine));
-		if (!_storage.ManifestPath().empty())
+		FileManager::SetCurPath(_impl->_storage.Root(EAssetDomain::kEngine));
+		if (!_impl->_storage.ManifestPath().empty())
 		{
 			TimeMgr runtime_manifest_timer;
 			runtime_manifest_timer.MarkLocal();
 			if (config._runtime_manifest != nullptr)
 				RegisterRuntimeManifest(*config._runtime_manifest, config._runtime_manifest_data_root);
 			else
-				LoadRuntimeManifest(_storage.ManifestPath());
+				LoadRuntimeManifest(_impl->_storage.ManifestPath());
 			LOG_INFO("[StartupTiming] ResourceMgr stage=runtime_manifest ms={}",
 					 runtime_manifest_timer.GetElapsedSinceLastLocalMark());
 		}
 		else
 		{
-			for (const auto &domain: _storage.Mounts())
-				LoadAssetDB(domain);
+			for (const auto &domain: _impl->_storage.Mounts())
+			{
+				if (!LoadAssetDB(domain))
+					return -1;
+			}
 		}
 		log_initialize_stage("asset_database");
 		if (ShouldInjectInitializationFailure("after_asset_database"))
 			return InitializationFailure("after_asset_database");
 		Vector<Guid> live_asset_guids;
-		live_asset_guids.reserve(_database.Size());
-		for (const auto &record : _database.Query())
+		live_asset_guids.reserve(_impl->_database.Size());
+		for (const auto &record : _impl->_database.Query())
             live_asset_guids.emplace_back(record._guid);
-		if (_storage.Cache() != nullptr)
+		if (_impl->_storage.Cache() != nullptr)
 		{
 			TimeMgr orphan_artifact_timer;
 			orphan_artifact_timer.MarkLocal();
-			_storage.Cache()->RemoveOrphanArtifacts(live_asset_guids);
+			_impl->_storage.Cache()->RemoveOrphanArtifacts(live_asset_guids);
 			LOG_INFO("[StartupTiming] ResourceMgr stage=orphan_artifacts ms={}",
 					 orphan_artifact_timer.GetElapsedSinceLastLocalMark());
 		}
         auto register_handler = [this](Scope<IAssetHandler> handler)
         {
             const auto type = handler->AssetType();
-            _handlers[type] = std::move(handler);
+            _impl->_handlers[type] = std::move(handler);
         };
 		register_handler(MakeScope<SpriteAssetHandler>());
 		register_handler(MakeScope<SpriteAtlasAssetHandler>());
@@ -399,48 +547,51 @@ namespace Ailu
 		log_initialize_stage("asset_handlers");
 		if (ShouldInjectInitializationFailure("after_handlers"))
 			return InitializationFailure("after_handlers");
-        if (_cpu_only && ShouldInjectInitializationFailure("after_cpu_metadata"))
+        if (_impl->_cpu_only && ShouldInjectInitializationFailure("after_cpu_metadata"))
             return InitializationFailure("after_cpu_metadata");
         return 0;
     }
 
         int AssetSystem::MountProject(const AssetSystemProjectMountConfig &config)
         {
-                if (_is_shutting_down)
+                if (_impl->_is_shutting_down)
                 {
                         LOG_ERROR("ResourceMgr::MountProject: ResourceMgr is shutting down");
                         return -1;
                 }
                 RequireOwner();
-                if (_is_notifying || _is_committing)
+                if (_impl->_is_notifying || _impl->_is_committing)
                     return -1;
                 if (Render::g_pGfxContext != nullptr && !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Mount project assets"))
                 {
                     LOG_ERROR("ResourceMgr::MountProject requires a sealed render boundary");
                     return -1;
                 }
-                _loader->Drain(); // Storage replaces the DDC; all borrowed worker inputs must be retired first.
+                _impl->_loader->Drain(); // Storage replaces the DDC; all borrowed worker inputs must be retired first.
                 String storage_error;
-                if (!_storage.MountProject(config, storage_error))
+                if (!_impl->_storage.MountProject(config, storage_error))
                 {
                     LOG_ERROR("ResourceMgr::MountProject: {}", storage_error);
                     return -1;
                 }
-                _project_mounted = true;
-                _read_only = config._read_only;
-                LoadAssetDB(*_storage.FindMount(EAssetDomain::kProject));
+                _impl->_project_mounted = true;
+                _impl->_read_only = config._read_only;
+                if (!LoadAssetDB(*_impl->_storage.FindMount(EAssetDomain::kProject)))
+                {
+                        return -1; // Preserve the mounted recovery paths for an explicit retry or normal owner cleanup.
+                }
                 if (ShouldInjectInitializationFailure("mount_project"))
                 {
                         UnmountProject(config._fallback_cache_root);
                         return InitializationFailure("mount_project");
                 }
-                if (_storage.Cache() != nullptr)
+                if (_impl->_storage.Cache() != nullptr)
                 {
                         Vector<Guid> live_asset_guids;
-                        live_asset_guids.reserve(_database.Size());
-                        for (const auto &record : _database.Query())
+                        live_asset_guids.reserve(_impl->_database.Size());
+                        for (const auto &record : _impl->_database.Query())
             live_asset_guids.emplace_back(record._guid);
-                        _storage.Cache()->RemoveOrphanArtifacts(live_asset_guids);
+                        _impl->_storage.Cache()->RemoveOrphanArtifacts(live_asset_guids);
                 }
                 return 0;
         }
@@ -448,64 +599,70 @@ namespace Ailu
     void AssetSystem::UnmountProject(const Path &fallback_cache_root)
     {
         RequireOwner();
-        if (_is_notifying || _is_committing)
+        if (_impl->_is_notifying || _impl->_is_committing)
             throw std::logic_error("UnmountProject requires an owner stable point outside callbacks");
         if (Render::g_pGfxContext != nullptr && !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Unmount project assets"))
         {
-            _sync_tasks.push([this, fallback_cache_root] { UnmountProject(fallback_cache_root); });
+            _impl->_sync_tasks.push([this, fallback_cache_root] { UnmountProject(fallback_cache_root); });
             return;
         }
-        _unmounting_project = true;
-        struct UnmountScope { bool &_active; ~UnmountScope() { _active = false; } } unmount_scope{_unmounting_project};
-        _loader->UnmountProject();
+        _impl->_unmounting_project = true;
+        struct UnmountScope { bool &_active; ~UnmountScope() { _active = false; } } unmount_scope{_impl->_unmounting_project};
+        _impl->_loader->UnmountProject();
         s_p_file_watch_service = nullptr;
-        _reload_listeners.clear();
-        _pending_reload_requests.clear();
-        while (!_sync_tasks.empty())
-            _sync_tasks.pop();
-        for (const auto &record : _database.Query(AssetQuery{EAssetDomain::kProject}))
+        _impl->_reload_listeners.clear();
+        _impl->_pending_reload_requests.clear();
+        while (!_impl->_sync_tasks.empty())
+            _impl->_sync_tasks.pop();
+        for (const auto &record : _impl->_database.Query(AssetQuery{EAssetDomain::kProject}))
         {
             if (!record._sub_asset)
                 Unregister(record._guid);
         }
         s_fbx_source_import_cache.clear();
-        _storage.UnmountProject(fallback_cache_root);
-        _project_mounted = false;
-        _read_only = false;
+        _impl->_storage.UnmountProject(fallback_cache_root);
+        _impl->_editor.InvalidatePersistedIndex(EAssetDomain::kProject);
+        _impl->_editor._deferred_sources.clear();
+        _impl->_editor._deferred_assets.clear();
+        _impl->_editor._new_deferred_assets.clear();
+        _impl->_editor._incomplete_batch_id.clear();
+        _impl->_editor._incomplete_batch_prefix = 0u;
+        _impl->_project_mounted = false;
+        _impl->_read_only = false;
     }
 
     void AssetSystem::Finalize()
     {
         RequireOwner();
-        if (!_project_mounted || _read_only)
+        if (!_impl->_project_mounted || _impl->_read_only)
             return;
         if (Application::Instance() == nullptr || !Application::Get().IsBatchMode())
         {
-            for (const auto &entry : _asset_registry.QueryResident())
+            for (const auto &entry : _impl->_asset_registry.QueryResident())
             {
-                const auto record = _database.Find(entry._guid);
+                const auto record = _impl->_database.Find(entry._guid);
                 if (record && record->_domain == EAssetDomain::kProject && !record->_sub_asset &&
-                    record->_type == Material::StaticType())
-                    _editor.Save(record->_guid);
+                    record->_type == Material::StaticType() && !_impl->_editor.IsDeferred(record->_guid))
+                    _impl->_editor.Save(record->_guid);
             }
-            _editor.SaveDatabase(EAssetDomain::kProject);
+            _impl->_editor.SaveDatabase(EAssetDomain::kProject);
         }
     }
 
     void AssetSystem::BeginShutdown()
     {
         RequireOwner();
-        _is_shutting_down = true;
-        _asset_registry.BeginResidencyShutdown();
-        _loader->BeginShutdown();
-        _pending_reload_requests.clear();
-        while (!_sync_tasks.empty())
-            _sync_tasks.pop();
+        _impl->_is_shutting_down = true;
+        _impl->_asset_registry.BeginResidencyShutdown();
+        _impl->_loader->BeginShutdown();
+        _impl->_pending_reload_requests.clear();
+        while (!_impl->_sync_tasks.empty())
+            _impl->_sync_tasks.pop();
     }
 
         void AssetSystem::Drain()
         {
-                _loader->Drain();
+                _impl->_loader->Drain();
         }
 
     void AssetSystem::ReleaseRuntimeResources()
@@ -514,43 +671,49 @@ namespace Ailu
         BeginShutdown();
         Drain();
         s_p_file_watch_service = nullptr;
-        _reload_listeners.clear();
-        _pending_reload_requests.clear();
-        _dirty_pins.clear();
-        _unused_since.clear();
-        _retired_versions.clear();
-        _asset_registry.Clear();
-        _database.Clear();
-        _editor._import_settings.clear();
-        while (!_pending_artifact_cleanup_guids.empty())
-            _pending_artifact_cleanup_guids.pop();
-        _storage.Clear();
+        _impl->_reload_listeners.clear();
+        _impl->_pending_reload_requests.clear();
+        _impl->_dirty_pins.clear();
+        _impl->_unused_since.clear();
+        _impl->_retired_versions.clear();
+        _impl->_asset_registry.Clear();
+        _impl->_database.Clear();
+        _impl->_editor._import_settings.clear();
+        _impl->_editor._persisted_indices.clear();
+        _impl->_editor._deferred_sources.clear();
+        _impl->_editor._deferred_assets.clear();
+        _impl->_editor._new_deferred_assets.clear();
+        _impl->_editor._incomplete_batch_id.clear();
+        _impl->_editor._incomplete_batch_prefix = 0u;
+        while (!_impl->_pending_artifact_cleanup_guids.empty())
+            _impl->_pending_artifact_cleanup_guids.pop();
+        _impl->_storage.Clear();
         s_fbx_source_import_cache.clear();
     }
 
         bool AssetSystem::HasMountedDomain(EAssetDomain domain) const
         {
-                return _storage.FindMount(domain) != nullptr;
+                return _impl->_storage.FindMount(domain) != nullptr;
         }
 
 	void AssetSystem::Tick(f32 delta_time)
 	{
-        if (!_database.IsOwnerThread())
+        if (!_impl->_database.IsOwnerThread())
         {
             throw std::logic_error("ResourceMgr::Tick requires the asset owner thread");
         }
-        if (_is_shutting_down)
+        if (_impl->_is_shutting_down)
         {
             return;
         }
-        const auto pending_sync_count = _sync_tasks.size();
-		const size_t pending_cleanup_count = _pending_artifact_cleanup_guids.size();
+        const auto pending_sync_count = _impl->_sync_tasks.size();
+		const size_t pending_cleanup_count = _impl->_pending_artifact_cleanup_guids.size();
 		for (size_t index = 0u; index < pending_cleanup_count; ++index)
 		{
-			const Guid asset_guid = _pending_artifact_cleanup_guids.front();
-			_pending_artifact_cleanup_guids.pop();
-			if (!_storage.Cache() || !_storage.Cache()->RemoveArtifacts(asset_guid))
-				_pending_artifact_cleanup_guids.push(asset_guid);
+			const Guid asset_guid = _impl->_pending_artifact_cleanup_guids.front();
+			_impl->_pending_artifact_cleanup_guids.pop();
+			if (!_impl->_storage.Cache() || !_impl->_storage.Cache()->RemoveArtifacts(asset_guid))
+				_impl->_pending_artifact_cleanup_guids.push(asset_guid);
 		}
                 // A save commonly emits several file notifications. Keep only the latest reason and
                 // wait for a quiet interval before invoking the loader; its ArtifactKey validation
@@ -558,7 +721,7 @@ namespace Ailu
                 Vector<std::pair<Guid, EAssetUpdateReason>> reload_requests;
                 {
                         const auto now = std::chrono::steady_clock::now();
-                        for (auto iter = _pending_reload_requests.begin(); iter != _pending_reload_requests.end();)
+                        for (auto iter = _impl->_pending_reload_requests.begin(); iter != _impl->_pending_reload_requests.end();)
                         {
                                 if (now - iter->second._last_dirty < std::chrono::milliseconds(150))
                                 {
@@ -566,30 +729,30 @@ namespace Ailu
                                         continue;
                                 }
                                 reload_requests.emplace_back(iter->first, iter->second._reason);
-                                iter = _pending_reload_requests.erase(iter);
+                                iter = _impl->_pending_reload_requests.erase(iter);
                         }
                 }
                 for (const auto &[guid, reason]: reload_requests)
                 {
-                        const auto record = _database.Find(guid);
-                        if (record && _asset_registry.FindHandle(record->_guid).Resolve())
-                            _loader->Request(guid, record->_type, {}, {}, true, false, reason, true);
+                        const auto record = _impl->_database.Find(guid);
+                        if (record && _impl->_asset_registry.FindHandle(record->_guid).Resolve())
+                            _impl->_loader->Request(guid, record->_type, {}, {}, true, false, reason, true);
                         else if (record)
                         {
-                            _loader->Invalidate(record->_guid);
-                            _asset_registry.MarkSourceChanged(_asset_registry.FindHandle(record->_guid));
+                            _impl->_loader->Invalidate(record->_guid);
+                            _impl->_asset_registry.MarkSourceChanged(_impl->_asset_registry.FindHandle(record->_guid));
                             CommitAssetDependencies(record->_guid, record->_dependencies, EAssetDependencyState::kUnknown);
-                            if (_storage.Cache())
-                                _storage.Cache()->RemoveArtifacts(record->_guid);
+                            if (_impl->_storage.Cache())
+                                _impl->_storage.Cache()->RemoveArtifacts(record->_guid);
                         }
                 }
-		for (size_t index = 0u; index < pending_sync_count && !_is_shutting_down && !_sync_tasks.empty(); ++index)
+		for (size_t index = 0u; index < pending_sync_count && !_impl->_is_shutting_down && !_impl->_sync_tasks.empty(); ++index)
 		{
-            auto task = std::move(_sync_tasks.front());
-			_sync_tasks.pop();
+            auto task = std::move(_impl->_sync_tasks.front());
+			_impl->_sync_tasks.pop();
             task();
 		}
-        _loader->Tick();
+        _impl->_loader->Tick();
         TrimResidency(false);
 	}
 
@@ -597,18 +760,18 @@ namespace Ailu
                                               Vector<AssetDependencyOrigin> origins)
     {
         RequireOwner();
-        auto record = _database.Find(guid);
+        auto record = _impl->_database.Find(guid);
         if (!record)
             return;
         record->_dependencies = std::move(dependencies);
         record->_dependency_origins = std::move(origins);
         record->_dependency_state = state;
         record->_dependency_error = std::move(error);
-        if (!_database.Validate(*record, true))
+        if (!_impl->_database.Validate(*record, true))
             return;
-        decltype(_database._records) next_records, previous_records;
-        decltype(_database._dependents) next_dependents, previous_dependents;
-        const auto &previous = _database._records.at(record->_guid);
+        decltype(_impl->_database._records) next_records, previous_records;
+        decltype(_impl->_database._dependents) next_dependents, previous_dependents;
+        const auto &previous = _impl->_database._records.at(record->_guid);
         std::set<Guid> keys;
         for (const auto &dependency : previous._dependencies)
             keys.insert(dependency._guid);
@@ -616,7 +779,7 @@ namespace Ailu
             keys.insert(dependency._guid);
         for (const auto &key : keys)
         {
-            if (const auto found = _database._dependents.find(key); found != _database._dependents.end())
+            if (const auto found = _impl->_database._dependents.find(key); found != _impl->_database._dependents.end())
                 next_dependents.emplace(key, found->second);
         }
         for (const auto &dependency : previous._dependencies)
@@ -628,30 +791,30 @@ namespace Ailu
         const Vector<AssetDependencyUpdate> updates{{record->_guid, record->_dependencies}};
         const auto restore = [&]()
         {
-            _database._records.erase(record->_guid);
-            _database._records.insert(previous_records.extract(record->_guid));
+            _impl->_database._records.erase(record->_guid);
+            _impl->_database._records.insert(previous_records.extract(record->_guid));
             for (const auto &key : keys)
             {
-                _database._dependents.erase(key);
+                _impl->_database._dependents.erase(key);
                 auto node = previous_dependents.extract(key);
                 if (!node.empty())
-                    _database._dependents.insert(std::move(node));
+                    _impl->_database._dependents.insert(std::move(node));
             }
         };
-        previous_records.insert(_database._records.extract(record->_guid));
-        _database._records.insert(next_records.extract(record->_guid));
+        previous_records.insert(_impl->_database._records.extract(record->_guid));
+        _impl->_database._records.insert(next_records.extract(record->_guid));
         for (const auto &key : keys)
         {
-            auto node = _database._dependents.extract(key);
+            auto node = _impl->_database._dependents.extract(key);
             if (!node.empty())
                 previous_dependents.insert(std::move(node));
             node = next_dependents.extract(key);
             if (!node.empty())
-                _database._dependents.insert(std::move(node));
+                _impl->_database._dependents.insert(std::move(node));
         }
         try
         {
-            const auto committed = _asset_registry.CommitMetadata({}, updates);
+            const auto committed = _impl->_asset_registry.CommitMetadata({}, updates);
             if (!committed._success)
                 restore();
         }
@@ -664,10 +827,10 @@ namespace Ailu
 
     AssetDependencyQuery AssetSystem::GetAssetDependencies(const Guid &guid)
     {
-        const auto record = _database.Find(guid);
+        const auto record = _impl->_database.Find(guid);
         if (!record)
             return {EAssetDependencyState::kError, {}, {}, "Asset GUID is not registered"};
-        const auto known = _database.GetDependencies(record->_guid);
+        const auto known = _impl->_database.GetDependencies(record->_guid);
         if (known._state != EAssetDependencyState::kUnknown || record->_sub_asset)
             return known;
         const Path path = GetResSysPath(record->_uri);
@@ -679,7 +842,7 @@ namespace Ailu
         if (!extracted._errors.empty())
         {
             CommitAssetDependencies(record->_guid, record->_dependencies, EAssetDependencyState::kError, extracted._errors.front());
-            return _database.GetDependencies(record->_guid);
+            return _impl->_database.GetDependencies(record->_guid);
         }
         // Metadata discovery never constructs payloads. Script source declarations remain authoritative after load/reload;
         // an unloaded Script query retains explicit build edges until source preparation has validated its declarations.
@@ -687,7 +850,7 @@ namespace Ailu
         Vector<AssetDependencyOrigin> origins;
         for (const auto &reference : extracted._references)
         {
-            const auto target = reference._guid.IsEmpty() ? _database.Find(reference._uri) : _database.Find(reference._guid);
+            const auto target = reference._guid.IsEmpty() ? _impl->_database.Find(reference._uri) : _impl->_database.Find(reference._guid);
             const auto identity = target ? target->_guid : reference._guid;
             if (identity.IsEmpty() && reference._uri.empty())
                 continue;
@@ -705,7 +868,7 @@ namespace Ailu
             dependencies.emplace_back(identity, type);
         CommitAssetDependencies(record->_guid, std::move(dependencies), record->_type == ScriptAsset::StaticType() ?
                                 EAssetDependencyState::kUnknown : EAssetDependencyState::kComplete, {}, std::move(origins));
-        return _database.GetDependencies(record->_guid);
+        return _impl->_database.GetDependencies(record->_guid);
     }
 
 
@@ -718,22 +881,22 @@ namespace Ailu
     bool AssetSystem::Reload(const Guid &guid, EAssetUpdateReason reason, bool force_reimport)
     {
         RequireOwner();
-        const auto record = _database.Find(guid);
-        if (!record || _is_shutting_down)
+        const auto record = _impl->_database.Find(guid);
+        if (!record || _impl->_is_shutting_down)
             return false;
-        if (_is_notifying)
+        if (_impl->_is_notifying)
         {
-            _sync_tasks.push([this, guid, reason, force_reimport]() { Reload(guid, reason, force_reimport); });
+            _impl->_sync_tasks.push([this, guid, reason, force_reimport]() { Reload(guid, reason, force_reimport); });
             return false;
         }
         if (Render::g_pGfxContext != nullptr && !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Reload asset"))
         {
-            _sync_tasks.push([this, guid, reason, force_reimport] { Reload(guid, reason, force_reimport); });
+            _impl->_sync_tasks.push([this, guid, reason, force_reimport] { Reload(guid, reason, force_reimport); });
             return false;
         }
-        const auto ticket = _loader->Request(guid, record->_type, {}, {}, true, force_reimport, reason);
-        const auto status = _loader->Wait(ticket);
-        _loader->Release(ticket);
+        const auto ticket = _impl->_loader->Request(guid, record->_type, {}, {}, true, force_reimport, reason);
+        const auto status = _impl->_loader->Wait(ticket);
+        _impl->_loader->Release(ticket);
         return status._state == EAssetRequestState::kReady;
     }
 
@@ -742,10 +905,10 @@ namespace Ailu
     void AssetSystem::MarkAssetForReload(const Guid &guid, EAssetUpdateReason reason)
     {
         RequireOwner();
-        const auto record = _database.Find(guid);
-        if (!record || _is_shutting_down)
+        const auto record = _impl->_database.Find(guid);
+        if (!record || _impl->_is_shutting_down)
             return;
-        auto &pending = _pending_reload_requests[record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid];
+        auto &pending = _impl->_pending_reload_requests[record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid];
         pending._reason = reason;
         pending._last_dirty = std::chrono::steady_clock::now();
     }
@@ -771,7 +934,7 @@ namespace Ailu
 
     bool AssetSystem::GetRuntimeCookedPayload(const Guid &guid, RuntimeCookedPayload &out_payload) const
     {
-        return _storage.FindCookedPayload(guid, out_payload);
+        return _impl->_storage.FindCookedPayload(guid, out_payload);
     }
 
     Ref<Shader> AssetSystem::LoadExternalShader(const Path &asset_path)
@@ -966,6 +1129,8 @@ namespace Ailu
 
     Ref<Texture2D> AssetSystem::LoadExternalTexture(const Path &asset_path, const ImportSetting &settings)
     {
+        CpuDiagnosticScope diagnostic_scope("texture.load_external");
+        PROFILE_BLOCK_CPU("texture.load_external");
         const auto *texture_settings = dynamic_cast<const TextureImportSetting *>(&settings);
         if (texture_settings == nullptr)
         {
@@ -984,30 +1149,60 @@ namespace Ailu
         if (texture == nullptr) return nullptr;
         texture->Name(PathUtils::GetFileName(PathUtils::ToUtf8(asset_path)));
         texture->SetSamplerDesc(texture_settings->_sampler_desc);
-        texture->Apply();
+        {
+            CpuDiagnosticScope upload_scope("texture.apply_submit", artifact._pixel_data.size());
+            PROFILE_BLOCK_CPU("texture.apply_submit");
+            texture->Apply();
+        }
         LOG_INFO("[StartupTiming] ExternalTextureLoad path={} ms={}", PathUtils::ToUtf8(asset_path),
                  texture_load_timer.GetElapsedSinceLastLocalMark());
         return texture;
     }
+    ExternalTexturePrepareTicket AssetSystem::RequestExternalTexturePrepare(const Path &path, const TextureImportSetting &setting,
+                                                                            String expected_source_hash, u32 max_dimension)
+    {
+        RequireOwner();
+        return _impl->_loader->RequestExternalTexturePrepare(path, setting, std::move(expected_source_hash), max_dimension);
+    }
+    ExternalTexturePrepareStatus AssetSystem::QueryExternalTexturePrepare(ExternalTexturePrepareTicket ticket) const
+    {
+        RequireOwner();
+        return _impl->_loader->QueryExternalTexturePrepare(ticket);
+    }
+    void AssetSystem::CancelExternalTexturePrepare(ExternalTexturePrepareTicket ticket)
+    {
+        RequireOwner();
+        _impl->_loader->CancelExternalTexturePrepare(ticket);
+    }
+    void AssetSystem::ReleaseExternalTexturePrepare(ExternalTexturePrepareTicket ticket)
+    {
+        RequireOwner();
+        _impl->_loader->ReleaseExternalTexturePrepare(ticket);
+    }
+    ExternalTexturePrepareDiagnostics AssetSystem::ExternalTexturePreparationDiagnostics() const
+    {
+        RequireOwner();
+        return _impl->_loader->ExternalTexturePreparationDiagnostics();
+    }
     AssetLoadTicket AssetSystem::RequestLoad(const Guid &guid, const Type *type, AssetLoadOptions options, AssetLoader::Completion callback)
     {
         RequireOwner();
-        return _loader->Request(guid, type, options, std::move(callback));
+        return _impl->_loader->Request(guid, type, options, std::move(callback));
     }
     AssetLoadTicket AssetSystem::RequestLoad(const String &input, const Type *type, AssetLoadOptions options, AssetLoader::Completion callback)
     {
         RequireOwner();
         String error;
         const auto record = ResolveLoadRecord(input, type, error);
-        return record ? _loader->Request(record->_guid, type, options, std::move(callback)) : _loader->Reject({}, error, std::move(callback));
+        return record ? _impl->_loader->Request(record->_guid, type, options, std::move(callback)) : _impl->_loader->Reject({}, error, std::move(callback));
     }
     std::optional<AssetRecord> AssetSystem::ResolveLoadRecord(const String &input, const Type *type, String &error)
     {
         RequireOwner();
         const auto uri = NormalizeAssetPath(input);
-        if (const auto record = _database.Find(uri))
+        if (const auto record = _impl->_database.Find(uri))
             return record;
-        if (_is_notifying || _is_shutting_down || uri.empty() || !type)
+        if (_impl->_is_notifying || _impl->_is_shutting_down || uri.empty() || !type)
         {
             error = "Runtime asset discovery requires an owner stable point and a valid URI/type";
             return {};
@@ -1020,39 +1215,39 @@ namespace Ailu
             return {};
         }
         // Runtime discovery indexes existing documents without authoring writes, including readonly engine/editor/strict domains.
-        if (!IndexSubAssets(record, _storage.ResolvePath(uri), true))
+        if (!IndexSubAssets(record, _impl->_storage.ResolvePath(uri), true))
         {
             error = "Runtime asset metadata or child identities conflict with Catalog";
             return {};
         }
-        return _database.Find(record._guid);
+        return _impl->_database.Find(record._guid);
     }
     AssetLoadTicket AssetSystem::RequestReload(const Guid &guid, bool force_reimport, EAssetUpdateReason reason)
     {
         RequireOwner();
-        const auto record = _database.Find(guid);
-        if (record && _editor.EditState(record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid).IsDirty())
-            return _loader->Reject(guid, "Reload conflicts with unsaved asset edits");
-        return record ? _loader->Request(guid, record->_type, {}, {}, true, force_reimport, reason) : _loader->Reject(guid, "Asset is not registered");
+        const auto record = _impl->_database.Find(guid);
+        if (record && _impl->_editor.EditState(record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid).IsDirty())
+            return _impl->_loader->Reject(guid, "Reload conflicts with unsaved asset edits");
+        return record ? _impl->_loader->Request(guid, record->_type, {}, {}, true, force_reimport, reason) : _impl->_loader->Reject(guid, "Asset is not registered");
     }
-    AssetLoadStatus AssetSystem::QueryLoad(AssetLoadTicket ticket) const { RequireOwner(); return _loader->Query(ticket); }
-    void AssetSystem::CancelLoad(AssetLoadTicket ticket) { RequireOwner(); _loader->Cancel(ticket); }
+    AssetLoadStatus AssetSystem::QueryLoad(AssetLoadTicket ticket) const { RequireOwner(); return _impl->_loader->Query(ticket); }
+    void AssetSystem::CancelLoad(AssetLoadTicket ticket) { RequireOwner(); _impl->_loader->Cancel(ticket); }
     AssetLoadStatus AssetSystem::WaitLoad(AssetLoadTicket ticket)
     {
         RequireOwner();
-        return _loader->Wait(ticket);
+        return _impl->_loader->Wait(ticket);
     }
-    void AssetSystem::ReleaseLoad(AssetLoadTicket ticket) { RequireOwner(); _loader->Release(ticket); }
-    void AssetSystem::SetLoadBudget(AssetLoadBudget budget) { RequireOwner(); _loader->SetBudget(budget); }
-    AssetLoadDiagnostics AssetSystem::LoadDiagnostics() const { RequireOwner(); return _loader->Diagnostics(); }
+    void AssetSystem::ReleaseLoad(AssetLoadTicket ticket) { RequireOwner(); _impl->_loader->Release(ticket); }
+    void AssetSystem::SetLoadBudget(AssetLoadBudget budget) { RequireOwner(); _impl->_loader->SetBudget(budget); }
+    AssetLoadDiagnostics AssetSystem::LoadDiagnostics() const { RequireOwner(); return _impl->_loader->Diagnostics(); }
 
     Ref<Object> AssetSystem::Load(const String &input, const ImportSetting *setting, const Type *type)
     {
         RequireOwner();
-        if (_is_shutting_down)
+        if (_impl->_is_shutting_down)
             return nullptr;
         const auto uri = NormalizeAssetPath(input);
-        const auto record = _database.Find(uri);
+        const auto record = _impl->_database.Find(uri);
         if (!type || uri.empty())
             return nullptr;
         if (record && !IsTypeCompatible(type, record->_type))
@@ -1060,24 +1255,24 @@ namespace Ailu
         if (record && (!setting || !setting->_is_reimport))
             if (auto current = GetHandle<Object>(record->_guid).ResolveMutableSnapshot())
                 return current;
-        if (_is_notifying)
+        if (_impl->_is_notifying)
         {
-            _sync_tasks.push([this, uri, type]() { Load(uri, nullptr, type); });
+            _impl->_sync_tasks.push([this, uri, type]() { Load(uri, nullptr, type); });
             return nullptr;
         }
         const bool replaces_current = record &&
-            _asset_registry.FindHandle(record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid).Resolve() != nullptr;
+            _impl->_asset_registry.FindHandle(record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid).Resolve() != nullptr;
         if (replaces_current && Render::g_pGfxContext != nullptr &&
             !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Synchronous asset replacement"))
             throw std::logic_error("Synchronous asset replacement requires a sealed render boundary; use RequestReload and retain its ticket");
         AssetLoadOptions options;
         if (const auto *shader_setting = dynamic_cast<const ShaderImportSetting *>(setting))
             options._defer_shader_compile = shader_setting->_defer_compile;
-        const bool explicit_retry = record && _asset_registry.FindHandle(record->_guid).ReadState()._state == EAssetLoadState::kFailed;
+        const bool explicit_retry = record && _impl->_asset_registry.FindHandle(record->_guid).ReadState()._state == EAssetLoadState::kFailed;
         const auto ticket = setting && setting->_is_reimport && record ? RequestReload(record->_guid, true) :
                             explicit_retry ? RequestReload(record->_guid, false, EAssetUpdateReason::kInitialLoad) : RequestLoad(uri, type, options);
-        const auto status = _loader->Wait(ticket);
-        _loader->Release(ticket);
+        const auto status = _impl->_loader->Wait(ticket);
+        _impl->_loader->Release(ticket);
         if (status._state != EAssetRequestState::kReady)
             LOG_ERROR("Asset load failed: {}: {}", uri, status._error);
         return status._object;
@@ -1085,22 +1280,22 @@ namespace Ailu
     Ref<Object> AssetSystem::LoadSubAsset(const Guid &guid, const Type *type)
     {
         RequireOwner();
-        const auto record = _database.Find(guid);
+        const auto record = _impl->_database.Find(guid);
         if (!record || !record->_sub_asset || !IsTypeCompatible(type, record->_type))
             return nullptr;
         if (auto current = GetHandle<Object>(record->_guid).ResolveMutableSnapshot())
             return current;
-        if (_is_notifying)
+        if (_impl->_is_notifying)
         {
-            _sync_tasks.push([this, guid, type]() { LoadSubAsset(guid, type); });
+            _impl->_sync_tasks.push([this, guid, type]() { LoadSubAsset(guid, type); });
             return nullptr;
         }
-        if (_asset_registry.FindHandle(record->_sub_asset->_owner_guid).Resolve() != nullptr && Render::g_pGfxContext != nullptr &&
+        if (_impl->_asset_registry.FindHandle(record->_sub_asset->_owner_guid).Resolve() != nullptr && Render::g_pGfxContext != nullptr &&
             !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Synchronous subasset replacement"))
             throw std::logic_error("Synchronous subasset replacement requires a sealed render boundary; use RequestLoad and retain its ticket");
         const auto ticket = RequestLoad(guid, type);
-        const auto status = _loader->Wait(ticket);
-        _loader->Release(ticket);
+        const auto status = _impl->_loader->Wait(ticket);
+        _impl->_loader->Release(ticket);
         return status._object;
     }
 
@@ -1113,14 +1308,14 @@ namespace Ailu
 
     Guid AssetSystem::GetAssetGuid(Object *object) const
     {
-        return object ? _asset_registry.FindCurrent(object->ID())._guid : Guid::EmptyGuid();
+        return object ? _impl->_asset_registry.FindCurrent(object->ID())._guid : Guid::EmptyGuid();
     }
 
     String AssetSystem::GuidToAssetPath(const Guid &guid) const
     {
-        auto record = _database.Find(guid);
+        auto record = _impl->_database.Find(guid);
         if (record && record->_sub_asset)
-            record = _database.Find(record->_sub_asset->_owner_guid);
+            record = _impl->_database.Find(record->_sub_asset->_owner_guid);
         return record ? record->_uri : String{};
     }
 
@@ -1128,14 +1323,21 @@ namespace Ailu
 
 
 
-	void AssetSystem::LoadAssetDB(const AssetMount& domain)
+	bool AssetSystem::LoadAssetDB(const AssetMount& domain)
 	{
+		String recovery_error;
+		if (!_impl->_editor.RecoverPendingBatch(domain._domain, recovery_error))
+		{
+			LOG_ERROR("Asset batch recovery failed before index loading: {}", recovery_error);
+			return false;
+		}
+		_impl->_editor.BeginPersistedIndexLoad(domain);
 		JsonArchive ar;
 		ar.Load(domain._database_path);
 		if (!ar.IsLoaded())
 		{
 			LOG_ERROR("Load asset_db with path: {} failed!", PathUtils::ToUtf8(domain._database_path));
-			return;
+			return true; // A missing ordinary index retains the existing empty-domain startup behavior.
 		}
 
 		// Navigate into the "assets" array
@@ -1170,17 +1372,24 @@ namespace Ailu
             record._name = PathUtils::GetFileName(asset_path);
             record._type = FindAssetType(type_name);
             record._domain = domain._domain;
-            const auto result = _database.Register(record);
+            const auto result = _impl->_database.Register(record);
             if (!result)
             {
                 LOG_ERROR("LoadAssetDB: {}: {} uri={}", result._code, result._message, asset_path);
+                _impl->_editor.InvalidatePersistedIndex(domain._domain);
                 continue;
             }
-            _asset_registry.GetOrCreateHandle<Object>(record._guid);
-            IndexSubAssets(record, GetResSysPath(record._uri));
+            _impl->_asset_registry.GetOrCreateHandle<Object>(record._guid);
+            const Path document_path = GetResSysPath(record._uri);
+            const auto document_before = AssetEditor::FingerprintFile(document_path);
+            bool document_identity_verified = false;
+            IndexSubAssets(record, document_path, false, &document_identity_verified);
+            _impl->_editor.RememberLoadedIndexEntry(record, document_before, document_identity_verified);
 		}
 		ar.EndArray();
 		ar.EndObject();
+		_impl->_editor.FinishPersistedIndexLoad(domain._domain);
+		return true;
 	}
 
 
@@ -1206,7 +1415,7 @@ namespace Ailu
 		manifest_setup_timer.MarkLocal();
         if (!manifest._pso_recipe_warning.empty())
             LOG_WARNING("Optional packaged PSO Recipe ignored: {}", manifest._pso_recipe_warning);
-        if (!_cpu_only && manifest._has_pso_recipe)
+        if (!_impl->_cpu_only && manifest._has_pso_recipe)
             Render::GraphicsPipelineStateMgr::Get().LoadPackageRecipes(
                 Build::PackageManifestReader::ResolveDataPath(data_root, manifest._pso_recipe._file._path));
 		Render::ShaderArtifactCache::Get().ConfigurePackage(manifest, data_root);
@@ -1214,7 +1423,7 @@ namespace Ailu
 				 manifest_setup_timer.GetElapsedSinceLastLocalMark());
 		TimeMgr manifest_records_timer;
 		manifest_records_timer.MarkLocal();
-		_storage.ClearCookedPayloads();
+		_impl->_storage.ClearCookedPayloads();
 		for (const auto &record : manifest._assets)
 		{
             AssetRecord metadata;
@@ -1226,10 +1435,10 @@ namespace Ailu
             metadata._name = PathUtils::GetFileName(metadata._uri);
             metadata._type = FindAssetType(record._type);
             metadata._domain = record._domain;
-            const auto registered = _database.Register(metadata);
+            const auto registered = _impl->_database.Register(metadata);
             if (!registered)
                 throw std::runtime_error("RUNTIME_MANIFEST_IDENTITY_CONFLICT: " + registered._message);
-            _asset_registry.GetOrCreateHandle<Object>(record._guid);
+            _impl->_asset_registry.GetOrCreateHandle<Object>(record._guid);
 			if (record._has_artifact_key)
 			{
 				const auto cooked_file = std::find_if(record._files.begin(), record._files.end(),
@@ -1246,14 +1455,14 @@ namespace Ailu
 					    : record._format == "cooked-mesh-v1" ? EAssetArtifactType::kMesh
 					                                          : EAssetArtifactType::kAnimationClip;
 					if (!payload._path.empty())
-						_storage.SetCookedPayload(record._guid, std::move(payload));
+						_impl->_storage.SetCookedPayload(record._guid, std::move(payload));
 				}
 			}
             IndexSubAssets(metadata, GetResSysPath(metadata._uri));
 		}
         for (const auto &child : manifest._sub_assets)
         {
-            const auto record = _database.Find(child._guid);
+            const auto record = _impl->_database.Find(child._guid);
             if (!record || !record->_sub_asset || record->_sub_asset->_owner_guid != child._owner_guid)
             {
                 throw std::runtime_error("RUNTIME_MANIFEST_SUB_ASSET_MISSING: " + child._guid.ToString());
@@ -1325,7 +1534,7 @@ namespace Ailu
         Guid standard_shader_guid;
         if (!extracted._sub_assets.empty())
         {
-            const auto shader_record = _database.Find("engine://Shaders/hlsl/defered_standard_lit.alasset");
+            const auto shader_record = _impl->_database.Find("engine://Shaders/hlsl/defered_standard_lit.alasset");
             if (shader_record)
             {
                 standard_shader_guid = shader_record->_guid;
@@ -1364,7 +1573,7 @@ namespace Ailu
                 if (texture_source.empty())
                     continue;
                 Ref<Texture2D> texture;
-                if (const auto record = _database.Find(texture_source); record && record->_type == Texture2D::StaticType())
+                if (const auto record = _impl->_database.Find(texture_source); record && record->_type == Texture2D::StaticType())
                 {
                     texture = resolve_dependency.template operator()<Texture2D>(record->_guid);
                     if (!texture)
@@ -1397,11 +1606,13 @@ namespace Ailu
         return candidates;
     }
 
-    bool AssetSystem::IndexSubAssets(const AssetRecord &owner, const Path &system_path, bool register_owner)
+    bool AssetSystem::IndexSubAssets(const AssetRecord &owner, const Path &system_path, bool register_owner, bool *document_identity_verified)
     {
+        if (document_identity_verified)
+            *document_identity_verified = false;
         RequireOwner();
-        const auto registered_owner = _database.Find(owner._guid);
-        if (_is_committing || _is_notifying || _is_shutting_down ||
+        const auto registered_owner = _impl->_database.Find(owner._guid);
+        if (_impl->_is_committing || _impl->_is_notifying || _impl->_is_shutting_down ||
             (registered_owner && (registered_owner->_guid != owner._guid || registered_owner->_sub_asset ||
                 registered_owner->_type != owner._type || registered_owner->_uri != owner._uri || registered_owner->_domain != owner._domain)))
             return false;
@@ -1409,7 +1620,7 @@ namespace Ailu
         if (adding_owner)
         {
             auto validated_owner = owner;
-            if (!register_owner || !_database.Validate(validated_owner, false) || validated_owner._sub_asset ||
+            if (!register_owner || !_impl->_database.Validate(validated_owner, false) || validated_owner._sub_asset ||
                 validated_owner._uri != owner._uri || !IsDocumentGuid(owner._guid.ToString()))
                 return false;
         }
@@ -1420,6 +1631,8 @@ namespace Ailu
             if (!LoadAssetDocument(system_path, document) || Guid(document._header._guid) != owner._guid ||
                 FindAssetType(document._header._asset_type) != owner._type)
                 return false;
+            if (document_identity_verified)
+                *document_identity_verified = document._header._format_version == kSerializedAssetDocumentVersion;
             extracted = ExtractSpriteAtlasSubAssets(owner._guid, document);
         }
         else if (IsTypeCompatible(Mesh::StaticType(), owner._type))
@@ -1428,6 +1641,8 @@ namespace Ailu
             if (!LoadAssetDocument(system_path, document) || Guid(document._header._guid) != owner._guid ||
                 FindAssetType(document._header._asset_type) != owner._type)
                 return false;
+            if (document_identity_verified)
+                *document_identity_verified = document._header._format_version == kSerializedAssetDocumentVersion;
             if (document._material_identity_version > 1u)
                 return false;
             extracted = ExtractMeshSubAssets(owner._guid, document);
@@ -1443,13 +1658,13 @@ namespace Ailu
 
         // Stage only this owner's metadata and records with dependencies on newly introduced aliases.
         // No payload is created, replaced, or published while indexing documents.
-        decltype(_database._records) next_records, old_records;
-        decltype(_database._edit_states) next_edits, old_edits;
-        decltype(_database._uri_to_guid) next_uris, old_uris;
-        decltype(_database._children) next_children, old_children;
-        decltype(_database._aliases) next_aliases, old_aliases;
-        decltype(_database._aliases_by_child) next_alias_children, old_alias_children;
-        decltype(_database._dependents) next_dependents, old_dependents;
+        decltype(_impl->_database._records) next_records, old_records;
+        decltype(_impl->_database._edit_states) next_edits, old_edits;
+        decltype(_impl->_database._uri_to_guid) next_uris, old_uris;
+        decltype(_impl->_database._children) next_children, old_children;
+        decltype(_impl->_database._aliases) next_aliases, old_aliases;
+        decltype(_impl->_database._aliases_by_child) next_alias_children, old_alias_children;
+        decltype(_impl->_database._dependents) next_dependents, old_dependents;
         std::set<Guid> incoming, record_keys, child_keys, alias_keys, dependent_keys;
         const std::set<Guid> owner_keys{owner._guid};
         const std::set<String> uri_keys = adding_owner ? std::set<String>{owner._uri} : std::set<String>{};
@@ -1483,13 +1698,13 @@ namespace Ailu
         };
         auto rollback = [&]()
         {
-            restore_nodes(_database._records, old_records, record_keys);
-            restore_nodes(_database._edit_states, old_edits, record_keys);
-            restore_nodes(_database._uri_to_guid, old_uris, uri_keys);
-            restore_nodes(_database._children, old_children, owner_keys);
-            restore_nodes(_database._aliases, old_aliases, alias_keys);
-            restore_nodes(_database._aliases_by_child, old_alias_children, child_keys);
-            restore_nodes(_database._dependents, old_dependents, dependent_keys);
+            restore_nodes(_impl->_database._records, old_records, record_keys);
+            restore_nodes(_impl->_database._edit_states, old_edits, record_keys);
+            restore_nodes(_impl->_database._uri_to_guid, old_uris, uri_keys);
+            restore_nodes(_impl->_database._children, old_children, owner_keys);
+            restore_nodes(_impl->_database._aliases, old_aliases, alias_keys);
+            restore_nodes(_impl->_database._aliases_by_child, old_alias_children, child_keys);
+            restore_nodes(_impl->_database._dependents, old_dependents, dependent_keys);
         };
         try
         {
@@ -1500,14 +1715,14 @@ namespace Ailu
                 record_keys.insert(owner._guid);
                 identities.push_back(owner._guid);
             }
-            const auto previous_children = _database.Children(owner._guid);
+            const auto previous_children = _impl->_database.Children(owner._guid);
             std::map<String, Guid> previous_locators;
             for (const auto &guid : previous_children)
             {
                 record_keys.insert(guid);
                 child_keys.insert(guid);
-                previous_locators.emplace(_database._records.at(guid)._sub_asset->_local_id, guid);
-                if (const auto aliases = _database._aliases_by_child.find(guid); aliases != _database._aliases_by_child.end())
+                previous_locators.emplace(_impl->_database._records.at(guid)._sub_asset->_local_id, guid);
+                if (const auto aliases = _impl->_database._aliases_by_child.find(guid); aliases != _impl->_database._aliases_by_child.end())
                     alias_keys.insert(aliases->second.begin(), aliases->second.end());
             }
             for (const auto &child : extracted._sub_assets)
@@ -1521,15 +1736,15 @@ namespace Ailu
                 record._dependencies = {{owner._guid, EAssetDependencyType::kRuntime}};
                 record._dependency_state = EAssetDependencyState::kComplete;
                 WString validated;
-                const auto previous = _database._records.find(record._guid);
+                const auto previous = _impl->_database._records.find(record._guid);
                 const auto previous_locator = previous_locators.find(child._local_id);
                 const bool correct_type = owner._type == SpriteAtlas::StaticType() ? record._type == Sprite::StaticType() :
                     record._type == Material::StaticType();
                 if (record._guid.IsEmpty() || record._guid == owner._guid || !correct_type || child._local_id.empty() ||
                     child._local_id.find('\0') != String::npos || !Utf8ToWide(child._local_id, validated) ||
-                    _database._aliases.contains(record._guid) || !incoming.insert(record._guid).second || !local_ids.insert(child._local_id).second ||
+                    _impl->_database._aliases.contains(record._guid) || !incoming.insert(record._guid).second || !local_ids.insert(child._local_id).second ||
                     (previous_locator != previous_locators.end() && previous_locator->second != record._guid) ||
-                    (previous != _database._records.end() && (!previous->second._sub_asset || previous->second._type != record._type ||
+                    (previous != _impl->_database._records.end() && (!previous->second._sub_asset || previous->second._type != record._type ||
                         previous->second._sub_asset->_owner_guid != owner._guid || previous->second._sub_asset->_local_id != child._local_id)))
                     return false;
                 const auto register_identity = [&](const Guid &identity)
@@ -1539,10 +1754,10 @@ namespace Ailu
                     const auto [found, inserted] = identity_owners.emplace(identity, record._guid);
                     if (!inserted && found->second != record._guid)
                         return false;
-                    if (identity != record._guid && _database._records.contains(identity))
+                    if (identity != record._guid && _impl->_database._records.contains(identity))
                         return false;
-                    const auto existing = _database._aliases.find(identity);
-                    return existing == _database._aliases.end() || existing->second == record._guid;
+                    const auto existing = _impl->_database._aliases.find(identity);
+                    return existing == _impl->_database._aliases.end() || existing->second == record._guid;
                 };
                 if (!register_identity(record._guid))
                     return false;
@@ -1554,7 +1769,7 @@ namespace Ailu
                         continue;
                     desired_aliases.emplace(alias, child._guid);
                     alias_keys.insert(alias);
-                    if (const auto affected = _database._dependents.find(alias); affected != _database._dependents.end())
+                    if (const auto affected = _impl->_database._dependents.find(alias); affected != _impl->_database._dependents.end())
                         for (const auto &[guid, dependency_type] : affected->second)
                             record_keys.insert(guid);
                 }
@@ -1569,11 +1784,11 @@ namespace Ailu
             for (const auto &guid : record_keys)
             {
                 if (!child_keys.contains(guid) && !next_records.contains(guid))
-                    next_records.emplace(guid, _database._records.at(guid));
+                    next_records.emplace(guid, _impl->_database._records.at(guid));
                 if (next_records.contains(guid))
                 {
-                    const auto previous = _database._edit_states.find(guid);
-                    next_edits.emplace(guid, previous == _database._edit_states.end() ? AssetEditState{} : previous->second);
+                    const auto previous = _impl->_database._edit_states.find(guid);
+                    next_edits.emplace(guid, previous == _impl->_database._edit_states.end() ? AssetEditState{} : previous->second);
                 }
             }
             for (auto &[guid, metadata] : next_records)
@@ -1587,7 +1802,7 @@ namespace Ailu
                     if (dependency._guid.IsEmpty())
                         continue;
                     const auto alias = desired_aliases.find(dependency._guid);
-                    Guid canonical = alias == desired_aliases.end() ? _database.CanonicalGuid(dependency._guid) : alias->second;
+                    Guid canonical = alias == desired_aliases.end() ? _impl->_database.CanonicalGuid(dependency._guid) : alias->second;
                     if (canonical.IsEmpty())
                         canonical = dependency._guid;
                     const auto [found, inserted] = normalized.emplace(canonical, dependency._type);
@@ -1605,16 +1820,16 @@ namespace Ailu
             }
             for (const auto &guid : record_keys)
             {
-                if (const auto previous = _database._records.find(guid); previous != _database._records.end())
+                if (const auto previous = _impl->_database._records.find(guid); previous != _impl->_database._records.end())
                     for (const auto &dependency : previous->second._dependencies)
                         dependent_keys.insert(dependency._guid);
             }
             for (const auto &guid : dependent_keys)
-                if (const auto previous = _database._dependents.find(guid); previous != _database._dependents.end())
+                if (const auto previous = _impl->_database._dependents.find(guid); previous != _impl->_database._dependents.end())
                     next_dependents.emplace(guid, previous->second);
             for (const auto &guid : record_keys)
             {
-                if (const auto previous = _database._records.find(guid); previous != _database._records.end())
+                if (const auto previous = _impl->_database._records.find(guid); previous != _impl->_database._records.end())
                     for (const auto &dependency : previous->second._dependencies)
                         next_dependents[dependency._guid].erase(guid);
             }
@@ -1630,21 +1845,21 @@ namespace Ailu
                 next_alias_children[canonical].insert(alias);
             }
             // Node transfer is allocation-free; if Registry cannot install its metadata group, restore the exact original nodes.
-            _is_committing = true;
-            replace_nodes(_database._records, next_records, old_records, record_keys);
-            replace_nodes(_database._edit_states, next_edits, old_edits, record_keys);
-            replace_nodes(_database._uri_to_guid, next_uris, old_uris, uri_keys);
-            replace_nodes(_database._children, next_children, old_children, owner_keys);
-            replace_nodes(_database._aliases, next_aliases, old_aliases, alias_keys);
-            replace_nodes(_database._aliases_by_child, next_alias_children, old_alias_children, child_keys);
-            replace_nodes(_database._dependents, next_dependents, old_dependents, dependent_keys);
+            _impl->_is_committing = true;
+            replace_nodes(_impl->_database._records, next_records, old_records, record_keys);
+            replace_nodes(_impl->_database._edit_states, next_edits, old_edits, record_keys);
+            replace_nodes(_impl->_database._uri_to_guid, next_uris, old_uris, uri_keys);
+            replace_nodes(_impl->_database._children, next_children, old_children, owner_keys);
+            replace_nodes(_impl->_database._aliases, next_aliases, old_aliases, alias_keys);
+            replace_nodes(_impl->_database._aliases_by_child, next_alias_children, old_alias_children, child_keys);
+            replace_nodes(_impl->_database._dependents, next_dependents, old_dependents, dependent_keys);
             installed = true;
-            committed = _asset_registry.CommitMetadata(identities, dependency_updates, removed);
+            committed = _impl->_asset_registry.CommitMetadata(identities, dependency_updates, removed);
             if (!committed._success)
             {
                 rollback();
                 installed = false;
-                _is_committing = false;
+                _impl->_is_committing = false;
                 return false;
             }
         }
@@ -1652,15 +1867,15 @@ namespace Ailu
         {
             if (installed)
                 rollback();
-            _is_committing = false;
+            _impl->_is_committing = false;
             throw;
         }
         for (const auto &guid : removed)
         {
-            _pending_reload_requests.erase(guid);
-            _editor._import_settings.erase(guid);
+            _impl->_pending_reload_requests.erase(guid);
+            _impl->_editor._import_settings.erase(guid);
         }
-        _is_committing = false;
+        _impl->_is_committing = false;
         return true;
     }
 
@@ -1681,25 +1896,25 @@ namespace Ailu
 
         void AssetSystem::SubmitTaskSync(ResourceTask task)
         {
-                if (!_database.IsOwnerThread())
+                if (!_impl->_database.IsOwnerThread())
                 {
                     throw std::logic_error("ResourceMgr Catalog task submission requires its owner thread");
                 }
-                if (_is_shutting_down)
+                if (_impl->_is_shutting_down)
                         return;
-                _sync_tasks.push([=]()
+                _impl->_sync_tasks.push([=]()
                                                  { task(); });
         }
 
         void AssetSystem::SubmitTaskSync(ResourceTask task, std::function<void(bool)> callback)
         {
-                if (!_database.IsOwnerThread())
+                if (!_impl->_database.IsOwnerThread())
                 {
                     throw std::logic_error("ResourceMgr Catalog task submission requires its owner thread");
                 }
-                if (_is_shutting_down)
+                if (_impl->_is_shutting_down)
                         return;
-                _sync_tasks.push([=]()
+                _impl->_sync_tasks.push([=]()
                                                  { callback(task()); });
         }
 
@@ -1707,8 +1922,8 @@ namespace Ailu
 
     IAssetHandler *AssetSystem::FindAssetHandler(const Type *type) const
     {
-        const auto it = _handlers.find(type);
-        return it == _handlers.end() ? nullptr : it->second.get();
+        const auto it = _impl->_handlers.find(type);
+        return it == _impl->_handlers.end() ? nullptr : it->second.get();
     }
 
     u64 AssetSystem::AddAssetReloadedListener(AssetReloadedCallback callback)
@@ -1716,15 +1931,15 @@ namespace Ailu
         RequireOwner();
         if (!callback)
             return 0u;
-        const auto id = ++_next_reload_listener_id;
-        _reload_listeners.emplace(id, std::move(callback));
+        const auto id = ++_impl->_next_reload_listener_id;
+        _impl->_reload_listeners.emplace(id, std::move(callback));
         return id;
     }
 
     void AssetSystem::RemoveAssetReloadedListener(u64 id)
     {
         RequireOwner();
-        _reload_listeners.erase(id);
+        _impl->_reload_listeners.erase(id);
     }
 
 
@@ -1739,14 +1954,14 @@ namespace Ailu
             "No disk reads, serialization, compilation or GPU waits are performed.";
         RequireOwner();
         Vector<Ref<Object>> snapshot_objects;
-        out_stats._asset_count = _database.Size();
-        for (const auto &record : _database.Query())
+        out_stats._asset_count = _impl->_database.Size();
+        for (const auto &record : _impl->_database.Query())
         {
             if (record._sub_asset)
                 ++out_stats._sub_asset_count;
         }
-        out_stats._runtime_cooked_payload_count = _storage.CookedPayloadCount();
-        for (const auto &entry : _asset_registry.QueryResident())
+        out_stats._runtime_cooked_payload_count = _impl->_storage.CookedPayloadCount();
+        for (const auto &entry : _impl->_asset_registry.QueryResident())
         {
             if (auto object = entry._handle.ResolveMutableSnapshot())
                 snapshot_objects.push_back(std::move(object));
@@ -1812,7 +2027,7 @@ namespace Ailu
     {
         RequireOwner();
         AssetDocumentHeader header;
-        if (!LoadAssetDocumentHeader(_storage.ResolvePath(uri), header) ||
+        if (!LoadAssetDocumentHeader(_impl->_storage.ResolvePath(uri), header) ||
             header._format_version != kSerializedAssetDocumentVersion || !IsDocumentGuid(header._guid))
         {
             error = "Invalid asset document header";
@@ -1826,7 +2041,7 @@ namespace Ailu
         record._dependencies = header._dependencies;
         for (const auto &dependency : header._dependencies)
             record._dependency_origins.push_back({dependency._guid, {}, dependency._type, "Header.Dependencies"});
-        std::ifstream input(_storage.ResolvePath(uri), std::ios::binary);
+        std::ifstream input(_impl->_storage.ResolvePath(uri), std::ios::binary);
         if (input)
         {
             String document((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
@@ -1837,7 +2052,7 @@ namespace Ailu
                 origins.reserve(references._references.size());
                 for (const auto &reference : references._references)
                 {
-                    const auto target = reference._guid.IsEmpty() ? _database.Find(reference._uri) : _database.Find(reference._guid);
+                    const auto target = reference._guid.IsEmpty() ? _impl->_database.Find(reference._uri) : _impl->_database.Find(reference._guid);
                     const Guid identity = target ? target->_guid : reference._guid;
                     if (identity.IsEmpty() && reference._uri.empty())
                         continue;
@@ -1847,8 +2062,8 @@ namespace Ailu
                     record._dependency_origins = std::move(origins);
             }
         }
-        const auto by_guid = _database.Find(record._guid);
-        const auto by_uri = _database.Find(uri);
+        const auto by_guid = _impl->_database.Find(record._guid);
+        const auto by_uri = _impl->_database.Find(uri);
         if (record._guid.IsEmpty() || !record._type || !FindAssetHandler(record._type) ||
             (by_guid && (by_guid->_uri != uri || by_guid->_type != record._type || by_guid->_guid != record._guid)) ||
             (by_uri && (by_uri->_guid != record._guid || by_uri->_type != record._type)))
@@ -1861,7 +2076,7 @@ namespace Ailu
 
     void AssetSystem::RequireOwner() const
     {
-        if (!_database.IsOwnerThread())
+        if (!_impl->_database.IsOwnerThread())
             throw std::logic_error("Asset operation requires its owner thread");
     }
 
@@ -1885,10 +2100,10 @@ namespace Ailu
         RequireOwner();
         if (guids.empty())
             return;
-        if (_is_notifying)
+        if (_impl->_is_notifying)
         {
             Vector<Guid> deferred(guids.begin(), guids.end());
-            _sync_tasks.push([this, deferred = std::move(deferred), invalidate_pins]() { UnregisterBatch(deferred, invalidate_pins); });
+            _impl->_sync_tasks.push([this, deferred = std::move(deferred), invalidate_pins]() { UnregisterBatch(deferred, invalidate_pins); });
             return;
         }
         Vector<Guid> target_guids;
@@ -1900,19 +2115,19 @@ namespace Ailu
         std::set<Guid> seen_targets;
         for (const Guid &guid : guids)
         {
-            const auto record = _database.Find(guid);
+            const auto record = _impl->_database.Find(guid);
             if (!record)
                 continue;
             if (record->_guid != guid)
             {
-                _database.RemoveAlias(guid);
+                _impl->_database.RemoveAlias(guid);
                 continue;
             }
             if (!seen_targets.insert(record->_guid).second)
                 continue;
             const Guid owner_guid = record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid;
-            if (!invalidate_pins && !_unmounting_project && !_is_shutting_down &&
-                (_asset_registry.QueryResidency(_asset_registry.FindHandle(owner_guid))._pin_count != 0u || _editor.EditState(owner_guid).IsDirty()))
+            if (!invalidate_pins && !_impl->_unmounting_project && !_impl->_is_shutting_down &&
+                (_impl->_asset_registry.QueryResidency(_impl->_asset_registry.FindHandle(owner_guid))._pin_count != 0u || _impl->_editor.EditState(owner_guid).IsDirty()))
             {
                 LOG_WARNING("ASSET_UNREGISTER_BLOCKED asset={} reason=resident_pins", record->_uri);
                 continue;
@@ -1921,7 +2136,7 @@ namespace Ailu
             owner_guids.push_back(owner_guid);
             if (!record->_sub_asset)
             {
-                auto children = _database.Children(record->_guid);
+                auto children = _impl->_database.Children(record->_guid);
                 registry_guids.insert(registry_guids.end(), children.begin(), children.end());
             }
             registry_guids.push_back(record->_guid);
@@ -1930,29 +2145,35 @@ namespace Ailu
             return;
         if (Render::g_pGfxContext != nullptr && !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Unregister asset"))
         {
-            _sync_tasks.push([this, target_guids = std::move(target_guids), invalidate_pins]()
+            _impl->_sync_tasks.push([this, target_guids = std::move(target_guids), invalidate_pins]()
                              { UnregisterBatch(target_guids, invalidate_pins); });
             return;
         }
         for (const Guid &owner_guid : owner_guids)
         {
-            _loader->Invalidate(owner_guid);
-            _dirty_pins.erase(owner_guid);
-            _unused_since.erase(owner_guid);
+            _impl->_loader->Invalidate(owner_guid);
+            _impl->_dirty_pins.erase(owner_guid);
+            _impl->_unused_since.erase(owner_guid);
         }
         // All group handles become invalid under one read gate. Payload destruction follows Catalog cleanup outside that gate.
-        auto retired = _asset_registry.UnregisterGroup(registry_guids);
+        auto retired = _impl->_asset_registry.UnregisterGroup(registry_guids);
         for (const auto &removed : registry_guids)
         {
-            _pending_reload_requests.erase(removed);
-            _editor._import_settings.erase(removed);
+            _impl->_pending_reload_requests.erase(removed);
+            _impl->_editor._import_settings.erase(removed);
+            _impl->_editor._deferred_assets.erase(removed);
+            _impl->_editor._new_deferred_assets.erase(removed);
+            _impl->_editor._deferred_sources.erase(removed);
         }
         for (const Guid &target_guid : target_guids)
-            _database.Unregister(target_guid);
+            _impl->_database.Unregister(target_guid);
     }
 
     void AssetSystem::NotifyPublishedGroup(std::span<const AssetPublishedEvent> events)
     {
+        CpuDiagnosticScope diagnostic_scope("asset.notify_published");
+        PROFILE_BLOCK_CPU("asset.notify_published");
+        CpuDiagnosticCollector::Count("asset.published_events", events.size());
         RequireOwner();
         if (events.empty())
             return;
@@ -1960,14 +2181,14 @@ namespace Ailu
         {
             bool &_active;
             ~NotificationScope() { _active = false; }
-        } scope{_is_notifying};
-        _is_notifying = true;
+        } scope{_impl->_is_notifying};
+        _impl->_is_notifying = true;
         try
         {
-            const auto listeners = _reload_listeners;
+            const auto listeners = _impl->_reload_listeners;
             try
             {
-                _asset_registry.NotifyPublishedGroup(events);
+                _impl->_asset_registry.NotifyPublishedGroup(events);
             }
             catch (...)
             {
@@ -2005,18 +2226,20 @@ namespace Ailu
                                                        u64 requested_revision, u64 expected_snapshot_revision,
                                                        Vector<AssetPublishedEvent> *deferred_events)
     {
+        CpuDiagnosticScope diagnostic_scope("asset.commit_candidate");
+        PROFILE_BLOCK_CPU("asset.commit_candidate");
         RequireOwner();
-        if (_is_committing || _is_notifying || _is_shutting_down)
+        if (_impl->_is_committing || _impl->_is_notifying || _impl->_is_shutting_down)
             return AssetFailure("reentrant_commit", "Asset mutation must be queued until the current owner operation completes");
         if (!candidate || !IsDocumentGuid(record._guid.ToString()) || record._sub_asset || !record._type ||
             candidate._document_guid != record._guid || FindAssetType(candidate._document_type) != record._type ||
             candidate._object->GetType() != record._type)
             return AssetFailure("asset_candidate_invalid", "Candidate document identity and concrete type must match the owner record");
-        const auto previous_owner = _database.Find(record._guid);
+        const auto previous_owner = _impl->_database.Find(record._guid);
         if (previous_owner && (previous_owner->_guid != record._guid || previous_owner->_uri != record._uri ||
                                previous_owner->_type != record._type || previous_owner->_domain != record._domain || previous_owner->_sub_asset))
             return AssetFailure("asset_identity_conflict", "Publication cannot replace a different registered owner identity");
-        const auto handle = _asset_registry.FindHandle(record._guid);
+        const auto handle = _impl->_asset_registry.FindHandle(record._guid);
         const auto owner_state = handle.ReadState();
         if ((requested_revision && requested_revision != owner_state._requested_revision) ||
             (expected_snapshot_revision && expected_snapshot_revision != owner_state._revision))
@@ -2038,23 +2261,23 @@ namespace Ailu
         record._dependency_origins = candidate._dependency_origins;
         record._dependency_state = candidate._dependency_state;
         record._dependency_error.clear();
-        const auto owner_validation = _database.Validate(record, previous_owner.has_value());
+        const auto owner_validation = _impl->_database.Validate(record, previous_owner.has_value());
         if (!owner_validation)
             return AssetFailure(owner_validation._code.c_str(), owner_validation._message);
 
         // Prepare only this owner group and the external records whose alias dependencies change.
         // Node replacement below performs no allocation; original nodes remain available until Registry accepts the whole group.
-        decltype(_database._records) next_records, old_records;
-        decltype(_database._edit_states) next_edits, old_edits;
-        decltype(_database._uri_to_guid) next_uris, old_uris;
-        decltype(_database._children) next_children, old_children;
-        decltype(_database._aliases) next_aliases, old_aliases;
-        decltype(_database._aliases_by_child) next_alias_children, old_alias_children;
-        decltype(_database._dependents) next_dependents, old_dependents;
+        decltype(_impl->_database._records) next_records, old_records;
+        decltype(_impl->_database._edit_states) next_edits, old_edits;
+        decltype(_impl->_database._uri_to_guid) next_uris, old_uris;
+        decltype(_impl->_database._children) next_children, old_children;
+        decltype(_impl->_database._aliases) next_aliases, old_aliases;
+        decltype(_impl->_database._aliases_by_child) next_alias_children, old_alias_children;
+        decltype(_impl->_database._dependents) next_dependents, old_dependents;
         std::set<Guid> record_keys, child_keys, alias_keys, dependent_keys;
         std::set<String> uri_keys{record._uri};
         const std::set<Guid> owner_keys{record._guid};
-        decltype(_editor._import_settings) next_import_settings, old_import_settings;
+        decltype(_impl->_editor._import_settings) next_import_settings, old_import_settings;
         Vector<AssetCommitEntry> entries;
         Vector<AssetDependencyUpdate> dependency_updates;
         Vector<Guid> removed;
@@ -2087,25 +2310,25 @@ namespace Ailu
         };
         auto rollback = [&]()
         {
-            restore_nodes(_database._records, old_records, record_keys);
-            restore_nodes(_database._edit_states, old_edits, record_keys);
-            restore_nodes(_database._uri_to_guid, old_uris, uri_keys);
-            restore_nodes(_database._children, old_children, owner_keys);
-            restore_nodes(_database._aliases, old_aliases, alias_keys);
-            restore_nodes(_database._aliases_by_child, old_alias_children, child_keys);
-            restore_nodes(_database._dependents, old_dependents, dependent_keys);
+            restore_nodes(_impl->_database._records, old_records, record_keys);
+            restore_nodes(_impl->_database._edit_states, old_edits, record_keys);
+            restore_nodes(_impl->_database._uri_to_guid, old_uris, uri_keys);
+            restore_nodes(_impl->_database._children, old_children, owner_keys);
+            restore_nodes(_impl->_database._aliases, old_aliases, alias_keys);
+            restore_nodes(_impl->_database._aliases_by_child, old_alias_children, child_keys);
+            restore_nodes(_impl->_database._dependents, old_dependents, dependent_keys);
             if (candidate._import_setting)
-                restore_nodes(_editor._import_settings, old_import_settings, owner_keys);
+                restore_nodes(_impl->_editor._import_settings, old_import_settings, owner_keys);
         };
         try
         {
-            const auto previous_children = _database.Children(record._guid);
+            const auto previous_children = _impl->_database.Children(record._guid);
             record_keys.insert(record._guid);
             for (const auto &guid : previous_children)
             {
                 record_keys.insert(guid);
                 child_keys.insert(guid);
-                if (const auto aliases = _database._aliases_by_child.find(guid); aliases != _database._aliases_by_child.end())
+                if (const auto aliases = _impl->_database._aliases_by_child.find(guid); aliases != _impl->_database._aliases_by_child.end())
                     alias_keys.insert(aliases->second.begin(), aliases->second.end());
             }
             AssetDatabase validation;
@@ -2123,7 +2346,7 @@ namespace Ailu
                 if ((!atlas_child && !mesh_child) || (atlas_child && child._local_id != child._guid.ToString()) ||
                     (mesh_child && child._guid != Guid(std::format("{}:EmbeddedMaterial:{}", record._guid.ToString(), child._local_id))))
                     return AssetFailure("asset_child_identity_invalid", "Child type or stable local identity differs from its owner manifest");
-                const auto previous = _database.Find(child._guid);
+                const auto previous = _impl->_database.Find(child._guid);
                 if (previous && (previous->_guid != child._guid || !previous->_sub_asset || previous->_sub_asset->_owner_guid != record._guid ||
                     previous->_sub_asset->_local_id != child._local_id || previous->_type != child._object->GetType()))
                     return AssetFailure("asset_child_identity_conflict", "A child GUID already belongs to a different identity");
@@ -2146,14 +2369,14 @@ namespace Ailu
                     if (alias == child._guid)
                         continue;
                     if (alias.IsEmpty() || alias == record._guid || incoming_children.contains(alias) ||
-                        _database._records.contains(alias) || !desired_aliases.emplace(alias, child._guid).second)
+                        _impl->_database._records.contains(alias) || !desired_aliases.emplace(alias, child._guid).second)
                         return AssetFailure("asset_alias_conflict", "Alias identities must be unique and cannot replace a canonical asset");
-                    const auto previous_alias = _database._aliases.find(alias);
-                    if (previous_alias != _database._aliases.end() && previous_alias->second != child._guid)
+                    const auto previous_alias = _impl->_database._aliases.find(alias);
+                    if (previous_alias != _impl->_database._aliases.end() && previous_alias->second != child._guid)
                         return AssetFailure("asset_alias_conflict", "An alias already belongs to another canonical child");
                     alias_keys.insert(alias);
-                    const auto affected = _database._dependents.find(alias);
-                    if (affected != _database._dependents.end())
+                    const auto affected = _impl->_database._dependents.find(alias);
+                    if (affected != _impl->_database._dependents.end())
                     {
                         for (const auto &[dependent, dependency_type] : affected->second)
                             record_keys.insert(dependent);
@@ -2173,10 +2396,10 @@ namespace Ailu
             for (const auto &guid : record_keys)
             {
                 if (!next_records.contains(guid) && guid != record._guid && !child_keys.contains(guid))
-                    next_records.emplace(guid, _database._records.at(guid));
-                const auto state = _database._edit_states.find(guid);
+                    next_records.emplace(guid, _impl->_database._records.at(guid));
+                const auto state = _impl->_database._edit_states.find(guid);
                 if (next_records.contains(guid))
-                    next_edits.emplace(guid, state == _database._edit_states.end() ? AssetEditState{} : state->second);
+                    next_edits.emplace(guid, state == _impl->_database._edit_states.end() ? AssetEditState{} : state->second);
             }
             auto normalize_dependencies = [&](Vector<AssetDependency> &dependencies)
             {
@@ -2190,7 +2413,7 @@ namespace Ailu
                         continue;
                     const auto desired = desired_aliases.find(dependency._guid);
                     const Guid guid = desired != desired_aliases.end() ? desired->second :
-                        (alias_keys.contains(dependency._guid) ? dependency._guid : _database.ResolveAlias(dependency._guid));
+                        (alias_keys.contains(dependency._guid) ? dependency._guid : _impl->_database.ResolveAlias(dependency._guid));
                     const auto [found, inserted] = normalized.emplace(guid, dependency._type);
                     if (!inserted && found->second != dependency._type)
                         found->second = EAssetDependencyType::kBuildAndRuntime;
@@ -2207,7 +2430,7 @@ namespace Ailu
                 {
                     if (origin._guid.IsEmpty() && !origin._uri.empty())
                     {
-                        const auto target = _database.Find(origin._uri);
+                        const auto target = _impl->_database.Find(origin._uri);
                         if (target)
                             origin._guid = target->_guid;
                     }
@@ -2215,7 +2438,7 @@ namespace Ailu
                         continue;
                     const auto desired = desired_aliases.find(origin._guid);
                     origin._guid = desired != desired_aliases.end() ? desired->second :
-                        (alias_keys.contains(origin._guid) ? origin._guid : _database.ResolveAlias(origin._guid));
+                        (alias_keys.contains(origin._guid) ? origin._guid : _impl->_database.ResolveAlias(origin._guid));
                 }
             };
             for (auto &[guid, metadata] : next_records)
@@ -2228,8 +2451,8 @@ namespace Ailu
             }
             for (const auto &guid : record_keys)
             {
-                const auto previous = _database._records.find(guid);
-                if (previous != _database._records.end())
+                const auto previous = _impl->_database._records.find(guid);
+                if (previous != _impl->_database._records.end())
                 {
                     for (const auto &dependency : previous->second._dependencies)
                         dependent_keys.insert(dependency._guid);
@@ -2237,12 +2460,12 @@ namespace Ailu
             }
             for (const auto &guid : dependent_keys)
             {
-                if (const auto previous = _database._dependents.find(guid); previous != _database._dependents.end())
+                if (const auto previous = _impl->_database._dependents.find(guid); previous != _impl->_database._dependents.end())
                     next_dependents.emplace(guid, previous->second);
             }
             for (const auto &guid : record_keys)
             {
-                if (const auto previous = _database._records.find(guid); previous != _database._records.end())
+                if (const auto previous = _impl->_database._records.find(guid); previous != _impl->_database._records.end())
                 {
                     for (const auto &dependency : previous->second._dependencies)
                     {
@@ -2272,7 +2495,7 @@ namespace Ailu
                                requested_revision, next_records.at(record._guid)._dependencies});
             for (const auto &child : candidate._sub_assets)
             {
-                const auto child_handle = _asset_registry.FindHandle(child._guid);
+                const auto child_handle = _impl->_asset_registry.FindHandle(child._guid);
                 entries.push_back({child._guid, child._object, {}, child_handle._slot_generation, 0u,
                                    next_records.at(child._guid)._dependencies});
             }
@@ -2287,27 +2510,27 @@ namespace Ailu
                     next_import_settings.emplace(record._guid, *typed);
                 else
                     next_import_settings.emplace(record._guid, setting);
-                _editor._import_settings.reserve(_editor._import_settings.size() + 1u);
+                _impl->_editor._import_settings.reserve(_impl->_editor._import_settings.size() + 1u);
                 old_import_settings.reserve(1u);
             }
             // All allocations, semantic validation and rollback storage are ready before any Catalog node changes.
-            _is_committing = true;
-            replace_nodes(_database._records, next_records, old_records, record_keys);
-            replace_nodes(_database._edit_states, next_edits, old_edits, record_keys);
-            replace_nodes(_database._uri_to_guid, next_uris, old_uris, uri_keys);
-            replace_nodes(_database._children, next_children, old_children, owner_keys);
-            replace_nodes(_database._aliases, next_aliases, old_aliases, alias_keys);
-            replace_nodes(_database._aliases_by_child, next_alias_children, old_alias_children, child_keys);
-            replace_nodes(_database._dependents, next_dependents, old_dependents, dependent_keys);
+            _impl->_is_committing = true;
+            replace_nodes(_impl->_database._records, next_records, old_records, record_keys);
+            replace_nodes(_impl->_database._edit_states, next_edits, old_edits, record_keys);
+            replace_nodes(_impl->_database._uri_to_guid, next_uris, old_uris, uri_keys);
+            replace_nodes(_impl->_database._children, next_children, old_children, owner_keys);
+            replace_nodes(_impl->_database._aliases, next_aliases, old_aliases, alias_keys);
+            replace_nodes(_impl->_database._aliases_by_child, next_alias_children, old_alias_children, child_keys);
+            replace_nodes(_impl->_database._dependents, next_dependents, old_dependents, dependent_keys);
             if (candidate._import_setting)
-                replace_nodes(_editor._import_settings, next_import_settings, old_import_settings, owner_keys);
+                replace_nodes(_impl->_editor._import_settings, next_import_settings, old_import_settings, owner_keys);
             installed = true;
-            committed = _asset_registry.CommitGroup(record._guid, std::move(entries), removed, reason, dependency_updates);
+            committed = _impl->_asset_registry.CommitGroup(record._guid, std::move(entries), removed, reason, dependency_updates);
             if (!committed._success)
             {
                 rollback();
                 installed = false;
-                _is_committing = false;
+                _impl->_is_committing = false;
                 return AssetFailure(committed._code.c_str(), committed._message);
             }
         }
@@ -2315,17 +2538,17 @@ namespace Ailu
         {
             if (installed)
                 rollback();
-            _is_committing = false;
+            _impl->_is_committing = false;
             return AssetFailure("asset_commit_failed", error.what());
         }
         catch (...)
         {
             if (installed)
                 rollback();
-            _is_committing = false;
+            _impl->_is_committing = false;
             throw;
         }
-        _is_committing = false;
+        _impl->_is_committing = false;
         for (auto &target : residency_targets)
         {
             target._object->_asset_residency = std::move(target._residency);
@@ -2348,7 +2571,7 @@ namespace Ailu
                 return true;
             if (!visited.insert(node).second)
                 return false;
-            const auto current = _asset_registry.FindHandle(node).ResolveMutableSnapshot();
+            const auto current = _impl->_asset_registry.FindHandle(node).ResolveMutableSnapshot();
             if (!current)
                 return false;
             if (current->_asset_residency)
@@ -2359,7 +2582,7 @@ namespace Ailu
             {
                 const auto bound_reaches = [&](const Guid &guid)
                 {
-                    const auto record = _database.Find(guid);
+                    const auto record = _impl->_database.Find(guid);
                     return record && visit(record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid);
                 };
                 if (bound_reaches(material->ShaderGuid()))
@@ -2376,7 +2599,7 @@ namespace Ailu
     void AssetSystem::ValidateResidencyBinding(const Object &consumer, const Guid &dependency, const Object *exact) const
     {
         RequireOwner();
-        const auto record = dependency.IsEmpty() ? std::optional<AssetRecord>{} : _database.Find(dependency);
+        const auto record = dependency.IsEmpty() ? std::optional<AssetRecord>{} : _impl->_database.Find(dependency);
         if (!record && !exact)
             return;
         if (record)
@@ -2425,7 +2648,7 @@ namespace Ailu
             }
             return false;
         };
-        const auto current = record && !exact ? _asset_registry.FindHandle(record->_guid).ResolveMutableSnapshot() : Ref<Object>{};
+        const auto current = record && !exact ? _impl->_asset_registry.FindHandle(record->_guid).ResolveMutableSnapshot() : Ref<Object>{};
         if (reaches_consumer(exact ? exact : current.get()))
             throw std::logic_error("Required residency binding would create an exact-version or active group cycle");
     }
@@ -2433,23 +2656,23 @@ namespace Ailu
     AssetResidencyPin AssetSystem::PinAsset(const Guid &guid, EAssetPinReason reason)
     {
         RequireOwner();
-        if (_is_shutting_down)
+        if (_impl->_is_shutting_down)
             return {};
-        const auto record = _database.Find(guid);
+        const auto record = _impl->_database.Find(guid);
         if (!record)
             return {};
         const Guid owner = record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid;
-        _unused_since.erase(owner);
-        return _asset_registry.AcquirePin(_asset_registry.FindHandle(owner), reason);
+        _impl->_unused_since.erase(owner);
+        return _impl->_asset_registry.AcquirePin(_impl->_asset_registry.FindHandle(owner), reason);
     }
 
     AssetReferenceBinding AssetSystem::BindAssetReference(const Guid &guid, EAssetPinReason reason)
     {
         RequireOwner();
-        const auto record = _database.Find(guid);
-        if (!record || _is_shutting_down)
+        const auto record = _impl->_database.Find(guid);
+        if (!record || _impl->_is_shutting_down)
             return {};
-        return {record->_guid, _asset_registry.FindHandle(record->_guid), PinAsset(record->_guid, reason)};
+        return {record->_guid, _impl->_asset_registry.FindHandle(record->_guid), PinAsset(record->_guid, reason)};
     }
 
     Ref<AssetVersionResidency> AssetSystem::SpecializeVersionResidency(const Ref<Object> &object, const Ref<AssetVersionResidency> &residency)
@@ -2462,7 +2685,7 @@ namespace Ailu
         std::set<Guid> bound_owners;
         const auto add_owner = [&](const Guid &guid)
         {
-            const auto record = _database.Find(guid);
+            const auto record = _impl->_database.Find(guid);
             if (record)
                 bound_owners.insert(record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid);
         };
@@ -2499,24 +2722,24 @@ namespace Ailu
     void AssetSystem::RefreshDirtyResidency(const Guid &guid) noexcept
     {
         // Authoring transactions also install edit state directly; do not rely solely on Catalog's public mutation revision.
-        _observed_catalog_revision = UINT64_MAX;
+        _impl->_observed_catalog_revision = UINT64_MAX;
         try
         {
-            const auto record = _database.Find(guid);
+            const auto record = _impl->_database.Find(guid);
             if (!record)
                 return;
             const Guid owner = record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid;
-            if (!_is_shutting_down && _editor.EditState(owner).IsDirty() && _asset_registry.FindHandle(owner).Resolve())
+            if (!_impl->_is_shutting_down && _impl->_editor.EditState(owner).IsDirty() && _impl->_asset_registry.FindHandle(owner).Resolve())
             {
-                if (!_dirty_pins.contains(owner))
-                    _dirty_pins.emplace(owner, PinAsset(owner, EAssetPinReason::kEditorDirty));
+                if (!_impl->_dirty_pins.contains(owner))
+                    _impl->_dirty_pins.emplace(owner, PinAsset(owner, EAssetPinReason::kEditorDirty));
             }
             else
-                _dirty_pins.erase(owner);
+                _impl->_dirty_pins.erase(owner);
         }
         catch (...)
         {
-            ++_dirty_pin_failures; // Catalog IsDirty remains an unconditional eviction/reload/unregister safety guard.
+            ++_impl->_dirty_pin_failures; // Catalog IsDirty remains an unconditional eviction/reload/unregister safety guard.
         }
     }
 
@@ -2544,13 +2767,13 @@ namespace Ailu
         {
             if (reference._kind != EAssetReferenceKind::kRuntimeRequired || reference._guid.IsEmpty())
                 continue;
-            const auto record = _database.Find(reference._guid);
+            const auto record = _impl->_database.Find(reference._guid);
             if (!record)
                 continue; // Preserve existing authored unresolved/fallback semantics; no new implicit load.
             const Guid dependency_owner = record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid;
             if (dependency_owner == owner || !targets.insert(record->_guid).second)
                 continue;
-            auto snapshot = _asset_registry.FindHandle(record->_guid).ResolveMutableSnapshot();
+            auto snapshot = _impl->_asset_registry.FindHandle(record->_guid).ResolveMutableSnapshot();
             if (!snapshot)
                 continue;
             // Validate new dynamic Required edges using actual version demand, never build/OnDemand metadata edges.
@@ -2575,8 +2798,8 @@ namespace Ailu
         RequireOwner();
         if (!std::isfinite(budget._grace_seconds) || budget._grace_seconds < 0.0)
             throw std::invalid_argument("Residency grace must be finite and nonnegative");
-        _residency_budget = budget;
-        _observed_catalog_revision = UINT64_MAX;
+        _impl->_residency_budget = budget;
+        _impl->_observed_catalog_revision = UINT64_MAX;
     }
 
     namespace
@@ -2619,12 +2842,12 @@ namespace Ailu
         try
         {
             for (const auto &object : objects)
-                if (object && std::none_of(_retired_versions.begin(), _retired_versions.end(), [&](const auto &weak) { return weak.lock() == object; }))
-                    _retired_versions.emplace_back(object);
+                if (object && std::none_of(_impl->_retired_versions.begin(), _impl->_retired_versions.end(), [&](const auto &weak) { return weak.lock() == object; }))
+                    _impl->_retired_versions.emplace_back(object);
         }
         catch (...)
         {
-            ++_retirement_tracking_failures; // Diagnostics cannot turn an already committed publication/eviction into failure.
+            ++_impl->_retirement_tracking_failures; // Diagnostics cannot turn an already committed publication/eviction into failure.
         }
     }
 
@@ -2634,23 +2857,23 @@ namespace Ailu
         // Read-only Main payload/accounting snapshot: strong resident snapshots and backend telemetry locks protect their owners.
         // It neither revokes assets nor mutates native state, so it must not serialize an unrelated rendering frame.
         AssetResidencyDiagnostics diagnostics;
-        diagnostics._evicted_groups = _evicted_groups;
-        diagnostics._trim_scan_count = _trim_scan_count;
-        diagnostics._retirement_tracking_failures = _retirement_tracking_failures;
-        diagnostics._dirty_pin_failures = _dirty_pin_failures;
+        diagnostics._evicted_groups = _impl->_evicted_groups;
+        diagnostics._trim_scan_count = _impl->_trim_scan_count;
+        diagnostics._retirement_tracking_failures = _impl->_retirement_tracking_failures;
+        diagnostics._dirty_pin_failures = _impl->_dirty_pin_failures;
         CpuPayloadContext cpu_context;
         std::set<const GpuResource *> gpu_seen;
         std::set<ObjectId> objects;
         std::set<Guid> resident_owners;
-        for (const auto &entry : _asset_registry.QueryResident())
+        for (const auto &entry : _impl->_asset_registry.QueryResident())
         {
-            const auto record = _database.Find(entry._guid);
+            const auto record = _impl->_database.Find(entry._guid);
             if (!record)
                 continue;
             const Guid owner = record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid;
-            const auto pin = _asset_registry.QueryResidency(_asset_registry.FindHandle(owner));
-            const auto state = _asset_registry.FindHandle(owner).ReadState()._state;
-            const bool blocked = pin._pin_count != 0u || state != EAssetLoadState::kReady || _editor.EditState(owner).IsDirty();
+            const auto pin = _impl->_asset_registry.QueryResidency(_impl->_asset_registry.FindHandle(owner));
+            const auto state = _impl->_asset_registry.FindHandle(owner).ReadState()._state;
+            const bool blocked = pin._pin_count != 0u || state != EAssetLoadState::kReady || _impl->_editor.EditState(owner).IsDirty();
             if (resident_owners.insert(owner).second)
             {
                 diagnostics._pin_count += pin._pin_count;
@@ -2674,7 +2897,7 @@ namespace Ailu
         }
         diagnostics._resident_groups = resident_owners.size();
         // These weak entries describe escaped concrete Objects, not GPU native fence-pending owners or physical residency.
-        for (const auto &weak : _retired_versions)
+        for (const auto &weak : _impl->_retired_versions)
             if (const auto object = weak.lock(); object && objects.insert(object->ID()).second)
             {
                 const auto bytes = MeasureResidency(object, cpu_context, gpu_seen);
@@ -2706,9 +2929,9 @@ namespace Ailu
         // Logical payload accounting does not revoke Current, mutate native resources or prove physical GPU residency, so it adds no render drain.
         AssetDiagnosticSnapshot snapshot;
         auto &stats = snapshot._stats;
-        const auto records = _database.Query();
+        const auto records = _impl->_database.Query();
         stats._registered_count = records.size();
-        stats._retirement_tracking_failures = _retirement_tracking_failures;
+        stats._retirement_tracking_failures = _impl->_retirement_tracking_failures;
         std::map<Guid, size_t> row_indices;
         snapshot._assets.reserve(records.size());
         for (const auto &record : records)
@@ -2720,21 +2943,21 @@ namespace Ailu
             entry._name = record._name;
             entry._type = record._type ? record._type->FullName() : String{};
             entry._domain = record._domain;
-            const auto state = _asset_registry.FindHandle(record._guid).ReadState();
+            const auto state = _impl->_asset_registry.FindHandle(record._guid).ReadState();
             entry._state = state._state;
             entry._revision = state._revision;
             entry._requested_revision = state._requested_revision;
             entry._last_error = state._last_error;
             const Guid owner_guid = entry._owner_guid;
-            const auto owner_handle = _asset_registry.FindHandle(owner_guid);
-            const auto metrics = _asset_registry.GetLoadMetrics(owner_handle);
+            const auto owner_handle = _impl->_asset_registry.FindHandle(owner_guid);
+            const auto metrics = _impl->_asset_registry.GetLoadMetrics(owner_handle);
             entry._last_load_reason = metrics._last_load_reason;
             entry._last_load_duration_ms = metrics._last_load_duration_ms;
             entry._artifact_hit_count = metrics._artifact_hit_count;
             entry._artifact_miss_count = metrics._artifact_miss_count;
-            entry._residency = _asset_registry.QueryResidency(owner_handle);
+            entry._residency = _impl->_asset_registry.QueryResidency(owner_handle);
             const auto owner_state = owner_handle.ReadState()._state;
-            const auto edit_state = _database.GetEditState(owner_guid);
+            const auto edit_state = _impl->_database.GetEditState(owner_guid);
             if (entry._residency._pin_count != 0u)
                 entry._eviction_block_reason = "Asset owner has active residency pins";
             else if (owner_state != EAssetLoadState::kReady)
@@ -2751,7 +2974,7 @@ namespace Ailu
                 ++stats._failed_count;
         }
 
-        const auto load_diagnostics = _loader->Diagnostics();
+        const auto load_diagnostics = _impl->_loader->Diagnostics();
         stats._in_flight_count = load_diagnostics._in_flight_count;
         CpuPayloadContext cpu_context;
         stats._payload_measurement_available = include_payload;
@@ -2759,18 +2982,18 @@ namespace Ailu
         std::set<const GpuResource *> gpu_seen;
         std::set<ObjectId> object_seen;
         std::set<Guid> resident_owners;
-        for (const auto &resident : _asset_registry.QueryResident())
+        for (const auto &resident : _impl->_asset_registry.QueryResident())
         {
             const auto found_row = row_indices.find(resident._guid);
-            const auto record = _database.Find(resident._guid);
+            const auto record = _impl->_database.Find(resident._guid);
             if (found_row == row_indices.end() || !record)
                 continue;
             auto &entry = snapshot._assets[found_row->second];
             entry._resident = true;
             const Guid owner_guid = record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid;
-            const auto owner_handle = _asset_registry.FindHandle(owner_guid);
+            const auto owner_handle = _impl->_asset_registry.FindHandle(owner_guid);
             const auto owner_state = owner_handle.ReadState()._state;
-            const auto edit_state = _database.GetEditState(owner_guid);
+            const auto edit_state = _impl->_database.GetEditState(owner_guid);
             entry._evictable = entry._residency._pin_count == 0u && owner_state == EAssetLoadState::kReady && (!edit_state || !edit_state->IsDirty());
             if (entry._evictable)
                 entry._eviction_block_reason.clear();
@@ -2814,7 +3037,7 @@ namespace Ailu
 
         if (include_payload)
         {
-            for (const auto &weak : _retired_versions)
+            for (const auto &weak : _impl->_retired_versions)
                 if (const auto object = weak.lock(); object && object_seen.insert(object->ID()).second)
                 {
                     const auto bytes = MeasureResidency(object, cpu_context, gpu_seen);
@@ -2843,102 +3066,107 @@ namespace Ailu
 
     u64 AssetSystem::TrimResidency(bool force)
     {
+        CpuDiagnosticScope diagnostic_scope("asset.trim_residency");
+        PROFILE_BLOCK_CPU("asset.trim_residency");
         RequireOwner();
-        if (_is_shutting_down)
+        if (_impl->_is_shutting_down)
             return 0u;
-        if (_is_notifying || _is_committing || _is_trimming)
+        if (_impl->_is_notifying || _impl->_is_committing || _impl->_is_trimming)
             throw std::logic_error("Asset trim requires a nonreentrant owner stable point");
-        struct TrimScope { bool &_active; ~TrimScope() { _active = false; } } trim_scope{_is_trimming};
-        _is_trimming = true;
+        struct TrimScope { bool &_active; ~TrimScope() { _active = false; } } trim_scope{_impl->_is_trimming};
+        _impl->_is_trimming = true;
         const auto now = std::chrono::steady_clock::now();
-        const u64 residency_epoch = _asset_registry.ResidencyEpoch();
-        const u64 catalog_revision = _database.Revision();
-        const bool budget_enabled = _residency_budget._cpu_payload_budget_bytes != 0u || _residency_budget._gpu_payload_budget_bytes != 0u;
-        const bool deadline_due = _earliest_unused_observation != std::chrono::steady_clock::time_point::max() &&
-            std::chrono::duration<f64>(now - _earliest_unused_observation).count() >= _residency_budget._grace_seconds;
+        const u64 residency_epoch = _impl->_asset_registry.ResidencyEpoch();
+        const u64 catalog_revision = _impl->_database.Revision();
+        const bool budget_enabled = _impl->_residency_budget._cpu_payload_budget_bytes != 0u || _impl->_residency_budget._gpu_payload_budget_bytes != 0u;
+        const bool deadline_due = _impl->_earliest_unused_observation != std::chrono::steady_clock::time_point::max() &&
+            std::chrono::duration<f64>(now - _impl->_earliest_unused_observation).count() >= _impl->_residency_budget._grace_seconds;
         // With mutable payload budgets enabled retain the existing per-tick pressure measurement/eviction behavior.
-        if (!force && !budget_enabled && residency_epoch == _observed_residency_epoch && catalog_revision == _observed_catalog_revision && !deadline_due)
+        if (!force && !budget_enabled && residency_epoch == _impl->_observed_residency_epoch && catalog_revision == _impl->_observed_catalog_revision && !deadline_due)
         {
-            std::erase_if(_retired_versions, [](const auto &weak) { return weak.expired(); });
+            std::erase_if(_impl->_retired_versions, [](const auto &weak) { return weak.expired(); });
             return 0u;
         }
-        ++_trim_scan_count;
-        const u64 dirty_pin_failures_before = _dirty_pin_failures;
+        ++_impl->_trim_scan_count;
+        CpuDiagnosticCollector::Count("asset.trim_scans");
+        const u64 dirty_pin_failures_before = _impl->_dirty_pin_failures;
         struct Candidate { Guid _owner; std::chrono::steady_clock::time_point _unused; };
         Vector<Candidate> candidates;
-        for (const auto &entry : _asset_registry.QueryResident())
+        for (const auto &entry : _impl->_asset_registry.QueryResident())
         {
-            const auto record = _database.Find(entry._guid);
+            CpuDiagnosticCollector::Count("asset.trim_records_scanned");
+            const auto record = _impl->_database.Find(entry._guid);
             if (!record || record->_sub_asset)
                 continue;
             RefreshDirtyResidency(record->_guid);
-            const auto handle = _asset_registry.FindHandle(record->_guid);
+            const auto handle = _impl->_asset_registry.FindHandle(record->_guid);
             if (handle.ReadState()._state != EAssetLoadState::kReady ||
-                _asset_registry.QueryResidency(handle)._pin_count || _editor.EditState(record->_guid).IsDirty())
+                _impl->_asset_registry.QueryResidency(handle)._pin_count || _impl->_editor.EditState(record->_guid).IsDirty())
             {
-                _unused_since.erase(record->_guid);
+                _impl->_unused_since.erase(record->_guid);
                 continue;
             }
-            const auto [unused, inserted] = _unused_since.try_emplace(record->_guid, now);
+            const auto [unused, inserted] = _impl->_unused_since.try_emplace(record->_guid, now);
             candidates.push_back({record->_guid, unused->second});
         }
         std::sort(candidates.begin(), candidates.end(), [](const Candidate &a, const Candidate &b)
         { return a._unused != b._unused ? a._unused < b._unused : a._owner < b._owner; });
         // Store the epochs from before observation: pin changes during the scan must remain visible on the next tick.
-        _observed_residency_epoch = residency_epoch;
-        _observed_catalog_revision = _dirty_pin_failures == dirty_pin_failures_before ? catalog_revision : UINT64_MAX;
-        _earliest_unused_observation = candidates.empty() ? std::chrono::steady_clock::time_point::max() : candidates.front()._unused;
+        _impl->_observed_residency_epoch = residency_epoch;
+        _impl->_observed_catalog_revision = _impl->_dirty_pin_failures == dirty_pin_failures_before ? catalog_revision : UINT64_MAX;
+        _impl->_earliest_unused_observation = candidates.empty() ? std::chrono::steady_clock::time_point::max() : candidates.front()._unused;
         const bool grace_due = std::any_of(candidates.begin(), candidates.end(), [&](const auto &candidate)
-        { return std::chrono::duration<f64>(now - candidate._unused).count() >= _residency_budget._grace_seconds; });
+        { return std::chrono::duration<f64>(now - candidate._unused).count() >= _impl->_residency_budget._grace_seconds; });
         if (candidates.empty() || (!force && !budget_enabled && !grace_due))
         {
-            std::erase_if(_retired_versions, [](const auto &weak) { return weak.expired(); });
+            std::erase_if(_impl->_retired_versions, [](const auto &weak) { return weak.expired(); });
             return 0u;
         }
         auto totals = ResidencyDiagnostics();
         const auto pressure = [&]()
         {
-            return (_residency_budget._cpu_payload_budget_bytes && totals._cpu_payload_bytes > _residency_budget._cpu_payload_budget_bytes) ||
-                   (_residency_budget._gpu_payload_budget_bytes && totals._gpu_payload_bytes > _residency_budget._gpu_payload_budget_bytes);
+            return (_impl->_residency_budget._cpu_payload_budget_bytes && totals._cpu_payload_bytes > _impl->_residency_budget._cpu_payload_budget_bytes) ||
+                   (_impl->_residency_budget._gpu_payload_budget_bytes && totals._gpu_payload_bytes > _impl->_residency_budget._gpu_payload_budget_bytes);
         };
         if (!force && !grace_due && !pressure())
         {
-            std::erase_if(_retired_versions, [](const auto &weak) { return weak.expired(); });
+            std::erase_if(_impl->_retired_versions, [](const auto &weak) { return weak.expired(); });
             return 0u;
         }
         // Only a real eviction candidate requires a destructive boundary; an enabled but unpressured budget adds no CPU join.
         if (Render::g_pGfxContext != nullptr && !Render::g_pGfxContext->TryWaitForDestructiveRenderBoundary("Trim asset residency"))
         {
             if (force)
-                _sync_tasks.push([this] { TrimResidency(true); });
+                _impl->_sync_tasks.push([this] { TrimResidency(true); });
             return 0u;
         }
         u64 evicted = 0u;
         for (const auto &candidate : candidates)
         {
-            if (_editor.EditState(candidate._owner).IsDirty())
+            if (_impl->_editor.EditState(candidate._owner).IsDirty())
                 continue;
             const f64 seconds = std::chrono::duration<f64>(now - candidate._unused).count();
             if (!force && !pressure())
             {
-                const auto unused = _unused_since.find(candidate._owner);
-                if (unused == _unused_since.end() || unused->second != candidate._unused || seconds < _residency_budget._grace_seconds)
+                const auto unused = _impl->_unused_since.find(candidate._owner);
+                if (unused == _impl->_unused_since.end() || unused->second != candidate._unused || seconds < _impl->_residency_budget._grace_seconds)
                     continue; // A prior group's eviction observer may have acquired/released this group and cancelled its old timer.
             }
-            auto group = _database.Children(candidate._owner);
+            auto group = _impl->_database.Children(candidate._owner);
             group.push_back(candidate._owner);
-            auto result = _asset_registry.EvictGroup(group);
+            auto result = _impl->_asset_registry.EvictGroup(group);
             if (!result._success)
                 continue;
             TrackRetired(result._retired);
-            _unused_since.erase(candidate._owner);
-            ++_evicted_groups;
+            _impl->_unused_since.erase(candidate._owner);
+            ++_impl->_evicted_groups;
+            CpuDiagnosticCollector::Count("asset.trim_evicted_groups");
             ++evicted;
             NotifyPublishedGroup(result._events);
             result._retired.clear(); // Never destroy Objects under Registry gate; cascading dependencies wait for next owner tick.
             totals = ResidencyDiagnostics();
         }
-        std::erase_if(_retired_versions, [](const auto &weak) { return weak.expired(); });
+        std::erase_if(_impl->_retired_versions, [](const auto &weak) { return weak.expired(); });
         return evicted;
     }
 }// namespace Ailu

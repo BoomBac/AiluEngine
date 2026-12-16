@@ -1,9 +1,12 @@
+#include "Framework/Math/BVHBuilder.h"
+#include "Framework/Common/Log.h"
+#include "Framework/Common/Profiler.h"
 #include "pch.h"
 #include "Render/Mesh.h"
+#include "Render/Buffer.h"
 #include "Render/ShaderInterop.h"
 #include "Animation/SkeletonAsset.h"
 #include "Render/GraphicsContext.h"
-#include "Framework/Common/Utils.h"
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/TimeMgr.h"
 
@@ -19,6 +22,56 @@ namespace Ailu::Render
             destination.clear();
             for (auto &value : source) destination.emplace_back(std::move(value));
         }
+    }
+
+    std::span<const Vector3f> Mesh::GetVertices() const noexcept
+    {
+        return _vertices;
+    }
+
+    std::span<const Vector3f> Mesh::GetNormals() const noexcept
+    {
+        return _normals;
+    }
+
+    std::span<const Vector4f> Mesh::GetTangents() const noexcept
+    {
+        return _tangents;
+    }
+
+    std::span<const Color> Mesh::GetColors() const noexcept
+    {
+        return _colors;
+    }
+
+    std::span<const Vector2f> Mesh::GetUVs(uint8_t channel) const noexcept
+    {
+        return _uvs.at(channel);
+    }
+
+    std::span<const AABB> Mesh::GetTriangleBounds() const noexcept
+    {
+        return _triangle_bounds;
+    }
+
+    std::span<const BVHNode> Mesh::GetBVHNodes() const noexcept
+    {
+        return _bvh_nodes;
+    }
+
+    std::span<const Vector4D<u32>> SkeletonMesh::GetBoneIndices() const noexcept
+    {
+        return _bone_indices;
+    }
+
+    std::span<const Vector4f> SkeletonMesh::GetBoneWeights() const noexcept
+    {
+        return _bone_weights;
+    }
+
+    std::span<const Vector3f> SkeletonMesh::GetPreviousVertices() const noexcept
+    {
+        return _previous_vertices;
     }
 
     CpuPayloadUsage Mesh::GetCpuPayloadUsage() const
@@ -118,6 +171,8 @@ namespace Ailu::Render
         HeapVector<HeapVector<u32, EMemoryTag::kResource>, EMemoryTag::kResource> &&submeshes,
         const AABB &bounds, bool build_derived_data)
 	{
+	    CpuDiagnosticScope diagnostic_scope("mesh.create_from_data");
+	    PROFILE_BLOCK_CPU("mesh.create_from_data");
 		auto mesh = MakeRef<Mesh>(std::move(name));
 		mesh->SetVertices(std::move(vertices));
 		mesh->SetNormals(std::move(normals));
@@ -162,10 +217,15 @@ namespace Ailu::Render
 			uv.clear();
 		_submeshes.clear();
 		_bounds.clear();
+		_triangle_bounds.clear();
+		_triangle_data.clear();
+		_bvh_nodes.clear();
+		_submesh_bvh_node_ranges.clear();
 		_imported_taterials.clear();
 		_vertex_count = 0;
 		_triangle_count = 0u;
 		_derived_data_ready = false;
+		++_geometry_revision;
 		_normal_stream = -1;
 		_tangent_stream = -1;
 		//TODO:release gpu data...
@@ -174,19 +234,27 @@ namespace Ailu::Render
 	{
 		_vertex_count = static_cast<u32>(vertices.size());
 		_vertices.assign(vertices.begin(), vertices.end());
+		_derived_data_ready = false;
+		++_geometry_revision;
 	}
 	void Mesh::SetVertices(HeapVector<Vector3f, EMemoryTag::kResource> &&vertices)
 	{
 		_vertex_count = static_cast<u32>(vertices.size());
 		MoveRangeToOwned(_vertices, vertices);
+		_derived_data_ready = false;
+		++_geometry_revision;
 	}
 	void Mesh::SetNormals(std::span<const Vector3f> normals)
 	{
 		_normals.assign(normals.begin(), normals.end());
+		_derived_data_ready = false;
+		++_geometry_revision;
 	}
 	void Mesh::SetNormals(HeapVector<Vector3f, EMemoryTag::kResource> &&normals)
 	{
 		MoveRangeToOwned(_normals, normals);
+		_derived_data_ready = false;
+		++_geometry_revision;
 	}
 	void Mesh::SetTangents(std::span<const Vector4f> tangents)
 	{
@@ -207,6 +275,7 @@ namespace Ailu::Render
 	void Mesh::SetBounds(std::span<const AABB> bounds)
 	{
 		_bounds.assign(bounds.begin(), bounds.end());
+		++_geometry_revision;
 	}
 	void Mesh::SetDerivedData(HeapVector<AABB, EMemoryTag::kResource> &&triangle_bounds, HeapVector<TriangleData, EMemoryTag::kResource> &&triangle_data,
 		HeapVector<BVHNode, EMemoryTag::kResource> &&bvh_nodes, HeapVector<Vector2UInt, EMemoryTag::kResource> &&bvh_node_ranges, u32 triangle_count)
@@ -217,6 +286,7 @@ namespace Ailu::Render
 		MoveRangeToOwned(_submesh_bvh_node_ranges, bvh_node_ranges);
 		_triangle_count = triangle_count;
 		_derived_data_ready = true;
+		++_geometry_revision;
 	}
 	void Mesh::AddSubmesh(std::span<const u32> indices)
 	{
@@ -224,12 +294,16 @@ namespace Ailu::Render
 		index_data.assign(indices.begin(), indices.end());
 		_submeshes.emplace_back(ID());
 		_submeshes.back()._indices = std::move(index_data);
+		_derived_data_ready = false;
+		++_geometry_revision;
 	}
 	void Mesh::AddSubmesh(HeapVector<u32, EMemoryTag::kResource> &&indices)
 	{
 		Submesh submesh(ID());
 		MoveRangeToOwned(submesh._indices, indices);
 		_submeshes.emplace_back(std::move(submesh));
+		_derived_data_ready = false;
+		++_geometry_revision;
 	}
 	std::span<const u32> Mesh::GetIndices(u16 submesh_index) const noexcept
 	{
@@ -345,18 +419,21 @@ namespace Ailu::Render
 
 	void Mesh::GenerateTriangleBounds()
 	{
-		if (_vertices.empty())
-			return;
 		_triangle_count = 0u;
-		for (const auto &submesh : _submeshes)
-			_triangle_count += static_cast<u32>(submesh._indices.size() / 3u);
 		_triangle_data.clear();
 		_triangle_bounds.clear();
 		_bvh_nodes.clear();
 		_submesh_bvh_node_ranges.clear();
+		_submesh_bvh_node_ranges.resize(_submeshes.size(), Vector2UInt::kZero);
+		if (_vertices.empty())
+		{
+			_derived_data_ready = true;
+			return;
+		}
+		for (const auto &submesh : _submeshes)
+			_triangle_count += static_cast<u32>(submesh._indices.size() / 3u);
 		_triangle_data.reserve(_triangle_count);
 		_triangle_bounds.reserve(_triangle_count);
-		_submesh_bvh_node_ranges.resize(_submeshes.size(), Vector2UInt::kZero);
 		{
             TIMER_BLOCK(std::format("Mesh::Generate Bounds and BVH({})", _name))
 			u32 global_triangle_offset = 0u;
@@ -410,6 +487,11 @@ namespace Ailu::Render
 			return;
 		}
 		_uvs[channel].assign(uv.begin(), uv.end());
+		if (channel == 0u)
+		{
+			_derived_data_ready = false;
+			++_geometry_revision;
+		}
 	}
 	void Mesh::SetUVs(HeapVector<Vector2f, EMemoryTag::kResource> &&uv, u8 channel)
 	{
@@ -424,10 +506,21 @@ namespace Ailu::Render
 			return;
 		}
 		MoveRangeToOwned(_uvs[channel], uv);
+		if (channel == 0u)
+		{
+			_derived_data_ready = false;
+			++_geometry_revision;
+		}
 	}
 	void Mesh::BuildDerivedData()
 	{
+	    CpuDiagnosticScope diagnostic_scope("mesh.build_derived_data");
+	    PROFILE_BLOCK_CPU("mesh.build_derived_data");
+		_derived_data_ready = false;
 		GenerateTriangleBounds();
+		++_geometry_revision;
+		CpuDiagnosticCollector::Count("mesh.derived_triangles", _triangle_count);
+		CpuDiagnosticCollector::Count("mesh.derived_vertices", _vertices.size());
 	}
 
 	void Mesh::Apply()
@@ -439,6 +532,8 @@ namespace Ailu::Render
 
 	void Mesh::UploadGpuResources()
 	{
+	    CpuDiagnosticScope diagnostic_scope("mesh.upload_gpu_resources");
+	    PROFILE_BLOCK_CPU("mesh.upload_gpu_resources");
 		u8 count = 0;
 		Vector<VertexBufferLayoutDesc> desc_list;
 		u8 vert_index, normal_index, uv_index, tangent_index;

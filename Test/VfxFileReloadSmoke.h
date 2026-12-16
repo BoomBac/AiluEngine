@@ -1,10 +1,14 @@
 #pragma once
+#include "Framework/Math/Guid.h"
 
 #include "VfxMeshEditorSmoke.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetStorage.h"
+#include "Assets/AssetEditor.h"
 #include "Assets/VfxFileReload.h"
 #include "Assets/ScriptAsset.h"
 #include "Scene/Scene.h"
-#include "Scene/Component.h"
+#include "Scene/Components/VfxComponents.h"
 #include "Vfx/VfxSystem.h"
 #include <chrono>
 #include <thread>

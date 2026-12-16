@@ -28,7 +28,7 @@ add_executable(AiluHeadTool "AiluHeadTool.h" "AiluHeadTool.cpp" "main.cpp"
 
 # 宏定义
 target_compile_definitions(AiluHeadTool PUBLIC UNICODE _UNICODE $<$<CONFIG:Debug>:_DEBUG>)
-set_target_properties (AiluHeadTool PROPERTIES OUTPUT_NAME "AiluHeadTool")
+set_target_properties (AiluHeadTool PROPERTIES OUTPUT_NAME "AiluHeadTool" CXX_SCAN_FOR_MODULES OFF)
 # 编译器参数
 if (MSVC)
 target_compile_options(AiluHeadTool PUBLIC /wd4819 /FS)

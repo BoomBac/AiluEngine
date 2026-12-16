@@ -19,4 +19,15 @@ void Main(uint3 id : SV_DispatchThreadID)
     _Output[3] = _Input.SampleLevel(g_material_samplers[_Linear], float2(0.5, 0.125), 0);
     _Output[4] = SampleMaterialTextureLevel(_Input, _LodSampler, float2(0.125, 0.125), 0, 0);
     _Output[5] = SampleMaterialTextureLevel(_Input, _LodSampler, float2(0.125, 0.125), 1, 0);
+    for (uint slot = 0u; slot < 6u; ++slot)
+    {
+        const float4 transform = float4(0, 0, (slot & 1u) != 0u ? 0.375 : 0.125, 0.125);
+        _Output[6u + slot] = _Input.SampleLevel(g_material_samplers[_Point],
+            ResolveMaterialUV(float2(0.125, 0.125), transform, 1u << slot, slot), 0);
+    }
+    _Output[12] = _Input.SampleLevel(g_material_samplers[_Point], ResolveMaterialUV(float2(0.125, 0.125), 0.0.xxxx, 0u, 0u), 0);
+    _Output[13] = _Input.SampleLevel(g_material_samplers[_Point], ResolveMaterialUV(float2(0.375, 0.125), 0.0.xxxx, 1u, 0u), 0);
+    _Output[14] = float4(ResolveMaterialUV(float2(0.25, 0.25), float4(1e-9, 1e-12, 0, 0), 1u, 0u), 0, 1);
+    _Output[15] = _Input.SampleLevel(g_material_samplers[_Point],
+        ResolveMaterialUV(float2(0.125, 0.125), float4(-1, 1, 0.5, 0), 1u, 0u), 0);
 }
