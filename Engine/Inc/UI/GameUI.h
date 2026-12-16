@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace Ailu
@@ -179,6 +180,7 @@ namespace Ailu
             GameUIScalerConfig _scaler;
             Widget *_editor_host_widget = nullptr;
             Math::Vector4f _editor_host_rect = Math::Vector4f::kZero;
+            Math::Vector4f _editor_visible_rect = Math::Vector4f::kZero;
             bool _is_viewport_active = false;
             bool _is_viewport_focused = false;
         };
@@ -237,11 +239,13 @@ namespace Ailu
             EGameUIInputMode GetInputMode(GameUIHandle handle) const;
 
             void SetEditorGameViewHost(Window *window, Widget *host_widget, Math::Vector4f content_rect,
-                                       bool is_active, bool is_focused);
+                                       bool is_active, bool is_focused, std::optional<Math::Vector4f> visible_rect = std::nullopt);
             void ClearEditorGameViewHost(Widget *host_widget = nullptr);
             [[nodiscard]] Widget *EditorHostWidget() const { return _view._editor_host_widget; }
             [[nodiscard]] Math::Vector4f EditorHostRect() const { return _view._editor_host_rect; }
             [[nodiscard]] bool IsEditorHostActive() const { return _view._is_viewport_active; }
+            [[nodiscard]] Window *GameInputWindow() const { return _view._window; }
+            bool TryMapGameScreenPosition(Vector2f window_position, Vector2f &output_position) const;
 
             [[nodiscard]] bool IsGameplayInputBlocked() const;
             [[nodiscard]] bool HasActiveNavigationScope() const;
@@ -266,6 +270,7 @@ namespace Ailu
             void OnElementDestroying(UIElement *element);
             void OnWidgetUnregistering(Widget *widget);
             void ClearEditorHover();
+            void ClearEditorInputState();
 
             // --- M2 runtime element control -------------------------------------------------
             // Transient pointers are valid until the widget instance is released or the element

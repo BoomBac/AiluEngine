@@ -148,15 +148,15 @@ namespace Ailu::Render
         }
         Camera *current_camera = Camera::sCurrent != nullptr ? Camera::sCurrent : Camera::GetDefaultCamera();
         _cameras.emplace_back(current_camera);
-        if (_preview_camera != nullptr && _preview_camera != current_camera && _preview_target != nullptr)
+        if (_preview_camera != nullptr && _preview_camera.get() != current_camera && _preview_target != nullptr)
         {
             const auto *scene = SceneManagement::SceneMgr::Get().ActiveScene();
-            if (scene != nullptr && (SceneManagement::SceneMgr::Get().IsPlaying() || SceneManagement::SceneMgr::Get().IsSimulating() ||
-                                     _is_preview_dirty || scene->ID() != _preview_scene_id ||
-                                     scene->EditRevision() != _preview_edit_revision))
+            if (scene != nullptr && scene->ID() == _preview_source_scene_id &&
+                (SceneManagement::SceneMgr::Get().IsPlaying() || SceneManagement::SceneMgr::Get().IsSimulating() || _is_preview_dirty ||
+                 scene->ID() != _preview_scene_id || scene->EditRevision() != _preview_edit_revision))
             {
-                _preview_camera->TargetTexture(_preview_target);
-                _cameras.emplace_back(_preview_camera);
+                _preview_camera->TargetTexture(_preview_target.get());
+                _cameras.emplace_back(_preview_camera.get());
             }
         }
         auto &context = GraphicsContext::Get();
@@ -164,16 +164,50 @@ namespace Ailu::Render
         _renderer->SetupFrameResource(&_frame_res[prev_slot], context.GetProducingFrameContext());
     }
 
-    void RenderPipeline::SetPreviewCamera(Camera *camera, RenderTexture *target)
+    void RenderPipeline::SetPreviewCamera(const Camera *camera, RenderTexture *target)
     {
-        if (_preview_camera != camera || _preview_target != target)
+        AL_ASSERT(Application::IsMainThread());
+        const auto *scene = SceneMgr::Get().ActiveScene();
+        if (camera == nullptr || target == nullptr || scene == nullptr)
+        {
+            _preview_camera.reset();
+            _preview_target.reset();
+            _preview_source_id = 0u;
+            _preview_source_scene_id = kInvalidObjectId;
+            _preview_source_reset_revision = 0u;
+            _preview_scene_id = kInvalidObjectId;
+            _preview_edit_revision = 0u;
             _is_preview_dirty = true;
-        if (_preview_camera != nullptr && _preview_camera != camera)
-            _preview_camera->TargetTexture(nullptr);
-        _preview_camera = camera;
-        _preview_target = target;
-        if (_preview_camera != nullptr)
-            _preview_camera->TargetTexture(_preview_target);
+            return;
+        }
+        auto retained_target = std::dynamic_pointer_cast<RenderTexture>(target->SharedFromThis());
+        AL_ASSERT_MSG(retained_target != nullptr, "Preview output must have shared ownership.");
+        const bool source_changed = _preview_camera == nullptr || _preview_source_id != camera->RuntimeId() ||
+                                    _preview_source_scene_id != scene->ID();
+        const bool target_changed = _preview_target.get() != target ||
+                                    (_preview_camera != nullptr &&
+                                     (_preview_camera->OutputSize().x != target->Width() || _preview_camera->OutputSize().y != target->Height()));
+        const bool history_changed = source_changed || target_changed ||
+                                     _preview_source_reset_revision != camera->GetTemporalHistoryResetRevision();
+        if (source_changed)
+        {
+            // An authoring copy allocates an independent identity once per selected source, never once per frame.
+            _preview_camera = MakeRef<Camera>(*camera);
+        }
+        else
+            _preview_camera->UpdateRenderSnapshot(*camera);
+        _preview_target = std::move(retained_target);
+        _preview_source_id = camera->RuntimeId();
+        _preview_source_scene_id = scene->ID();
+        _preview_source_reset_revision = camera->GetTemporalHistoryResetRevision();
+        _preview_camera->OutputSize(target->Width(), target->Height());
+        _preview_camera->TargetTexture(target);
+        _preview_camera->RecalculateMatrix(true);
+        if (history_changed)
+        {
+            _preview_camera->MarkTemporalHistoryReset();
+            _is_preview_dirty = true;
+        }
     }
 
     void RenderPipeline::Render()
@@ -204,9 +238,29 @@ namespace Ailu::Render
 #endif
         std::erase_if(_game_view_output_cache, [logic_frame_index, this](const auto &entry)
         {
-            return entry._texture != _game_view_output && logic_frame_index > entry._last_used_logic_frame &&
+            return entry._texture != _game_view_output &&
+                   entry._texture != _produced_game_view_output._texture &&
+                   logic_frame_index > entry._last_used_logic_frame &&
                    logic_frame_index - entry._last_used_logic_frame > 120u;
         });
+        constexpr size_t kMaxGameViewOutputCacheEntries = 8u;
+        while (_game_view_output_cache.size() > kMaxGameViewOutputCacheEntries)
+        {
+            auto oldest = _game_view_output_cache.end();
+            for (auto it = _game_view_output_cache.begin(); it != _game_view_output_cache.end(); ++it)
+            {
+                if (it->_texture == _game_view_output || it->_texture == _produced_game_view_output._texture)
+                    continue;
+                if (oldest == _game_view_output_cache.end() ||
+                    it->_last_used_logic_frame < oldest->_last_used_logic_frame)
+                {
+                    oldest = it;
+                }
+            }
+            if (oldest == _game_view_output_cache.end())
+                break;
+            _game_view_output_cache.erase(oldest);
+        }
         GraphicsPipelineStateMgr::Get().TickRecipePrewarm();
         _frame_res_manager->NewFrame(frame_index);
         GraphicsContext::Get().BindSubmissionFrameResource(nullptr);
@@ -276,7 +330,9 @@ namespace Ailu::Render
             PROFILE_BLOCK_CPU("UIRender")
             // The window backbuffer is composited over the game output so the packaged Player and the
             // editor GameView show the same scene + HUD layer.
-            auto *scene_color = _present_to_window ? GetGameViewTarget() : nullptr;
+            auto *scene_color = _present_to_window
+                ? (_produced_game_view_output._texture != nullptr ? _produced_game_view_output._texture.get() : GetGameViewTarget())
+                : nullptr;
             auto *scene_target = _present_to_window
                 ? RenderTexture::WindowBackBuffer(&Application::Get().GetWindow()) : nullptr;
             // Initialize windows while preserving the standalone scene beneath native UI.
@@ -333,11 +389,12 @@ namespace Ailu::Render
             if (job._on_recorded)
                 job._on_recorded(output != nullptr);
         }
+        const Camera *game_camera = _cameras.empty() ? nullptr : _cameras.front();
         for (auto cam: _cameras)
         {
             cam->SetRenderer(_renderer.get());
             auto *output = RenderCameraViews(*cam, scene, MakeCameraRenderRequest(), ++_next_request_sequence);
-            if (cam == _preview_camera && output != nullptr)
+            if (cam == _preview_camera.get() && output != nullptr)
             {
                 _preview_scene_id = scene.ID();
                 _preview_edit_revision = scene.EditRevision();
@@ -378,6 +435,24 @@ namespace Ailu::Render
                 game_ui_cmd->RequireState(game_output, EResourceState::kAllShaderResource);
                 GraphicsContext::Get().ExecuteCommandBuffer(game_ui_cmd);
                 CommandBufferPool::Release(game_ui_cmd);
+                _produced_game_view_output._texture = _game_view_output;
+                _produced_game_view_output._extent = {game_output->Width(), game_output->Height()};
+                _produced_game_view_output._scene_identity = scene.ID();
+                _produced_game_view_output._camera_identity = game_camera != nullptr ? game_camera->RuntimeId() : 0u;
+                _produced_game_view_output._frame_sequence = frame_index;
+                _produced_game_view_output._has_game_ui = true;
+            }
+        }
+        else if (auto *scene_target = _targets.empty() ? nullptr : _targets.front(); scene_target != nullptr)
+        {
+            if (auto retained_scene = std::dynamic_pointer_cast<RenderTexture>(scene_target->SharedFromThis()))
+            {
+                _produced_game_view_output._texture = std::move(retained_scene);
+                _produced_game_view_output._extent = {scene_target->Width(), scene_target->Height()};
+                _produced_game_view_output._scene_identity = scene.ID();
+                _produced_game_view_output._camera_identity = game_camera != nullptr ? game_camera->RuntimeId() : 0u;
+                _produced_game_view_output._frame_sequence = frame_index;
+                _produced_game_view_output._has_game_ui = false;
             }
         }
         if (render_ui)

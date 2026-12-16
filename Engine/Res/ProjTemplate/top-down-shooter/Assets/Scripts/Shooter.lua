@@ -185,8 +185,8 @@ function script:on_update(delta_time)
     p.x, p.y = Clamp(p.x, -10.6, 10.6), Clamp(p.y, -5.5, 4.8)
     self._player:get_transform():set_local_position(p)
     local ax, ay = input:get_float("AimX"), input:get_float("AimY")
-    if math.abs(ax) + math.abs(ay) < .15 and input:is_down("MouseAim") then
-        local mouse, screen = input:get_vector2("MousePosition"), camera:world_to_screen(p)
+    if math.abs(ax) + math.abs(ay) < .15 and input:is_down("MouseAim") and input:has_screen_position() then
+        local mouse, screen = input:screen_position(), camera:world_to_screen(p)
         ax, ay = mouse.x - screen.x, screen.y - mouse.y
     end
     local aiming = math.abs(ax) + math.abs(ay) > .1

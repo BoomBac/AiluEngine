@@ -237,6 +237,8 @@ namespace Ailu
             //when the eye_camera turns, the AABB is recalculated, resulting in shadow jitter
             static AABB GetBoundingAABB(const Camera &eye_cam, f32 start = 0.0f, f32 end = -1.0f);
             Ref<Camera> CreateRenderSnapshot(u64 runtime_id = 0u) const;
+            // Refresh an independent view while retaining its own identity and temporal history.
+            void UpdateRenderSnapshot(const Camera &source);
             Ref<Camera> CreateCubemapRenderSnapshot(ECubemapFace face) const;
 
         public:
@@ -415,7 +417,7 @@ namespace Ailu
             bool _dlss_available = false;
             bool _fsr_available = false;
             EUpsamplingFilter _upsampling_filter = EUpsamplingFilter::kBilinear;
-            void CopyCameraState(const Camera &source);
+            void CopyCameraState(const Camera &source, bool preserve_view_history = false);
             void RebuildCameraMatrices();
             void RefreshRenderMatrices();
             void CalculateCullingFrustum();

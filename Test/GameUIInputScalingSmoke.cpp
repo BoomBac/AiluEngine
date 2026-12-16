@@ -18,6 +18,7 @@
 #include "Input/InputSystem.h"
 #include "Render/Camera.h"
 #include "Render/CommandBuffer.h"
+#include "Render/Features/RenderFeature.h"
 #include "Render/GraphicsContext.h"
 #include "Render/ImageCapture/ImageCaptureService.h"
 #include "Render/RenderPipeline.h"
@@ -508,10 +509,176 @@ namespace
         Require(button_handled && pause_clicks == 1u && InputRouteState::Get().IsConsumed(InputChannel::kMouse),
                 "PauseButton inside Editor subrect must handle click and consume mouse");
 
+        // Full-image mapping must remain independent of the visible clip and preview zoom/pan.
+        camera.OutputSize(2400u, 1080u);
+        svc->Tick();
+        app.RenderFrameOnce();
+        const Vector4f button_rect = pause_btn->GetArrangeRect();
+        const Vector2f button_local{button_rect.x + button_rect.z * 0.5f, button_rect.y + button_rect.w * 0.5f};
+        for (const f32 zoom : {0.25f, 0.5f, 1.0f, 2.0f})
+        {
+            for (const f32 dpi : {1.0f, 1.5f, 2.0f})
+            {
+                app.GetWindow().SetContentScaleOverride(dpi);
+                const Vector4f full_rect{-125.0f, 70.0f, 2400.0f * zoom, 1080.0f * zoom};
+                svc->SetEditorGameViewHost(&app.GetWindow(), editor_host.get(), full_rect, true, true);
+                const Vector2f point = hud_widget->LocalToWindowPosition(button_local);
+                const Vector4f clip{point.x - 8.0f, point.y - 8.0f, 16.0f, 16.0f};
+                svc->SetEditorGameViewHost(&app.GetWindow(), editor_host.get(), full_rect, true, true, clip);
+                const Vector2f local = hud_widget->WindowToLocalPosition(point);
+                RequireNear(local.x, button_local.x, 0.01f, "Zoom/pan inverse x");
+                RequireNear(local.y, button_local.y, 0.01f, "Zoom/pan inverse y");
+                Vector2f output;
+                Require(svc->TryMapGameScreenPosition(point, output), "Visible full-image point must map to game output");
+                const Vector2f expected = (point - full_rect.xy) / zoom;
+                RequireNear(output.x, expected.x, 0.5f, "Game output pointer x");
+                RequireNear(output.y, expected.y, 0.5f, "Game output pointer y");
+                Require(!svc->TryMapGameScreenPosition({clip.x + clip.z, point.y}, output), "Clip right edge must be half-open");
+                Require(!svc->TryMapGameScreenPosition({point.x, clip.y + clip.w}, output), "Clip bottom edge must be half-open");
+                UI::UIEvent down{};
+                down._type = UI::UIEvent::EType::kMouseDown;
+                down._key_code = kLBUTTON;
+                down._mouse_position = point;
+                Require(svc->HandleMouseEvent(down, &app.GetWindow(), true, nullptr), "Visible HUD press must route at every zoom");
+                Require(ui_mgr->_capture_target == pause_btn, "HUD press must capture");
+                UI::UIEvent release{};
+                release._type = UI::UIEvent::EType::kMouseUp;
+                release._key_code = kLBUTTON;
+                release._mouse_position = {full_rect.x - 30.0f, full_rect.y - 30.0f};
+                Require(svc->HandleMouseEvent(release, &app.GetWindow(), true, pause_btn), "Capture release outside clip must route");
+                Require(ui_mgr->_capture_target == nullptr && !pause_btn->IsPressed(), "Outside release must clear capture/pressed");
+                UI::UIEvent clipped_press{};
+                clipped_press._type = UI::UIEvent::EType::kMouseDown;
+                clipped_press._key_code = kLBUTTON;
+                clipped_press._mouse_position = {clip.x + clip.z, point.y};
+                Require(!svc->HandleMouseEvent(clipped_press, &app.GetWindow(), true, nullptr), "Clipped new press must be rejected");
+                down._is_handled = false;
+                Require(svc->HandleMouseEvent(down, &app.GetWindow(), true, nullptr), "Re-capture before host deactivation");
+                svc->SetEditorGameViewHost(&app.GetWindow(), editor_host.get(), full_rect, false, false, clip);
+                Require(ui_mgr->_capture_target == nullptr && !pause_btn->IsPressed(), "Inactive host must clear game capture");
+                Require(svc->GetFocusedGameElement() == nullptr, "Inactive host must clear game focus");
+                Require(!svc->TryMapGameScreenPosition(point, output), "Inactive host must reject game pointer query");
+            }
+        }
+        app.GetWindow().SetContentScaleOverride(1.0f);
+
+        svc->SetEditorGameViewHost(&app.GetWindow(), editor_host.get(), host_rect, true, true);
+        svc->SetInputMode(hud, UI::EGameUIInputMode::kBlocking);
+        UI::UIEvent preview_down{};
+        preview_down._type = UI::UIEvent::EType::kMouseDown;
+        preview_down._key_code = kMBUTTON;
+        preview_down._mouse_position = {host_rect.x + 400.0f, host_rect.y + 225.0f};
+        Require(!svc->HandleMouseEvent(preview_down, &app.GetWindow(), true, nullptr), "Blocking HUD must preserve middle-button preview gesture");
+        Require(ui_mgr->_capture_target == nullptr, "Preview gesture must not capture a game widget");
+        svc->DestroyWidget(hud);
+        svc->SetEditorGameViewHost(&app.GetWindow(), editor_host.get(), host_rect, true, true);
+        Vector2f no_hud_position;
+        Require(svc->TryMapGameScreenPosition({host_rect.x + 400.0f, host_rect.y + 225.0f}, no_hud_position),
+                "Game screen mapping must remain available with no HUD instances");
+        RequireNear(no_hud_position.x, 1200.0f, 0.5f, "No-HUD output x");
+        RequireNear(no_hud_position.y, 540.0f, 0.5f, "No-HUD output y");
+        WindowFocusEvent focused_host;
+        focused_host._window = &app.GetWindow();
+        app.DispatchEvent(focused_host);
+        SendSyntheticMouseMove(app, {host_rect.x + 400.0f, host_rect.y + 225.0f});
+        app.TickBeginFrame();
+        InputRouteState::Get().BeginFrame();
+        Require(Input::TryGetGameScreenPosition(no_hud_position), "Gameplay query must use the active game host without HUD");
+        RequireNear(no_hud_position.x, 1200.0f, 0.5f, "Gameplay query output x");
+        InputRouteState::Get().Consume(InputChannel::kMouse);
+        Require(!Input::TryGetGameScreenPosition(no_hud_position), "Consumed preview gesture must suppress gameplay pointer query");
         svc->ClearEditorGameViewHost(editor_host.get());
         ui_mgr->UnRegisterWidget(editor_host.get());
-        svc->DestroyWidget(hud);
         std::cout << "Editor GameView sub-rect hit, inactive rejection, empty pass-through & mouse consumption PASS\n";
+    }
+
+    void CheckProducedGameViewConsistency(GameUIScalingSmokeApp &app, Render::Camera &camera,
+                                          GameUIScalingSmokePipeline &pipeline)
+    {
+        auto *svc = UI::GameUIService::Get();
+        auto *ui_mgr = UI::UIManager::Get();
+        auto editor_host = MakeRef<UI::Widget>();
+        editor_host->Name("ConsistencyHost");
+        ui_mgr->RegisterWidget(editor_host);
+
+        auto hud_asset = CreateAnchoredHudAsset();
+        const UI::GameUIHandle hud = svc->CreateWidget(hud_asset, UI::EGameUIOwnership::kPersistent);
+        Require(hud.IsValid(), "Consistency HUD must instantiate");
+        Render::Camera::sCurrent = &camera;
+        TickUIFrame(app, camera, 1280u, 720u);
+        const auto &produced_initial = pipeline.GetProducedGameViewOutput();
+        Require(produced_initial._texture != nullptr &&
+                    produced_initial._extent == Vector2UInt(1280u, 720u) &&
+                    produced_initial._camera_identity == camera.RuntimeId() &&
+                    produced_initial._has_game_ui,
+                "Produced GameView output must reflect composited 1280x720 frame");
+        Render::RenderTexture *initial_tex = produced_initial._texture.get();
+
+        // Pre-allocating a new output extent before Render() composites must not publish an uncomposited frame.
+        Render::RenderTexture *pending_tex = pipeline.EnsureGameViewOutput(1920u, 1080u);
+        Require(pending_tex != nullptr && pending_tex != initial_tex, "EnsureGameViewOutput must allocate new extent");
+        Require(pipeline.GetProducedGameViewOutput()._texture.get() == initial_tex &&
+                    pipeline.GetProducedGameViewOutput()._extent == Vector2UInt(1280u, 720u),
+                "Uncomposited output allocation must not prematurely advance produced output");
+
+        // Completing a render at 1920x1080 publishes the new composited output.
+        TickUIFrame(app, camera, 1920u, 1080u);
+        Require(pipeline.GetProducedGameViewOutput()._texture.get() == pending_tex &&
+                    pipeline.GetProducedGameViewOutput()._extent == Vector2UInt(1920u, 1080u) &&
+                    pipeline.GetProducedGameViewOutput()._has_game_ui,
+                "RenderFrameOnce must publish the composited 1920x1080 output");
+
+        // Switching camera at identical resolution must keep old camera identity until the new camera renders.
+        Render::Camera camera_b(16.0f / 9.0f, 0.1f, 100.0f);
+        camera_b.OutputSize(1920u, 1080u);
+        Require(pipeline.GetProducedGameViewOutput()._camera_identity == camera.RuntimeId() &&
+                    pipeline.GetProducedGameViewOutput()._camera_identity != camera_b.RuntimeId(),
+                "Switched camera must be treated as unproduced before its render");
+        Render::Camera::sCurrent = &camera_b;
+        TickUIFrame(app, camera_b, 1920u, 1080u);
+        Require(pipeline.GetProducedGameViewOutput()._camera_identity == camera_b.RuntimeId(),
+                "Produced output must track new camera identity after render");
+
+        // Preview zoom/pan updates (100 iterations) must not trigger output resize, texture change, or cache growth.
+        Render::RenderTexture *stable_tex = pipeline.GetProducedGameViewOutput()._texture.get();
+        const Vector2D<u32> stable_render_size = camera_b.RenderSize();
+        const size_t stable_cache_size = pipeline.GameViewOutputCacheSize();
+        for (u32 step = 0u; step < 100u; ++step)
+        {
+            const f32 zoom = 0.25f + 0.0175f * static_cast<f32>(step);
+            const Vector4f host_rect{-20.0f + static_cast<f32>(step % 11u), 30.0f + static_cast<f32>(step % 7u),
+                                     1920.0f * zoom, 1080.0f * zoom};
+            svc->SetEditorGameViewHost(&app.GetWindow(), editor_host.get(), host_rect, true, true,
+                                       Vector4f{0.0f, 32.0f, 1000.0f, 600.0f});
+        }
+        Require(camera_b.OutputSize() == Vector2D<u32>(1920u, 1080u) &&
+                    camera_b.RenderSize() == stable_render_size &&
+                    pipeline.GetProducedGameViewOutput()._texture.get() == stable_tex &&
+                    pipeline.GameViewOutputCacheSize() == stable_cache_size,
+                "100 preview zoom/pan changes must not resize camera or allocate output textures");
+
+        // Rapid preset cycling keeps _game_view_output_cache bounded.
+        const std::pair<u32, u32> presets[] = {
+            {1280u, 720u}, {1920u, 1080u}, {2400u, 1080u}, {2560u, 1440u}, {3840u, 2160u}};
+        for (u32 cycle = 0u; cycle < 4u; ++cycle)
+        {
+            for (const auto &[pw, ph] : presets)
+                TickUIFrame(app, camera_b, pw, ph);
+        }
+        Require(pipeline.GameViewOutputCacheSize() <= 8u,
+                "Repeated preset switches must keep _game_view_output_cache bounded");
+
+        // Removing HUD switches produced output cleanly back to the scene target path.
+        svc->DestroyWidget(hud);
+        app.RenderFrameOnce();
+        Require(!pipeline.GetProducedGameViewOutput()._has_game_ui &&
+                    pipeline.GetProducedGameViewOutput()._texture.get() == pipeline.GetTarget(0),
+                "Destroying HUD must update produced output to scene target");
+
+        svc->ClearEditorGameViewHost(editor_host.get());
+        ui_mgr->UnRegisterWidget(editor_host.get());
+        Render::Camera::sCurrent = &camera;
+        std::cout << "Produced GameView output consistency, zoom/pan non-resize & bounded cache PASS\n";
     }
 
     void CheckBlockingInputShieldAndCaptureCleanup(GameUIScalingSmokeApp &app, Render::Camera &camera,
@@ -841,6 +1008,7 @@ int wmain(int argc, wchar_t **argv)
             CheckResolutionAndDpiMatrix(app, camera, *pipeline, capture_dir);
             std::cout << "[stage 2] Editor GameView sub-rect routing..." << std::endl;
             CheckEditorGameViewSubRectRouting(app, camera, *pipeline);
+            CheckProducedGameViewConsistency(app, camera, *pipeline);
         }
         else
         {

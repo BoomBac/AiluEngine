@@ -4,6 +4,7 @@
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Window.h"
 #include "Input/InputSystem.h"
+#include "Framework/Common/Input.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Input/InputActionAsset.h"
@@ -11,6 +12,18 @@
 
 namespace Ailu
 {
+    Vector2f ScriptInput::ScreenPosition() const
+    {
+        Vector2f position;
+        Input::TryGetGameScreenPosition(position);
+        return position;
+    }
+    bool ScriptInput::HasScreenPosition() const
+    {
+        Vector2f position;
+        return Input::TryGetGameScreenPosition(position);
+    }
+
     bool ScriptInput::Pressed(const String &action_name) const
     {
         return IsPressed(action_name);

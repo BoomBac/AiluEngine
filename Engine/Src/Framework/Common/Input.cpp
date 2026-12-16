@@ -1,9 +1,34 @@
 #include "Framework/Common/Input.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Window.h"
+#include "Render/RenderPipeline.h"
+#include "UI/GameUI.h"
 
 namespace Ailu
 {
+    bool Input::TryGetGameScreenPosition(Vector2f &position)
+    {
+        position = Vector2f::kZero;
+        auto *application = Application::Instance();
+        if (application == nullptr || InputRouteState::Get().IsConsumed(InputChannel::kMouse))
+            return false;
+        auto *pipeline = Render::RenderPipeline::Instance();
+        if (pipeline != nullptr && pipeline->IsPresentingToWindow())
+        {
+            Window *window = application->GetWindowPtr();
+            if (window == nullptr || Application::FocusedWindow() != window)
+                return false;
+            const Vector2f raw_position = GetMousePos(window);
+            if (raw_position.x < 0.0f || raw_position.y < 0.0f || raw_position.x >= window->GetWidth() || raw_position.y >= window->GetHeight())
+                return false;
+            position = raw_position;
+            return true;
+        }
+        auto *game_ui = UI::GameUIService::Get();
+        return game_ui != nullptr && game_ui->GameInputWindow() == Application::FocusedWindow() &&
+               game_ui->TryMapGameScreenPosition(GetMousePos(game_ui->GameInputWindow()), position);
+    }
+
     InputRouteState &InputRouteState::Get()
     {
         static InputRouteState s_route_state;

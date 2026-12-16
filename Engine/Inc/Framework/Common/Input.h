@@ -134,6 +134,9 @@ namespace Ailu
             }
             return Vector2f::kZero;
         }
+        // Game output pixels in the active game host. False outside its visible image or while the host is inactive.
+        static bool TryGetGameScreenPosition(Vector2f &position);
+
         /// <summary>
         /// Retrieves the current mouse position with high accuracy, optionally for a specific window.
         /// </summary>

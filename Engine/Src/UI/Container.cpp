@@ -155,10 +155,14 @@ namespace Ailu
         void Canvas::RenderImpl(UIRenderer &r)
         {
             r.DrawVisual(_arrange_rect, _matrix, _resolved_visual, this);
+            if (_clip_children)
+                r.PushScissor(GetContentRect());
             for (auto &child: _children)
             {
                 child->Render(r);
             }
+            if (_clip_children)
+                r.PopScissor();
         }
 
         void Canvas::ResolveStyle(const UIStyleContext &context)

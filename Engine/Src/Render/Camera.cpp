@@ -312,7 +312,7 @@ namespace Ailu::Render
         return *this;
     }
 
-    void Camera::CopyCameraState(const Camera &source)
+    void Camera::CopyCameraState(const Camera &source, bool preserve_view_history)
     {
         Name(source.Name());
         _sr_status_reason = source._sr_status_reason;
@@ -342,20 +342,29 @@ namespace Ailu::Render
         _reverse_projection_x = source._reverse_projection_x;
         _lock_aspect = source._lock_aspect;
         _render_scale = source._render_scale;
-        _last_texture_mip_bias = source._last_texture_mip_bias;
-        _has_texture_mip_bias = source._has_texture_mip_bias;
+        if (!preserve_view_history)
+        {
+            _last_texture_mip_bias = source._last_texture_mip_bias;
+            _has_texture_mip_bias = source._has_texture_mip_bias;
+        }
         _auto_texture_mip_bias = source._auto_texture_mip_bias;
         _super_resolution_mode = source._super_resolution_mode;
         _super_resolution_quality = source._super_resolution_quality;
-        _resolved_temporal_mode = source._resolved_temporal_mode;
-        _resolved_render_size = source._resolved_render_size;
-        _dlss_available = source._dlss_available;
-        _fsr_available = source._fsr_available;
+        if (!preserve_view_history)
+        {
+            _resolved_temporal_mode = source._resolved_temporal_mode;
+            _resolved_render_size = source._resolved_render_size;
+            _dlss_available = source._dlss_available;
+            _fsr_available = source._fsr_available;
+        }
         _upsampling_filter = source._upsampling_filter;
         _is_custom_vp = source._is_custom_vp;
-        _has_previous_vp_update_frame = source._has_previous_vp_update_frame;
-        _temporal_history_reset_pending = source._temporal_history_reset_pending;
-        _temporal_history_reset_revision = source._temporal_history_reset_revision;
+        if (!preserve_view_history)
+        {
+            _has_previous_vp_update_frame = source._has_previous_vp_update_frame;
+            _temporal_history_reset_pending = source._temporal_history_reset_pending;
+            _temporal_history_reset_revision = source._temporal_history_reset_revision;
+        }
         _vf = source._vf;
         _is_dirty = source._is_dirty;
         _view_matrix = source._view_matrix;
@@ -363,8 +372,11 @@ namespace Ailu::Render
         _proj_matrix_no_jitter = source._proj_matrix_no_jitter;
         _no_jitter_view_proj_matrix = source._no_jitter_view_proj_matrix;
         _jittered_view_proj_matrix = source._jittered_view_proj_matrix;
-        _prev_view_proj_matrix = source._prev_view_proj_matrix;
-        _last_rendered_view_proj_matrix = source._last_rendered_view_proj_matrix;
+        if (!preserve_view_history)
+        {
+            _prev_view_proj_matrix = source._prev_view_proj_matrix;
+            _last_rendered_view_proj_matrix = source._last_rendered_view_proj_matrix;
+        }
         _zbuffer_params = source._zbuffer_params;
         _proj_params = source._proj_params;
         _near_top_left = source._near_top_left;
@@ -381,7 +393,10 @@ namespace Ailu::Render
         _render_far_bottom_right = source._render_far_bottom_right;
         _jitter = source._jitter;
         _pixel_width = source._pixel_width;
-        _prev_vp_matrix_update_frame = source._prev_vp_matrix_update_frame;
+        if (!preserve_view_history)
+        {
+            _prev_vp_matrix_update_frame = source._prev_vp_matrix_update_frame;
+        }
         _temporal_debug_frames_remaining = source._temporal_debug_frames_remaining;
         _pixel_height = source._pixel_height;
         _renderer = source._renderer;
@@ -809,6 +824,12 @@ namespace Ailu::Render
         corner = TransformVector(inverse_view_proj, Vector4f(1.0f, -1.0f, kZFar, 1.0f));
         _render_far_bottom_right = corner.xyz / corner.w;
     }
+    void Camera::UpdateRenderSnapshot(const Camera &source)
+    {
+        if (this != &source)
+            CopyCameraState(source, true);
+    }
+
     Ref<Camera> Camera::CreateRenderSnapshot(u64 runtime_id) const
     {
         auto snapshot = MakeRef<Camera>(*this);

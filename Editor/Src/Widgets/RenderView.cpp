@@ -247,9 +247,13 @@ namespace Ailu
                         std::max(1.0f, new_size.x - t.x - t.z),
                         std::max(1.0f, new_size.y - TitleContentOffset() - t.y - t.w)};
                 _view_canvas->GetSlot()->Size(content_size);
-                _source->GetSlotAs<UI::CanvasSlot>().Position(Vector2f(_view_inset))
-                    .Size(Max(Vector2f(1.0f), content_size - Vector2f(_view_inset * 2.0f)));
+                LayoutSource(content_size);
             };
+        }
+        void RenderView::LayoutSource(Vector2f content_size)
+        {
+            _source->GetSlotAs<UI::CanvasSlot>().Position(Vector2f(_view_inset))
+                .Size(Max(Vector2f(1.0f), content_size - Vector2f(_view_inset * 2.0f)));
         }
         void RenderView::Update(f32 dt)
         {
@@ -2068,71 +2072,6 @@ namespace Ailu
             return Camera::sCurrent && Camera::sCurrent->Type() == Render::ECameraType::kOrthographic;
         }
 
-        GameView::GameView()
-        {
-            SetTitle("GameView");
-            _no_main_camera_text = _view_canvas->AddChild<UI::Text>("no main camera");
-            _no_main_camera_text->FontSize(18.0f);
-            _no_main_camera_text->_color = Color(0.78f, 0.78f, 0.78f, 1.0f);
-            _no_main_camera_text->GetSlotAs<UI::CanvasSlot>()
-                    .Anchor(Vector2f(0.5f, 0.5f))
-                    .Position(Vector2f::kZero)
-                    .SizeToContent(true)
-                    .Alignment(UI::EAlignment::kCenter, UI::EAlignment::kCenter);
-        }
-
-        GameView::~GameView()
-        {
-            if (auto *game_ui = UI::GameUIService::Get())
-                game_ui->ClearEditorGameViewHost(ContentWidget());
-        }
-
-        void GameView::Update(f32 dt)
-        {
-            RenderView::Update(dt);
-            const bool is_playing = Application::Get()._is_playing_mode;
-            auto *scene = SceneMgr::Get().ActiveScene();
-            Camera *main_camera = scene != nullptr ? scene->FindMainCamera() : nullptr;
-            const bool has_main_camera = main_camera != nullptr;
-            // GameView owns the render camera in Play mode. Setting it here avoids a
-            // stale SceneView camera when both docks are alive during a play session.
-            if (has_main_camera)
-                Camera::sCurrent = main_camera;
-            else if (!is_playing)
-                Camera::sCurrent = Camera::sScene;
-            _source->SetVisible(has_main_camera);
-            _no_main_camera_text->SetVisible(!has_main_camera);
-            auto *game_ui = UI::GameUIService::Get();
-            Window *input_window = ContentWidget() != nullptr ? const_cast<Window *>(ContentWidget()->InputWindow()) : nullptr;
-            if (!has_main_camera)
-            {
-                if (game_ui != nullptr)
-                    game_ui->SetEditorGameViewHost(input_window, ContentWidget(), Vector4f::kZero, false, false);
-                return;
-            }
-
-            const Vector4f rect = _source->GetArrangeRect();
-            constexpr f32 kMaxGameViewOutputSize = 4095.0f;
-            const u16 output_width = static_cast<u16>(std::clamp(rect.z, 1.0f, kMaxGameViewOutputSize));
-            const u16 output_height = static_cast<u16>(std::clamp(rect.w, 1.0f, kMaxGameViewOutputSize));
-            main_camera->OutputSize(output_width, output_height);
-            SetSource(Render::RenderPipeline::Get().GetGameViewTarget());
-            if (game_ui != nullptr)
-            {
-                const bool host_active = is_playing && ContentWidget() != nullptr &&
-                                         ContentWidget()->_visibility == UI::EVisibility::kVisible;
-                const bool host_focused = host_active && DockManager::Get().IsDockFocused(GameView::StaticType()->FullName());
-                game_ui->SetEditorGameViewHost(input_window, ContentWidget(), rect, host_active, host_focused);
-            }
-        }
-        void GameView::TickBackground(f32 dt)
-        {
-            (void) dt;
-            if (!Application::Get()._is_playing_mode && ContentWidget()->_visibility != UI::EVisibility::kVisible)
-                Camera::sCurrent = Camera::sScene;
-            if (auto *game_ui = UI::GameUIService::Get(); game_ui != nullptr && ContentWidget()->_visibility != UI::EVisibility::kVisible)
-                game_ui->SetEditorGameViewHost(nullptr, ContentWidget(), Vector4f::kZero, false, false);
-        }
         void SceneView::UpdateCameraPreview()
         {
             auto *scene = SceneMgr::Get().ActiveScene();
@@ -2173,7 +2112,6 @@ namespace Ailu
             _camera_preview_frame->GetSlotAs<UI::CanvasSlot>()
                     .Position({preview_x + _view_inset, preview_y + _view_inset})
                     .Size({static_cast<f32>(kPreviewWidth), static_cast<f32>(kPreviewHeight)});
-            camera_component->_camera.OutputSize(kPreviewWidth, kPreviewHeight);
             Render::RenderPipeline::Get().SetPreviewCamera(&camera_component->_camera, _camera_preview_texture.get());
             _camera_preview->SetTexture(_camera_preview_texture.get());
             _camera_preview_frame->_visibility = UI::EVisibility::kVisible;

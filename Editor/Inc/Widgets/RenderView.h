@@ -4,6 +4,7 @@
 #include "Common/CameraControllers.h"
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Core/String.h"
+#include "Widgets/GameViewPreviewLayout.h"
 #include "generated/RenderView.gen.h"
 
 namespace Ailu
@@ -33,6 +34,7 @@ namespace Ailu
         class Text;
         class VerticalBox;
         class SplitView;
+        class ScrollView;
     }
     namespace SceneManagement
     {
@@ -49,6 +51,7 @@ namespace Ailu
             void Update(f32 dt) override;
             void SetSource(Render::Texture *tex);
         protected:
+            virtual void LayoutSource(Vector2f content_size);
             UI::Canvas *_view_canvas = nullptr;
             UI::Image *_source = nullptr;
             Ref<Render::Texture> _source_texture;
@@ -225,6 +228,36 @@ namespace Ailu
             void Update(f32 dt) final;
             void TickBackground(f32 dt) override;
         private:
+            void LayoutSource(Vector2f content_size) override;
+            void BuildToolbar();
+            void UpdatePreviewLayout();
+            void UpdateCameraOutputSize(Render::Camera &camera, f32 dt);
+            void UpdateGameUIHost(bool active);
+            void UpdateStatus(Render::Camera *camera);
+            void CommitCustomResolution();
+            void SyncToolbarControls();
+            void SavePreviewSettings();
+            void LoadPreviewSettings();
+            GameViewPreviewSettings _preview_settings;
+            GameViewPreviewLayout _preview_layout;
+            Vector2f _content_size = Vector2f::kZero;
+            Vector2UInt _requested_output_size = Vector2UInt::kZero;
+            Vector2UInt _committed_output_size = Vector2UInt::kZero;
+            Vector2UInt _displayed_output_size = Vector2UInt::kZero;
+            u64 _camera_identity = 0u;
+            UI::Canvas *_preview_canvas = nullptr;
+            UI::Dropdown *_zoom_dropdown = nullptr;
+            bool _is_panning = false;
+            bool _host_active = false;
+            bool _resolution_error = false;
+            bool _force_output_commit = true;
+            f32 _resize_stable_time = 0.0f;
+            UI::ScrollView *_toolbar_scroll = nullptr;
+            UI::HorizontalBox *_toolbar = nullptr;
+            UI::Dropdown *_resolution_dropdown = nullptr;
+            UI::InputBlock *_custom_width = nullptr;
+            UI::InputBlock *_custom_height = nullptr;
+            UI::Text *_status_text = nullptr;
             UI::Text *_no_main_camera_text = nullptr;
         };
 

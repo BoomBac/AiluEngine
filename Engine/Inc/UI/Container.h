@@ -18,6 +18,13 @@ namespace Ailu
         {
             GENERATED_BODY()
         public:
+            void SetClipChildren(bool enabled)
+            {
+                if (_clip_children == enabled)
+                    return;
+                _clip_children = enabled;
+                InvalidatePaint();
+            }
             Canvas();
             ~Canvas();
             Vector2f MeasureDesiredSize() override;
@@ -35,6 +42,7 @@ namespace Ailu
             const UIControlVisual *GetVisual(EUIVisualState state) const override;
             UIControlVisualOverride *GetPropertyVisualOverride() override { return &_style_override; }
 
+            bool _clip_children = false;
             APROPERTY()
             UIControlVisualOverride _style_override;
             mutable UIControlVisual _resolved_visual;

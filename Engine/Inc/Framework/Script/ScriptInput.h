@@ -48,6 +48,10 @@ namespace Ailu
         bool IsRelativeMouseModeRequested() const;
         AFUNCTION(Script)
         bool Off(u64 subscription_id) const;
+        AFUNCTION(Script)
+        Vector2f ScreenPosition() const;
+        AFUNCTION(Script)
+        bool HasScreenPosition() const;
         DECLARE_EVENT_ROUTER(on_performed, String);
         DECLARE_EVENT_ROUTER(on_value_changed, String, f32);
 

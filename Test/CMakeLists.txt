@@ -2599,3 +2599,11 @@ add_custom_command(TARGET TerrainM5AutomationSmoke POST_BUILD
     VERBATIM)
 add_custom_target(terrain_m5_acceptance_targets DEPENDS TerrainM5AuthoringSmoke TerrainScatterSmoke TerrainM5AutomationSmoke
     TerrainEditSmoke TerrainAuthoringSmoke TerrainPhysicsSmoke TerrainFoundationSmoke TerrainAutomationSmoke TerrainFixtureTool AiluBuild)
+
+add_executable(GameViewPreviewLayoutSmoke GameViewPreviewLayoutSmoke.cpp "${CMAKE_SOURCE_DIR}/Editor/Src/Widgets/GameViewPreviewLayout.cpp")
+target_compile_features(GameViewPreviewLayoutSmoke PRIVATE cxx_std_20)
+target_include_directories(GameViewPreviewLayoutSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Editor/Inc" "${CMAKE_SOURCE_DIR}/Engine/Inc")
+target_compile_definitions(GameViewPreviewLayoutSmoke PRIVATE NOMINMAX)
+set_target_properties(GameViewPreviewLayoutSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME GameViewPreviewLayoutSmoke COMMAND GameViewPreviewLayoutSmoke)

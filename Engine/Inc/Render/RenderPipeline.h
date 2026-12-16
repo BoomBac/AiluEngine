@@ -42,16 +42,28 @@ namespace Ailu::Render
         bool AddOutputPass(const Ref<RenderPass> &pass);
         bool RemoveOutputPass(const RenderPass *pass);
         virtual void Setup();
-        void SetPreviewCamera(Camera *camera, RenderTexture *target);
+        // Retains an independent snapshot and target; never changes or retains the source camera.
+        void SetPreviewCamera(const Camera *camera, RenderTexture *target);
         bool HasPreviewCamera() const { return _preview_camera != nullptr && _preview_target != nullptr; }
         Renderer *GetRenderer() { return _renderer.get(); }
         RenderTexture *GetTarget(u16 index = 0);
+        struct ProducedGameViewOutput
+        {
+            Ref<RenderTexture> _texture;
+            Math::Vector2UInt _extent = Math::Vector2UInt::kZero;
+            ObjectId _scene_identity = kInvalidObjectId;
+            u64 _camera_identity = 0u;
+            u64 _frame_sequence = 0u;
+            bool _has_game_ui = false;
+        };
         // LDR sRGB surface that receives the final scene image plus game HUD widgets. Both the editor
         // GameView and the packaged Player consume this surface so layering and color encoding match.
         RenderTexture *EnsureGameViewOutput(u16 width, u16 height);
         RenderTexture *GetGameViewOutput() const { return _game_view_output.get(); };
         // The image a view should display: HUD-composited when game UI is active, otherwise camera 0.
         RenderTexture *GetGameViewTarget();
+        const ProducedGameViewOutput &GetProducedGameViewOutput() const { return _produced_game_view_output; }
+        size_t GameViewOutputCacheSize() const { return _game_view_output_cache.size(); }
         void FrameCleanup();
         // Compatibility diagnostics only; production admission/completion is tracked by explicit submission records.
         bool NeedWaitForRenderThread() const { return _is_need_wait_for_render_thread.load(); }
@@ -65,8 +77,11 @@ namespace Ailu::Render
         inline static RenderPipeline *s_instance;
         Array<FrameResource, RenderConstants::kFrameCount + 1> _frame_res;
         Vector<Camera *> _cameras;
-        Camera *_preview_camera = nullptr;
-        RenderTexture *_preview_target = nullptr;
+        Ref<Camera> _preview_camera;
+        Ref<RenderTexture> _preview_target;
+        u64 _preview_source_id = 0u;
+        ObjectId _preview_source_scene_id = kInvalidObjectId;
+        u64 _preview_source_reset_revision = 0u;
         ObjectId _preview_scene_id = kInvalidObjectId;
         u64 _preview_edit_revision = 0u;
         bool _is_preview_dirty = true;
@@ -77,6 +92,7 @@ namespace Ailu::Render
         Scope<RDG::RenderGraph> _output_graph;
         Vector<RenderTexture *> _targets;
         Ref<RenderTexture> _game_view_output;
+        ProducedGameViewOutput _produced_game_view_output;
         struct OutputCacheEntry
         {
             Ref<RenderTexture> _texture;

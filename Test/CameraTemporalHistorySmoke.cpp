@@ -286,6 +286,37 @@ namespace
         Require(Equal(camera.GetViewProjJittered(), camera.GetViewProjNoJitter()), "custom VP must remain jitter-free");
     }
 
+    void CheckIndependentPreviewHistory()
+    {
+        Camera source(16.0f / 9.0f, 0.1f, 100.0f);
+        source.OutputSize(2400u, 1080u);
+        source.RecalculateMatrix(true);
+        source.PrepareRenderFrame(40u);
+        Camera preview(source);
+        const u64 preview_id = preview.RuntimeId();
+        preview.OutputSize(320u, 180u);
+        preview.RecalculateMatrix(true);
+        preview.MarkTemporalHistoryReset();
+        preview.PrepareRenderFrame(41u);
+        const auto preview_previous_vp = preview.GetViewProjNoJitter();
+        const u64 preview_reset_revision = preview.GetTemporalHistoryResetRevision();
+        source.Position({5.0f, 2.0f, -3.0f});
+        source.RecalculateMatrix(true);
+        source.PrepareRenderFrame(42u);
+        preview.UpdateRenderSnapshot(source);
+        preview.OutputSize(320u, 180u);
+        preview.RecalculateMatrix(true);
+        preview.PrepareRenderFrame(42u);
+        Require(preview.RuntimeId() == preview_id && preview.RuntimeId() != source.RuntimeId(),
+                "preview refresh must preserve an independent stable view identity");
+        Require(Equal(preview.GetPrevViewProj(), preview_previous_vp),
+                "preview refresh must retain its own previous projection, not the source view projection");
+        Require(preview.GetTemporalHistoryResetRevision() == preview_reset_revision,
+                "an ordinary preview refresh must not reset temporal history");
+        Require(source.OutputSize() == Vector2UInt(2400u, 1080u) && source.TargetTexture() == nullptr,
+                "preview refresh and resize must leave the source output settings untouched");
+    }
+
     void CheckRenderSnapshotLifetime()
     {
         Camera camera(16.0f / 9.0f, 0.1f, 100.0f, ECameraType::kPerspective);
@@ -387,6 +418,7 @@ int main()
         second = second;
         Require(second.RuntimeId() == assigned_id, "camera self-assignment must preserve its temporal generation");
         CheckRenderSnapshotLifetime();
+        CheckIndependentPreviewHistory();
         CheckCubemapSnapshotProjection();
         CheckFirstFrameHandles();
         CheckPhysicalCameraOracles();

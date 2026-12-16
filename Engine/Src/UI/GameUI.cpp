@@ -107,8 +107,8 @@ namespace Ailu::UI
 
         bool IsPointInRect(Vector2f point, Math::Vector4f rect)
         {
-            return point.x >= rect.x && point.x <= rect.x + rect.z &&
-                   point.y >= rect.y && point.y <= rect.y + rect.w;
+            return rect.z > 0.0f && rect.w > 0.0f && point.x >= rect.x && point.x < rect.x + rect.z &&
+                   point.y >= rect.y && point.y < rect.y + rect.w;
         }
 
         bool RectNearbyEqual(Math::Vector4f a, Math::Vector4f b)
@@ -493,15 +493,19 @@ namespace Ailu::UI
     }
 
     void GameUIService::SetEditorGameViewHost(Window *window, Widget *host_widget, Math::Vector4f content_rect,
-                                              bool is_active, bool is_focused)
+                                              bool is_active, bool is_focused, std::optional<Vector4f> visible_rect)
     {
+        const Vector4f visible = visible_rect.value_or(content_rect);
         const bool changed = _view._editor_host_widget != host_widget ||
                              !RectNearbyEqual(_view._editor_host_rect, content_rect) ||
+                             !RectNearbyEqual(_view._editor_visible_rect, visible) ||
                              _view._is_viewport_active != is_active ||
                              _view._is_viewport_focused != is_focused ||
                              (window != nullptr && _view._window != window);
-        if (window != nullptr)
-            _view._window = window;
+        if (changed)
+            ClearEditorInputState();
+        _view._window = window;
+        _view._editor_visible_rect = visible;
         _view._editor_host_widget = host_widget;
         _view._editor_host_rect = content_rect;
         _view._is_viewport_active = is_active;
@@ -522,7 +526,9 @@ namespace Ailu::UI
     {
         if (host_widget != nullptr && _view._editor_host_widget != host_widget)
             return;
+        ClearEditorInputState();
         _view._editor_host_widget = nullptr;
+        _view._editor_visible_rect = Vector4f::kZero;
         _view._editor_host_rect = Vector4f::kZero;
         _view._is_viewport_active = false;
         _view._is_viewport_focused = false;
@@ -838,6 +844,12 @@ namespace Ailu::UI
     {
         if (!AcceptsWindowInput(window))
             return false;
+        const bool preview_button = ue._key_code == kMBUTTON &&
+            (ue._type == UIEvent::EType::kMouseDown || ue._type == UIEvent::EType::kMouseUp || ue._type == UIEvent::EType::kMouseDoubleClick);
+        const bool preview_wheel = ue._type == UIEvent::EType::kMouseScroll &&
+            (Input::IsKeyDown(EKey::kCONTROL) || Input::IsKeyDown(EKey::kLCONTROL) || Input::IsKeyDown(EKey::kRCONTROL));
+        if (from_editor_host && (preview_button || preview_wheel))
+            return false;
         auto *pipeline = RenderPipeline::Instance();
         const bool is_player = pipeline != nullptr && pipeline->IsPresentingToWindow();
         if (!is_player && !from_editor_host)
@@ -874,7 +886,8 @@ namespace Ailu::UI
             return false;
         }
 
-        if (from_editor_host && !IsPointInRect(ue._mouse_position, _view._editor_host_rect))
+        if (from_editor_host && (!IsPointInRect(ue._mouse_position, _view._editor_host_rect) ||
+                                 !IsPointInRect(ue._mouse_position, _view._editor_visible_rect)))
         {
             for (const u32 index : _sorted_indices)
             {
@@ -1163,7 +1176,10 @@ namespace Ailu::UI
             return;
         _last_nav_dir = static_cast<u8>(EUINavigation::kNone);
         _nav_repeat_timer = 0.0f;
-        ClearEditorHover();
+        if (_view._editor_host_widget != nullptr)
+            ClearEditorInputState();
+        else
+            ClearEditorHover();
     }
 
     void GameUIService::OnElementDestroying(UIElement *element)
@@ -1179,6 +1195,47 @@ namespace Ailu::UI
         {
             _pre_blocking_focus = nullptr;
         }
+    }
+
+    bool GameUIService::TryMapGameScreenPosition(Vector2f window_position, Vector2f &output_position) const
+    {
+        output_position = Vector2f::kZero;
+        if (!_view._is_viewport_active || !_view._is_viewport_focused || _view._window == nullptr ||
+            !std::isfinite(window_position.x) || !std::isfinite(window_position.y) ||
+            !IsPointInRect(window_position, _view._editor_host_rect) || !IsPointInRect(window_position, _view._editor_visible_rect) ||
+            _view._size.x <= 0.0f || _view._size.y <= 0.0f)
+        {
+            return false;
+        }
+        output_position = {(window_position.x - _view._editor_host_rect.x) * _view._size.x / _view._editor_host_rect.z,
+                           (window_position.y - _view._editor_host_rect.y) * _view._size.y / _view._editor_host_rect.w};
+        return true;
+    }
+
+    void GameUIService::ClearEditorInputState()
+    {
+        auto *manager = UIManager::Get();
+        if (manager != nullptr)
+        {
+            if (auto *capture = manager->_capture_target; capture != nullptr && OwnsElement(capture))
+            {
+                capture->SetPressed(false);
+                manager->ClearMouseCapture();
+            }
+            if (auto *focus = manager->GetFocusedElement(); focus != nullptr && OwnsElement(focus))
+            {
+                focus->SetPressed(false);
+                manager->ClearFocus(focus);
+            }
+            if (auto *hover = manager->_hover_target; hover != nullptr && OwnsElement(hover))
+            {
+                hover->SetHovered(false);
+                manager->_hover_target = nullptr;
+            }
+        }
+        ClearEditorHover();
+        _last_nav_dir = static_cast<u8>(EUINavigation::kNone);
+        _nav_repeat_timer = 0.0f;
     }
 
     void GameUIService::ClearEditorHover()
@@ -2481,8 +2538,8 @@ namespace Ailu::UI
         if (output == nullptr)
             return;
         const Vector2f size(static_cast<f32>(output_size.x), static_cast<f32>(output_size.y));
-        Window *window = Application::Instance() != nullptr ? Application::Instance()->GetWindowPtr() : nullptr;
         const bool is_player = pipeline->IsPresentingToWindow();
+        Window *window = is_player && Application::Instance() != nullptr ? Application::Instance()->GetWindowPtr() : _view._window;
         const GameUIViewportTransform view_transform =
             ComputeViewportTransform(size, _view._design_size, _view._scaler);
         const bool unchanged = _view._output == output && NearbyEqual(_view._size, size) &&
@@ -2490,6 +2547,8 @@ namespace Ailu::UI
                                NearbyEqual(_view._layout_size, view_transform._layout_size) &&
                                NearbyEqual(_view._viewport_scale, view_transform._scale) &&
                                NearbyEqual(_view._viewport_offset, view_transform._offset);
+        if (!is_player && !NearbyEqual(_view._size, size))
+            ClearEditorInputState();
         _view._window = window;
         _view._output = output;
         _view._size = size;

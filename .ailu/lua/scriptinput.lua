@@ -70,6 +70,12 @@ function ScriptInput:is_relative_mouse_mode_requested() end
 ---@return boolean
 function ScriptInput:off(subscription_id) end
 
+---@return Vec2
+function ScriptInput:screen_position() end
+
+---@return boolean
+function ScriptInput:has_screen_position() end
+
 ---@param action_name string
 ---@param callback fun()
 ---@return integer subscription_id

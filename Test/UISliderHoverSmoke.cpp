@@ -17,6 +17,7 @@
 #include "Render/Texture.h"
 #include "Render/RenderPipeline.h"
 #include "Render/Renderer.h"
+#include "Render/Features/RenderFeature.h"
 #include "Scene/Scene.h"
 #include <iostream>
 #include <stdexcept>
@@ -29,6 +30,7 @@ class PreviewSmokePipeline final : public Render::RenderPipeline
 {
 public:
     size_t CameraCount() const { return _cameras.size(); }
+    const Render::Camera *PreviewCamera() const { return _preview_camera.get(); }
 };
 
 class LayoutSmokeScrollView final : public UI::ScrollView
@@ -815,14 +817,22 @@ int wmain(int argc, wchar_t **argv)
         std::cout << "Slider track/thumb hover, click, exit, transform and disabled checks PASS\n" << std::flush;
         CheckImageCache(app);
         Render::Camera preview_camera;
-        preview_camera.OutputSize(64u, 36u);
+        preview_camera.OutputSize(2400u, 1080u);
+        auto source_target = Render::RenderTexture::Create(16u, 16u, "AuthoredCameraTargetSmoke");
+        preview_camera.TargetTexture(source_target.get());
         auto preview_target = Render::RenderTexture::Create(64u, 36u, "OnDemandPreviewSmoke");
         pipeline->SetPreviewCamera(&preview_camera, preview_target.get());
+        const u64 preview_id = pipeline->PreviewCamera()->RuntimeId();
+        Require(preview_id != preview_camera.RuntimeId() && pipeline->PreviewCamera()->OutputSize() == Vector2UInt(64u, 36u),
+                "preview must own an independent identity and target-sized output");
+        Require(preview_camera.OutputSize() == Vector2UInt(2400u, 1080u) && preview_camera.TargetTexture() == source_target.get(),
+                "selecting preview must not modify the source output size or authored target");
         app.RenderUI();
         Require(pipeline->CameraCount() == 2u, "selecting camera must render the preview once");
         pipeline->SetPreviewCamera(&preview_camera, preview_target.get());
         app.RenderUI();
         Require(pipeline->CameraCount() == 1u, "unchanged preview must skip rendering");
+        Require(pipeline->PreviewCamera()->RuntimeId() == preview_id, "refresh must retain the preview view identity");
         scene->MarkEdited();
         app.RenderUI();
         Require(pipeline->CameraCount() == 2u, "scene edit must refresh preview");
@@ -840,6 +850,8 @@ int wmain(int argc, wchar_t **argv)
         app.RenderUI();
         Require(pipeline->CameraCount() == 2u, "replacing preview target must refresh preview");
         pipeline->SetPreviewCamera(nullptr, nullptr);
+        Require(preview_camera.OutputSize() == Vector2UInt(2400u, 1080u) && preview_camera.TargetTexture() == source_target.get(),
+                "resizing and cancelling preview must preserve the source output size and authored target");
         std::cout << "On-demand preview selection, idle, repeated edits, reselection and target replacement PASS\n";
         std::cout << "GPU image cache fallback, hit, owner revision, texture reupload and static preview RT checks PASS\n";
     }

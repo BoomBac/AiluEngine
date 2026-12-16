@@ -85,6 +85,16 @@ namespace Ailu
             String _theme_style_path;
             APROPERTY(Category = "Theme")
             String _theme_ui_path;
+            APROPERTY(Category = "GameView")
+            u32 _game_view_mode = 0u;
+            APROPERTY(Category = "GameView")
+            Vector2UInt _game_view_resolution = {1920u, 1080u};
+            APROPERTY(Category = "GameView")
+            Vector2UInt _game_view_aspect = {16u, 9u};
+            APROPERTY(Category = "GameView")
+            bool _game_view_fit = true;
+            APROPERTY(Category = "GameView")
+            f32 _game_view_zoom = 1.0f;
             APROPERTY(Category = "Output")
             Color _output_info_color = Color(0.82f, 0.86f, 0.92f, 1.0f);
             APROPERTY(Category = "Output")
