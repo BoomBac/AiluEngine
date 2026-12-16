@@ -513,3 +513,12 @@ only Loaded contributes completion; Queued/Loading and Ready awaiting ECS integr
 changes cancel old tasks, while completing a disable-to-full-load transition completes its task. The adapter retains values and a progress handle, not
 Scene/resource ownership. Finalize unsubscribes before progress/project teardown. Temporary Scene entry suspends the editing coordinator and close rebuilds
 it over the retained full document/live overlay; disabled-but-still-partial Scenes cannot enter Play, and partial Edit simulation is explicitly rejected.
+
+## Background script source changes
+
+EditorApp owns a before_update subscription parallel to its existing scene progress tick. When resource reload is configured,
+a steady-clock 250ms throttle polls only ScriptSystem tracked loaded sources and known module paths through FileWatchService::PollFiles
+and the existing dispatcher. It does not depend on foreground focus or paused game delta time. PollFiles shares the normal watcher baseline
+without clearing unrelated paths; the existing OnGetFocus full scan remains. The subscription is removed before project service shutdown.
+Manual GameplayRunSession still needs an explicit step safe point to apply queued reloads; status reads do not advance simulation.
+NoLua returns no tracked script paths. File polling compares modification timestamps; preserving the same timestamp can hide an external edit.

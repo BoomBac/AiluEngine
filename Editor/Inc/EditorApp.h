@@ -17,6 +17,7 @@
 #include "Project/ProjectTemplate.h"
 #include "Framework/Common/EngineConfig.h"
 #include <filesystem>
+#include <chrono>
 #include <optional>
 #include <atomic>
 #include <mutex>
@@ -228,6 +229,7 @@ namespace Ailu
             void LoadEditorResource();
             void ConfigureResourceReloading();
             void WatchDirectory();
+            void TickScriptSourceChanges();
             void ShutdownLogService();
             void TickSceneStreamingProgress();
             void ShutdownEditorServices();
@@ -333,6 +335,8 @@ namespace Ailu
             String _initialization_error_message;
             EditorProgressService _progress_service;
             Delegate<>::Handle _scene_streaming_tick_handle = Delegate<>::kInvalidHandle;
+            Delegate<>::Handle _script_watch_tick_handle = Delegate<>::kInvalidHandle;
+            std::chrono::steady_clock::time_point _next_script_watch_poll{};
             EditorProgressHandle _scene_streaming_progress;
             u64 _scene_streaming_progress_scene_id = 0u;
             u64 _scene_streaming_progress_coordinator_generation = 0u;

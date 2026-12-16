@@ -70,5 +70,48 @@ class CliTests(unittest.TestCase):
         game.Scene.assert_not_called()
 
 
+    def test_script_update_forwards_reviewed_hash_once(self):
+        game = MagicMock()
+        game.ScriptUpdate.return_value = {"status": "pending", "saved": True, "compiled": True}
+        with patch.object(Path, "stat") as stat, patch.object(Path, "read_bytes", return_value=b"return {}"):
+            stat.return_value.st_size = 9
+            code, result, _, _ = self.RunCli(["--allow-write", "script-update", "project://Scripts/Probe.alasset",
+                                             "--source", "Probe.lua", "--expected-hash", "0123456789abcdef",
+                                             "--expected-guid", "33333333-3333-4333-8333-333333333333"], game)
+        self.assertEqual(code, 0)
+        self.assertEqual(result["result"]["status"], "pending")
+        game.ScriptUpdate.assert_called_once_with("project://Scripts/Probe.alasset", "return {}", "0123456789abcdef",
+                                                 expected_asset_guid="33333333-3333-4333-8333-333333333333")
+        game.ScriptStatus.assert_not_called()
+
+    def test_script_validation_failure_has_nonzero_exit_and_diagnostics(self):
+        game = MagicMock()
+        game.ScriptValidate.return_value = {"valid": False, "line": 3, "message": "unexpected symbol"}
+        code, result, connector, _ = self.RunCli(["script-validate", "project://Scripts/Probe.alasset"], game)
+        self.assertEqual(code, 1)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["result"]["line"], 3)
+        self.assertFalse(connector.call_args.kwargs["allow_write"])
+
+    def test_script_status_does_not_promote_failed_to_ready(self):
+        game = MagicMock()
+        game.ScriptStatus.return_value = {"status": "restart_required", "source_hash": "0123456789abcdef", "active_hash": ""}
+        code, result, _, _ = self.RunCli(["script-status", "project://Scripts/Probe.alasset"], game)
+        self.assertEqual(code, 0)
+        self.assertEqual(result["result"]["status"], "restart_required")
+        self.assertEqual(result["result"]["active_hash"], "")
+
+    def test_script_file_keeps_raw_crlf_and_no_final_newline(self):
+        game = MagicMock()
+        game.ScriptUpdate.return_value = {"status": "pending", "saved": True}
+        source = b"local script = {}\r\nreturn script"
+        with patch.object(Path, "stat") as stat, patch.object(Path, "read_bytes", return_value=source):
+            stat.return_value.st_size = len(source)
+            code, _, _, _ = self.RunCli(["--allow-write", "script-update", "project://Scripts/Probe.alasset",
+                                        "--source", "Probe.lua", "--expected-hash", "0123456789abcdef",
+                                        "--expected-guid", "33333333-3333-4333-8333-333333333333"], game)
+        self.assertEqual(code, 0)
+        self.assertEqual(game.ScriptUpdate.call_args.args[1].encode("utf-8"), source)
+
 if __name__ == "__main__":
     unittest.main()

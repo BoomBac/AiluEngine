@@ -135,6 +135,38 @@ namespace Ailu
         return events;
     }
 
+    Vector<FileChangeEvent> FileWatchService::PollFiles(std::span<const fs::path> files)
+    {
+        Vector<FileChangeEvent> events;
+        for (const auto &path : files)
+        {
+            const WString key = PathUtils::FormatFilePath(path.wstring());
+            auto known = _known_files.find(key);
+            std::error_code error;
+            const auto write_time = fs::last_write_time(path, error);
+            if (error)
+            {
+                if (error == std::errc::no_such_file_or_directory && known != _known_files.end())
+                {
+                    events.emplace_back(FileChangeEvent{FileChangeType::kRemoved, key, L""});
+                    _known_files.erase(known);
+                }
+                continue;
+            }
+            if (known == _known_files.end())
+            {
+                events.emplace_back(FileChangeEvent{FileChangeType::kAdded, key, L""});
+                _known_files.emplace(key, write_time);
+            }
+            else if (known->second != write_time)
+            {
+                events.emplace_back(FileChangeEvent{FileChangeType::kModified, key, L""});
+                known->second = write_time;
+            }
+        }
+        return events;
+    }
+
     void FileWatchService::AcknowledgeWrite(const fs::path &path)
     {
         std::error_code error;
@@ -188,9 +220,16 @@ namespace Ailu
     void ResourceReloadService::ReloadForFile(const FileChangeEvent &event)
     {
         if (!IsReloadableChange(event._type))
+        {
+            if (event._type == FileChangeType::kRemoved && HasExtension(event._path, {L".lua"}))
+                ReloadScript(fs::path(event._path));
             return;
+        }
 
         const WString sys_path = PathUtils::FormatFilePath(event._path);
+        // A rename removes the old source identity as well as adding the new path.
+        if (event._type == FileChangeType::kRenamed && !event._old_path.empty() && HasExtension(event._old_path, {L".lua"}))
+            ReloadScript(fs::path(event._old_path));
         Render::ShaderFileFingerprintCache::Get().Invalidate(sys_path);
         for (const u64 artifact_key : Render::ShaderDependencyRegistry::Get().FindAffectedArtifacts(sys_path))
             Render::ShaderArtifactCache::Get().InvalidateArtifact(artifact_key);

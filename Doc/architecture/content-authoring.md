@@ -229,8 +229,21 @@ Asset 创建不是 Undo 操作。Recipe 在批量创建前先完成完整 planni
 `UnRegisterAsset` 和文件删除回滚，已更新的脚本源文件会恢复原内容。跨文件提交不被声明为完全原子：回滚失败会以
 `rollback_failures` 结构化返回。
 
-`asset.write_script` 支持 `expected_hash` 防止盲覆盖，并在写入前调用 `ScriptSystem::ValidateScriptSource` 做
-compile-only 检查；写入使用临时文件 + rename，成功保存派生资产依赖后通知 `ScriptSystem::OnScriptFileChanged` 触发热重载。
+`asset.write_script` 是 destructive-write、无 Undo 的源文件更新入口。带 `expected_hash` 时强制 compile-only 检查；可同时传
+`expected_asset_guid` 防止 URI 被重建后覆盖另一资产。旧客户端不带 hash 且显式 `validate=false` 的兼容路径仍存在。
+源文件按原始 UTF-8 字节 hash（保留 CRLF/无尾换行）；准备临时文件后重查源 hash、GUID 与资产 revision，再原子替换并正常 SaveAsset 派生依赖。
+保存失败仅在磁盘仍为本次提交 hash 时恢复旧源，避免覆盖后续编辑。Windows ReplaceFileW 不提供对任意非协作 rename 的路径级 CAS，最后检查与替换间仍有窄竞态。
+成功通过原 `ScriptSystem::OnScriptFileChanged` 队列推进，不将写收据当作 runtime ready。
+
+`script.validate` / `script.status` 是 main-thread 只读 Automation 方法；前者只编译、不执行 chunk，后者区分 source/active hash、
+prototype generation、实例/adopted/observed/failed 数量和定位诊断。`pending`、`not_loaded`、`failed`、`restart_required` 均不等于 ready；
+NoLua 返回 unavailable。observed 表示 owner 调用过当前版本，任务仍应使用事件/位置/HUD checkpoint 验证效果。
+
+普通 reload 重建实例并重新注入属性。只有定义 on_reload 时，显式 self.state 的一层 string-key→bool/finite number/string 有界表可迁移，
+不接受 metatable、嵌套对象、closure、userdata 或协程；整数保持 Lua integer。schema/复杂状态不能安全迁移时要求重启。
+直接坏源保留在磁盘、旧有效 prototype 可继续使用，status 明确失败；tool 语法失败不替换旧源。
+项目模块依赖沿实际 stock Lua file searcher 的解析路径跟踪；已知模块修改保守标记消费者 restart_required，最后旧实例销毁后仅失效相关 package.loaded，
+不 reset Lua VM 或主动重建无关脚本。直接全局写可拒绝，嵌套/native 副作用不具事务保证。初始化/回调 fault 在安全点清理，可信 caller 显式停止本 task run 后修复重启。
 
 ## GameRecipe
 

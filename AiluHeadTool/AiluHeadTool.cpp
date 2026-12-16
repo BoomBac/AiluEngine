@@ -1759,6 +1759,10 @@ static void GenerateLuaDeclarationIndex(const Path &output_path)
     file << "require(\"scriptinput\")\nrequire(\"scripttime\")\nrequire(\"scriptphysics2d\")\n"
             "require(\"scriptrigidbody2d\")\nrequire(\"scriptspriterenderer\")\n"
             "require(\"scriptanimator\")\nrequire(\"scriptaudiosource\")\nrequire(\"scriptaudio\")\n\n";
+    // These telemetry helpers are manually registered by ScriptSystem::RegisterCoreBindings.
+    file << "---@class GameplayTelemetry\ngameplay = gameplay or {}\n\n"
+            "---@return boolean\nfunction gameplay.has_event_sink() end\n\n"
+            "---@param event_type string\n---@param payload? string\nfunction gameplay.emit_event(event_type, payload) end\n\n";
     // physics3d is manually bound in ScriptPhysics3D.cpp rather than reflected as an ASCRIPT type.
     file << R"(---@class Physics3DBody
 local Physics3DBody = {}

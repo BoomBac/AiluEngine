@@ -2,7 +2,11 @@
 #include <algorithm>
 #include "Framework/Common/StringUtils.h"
 #include "Framework/Common/Allocator.hpp"
+#include "Framework/Core/FnvHash.h"
 #include "Framework/Script/ScriptSystem.h"
+#include "Framework/Script/ScriptEntity.h"
+#include "Framework/Script/ScriptScene.h"
+#include "Framework/Script/ScriptDeclarations.h"
 #include "ScriptSystemImpl.h"
 #include "Framework/Math/MatrixMath.h"
 #include "Framework/Math/Transform.h"
@@ -28,6 +32,7 @@
 #include "UI/UIFramework.h"
 #include "pch.h"
 #include <cerrno>
+#include <fstream>
 #include <cmath>
 #include <cstdlib>
 #include <limits>
@@ -199,8 +204,13 @@ namespace Ailu
                 return std::nullopt;
 
             Path direct_path;
-            if (PathUtils::TryPathFromUtf8(path, direct_path) && fs::exists(direct_path))
-                return fs::weakly_canonical(direct_path);
+            if (PathUtils::TryPathFromUtf8(path, direct_path))
+            {
+                if (fs::exists(direct_path))
+                    return fs::weakly_canonical(direct_path);
+                if (direct_path.is_absolute())
+                    return std::nullopt;
+            }
 
             WString wide_path;
             if (path.find('\0') != String::npos || !Utf8ToWide(path, wide_path))
@@ -220,10 +230,26 @@ namespace Ailu
             return PathUtils::FormatFilePath(utf8_path);
         }
 
-        bool ReadScriptSource(const Path &path, String &source)
+        String ScriptSourceHash(StringView source)
         {
-            if (!FileManager::ReadFile(path, source))
+            return std::format("{:016x}", Hash::Fnv1a64(source.data(), source.size(), 1469598103934665603ull));
+        }
+
+        bool ReadScriptSource(const Path &path, String &source, String *hash = nullptr)
+        {
+            constexpr std::streamoff kMaxScriptBytes = 4 * 1024 * 1024;
+            std::ifstream file(path, std::ios::binary | std::ios::ate);
+            if (!file)
                 return false;
+            const auto size = file.tellg();
+            if (size < 0 || size > kMaxScriptBytes)
+                return false;
+            source.resize(static_cast<size_t>(size));
+            file.seekg(0);
+            if (!source.empty() && !file.read(source.data(), static_cast<std::streamsize>(source.size())))
+                return false;
+            if (hash)
+                *hash = ScriptSourceHash(source);
             // Match Lua loadfile's UTF-8 BOM and leading interpreter-line handling.
             if (source.starts_with("\xEF\xBB\xBF"))
                 source.erase(0, 3);
@@ -328,6 +354,118 @@ namespace Ailu
                             sol::lib::table);
         RegisterCoreBindings();
         _impl->_traceback = _impl->_lua["debug"]["traceback"];
+        // Keep Lua's original require and record only paths that its searcher actually resolved.
+        _impl->_lua.set_function("__ailu_script_directory", [this]() -> String
+        {
+            if (!_impl->_loading_script_directory.empty())
+                return _impl->_loading_script_directory;
+            const auto *instance = _impl->_currently_invoking_instance;
+            if (!instance)
+                return {};
+            const auto path = _loaded_script_files.find(instance->_resolved_script_path);
+            return path == _loaded_script_files.end() ? String{} : PathUtils::ToUtf8(path->second.parent_path());
+        });
+        _impl->_lua.set_function("__ailu_require_enter", [this](const String &name) -> bool
+        {
+            if (_impl->_require_stack.size() >= 64u || name.size() > 256u ||
+                std::any_of(_impl->_require_stack.begin(), _impl->_require_stack.end(),
+                    [&](const auto &frame) { return frame._name == name; }))
+                return false;
+            _impl->_require_stack.push_back({name, {}, {}});
+            return true;
+        });
+        _impl->_lua.set_function("__ailu_require_resolved", [this](const String &path)
+        {
+            if (_impl->_require_stack.empty() || !AssetSystem::TryGet() || AssetSystem::ProjectRootPath().empty())
+                return;
+            Path native;
+            std::error_code error;
+            if (!PathUtils::TryPathFromUtf8(path, native))
+                return;
+            const auto canonical = fs::weakly_canonical(native, error);
+            if (error)
+                return;
+            const auto root = fs::weakly_canonical(AssetSystem::ProjectRootPath(), error);
+            if (error)
+                return;
+            const auto relative = fs::relative(canonical, root, error);
+            if (!error && !relative.empty() && *relative.begin() != ".." && !relative.is_absolute() && canonical.extension() == ".lua")
+                _impl->_require_stack.back()._path = NormalizeScriptKey(canonical);
+        });
+        _impl->_lua.set_function("__ailu_require_leave", [this](bool success, bool fresh)
+        {
+            if (_impl->_require_stack.empty())
+                return;
+            auto frame = std::move(_impl->_require_stack.back());
+            _impl->_require_stack.pop_back();
+            if (!success)
+                return;
+            if (fresh)
+            {
+                if (frame._path.empty())
+                    _impl->_module_paths.erase(frame._name);
+                else
+                    _impl->_module_paths.insert_or_assign(frame._name, frame._path);
+                _impl->_module_children.insert_or_assign(frame._name, std::move(frame._children));
+            }
+            if (!_impl->_require_stack.empty())
+                _impl->_require_stack.back()._children.insert(frame._name);
+            else if (!_impl->_loading_script_key.empty())
+                _impl->_loading_modules.insert(frame._name);
+            else if (_impl->_currently_invoking_instance)
+                _impl->_script_modules[_impl->_currently_invoking_instance->_resolved_script_path].insert(frame._name);
+        });
+        _impl->_lua.script(R"lua(
+            local globals = _G
+            function __ailu_reload_environment()
+                local env, active, wrote = {}, true, false
+                rawset(env, "_G", env)
+                setmetatable(env, {
+                    __index = globals,
+                    __newindex = function(_, key, value)
+                        if active then
+                            wrote = true
+                            error("global writes require a script restart", 2)
+                        end
+                        rawset(globals, key, value)
+                    end
+                })
+                return env, function()
+                    active = false
+                    for key, value in next, env do
+                        if key ~= "_G" or value ~= env then wrote = true end
+                    end
+                    rawset(env, "_G", globals)
+                    return wrote
+                end
+            end
+            local original_require = require
+            local lua_searcher = package.searchers[2]
+            local pack, unpack = table.pack, table.unpack
+            package.searchers[2] = function(name)
+                local result = pack(lua_searcher(name))
+                if type(result[1]) == "function" and type(result[2]) == "string" then
+                    __ailu_require_resolved(result[2])
+                end
+                return unpack(result, 1, result.n)
+            end
+            function require(name)
+                if type(name) ~= "string" then return original_require(name) end
+                if not __ailu_require_enter(name) then
+                    error("circular or excessive require: " .. tostring(name), 2)
+                end
+                local previous_path = package.path
+                local directory = __ailu_script_directory()
+                if directory ~= "" then
+                    package.path = directory .. "/?.lua;" .. directory .. "/?/init.lua;" .. previous_path
+                end
+                local result = pack(pcall(original_require, name))
+                __ailu_require_leave(result[1], result.n >= 3)
+                package.path = previous_path
+                if not result[1] then error(result[2], 2) end
+                return unpack(result, 2, result.n)
+            end
+        )lua");
         if (auto *application = Application::Instance(); application != nullptr && application->GetInputSystemPtr() != nullptr)
         {
             _impl->_input_event_listener_id = application->GetInputSystem().AddActionEventListener(
@@ -358,6 +496,13 @@ namespace Ailu
         }
         _impl->_instances.clear();
         _impl->_prototypes.clear();
+        _impl->_reload_results.clear();
+        _impl->_script_modules.clear();
+        _impl->_module_children.clear();
+        _impl->_module_paths.clear();
+        _impl->_require_stack.clear();
+        _impl->_loading_script_key.clear();
+        _impl->_loading_script_directory.clear();
         _impl->_subscriptions.clear();
         _impl->_collider_event_sources.clear();
         _impl->_animator_event_sources.clear();
@@ -368,6 +513,7 @@ namespace Ailu
         _impl->_lua = sol::state();
 #endif
         _loaded_script_files.clear();
+        _script_versions.clear();
         _pending_reload_assets.clear();
         while (!_reload_queue.empty())
             _reload_queue.pop();
@@ -491,6 +637,7 @@ namespace Ailu
         ScriptInstance &instance = instance_iter->second;
         ReportError(instance._resolved_script_path.empty() ? instance._script_asset.ToString() : instance._resolved_script_path, error);
         instance._faulted = true;
+        instance._last_error = error.what();
     }
 
     bool ScriptSystem::Unsubscribe(ScriptSubscriptionHandle subscription_id)
@@ -687,6 +834,90 @@ namespace Ailu
 #endif
     }
 
+    Vector<std::filesystem::path> ScriptSystem::GetTrackedSourceFiles() const
+    {
+        Vector<std::filesystem::path> paths;
+#if AILU_ENABLE_LUA_SCRIPTING
+        if (!_is_initialized)
+            return paths;
+        for (const auto &[key, path] : _loaded_script_files)
+            paths.push_back(path);
+        for (const auto &[name, path] : _impl->_module_paths)
+        {
+            Path native;
+            if (PathUtils::TryPathFromUtf8(path, native))
+                paths.push_back(std::move(native));
+        }
+#endif
+        return paths;
+    }
+
+    ScriptReloadStatus ScriptSystem::GetScriptReloadStatus(const Guid &script_asset) const
+    {
+        ScriptReloadStatus status;
+#if AILU_ENABLE_LUA_SCRIPTING
+        if (!_is_initialized)
+            return status;
+        status._available = true;
+        status._status = "not_loaded";
+        const String key = script_asset.ToString();
+        if (const auto path = ResolveScriptAssetPath(script_asset))
+        {
+            String source;
+            if (!ReadScriptSource(*path, source, &status._source_hash))
+            {
+                status._status = "failed";
+                status._message = "Script source could not be read";
+            }
+        }
+        else
+        {
+            status._status = "failed";
+            status._message = "Script asset or source could not be resolved";
+        }
+        if (const auto prototype = _impl->_prototypes.find(key); prototype != _impl->_prototypes.end())
+        {
+            status._active_hash = prototype->second._source_hash;
+            status._generation = prototype->second._version;
+            if (!status._source_hash.empty() && status._source_hash == status._active_hash)
+                status._status = "ready";
+            else if (!status._source_hash.empty())
+            {
+                status._status = "pending";
+                status._message = "Source differs from the active prototype";
+            }
+        }
+        if (const auto result = _impl->_reload_results.find(key); result != _impl->_reload_results.end())
+        {
+            status._status = result->second._status;
+            status._message = result->second._message;
+            status._line = result->second._line;
+        }
+        for (const auto &[instance_key, instance] : _impl->_instances)
+        {
+            if (instance._script_asset != script_asset)
+                continue;
+            ++status._instance_count;
+            if (instance._faulted)
+            {
+                ++status._failed_count;
+                if (status._message.empty())
+                    status._message = instance._last_error;
+                status._status = "restart_required";
+            }
+            else if (status._generation != 0u && instance._loaded_script_version == status._generation)
+            {
+                ++status._adopted_count;
+                if (instance._observed_script_version == status._generation)
+                    ++status._observed_count;
+            }
+        }
+#else
+        (void) script_asset;
+#endif
+        return status;
+    }
+
     i32 ScriptSystem::GetGlobalInt(const String &name, i32 fallback) const
     {
 #if AILU_ENABLE_LUA_SCRIPTING
@@ -728,11 +959,50 @@ namespace Ailu
         if (path.extension() != ".lua")
             return;
 
-        auto resolved = ResolveScriptPath(NormalizeScriptKey(path));
-        if (!resolved.has_value())
-            return;
-
-        const String path_key = NormalizeScriptKey(*resolved);
+        std::optional<fs::path> resolved;
+        std::error_code path_error;
+        if (!path.is_absolute() || fs::exists(path, path_error))
+            resolved = ResolveScriptPath(NormalizeScriptKey(path));
+        // Watchers also report removal. Retain the tracked identity so recreation can trigger a later reload.
+        const String path_key = NormalizeScriptKey(resolved ? *resolved : path);
+#if AILU_ENABLE_LUA_SCRIPTING
+        // Build reverse edges once. Each affected module is visited at most once in each traversal.
+        HashMap<String, std::vector<String>> parents;
+        for (const auto &[parent, children] : _impl->_module_children)
+            for (const auto &child : children)
+                parents[child].push_back(parent);
+        std::unordered_set<String> affected;
+        std::vector<String> pending;
+        for (const auto &[name, module_path] : _impl->_module_paths)
+            if (module_path == path_key && affected.insert(name).second)
+                pending.push_back(name);
+        for (size_t index = 0u; index < pending.size(); ++index)
+            if (const auto found = parents.find(pending[index]); found != parents.end())
+                for (const auto &parent : found->second)
+                    if (affected.insert(parent).second)
+                        pending.push_back(parent);
+        for (const auto &[script_key, roots] : _impl->_script_modules)
+        {
+            std::unordered_set<String> invalid;
+            std::vector<String> work(roots.begin(), roots.end());
+            for (size_t index = 0u; index < work.size(); ++index)
+            {
+                const auto name = work[index];
+                if (!affected.contains(name) || !invalid.insert(name).second)
+                    continue;
+                if (const auto children = _impl->_module_children.find(name); children != _impl->_module_children.end())
+                    work.insert(work.end(), children->second.begin(), children->second.end());
+            }
+            if (!invalid.empty())
+            {
+                auto &status = _impl->_reload_results[script_key];
+                status._status = "restart_required";
+                status._message = "A loaded project Lua module changed; stop and restart the affected run";
+                auto &pending_invalid = _impl->_invalid_modules[script_key];
+                pending_invalid.insert(invalid.begin(), invalid.end());
+            }
+        }
+#endif
         Vector<Guid> changed_assets;
         for (const auto &[script_asset_key, loaded_path] : _loaded_script_files)
         {
@@ -743,6 +1013,15 @@ namespace Ailu
 #endif
             if (NormalizeScriptKey(loaded_path) != path_key)
                 continue;
+#if AILU_ENABLE_LUA_SCRIPTING
+            if (!resolved)
+            {
+                auto &status = _impl->_reload_results[script_asset_key];
+                status._status = "failed";
+                status._message = "Script source was removed; the active prototype is retained";
+                continue;
+            }
+#endif
             changed_assets.emplace_back(Guid(script_asset_key));
         }
         for (const Guid &script_asset : changed_assets)
@@ -881,6 +1160,36 @@ namespace Ailu
         }
 
         const String prototype_key = script_asset.ToString();
+        if (const auto result = _impl->_reload_results.find(prototype_key); result != _impl->_reload_results.end())
+        {
+            if (result->second._status == "restart_required")
+            {
+                const bool still_running = std::any_of(_impl->_instances.begin(), _impl->_instances.end(),
+                    [&](const auto &entry) { return entry.second._script_asset == script_asset; });
+                if (still_running)
+                    return false;
+                if (const auto modules = _impl->_invalid_modules.find(prototype_key); modules != _impl->_invalid_modules.end())
+                {
+                    const auto names = modules->second;
+                    for (const auto &name : names)
+                        if (!_impl->_module_paths.contains(name))
+                            return false;
+                    for (const auto &name : names)
+                    {
+                        _impl->_lua["package"]["loaded"][name] = sol::nil;
+                        _impl->_module_paths.erase(name);
+                        _impl->_module_children.erase(name);
+                        for (auto &[other_key, invalid] : _impl->_invalid_modules)
+                            invalid.erase(name);
+                    }
+                    _impl->_invalid_modules.erase(prototype_key);
+                }
+                if (!ProcessReload(script_asset))
+                    return false;
+            }
+            else if (result->second._status == "failed")
+                return false;
+        }
         auto prototype_iter = _impl->_prototypes.find(prototype_key);
         if (prototype_iter == _impl->_prototypes.end())
         {
@@ -953,6 +1262,10 @@ namespace Ailu
             return false;
 
         const ScriptInstanceKey key{scene, entity};
+        const auto reload_status = _impl->_reload_results.find(component._script_asset.ToString());
+        if (reload_status != _impl->_reload_results.end() && reload_status->second._status == "restart_required" &&
+            _impl->_instances.contains(key) && _impl->_instances.at(key)._faulted)
+            return false;
         auto instance_iter = _impl->_instances.find(key);
         const bool needs_reload = instance_iter != _impl->_instances.end() && !instance_iter->second._resolved_script_path.empty() &&
                                   _script_versions[instance_iter->second._resolved_script_path] > instance_iter->second._loaded_script_version;
@@ -963,7 +1276,13 @@ namespace Ailu
 
             instance_iter = _impl->_instances.find(key);
             if (!InvokeComponentMethod(instance_iter->second, instance_iter->second._on_create))
+            {
+                ClearSubscriptions(instance_iter->second);
+                auto &status = _impl->_reload_results[component._script_asset.ToString()];
+                status._status = "restart_required";
+                status._message = instance_iter->second._last_error;
                 return false;
+            }
         }
 
         return SynchronizeComponentEnabledState(_impl->_instances.at(key),
@@ -1063,6 +1382,7 @@ namespace Ailu
         auto cache_function = [&instance](const char *name, sol::protected_function &function)
         {
             sol::object object = instance._instance[name];
+            function = sol::protected_function{};
             if (object.valid() && object.get_type() == sol::type::function)
                 function = object.as<sol::protected_function>();
         };
@@ -1119,15 +1439,59 @@ namespace Ailu
             return false;
         }
 
+        const String prototype_key = script_asset.ToString();
+        if (_impl->_invalid_modules.contains(prototype_key))
+            return false;
+        String source, source_hash;
+        const auto old = _impl->_prototypes.find(prototype_key);
+        if (old != _impl->_prototypes.end() && !_impl->_reload_results.contains(prototype_key) &&
+            ReadScriptSource(*resolved_path, source, &source_hash) && source_hash == old->second._source_hash)
+            return true; // Duplicate watcher and authoring notifications must not recreate subscriptions.
+
+        std::optional<ScriptPrototype> previous;
+        if (old != _impl->_prototypes.end())
+            previous = old->second;
+        const auto previous_modules = _impl->_script_modules.find(prototype_key) != _impl->_script_modules.end()
+            ? _impl->_script_modules.at(prototype_key) : std::unordered_set<String>{};
         LOG_INFO("ScriptSystem hot reload: ScriptAsset {} ({})", script_asset.ToString(), NormalizeScriptKey(*resolved_path));
         ScriptPrototype prototype;
         if (!LoadPrototype(script_asset, *resolved_path, prototype))
+        {
+            const auto result = _impl->_reload_results.find(prototype_key);
+            if (result != _impl->_reload_results.end() && result->second._status == "restart_required")
+                for (auto &[instance_key, instance] : _impl->_instances)
+                    if (instance._script_asset == script_asset)
+                    {
+                        instance._faulted = true;
+                        ClearSubscriptions(instance);
+                    }
             return false;
-
-        const String prototype_key = script_asset.ToString();
+        }
+        const bool has_instances = std::any_of(_impl->_instances.begin(), _impl->_instances.end(),
+            [&](const auto &entry) { return entry.second._script_asset == script_asset; });
+        if (previous && has_instances)
+        {
+            const auto &before = previous->_property_declarations;
+            const auto &after = prototype._property_declarations;
+            bool same = before.size() == after.size();
+            for (size_t index = 0u; same && index < before.size(); ++index)
+            {
+                same = before[index]._name == after[index]._name && before[index]._type_hint == after[index]._type_hint &&
+                       before[index]._is_asset == after[index]._is_asset && before[index]._asset_type == after[index]._asset_type;
+            }
+            if (!same)
+            {
+                _impl->_prototypes.insert_or_assign(prototype_key, *previous);
+                _impl->_script_modules.insert_or_assign(prototype_key, previous_modules);
+                auto &status = _impl->_reload_results[prototype_key];
+                status._status = "restart_required";
+                status._message = "Script property schema changed; restart the affected run";
+                return false;
+            }
+        }
         _impl->_prototypes.at(prototype_key)._version = ++_script_versions[prototype_key];
         RebuildInstancesForPrototype(script_asset);
-        return true;
+        return !_impl->_reload_results.contains(prototype_key);
     }
 
     void ScriptSystem::RebuildInstancesForPrototype(const Guid &script_asset)
@@ -1146,51 +1510,180 @@ namespace Ailu
             auto *component = key._scene->GetRegister().GetComponent<ECS::ScriptComponent>(key._entity);
             if (component == nullptr || component->_script_asset != script_asset)
                 continue;
-            ClearSubscriptions(_impl->_instances.at(key));
-            if (!LoadComponentInstance(key, *component, MakeScriptEntity(key._scene, key._entity)))
-                continue;
-
-            ScriptInstance &instance = _impl->_instances.at(key);
-            if (!instance._on_reload.valid())
-                InvokeComponentMethod(instance, instance._on_create);
-            else
-                InvokeComponentMethod(instance, instance._on_reload);
+            auto &instance = _impl->_instances.at(key);
+            const auto &prototype = _impl->_prototypes.at(script_asset.ToString());
+            sol::object reload = prototype._prototype["on_reload"];
+            const bool use_reload = reload.valid() && reload.get_type() == sol::type::function;
+            sol::object old_state = instance._instance.raw_get<sol::object>("state");
+            sol::table state_copy = _impl->_lua.create_table();
+            bool valid_state = true;
+            if (use_reload && old_state.valid() && old_state.get_type() != sol::type::nil)
+            {
+                if (old_state.get_type() != sol::type::table)
+                    valid_state = false;
+                else
+                {
+                    const sol::table state = old_state.as<sol::table>();
+                    sol::object metatable = state[sol::metatable_key];
+                    valid_state = !metatable.valid() || metatable.get_type() == sol::type::nil;
+                    size_t count = 0u;
+                    for (const auto &entry : state)
+                    {
+                        const sol::object name = entry.first;
+                        const sol::object value = entry.second;
+                        if (++count > 64u || name.get_type() != sol::type::string || name.as<String>().size() > 128u)
+                        {
+                            valid_state = false;
+                            break;
+                        }
+                        if (value.get_type() == sol::type::boolean)
+                            state_copy[name.as<String>()] = value.as<bool>();
+                        else if (value.get_type() == sol::type::number && std::isfinite(value.as<f64>()))
+                        {
+                            value.push();
+                            const bool integer = lua_isinteger(value.lua_state(), -1) != 0;
+                            lua_pop(value.lua_state(), 1);
+                            if (integer)
+                                state_copy[name.as<String>()] = value.as<lua_Integer>();
+                            else
+                                state_copy[name.as<String>()] = value.as<f64>();
+                        }
+                        else if (value.get_type() == sol::type::string && value.as<String>().size() <= 1024u)
+                            state_copy[name.as<String>()] = value.as<String>();
+                        else
+                        {
+                            valid_state = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            ClearSubscriptions(instance);
+            bool success = false;
+            if (valid_state && LoadComponentInstance(key, *component, MakeScriptEntity(key._scene, key._entity)))
+            {
+                auto &replacement = _impl->_instances.at(key);
+                if (use_reload)
+                {
+                    if (old_state.valid() && old_state.get_type() == sol::type::table)
+                        replacement._instance["state"] = state_copy;
+                    success = InvokeComponentMethod(replacement, replacement._on_reload);
+                }
+                else
+                    success = InvokeComponentMethod(replacement, replacement._on_create);
+            }
+            if (!valid_state)
+                instance._last_error = "self.state must be a plain table of bounded scalar values";
+            if (!success)
+            {
+                auto &status = _impl->_reload_results[script_asset.ToString()];
+                status._status = "restart_required";
+                status._message = _impl->_instances.at(key)._last_error;
+                if (status._message.empty())
+                    status._message = "Script instance initialization failed";
+                for (auto &[other_key, other] : _impl->_instances)
+                {
+                    if (other._script_asset == script_asset)
+                    {
+                        other._faulted = true;
+                        ClearSubscriptions(other);
+                    }
+                }
+                return;
+            }
         }
     }
 
     bool ScriptSystem::LoadPrototype(const Guid &script_asset, const fs::path &resolved_path, ScriptPrototype &prototype)
     {
-        String source;
+        String source, source_hash;
         const String path_key = NormalizeScriptKey(resolved_path);
-        if (!ReadScriptSource(resolved_path, source))
+        const String key = script_asset.ToString();
+        const auto fail = [&](const String &message, bool restart)
+        {
+            auto &result_status = _impl->_reload_results[key];
+            result_status._status = restart ? "restart_required" : "failed";
+            result_status._message = message;
+            result_status._line = 0u;
+            for (size_t pos = 0u; pos < message.size(); ++pos)
+            {
+                if (message[pos] != ':')
+                    continue;
+                size_t end = pos + 1u;
+                u32 line = 0u;
+                while (end < message.size() && message[end] >= '0' && message[end] <= '9' && line < 1000000u)
+                    line = line * 10u + static_cast<u32>(message[end++] - '0');
+                if (end > pos + 1u && end < message.size() && message[end] == ':')
+                {
+                    result_status._line = line;
+                    break;
+                }
+            }
             return false;
+        };
+        if (!ReadScriptSource(resolved_path, source, &source_hash))
+            return fail("Script source could not be read", false);
         sol::load_result chunk = _impl->_lua.load(source, "@" + path_key);
         if (!chunk.valid())
         {
             sol::error error = chunk;
             ReportError(path_key, error);
-            return false;
+            return fail(error.what(), false);
         }
 
         sol::protected_function function = chunk;
         if (_impl->_traceback.valid())
             function.set_error_handler(_impl->_traceback);
+        // Reject direct global writes in a replacement chunk. Nested table and native side effects cannot be rolled back.
+        sol::protected_function finish;
+        if (_impl->_prototypes.contains(key))
+        {
+            sol::protected_function make_environment = _impl->_lua["__ailu_reload_environment"];
+            auto environment_result = make_environment();
+            if (!environment_result.valid())
+                return fail("Cannot create reload environment", true);
+            sol::environment environment = environment_result.get<sol::environment>(0);
+            finish = environment_result.get<sol::protected_function>(1);
+            if (!sol::set_environment(environment, function))
+                return fail("Cannot bind reload environment", true);
+        }
+        const String previous_key = _impl->_loading_script_key;
+        const String previous_directory = _impl->_loading_script_directory;
+        auto previous_modules = std::move(_impl->_loading_modules);
+        _impl->_loading_modules.clear();
+        _impl->_loading_script_key = key;
+        _impl->_loading_script_directory = PathUtils::ToUtf8(resolved_path.parent_path());
         sol::protected_function_result result = function();
+        bool global_write = false;
+        if (finish.valid())
+        {
+            auto finished = finish();
+            global_write = !finished.valid() || finished.get<bool>();
+        }
+        _impl->_loading_script_key = previous_key;
+        _impl->_loading_script_directory = previous_directory;
+        auto candidate_modules = std::move(_impl->_loading_modules);
+        _impl->_loading_modules = std::move(previous_modules);
+        if (global_write)
+            return fail("Reload attempted a global write; restart the affected run", true);
         if (!result.valid())
         {
             sol::error error = result;
             ReportError(path_key, error);
-            return false;
+            return fail(error.what(), true);
         }
 
         sol::object object = result.get<sol::object>();
         if (!object.valid() || object.get_type() != sol::type::table)
         {
             LOG_ERROR("Lua script must return a table: {}", path_key);
-            return false;
+            return fail("Lua script must return a table", true);
         }
 
         prototype._resolved_path = script_asset.ToString();
+        prototype._source_hash = source_hash;
+        if (!_script_versions.contains(prototype._resolved_path))
+            _script_versions[prototype._resolved_path] = 1u;
         prototype._version = _script_versions[prototype._resolved_path];
         prototype._prototype = object.as<sol::table>();
         if (!source.empty())
@@ -1198,7 +1691,9 @@ namespace Ailu
             prototype._property_declarations = AnalyzeScriptDeclarations(source)._properties;
         }
         _loaded_script_files[prototype._resolved_path] = resolved_path;
-        _impl->_prototypes.insert_or_assign(prototype._resolved_path, std::move(prototype));
+        _impl->_prototypes.insert_or_assign(prototype._resolved_path, prototype);
+        _impl->_script_modules.insert_or_assign(key, std::move(candidate_modules));
+        _impl->_reload_results.erase(key);
         return true;
     }
 
@@ -1211,6 +1706,14 @@ namespace Ailu
                                   key._scene->GetRegister().HasComponent<ECS::ScriptComponent>(key._entity);
             if (is_valid)
             {
+                // External delegates can still be unwinding when they report a fault.
+                if (iter->second._faulted && iter->second._callback_epoch && !_impl->_currently_invoking_instance)
+                {
+                    auto &status = _impl->_reload_results[iter->second._script_asset.ToString()];
+                    status._status = "restart_required";
+                    status._message = iter->second._last_error;
+                    ClearSubscriptions(iter->second);
+                }
                 ++iter;
                 continue;
             }
@@ -1389,7 +1892,9 @@ namespace Ailu
             return;
         PROFILE_BLOCK_CPU("Script.FixedUpdate")
         auto instance_iter = _impl->_instances.find({scene, entity});
-        InvokeComponentMethod(instance_iter->second, instance_iter->second._on_fixed_update, fixed_delta_time);
+        auto &instance = instance_iter->second;
+        if (instance._on_fixed_update.valid() && InvokeComponentMethod(instance, instance._on_fixed_update, fixed_delta_time))
+            instance._observed_script_version = instance._loaded_script_version;
 #else
         (void) scene;
         (void) entity;
@@ -1409,7 +1914,9 @@ namespace Ailu
             return;
         PROFILE_BLOCK_CPU("Script.Update")
         auto instance_iter = _impl->_instances.find({scene, entity});
-        InvokeComponentMethod(instance_iter->second, instance_iter->second._on_update, delta_time);
+        auto &instance = instance_iter->second;
+        if (instance._on_update.valid() && InvokeComponentMethod(instance, instance._on_update, delta_time))
+            instance._observed_script_version = instance._loaded_script_version;
 #else
         (void) scene;
         (void) entity;
@@ -1431,7 +1938,9 @@ namespace Ailu
             return;
         PROFILE_BLOCK_CPU("Script.LateUpdate")
         auto instance_iter = _impl->_instances.find({scene, entity});
-        InvokeComponentMethod(instance_iter->second, instance_iter->second._on_late_update, delta_time, render_alpha);
+        auto &instance = instance_iter->second;
+        if (instance._on_late_update.valid() && InvokeComponentMethod(instance, instance._on_late_update, delta_time, render_alpha))
+            instance._observed_script_version = instance._loaded_script_version;
 #else
         (void) scene;
         (void) entity;

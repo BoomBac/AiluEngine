@@ -35,12 +35,16 @@ SDK 提供 `script.update(uri, source, expected_hash)`（复用 asset.write_scri
 
 ## Validation / Acceptance Criteria
 
-- [ ] Agent 普通逻辑修改仅改 Lua，无 Engine 编译/Editor 重启；至少一项真实同运行会话更新，状态/revision 读回匹配。
-- [ ] 语法错误、初始化错误、旧 hash、同 URI 多实例、共享模块/无关脚本、scene stop/restart 均有上述明确行为，无残留 callbacks/UI 或失效引用。
-- [ ] 诊断含定位、active/source 区别、是否需重启；好→坏→好运行回归真实通过。
-- [ ] 脚本 API 文档和 LuaLS 与真实接口一致，相关 ScriptRegression/NativeUI hot reload、受影响 NoLua 检查通过。
-- [ ] progress 记录实际延迟样本、运行证据、限制及 PASS。
+- [x] Agent 普通逻辑修改仅改 Lua，无 Engine 编译/Editor 重启；至少一项真实同运行会话更新，状态/revision 读回匹配。
+- [x] 语法错误、初始化错误、旧 hash、同 URI 多实例、共享模块/无关脚本、scene stop/restart 均有上述明确行为，无残留 callbacks/UI 或失效引用。
+- [x] 诊断含定位、active/source 区别、是否需重启；好→坏→好运行回归真实通过。
+- [x] 脚本 API 文档和 LuaLS 与真实接口一致，相关 ScriptRegression/NativeUI hot reload、受影响 NoLua 检查通过。
+- [x] progress 记录实际延迟样本、运行证据、限制及 PASS。
 
 ## Known Follow-ups / Outcomes / Resume Protocol
 
 复杂状态迁移、动态 require 沙箱、通用调试器、实时 C++ hot reload 后续另立。未完成事件/回滚证据不进入 M3。初始 NOT_RUN，状态写 progress。
+
+## Final outcome — PASS (2026-12-16)
+
+全部Acceptance Criteria通过，逐项证据、延迟和局限见progress的M2 final outcome。最终隐藏Editor iteration06、ScriptRegression16/16、SDK/CLI32/32、受影响NoLua编译和现有UI热更生命周期子集通过。全部失败run保留，未进入M3。

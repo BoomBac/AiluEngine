@@ -2,7 +2,7 @@
 
 ## Current Milestone
 
-**M1 — Creation SDK / CLI · PASS（M2 尚未启动）**
+**M2 — Lua File-first Iteration · PASS**
 M0 由用户明确 USER_SKIPPED；无待执行 M0 文件。M1 从现有工具/真实场景切入，不组织基准研究阶段。
 
 ## Progress
@@ -11,14 +11,14 @@ M0 由用户明确 USER_SKIPPED；无待执行 M0 文件。M1 从现有工具/�
 |---|---|---|
 | M0 | USER_SKIPPED | 2026-12-16 用户要求跳过 |
 | M1 | PASS | acceptance-final-07 + prefab-01；全部必要 gate 通过，见最终记录 |
-| M2 | PENDING | M1 PASS 后 |
+| M2 | PASS | iteration-06 + ScriptRegression16/16 + UI热更子集；最终证据见文末 |
 | M3 | PENDING | M2 PASS 后 |
 | M4 | PENDING | M3 PASS 后 |
 | M5 | PENDING | M4 PASS 后 |
 | M6 | PENDING | M5 PASS 后 |
 | M7 | PENDING | M6 PASS 后 |
 
-M1 已签收；历史失败及修复按时间保留，最终证据见文末。M2 保持 PENDING，未读取或实施其内容。
+M1、M2 已签收。历史失败及检查点保留，最终状态以文末 outcome 为准。M3 未读取或实施。
 
 ## Decision Log
 
@@ -47,11 +47,11 @@ M1 已签收；历史失败及修复按时间保留，最终证据见文末。M2
 
 ## Blockers
 
-M1 无未解决 blocker；所有必要 gate 已通过。历史阻塞见下方检查点。
+M2 等待核心 reload/module 状态实现及集中 Debug 构建；真实门禁尚 NOT_RUN。历史阻塞见下方检查点。
 
 ## Next Step
 
-M1 已完成。本轮止于 M1；后续从 M2 恢复时读取 README、progress 和 m2 文件。本轮未进入 M2。
+完成 M2 当前 Engine/Editor/SDK 改动后集中 Debug 构建，执行同 run 好→坏→好、模块策略/多实例/清理及 NoLua 等必要门禁；M2 未 PASS 不进入 M3。
 
 ## Outcomes / Known Follow-ups
 
@@ -168,3 +168,133 @@ Test `d000c64ea55f243e028ec62cd016e4bfe3567d7377e64ce2d4f04479a3e07f7a`。
 
 M1 已 PASS。后续可从 M2 开始；只加载 README、progress 与下一当前 milestone。本次没有打开 M2 文件。
 私有构建复现：`build-20261216-01/reproduce-build.ps1`，环境 bridge 仅运行时暂存，finally 恢复；原 CMakePresets 与用户主 cache/provider 未被替换。
+
+## M2 implementation checkpoint (2026-12-16)
+
+- 用户明确授权在同一独立工作树继续 M2。baseline/source commit `876cbad0`，branch `codex/game-creation-m1`；M1 PASS 不变。
+- Current scope：只读 README、progress、m2-lua-iteration；不读 M3，不网页 A/B，不全仓审计。M2 产物根 `F:/AiluEngine/TestArtifacts/game-creation-toolkit/m2/`。
+- 最小入口已核实：asset.write_script 的 compile-only/expected_hash/原子替换和 ScriptSystem 队列、prototype、on_reload、callback epoch/UI 清理。
+- 分工：Engine ScriptSystem 与 ScriptRegression；Editor script.validate/status 与严格写；Python SDK/CLI；私有真实验收；集中构建/NoLua。均局限当前 M2。
+- SDK 新方法 `Game.ScriptUpdate(uri,source,expected_hash)` / `ScriptValidate(uri,source=None)` / `ScriptStatus(uri)`；更新只调用一次现有 write_script，强制 validate=true，不自动读新 hash 再覆盖。
+  保留原错误 details，不将保存/queued 解释为 ready/首帧。CLI 增加 script-update/validate/status，validate valid=false 退出1；M2 SDK 4项、CLI 8项本地请求契约测试初次 PASS，尚不等同真实 Lua 验收。
+- Editor 新接口 readonly；write receipt 扁平合并 saved/compiled/source/active/status 等字段。源上限沿既有4MiB，项目 contained source、资产身份/revision 与写前 hash 再检查。
+  Windows ReplaceFileW 不提供对任意非协作外部 rename 的路径级 CAS，不能夸大保证；保留该系统限制。严格带 expected_hash 请求强制编译，legacy 无 hash validate=false 保留兼容。
+- D10：状态迁移仅 `self.state` opt-in，无 metatable 的一层 string-key→bool/finite number/string，条目/字符串有预算；无 state 不迁移。
+  不复制任意 closure/userdata/thread/C++引用，沿新 instance + properties 注入；on_reload 重建 handles/订阅。复杂 state 报 restart_required，不新增通用迁移框架。
+- D11：共享 require 优先采用保守 restart_required；必须记录实际已解析 project-local 依赖，并在显式 task-run 重启安全点仅失效已知 package.loaded 条目，不 reset 全 VM。
+  模块 pending restart 时无关脚本不得被自动重建；普通简单脚本必须真实同 run 更新成功。实际实现/限制待测试确认。
+- 重复 tool+watcher 通知必须由 source/active hash 去重，不能让同一保存无故重复 generation/on_reload；待 Engine 实现验证。
+- M1 已验收核心 binaries 30文件已复制/逐 hash 核对至 `m1/binary-snapshot-876cbad0/`，保留旧证据。仅复用同任务私有 build cache，不改主 build/cache/provider。
+- M2 构建脚本 `m2/build-m2.ps1` 已准备，尚未运行；等待源码完整后一次 build-debug + ScriptRegression + GameUINoLuaCompile + Physics3DNoLuaCompile。
+  NoLua 后者包含 ScriptSystem.cpp 并过滤 Lua/sol include；最终新二进制 snapshot 在 M2 根，资源仍来自独立 worktree，需记录资源 hashes。
+- LuaLS/HeadTool 正式生成、NativeUI 热重载回归与真实移动/HUD/capture、时延样本均尚 NOT_RUN。没有把 NOT_RUN 标为 PASS。
+
+M2 Next Step：完成 Engine 窄状态 DTO/安全 reload 与 module policy，核对 Editor 合同后集中构建，按 m2 Acceptance Criteria 执行私有真实验收；保留每次失败和下一条可执行步骤。
+### M2 review/build checkpoint
+
+- 30/30 Python 契约通过（m2/unit-tests-02.txt）；update 必须显式传同次审查的 GUID/hash，禁止 URI 重建后误覆盖。
+- run01 Debug FAIL：Editor AssetTypeName 重载/AssetStorage incomplete，已修 CPP 类型与 include。
+- run02 默认 Debug PASS、ScriptRegression target 缺 ScriptEntity include FAIL；run03 主 Debug 与 ScriptRegression 14/14 PASS，NoLua 缺 Entity/Scene/Declarations include FAIL。
+  已补直接依赖，不删 NoLua 覆盖、不启用 Sol/PCH。run04 默认 Debug、ScriptRegression、两个 NoLua target 全 PASS；失败日志按原 run 保留。
+- 独立 review 已修：raw CRLF/无尾换行 hash、实际 stock searcher 路径、多返回、候选依赖替换、反向线性可达、整数保真、安全点故障清理和直接全局写分类。
+- D12：ScriptSystem fault/清理；可信 caller 在诊断后显式 gameplay.stop(cancel:true) 再修复重启，不声称自动停 run 或任意副作用回滚。
+  manual run 必须显式 step 推进队列；status 查询不暗中 step，验收记录真实步数/checkpoint。
+- HeadTool 正常生成已有 gameplay.has_event_sink/emit_event 的 LuaLS 声明，无手改 generated / 虚构 API。
+- M2 snapshot 已复制24文件并校验：m2/binary-snapshot-20261216-01；Editor BF74945335B1ABB3982DA8DED311BA316E2A5AFBC89C3D369AA4E6F44008E035，
+  Engine BCCAABDD9BDE5FF225A538C1FFF86F96F38B82DEA6B6B3E270D7773260B94182。正式 snapshot 的 ScriptRegression 14/14 PASS（script-regression-02）。
+- 性能笔记 Doc/performance/2026/2026-12-16-lua-file-iteration.md 已记录机制/取舍/证据，真实时延仍 NOT_RUN。
+- 外部 Editor/构建存在时只并行隔离 CPU 构建，不关闭其进程；真实 GPU/Desktop 验收必须遵守既有独占锁。
+
+M2 当前尚未签收。下一步：对新 snapshot 执行真实 Editor 好→坏→好、多实例/模块/故障清理和 NativeUI hot-reload 回归。
+
+### M2 background-only steering (2026-12-16)
+
+- 用户明确要求 Editor 验收后台启动；此约束适用于剩余 M2 验收和相关 NativeUI 子集。
+- iteration-01 FAIL：owned overlay 阻挡真实 HUD hit test；通过正常 show(false) 的隐藏 owned popup fixture修正，保留原 click oracle，不 force 输入。
+- iteration-02 为前台排错尝试，tool 好坏校验/双实例等已执行，但 direct disk watcher 长期 pending；该轮不作为最终后台验收证据。
+  新 driver 删除 NativeInput/Foreground/Restore，固定 SW_HIDE + CreateNoWindow + MCP，新增只读 HWND/IsWindowVisible/前台 PID 审计。
+- 根因已定位：EditorApp 原 WatchDirectory 只在 OnGetFocus 执行，后台编辑没有后续分发。修复复用 FileWatchService.PollFiles 与原 dispatcher，
+  before_update 用 steady-clock 250ms 节流，只轮询 ScriptSystem.GetTrackedSourceFiles（已加载 source/已知模块），不做周期全 assets/shaders 递归扫描。
+- PollFiles 与全量 watcher 共用已知基线，仅更新本次路径；首次 Added、修改、删除/重建正常派发，原 OnGetFocus 全量流程保留。
+  ScriptRegression 新增 Tracked File Polling group 验 subset 不吞其他文件事件。Getter 在 NoLua 返回空；删除源标失败保留旧prototype，已知模块删除要求重启。
+- 当前在 run05 集中编译 default Debug、ScriptRegression（目标15组）和两个 NoLua targets。成功后复制新 snapshot02，不覆盖 iteration01/02 所用 snapshot01。
+
+M2 仍未 PASS；下一步新二进制全后台 iteration03，好→坏→好、共享模块、初始化故障停机、清理、capture 和时延全部按原预期重新验证。
+
+### M2 final-review checkpoint
+
+- run05 Debug、ScriptRegression 15/15 与两个 NoLua 编译 PASS；Python final suite 已增至32/32（unit-tests-04.txt）。
+- iteration03 FAIL：隐藏/非前台审计通过；UI旧layout revision被拒绝，未应用输入。driver只对该无副作用冲突有界重观察重试，保留revision校验。
+- iteration04 FAIL：已通过同run热更、坏源watcher修复、模块重启，旧句柄ui.inspect返回明确invalid_handle而非空列表；driver按真实契约验证不可用，保留旧错误。
+- iteration05（snapshot02）后台全流程 PASS、exit0，4次审计窗口均隐藏/前台PID不是任务Editor；含init fault caller-stop/cleanup/recovery及CLI。
+  该轮仍是最终复核修复前的诊断证据，不能替代最终snapshot03验收。validation44.5ms/apply100.2ms/adoption482.9ms/observation436.1ms，总1.064s；含手动step/轮询，非纯Lua编译时延。
+- 末次限定复核发现并修复：full watcher rename只通知新路径导致旧路径移除漏报；现在旧.lua同入口通知，新增真实rename→poll→dispatcher→ScriptSystem回归。
+  source恢复失败原只有文字错误，现在返回state_restored/rollback_failures/身份/hash/recovery，SDK按既有策略锁后续写、保留只读。
+  非协作外部改写叠加Save失败的native竞态注入尚NOT_RUN；已有源码链路复核和SDK失败详情回归，不虚构该并发场景实测。
+- 既有GameUIRuntimeSmoke窄热更模式补本任务产物前缀和缺失直接includes/Camera限定名；编译失败记录保留，不删除断言或换Lua开关。
+
+当前M2仍IN_PROGRESS：等待run06最终Debug/NoLua/16组回归、snapshot03后台全流程及既有UI生命周期子集，再检查图像与聚合进度。M3未读取/未进入。
+## M2 final outcome — PASS (2026-12-16)
+
+本节为M2最终状态，优先于上面的历史检查点。M0保持USER_SKIPPED、M1保持PASS。只完成M2，不进入或加载M3。
+同一独立worktree `C:/Users/liusongchen_e/.codex/worktrees/game-creation-m1/AiluEngine`，branch `codex/game-creation-m1`，基线 `876cbad0`。
+
+### Delivered and boundaries
+
+- SDK/CLI的ScriptUpdate/Validate/Status复用现有Automation；更新需显式expected GUID/hash、destructive权限；只编译校验不执行chunk。
+- source/active原始字节hash、generation、adopted/observed/failed计数与定位诊断可查询；不把saved/compiled/queued当新代码首帧。
+- 普通逻辑同run重建+显式有界self.state迁移，双实例不串；实际文件searcher依赖记录，已知模块保守restart_required，显式重启本task后选择性package.loaded失效。
+- 后台250ms追踪文件轮询复用旧watcher/dispatcher；不抢焦点，不递归扫描全项目。rename同时通知旧Lua路径。
+- fault安全点清理epoch/订阅/ownedUI；可信caller显式gameplay.stop(cancel:true)，保留diagnostics后修复重启。没有声称自动停run或任意副作用回滚。
+- GUID/revision/源CAS/资产Save边界保留；不完整源恢复返回结构化state_restored/rollback_failures使SDK锁后续写。
+- LuaLS经正式HeadTool生成，补已有gameplay telemetry声明；无Engine AI/Python依赖、资产格式变更或手工generated修改。
+
+### Final validation
+
+| 层级 | 结果 | 最终证据（相对M2产物根） |
+| --- | --- | --- |
+| SDK/CLI协议 | PASS 32/32 | unit-tests-04.txt；含CRLF/无尾换行、严格GUID/hash与恢复不完整锁写 |
+| Debug编译/链接 | PASS | build-20261216-06/logs/{build-debug,build-targets,build-complete}；原preset已恢复 |
+| 原生ScriptRegression | PASS 16/16 | script-regression-04/{stdout.log,stderr.log,exit.json}；含真实rename旧路径失效 |
+| 受影响NoLua | PASS（编译） | GameUINoLuaCompile + Physics3DNoLuaCompile，后者含ScriptSystem.cpp、无Sol/PCH；不声称完整NoLua Editor运行 |
+| 现有UI热更生命周期子集 | PASS | ui-hot-reload-01/audit.json + run/m3-script-report.json；借用HUD保留、owned widgets/list/tween/复制delegate/router epoch清理 |
+| 最终真实Editor/MCP/CLI | PASS | iteration-06/report.json + trace + CLI JSON；进程exit0，单Editor全流程 |
+| 后台约束 | PASS（观测范围） | iteration06四次SW_HIDE HWND审计；UI smoke 1313次20ms采样，visible/foreground-owned=0；非连续形式证明 |
+| PNG transport | PASS | iteration-06/v2.png，960×540，capture前后run_instance/step不变 |
+| 图像数值 | PASS（记录） | capture-analysis.json；mean luma73.07/255、P95 170.13；不据此单独判视觉 |
+| 实际视觉 | PASS（M2范围） | 主/验收Agent分别查看PNG；蓝色约75%速度条与两cube可辨，visual-review.json |
+| 完整NativeUI前台键鼠/成品美术/Cook/Player | NA | 本阶段未执行，也未标PASS |
+
+UI smoke的 `--m3-script-only` 是已有测试的历史模式名，与本计划M3无关；没有运行NativeUIUsabilityAcceptance的前台键鼠全套。
+这里只验相关热更生命周期子集，其余内容不冒充已通过。
+
+最终二进制快照 `binary-snapshot-20261216-03`，实际复制并校验，不覆盖旧快照；UI smoke依赖Engine相同。
+Editor SHA256 `1CCB27EABAA6FE92B52A0E675DD349A7743542D47831725DEB265C478529D7BC`；
+Engine `B36B55F1E991FFB35113B0B235DF781C86153B8BD1304C46D6F42E0B7C2E7AE7`；
+ScriptRegression `BBFA27E5A4D843B47F81C4396B47D294FCDCE78E464E318CE4AA02F38218D776`；
+UI smoke `5ED3565BEDF8D2010C656E4D17538CE0F647E8C6313F74F34D977610459F1DB4`。
+MCP沿用M1已验快照，SHA256 `3125DDD2DEE1E1873963705DBEB327295A5ECD5AD5C7EC8A2B24D278714F7E9C`。
+资源仍从独立worktree加载，二进制复制不等于资源冻结；最终source/resource哈希与patch另存M2产物根。
+
+### Acceptance and latency
+
+- 同run v1→v2：generation1→2、source_hash=active_hash=3156169ee92f0d10、2 adopted/2 observed；MoverA x从0.5→2.049999，速度反馈0.25→0.75，run_instance保持。
+  两实例ticks差105贯穿迁移；旧版回调不再增加，fresh owned popup替换，borrowed HUD保留。
+- tool语法错误保留旧源/active；stale hash和错误GUID拒绝且不重放；磁盘坏源保留、status失败而旧prototype继续，真实watcher修复至v3。
+- 共享模块的两consumer restart_required，无关脚本generation/create不变；显式task stop/start后模块新速度可观察，Editor不重启。
+- 初始化副作用事件后抛错，status含M2_INIT_FAILURE、faulted计数、restart_required；caller停run后旧UI句柄明确invalid_handle，authoring位置恢复，再修复重启通过。
+- 最终实际样本：validation23.76ms、apply45.01ms、adoption322.77ms、first observation351.66ms、total743.19ms。
+  最后包含30个manual steps/遥测轮询；不是纯Lua执行时间、自动模式保证或稳定Benchmark。另一次诊断PASS样本1.064s保留，不做加速归因。
+
+证据根：`F:/AiluEngine/TestArtifacts/game-creation-toolkit/m2/`；聚合 `acceptance-summary-final.json`。
+性能工程笔记：`Doc/performance/2026/2026-12-16-lua-file-iteration.md`，含问题/原因/机制/原理/取舍、两次真实样本与未测局限。
+
+### Limitations / retained failures / resume
+
+Windows不提供任意非协作rename下的路径级CAS；timestamp polling可漏相同mtime编辑。复杂state、schema与模块使用明确重启策略；嵌套/native副作用不保证事务回滚。
+非协作改写叠加Save失败的native并发注入NOT_RUN，仅源码恢复链路和SDK结构化锁写回归通过。未测大规模路径frame-p95、长期稳定性或网页A/B。
+图像中棋盘材料、无地面、按钮文字不可辨仍为局限；仅签收本阶段HUD反馈与几何可见性。
+所有build01/02/03、GameUI build01/02和iteration01–04失败保留原结果；iteration02含早期前台排错，不作为最终后台证据。
+没有把NOT_RUN/FAIL追记为原run PASS；未关闭其他用户进程。
+
+下一步仅在用户继续要求后加载M3；本次停在M2 PASS。当前milestone文件的Acceptance Criteria全部有上述真实证据，主工作区不由本任务修改。

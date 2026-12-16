@@ -149,6 +149,29 @@ class Game:
             raise ValueError("A script URI and nonempty source are required")
         return self.Call("asset.create", {"kind": "script", "asset_path": uri, "source": source})
 
+    def ScriptUpdate(self, uri, source, expected_hash, *, expected_asset_guid):
+        """Validate and CAS-save through the owner; queued reload is not a first-frame observation."""
+        _Uri(uri, writable=True)
+        if not isinstance(source, str) or len(source.encode("utf-8")) > 4 * 1024 * 1024:
+            raise ValueError("Script source must be a UTF-8 string of at most 4 MiB")
+        if not isinstance(expected_hash, str) or not re.fullmatch(r"[0-9a-f]{16}", expected_hash):
+            raise ValueError("Use the exact 16-character source hash returned by ScriptStatus or the previous write")
+        return self.Call("asset.write_script", {"asset_path": uri, "source": source, "expected_hash": expected_hash,
+                                                "expected_asset_guid": _Guid(expected_asset_guid), "validate": True})
+
+    def ScriptValidate(self, uri, source=None):
+        """Compile without executing a chunk. This does not prove initialization or live adoption."""
+        arguments = {"asset_path": _Uri(uri)}
+        if source is not None:
+            if not isinstance(source, str) or len(source.encode("utf-8")) > 4 * 1024 * 1024:
+                raise ValueError("Script source must be a UTF-8 string of at most 4 MiB")
+            arguments["source"] = source
+        return self.Call("script.validate", arguments)
+
+    def ScriptStatus(self, uri):
+        """Read the owner source/prototype/instance state; use telemetry to prove effective execution."""
+        return self.Call("script.status", {"asset_path": _Uri(uri)})
+
     def RecipePreview(self, recipe):
         _CheckRecipe(recipe)
         return self.Call("game.recipe.preview", {"recipe": recipe})

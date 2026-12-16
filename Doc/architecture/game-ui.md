@@ -150,7 +150,8 @@ backed handles; it never exposes `UIElement*` or `Widget*` to Lua:
 `on_click` returns a subscription token. Subscriptions are owned by the invoking `ScriptSystem` instance: scene
 unload, component destroy and script reload all clear them before the Lua table is discarded. Callback guards also
 recheck that the instance still exists, is enabled and not faulted. Because `on_reload` replaces `on_create` on a
-reload rebuild, scripts that define `on_reload` initialize their own state there before binding UI elements.
+reload rebuild, scripts that define `on_reload` rebind handles/subscriptions there. Explicit bounded scalar `self.state` is migrated before the hook; other fields are recreated.
+Faulted callbacks retain diagnostics and retire their epoch/owned UI at the next existing prune safe point after the callback unwinds; the trusted run caller explicitly stops its task run. Arbitrary callback side effects are not rolled back.
 
 Use the declared HUD as a borrowed handle and dynamic creation for independent screens. Avoid recreating a declared HUD on every update:
 

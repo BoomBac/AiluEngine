@@ -50,9 +50,11 @@ namespace Ailu
         Guid _script_asset = Guid::EmptyGuid();
         String _resolved_script_path;
         u32 _loaded_script_version = 0u;
+        u32 _observed_script_version = 0u;
         bool _is_initialized = false;
         bool _is_enabled = false;
         bool _faulted = false;
+        String _last_error;
         sol::table _instance;
         sol::protected_function _on_create, _on_enable, _on_disable, _on_fixed_update, _on_update, _on_late_update, _on_destroy, _on_reload;
         Ref<ScriptCallbackEpoch> _callback_epoch = MakeRef<ScriptCallbackEpoch>();
@@ -78,6 +80,7 @@ namespace Ailu
     struct ScriptSystem::ScriptPrototype
     {
         String _resolved_path;
+        String _source_hash;
         u32 _version = 0u;
         sol::table _prototype;
         Vector<ScriptPropertyDeclaration> _property_declarations;
@@ -100,6 +103,17 @@ namespace Ailu
         sol::protected_function _traceback;
         HashMap<ScriptInstanceKey, ScriptInstance, ScriptInstanceKeyHasher> _instances;
         HashMap<String, ScriptPrototype> _prototypes;
+        HashMap<String, ScriptReloadStatus> _reload_results;
+        String _loading_script_key, _loading_script_directory;
+        struct RequireFrame
+        {
+            String _name, _path;
+            std::unordered_set<String> _children;
+        };
+        Vector<RequireFrame> _require_stack;
+        std::unordered_set<String> _loading_modules;
+        HashMap<String, String> _module_paths;
+        HashMap<String, std::unordered_set<String>> _module_children, _script_modules, _invalid_modules;
         HashMap<ScriptSubscriptionHandle, ScriptSubscription> _subscriptions;
         ScriptInstance *_currently_invoking_instance = nullptr;
         ScriptSubscriptionHandle _next_subscription_id = 1u;
@@ -127,6 +141,7 @@ namespace Ailu
         sol::error error = result;
         ReportError(instance._resolved_script_path.empty() ? instance._script_asset.ToString() : instance._resolved_script_path, error);
         instance._faulted = true;
+        instance._last_error = error.what();
         return false;
     }
 
@@ -152,6 +167,7 @@ namespace Ailu
         sol::error error = result;
         ReportError(instance._resolved_script_path.empty() ? instance._script_asset.ToString() : instance._resolved_script_path, error);
         instance._faulted = true;
+        instance._last_error = error.what();
         return false;
     }
 }

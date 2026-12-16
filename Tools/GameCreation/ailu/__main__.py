@@ -27,6 +27,16 @@ def Main(argv=None):
     capture = commands.add_parser("capture")
     capture.add_argument("--view", default="scene", choices=("scene", "game"))
     capture.add_argument("--output", type=Path, required=True)
+    script_status = commands.add_parser("script-status")
+    script_status.add_argument("uri")
+    script_validate = commands.add_parser("script-validate")
+    script_validate.add_argument("uri")
+    script_validate.add_argument("--source", type=Path, help="Optional source to compile without execution")
+    script_update = commands.add_parser("script-update")
+    script_update.add_argument("uri")
+    script_update.add_argument("--source", type=Path, required=True)
+    script_update.add_argument("--expected-hash", required=True, help="Exact source hash observed before editing")
+    script_update.add_argument("--expected-guid", required=True, help="Script GUID from the same reviewed status/receipt")
     args = parser.parse_args(argv)
     try:
         runner = json.loads(args.runner)
@@ -48,10 +58,23 @@ def Main(argv=None):
                     raise ValueError("Apply requires --scene-guid and --expected-scene-revision from the reviewed scene")
                 result = game.RecipePreview(recipe) if args.preview else game.RecipeApply(
                     recipe, scene_guid=args.scene_guid, expected_scene_revision=args.expected_scene_revision)
+            elif args.command in ("script-status", "script-validate", "script-update"):
+                source = None
+                if args.command != "script-status" and args.source is not None:
+                    if args.source.stat().st_size > 4 * 1024 * 1024:
+                        raise ValueError("Script source exceeds 4 MiB")
+                    source = args.source.read_bytes().decode("utf-8")
+                if args.command == "script-status":
+                    result = game.ScriptStatus(args.uri)
+                elif args.command == "script-validate":
+                    result = game.ScriptValidate(args.uri, source)
+                else:
+                    result = game.ScriptUpdate(args.uri, source, args.expected_hash, expected_asset_guid=args.expected_guid)
             else:
                 result = game.Capture(view=args.view, output=args.output)
-        print(json.dumps({"ok": True, "result": result}, ensure_ascii=False, allow_nan=False))
-        return 0
+        ok = not (args.command == "script-validate" and isinstance(result, dict) and result.get("valid") is False)
+        print(json.dumps({"ok": ok, "result": result}, ensure_ascii=False, allow_nan=False))
+        return 0 if ok else 1
     except McpError as error:
         print(json.dumps({"ok": False, "error": {"code": error.code, "message": str(error), "details": error.details,
                                                 "request_id": error.request_id}}, ensure_ascii=False), file=sys.stdout)

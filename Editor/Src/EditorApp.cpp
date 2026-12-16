@@ -32,6 +32,7 @@
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Plugin/PluginManager.h"
 #include "Framework/Common/AssetSystem.h"
+#include "Framework/Script/ScriptSystem.h"
 #include "Objects/Type.h"
 #include "Render/Camera.h"
 #include "Render/RenderPipeline.h"
@@ -167,6 +168,7 @@ namespace Ailu
                 return ret;
             }
             _scene_streaming_tick_handle = _before_update.Subscribe([this] { TickSceneStreamingProgress(); });
+            _script_watch_tick_handle = _before_update.Subscribe([this] { TickScriptSourceChanges(); });
             if (init_ctx._ui_only)
                 return InitializeLauncherShell(desc, init_ctx);
 
@@ -203,6 +205,9 @@ namespace Ailu
             _launcher_state = EEditorLauncherState::kShuttingDown;
             _before_update.Unsubscribe(_scene_streaming_tick_handle);
             _scene_streaming_tick_handle = Delegate<>::kInvalidHandle;
+            _before_update.Unsubscribe(_script_watch_tick_handle);
+            _script_watch_tick_handle = Delegate<>::kInvalidHandle;
+            _next_script_watch_poll = {};
             _scene_streaming_progress.Cancel();
             _scene_streaming_progress = {};
             _scene_streaming_progress_scene_id = 0u;
@@ -655,6 +660,22 @@ namespace Ailu
                 LOG_INFO(L"file {} changed", event._path);
                 _file_change_dispatcher.Dispatch(event);
             }
+        }
+
+        void EditorApp::TickScriptSourceChanges()
+        {
+            if (!_is_resource_reload_configured)
+                return;
+            const auto now = std::chrono::steady_clock::now();
+            if (now < _next_script_watch_poll)
+                return;
+            _next_script_watch_poll = now + std::chrono::milliseconds(250);
+            const auto *scripts = ScriptSystem::TryGet();
+            if (scripts == nullptr)
+                return;
+            const auto files = scripts->GetTrackedSourceFiles();
+            for (const auto &event : _file_watch_service.PollFiles(files))
+                _file_change_dispatcher.Dispatch(event);
         }
 
     }// namespace Editor

@@ -1,6 +1,6 @@
 # AiluEngine · Game Creation Toolkit ExecPlan
 
-> 状态：M1 PASS，M2 尚未启动 · 2026-12-16 · 仓库 BoomBac/AiluEngine · M0 明确跳过，直接从 M1 开始。
+> 状态：M1 PASS，M2 PASS · 2026-12-16 · 仓库 BoomBac/AiluEngine · M0 明确跳过，直接从 M1 开始。
 > 这是跨创作、脚本、资产、玩法、UI、验收、编辑器交互的长期任务。按 milestone 文件执行，不要一次加载全部文档。
 > 建议放入 `Doc/exec-plans/active/AiluEngine_GameCreationToolkit_ExecPlan/`，不要替换既有 AI Native 计划。
 

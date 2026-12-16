@@ -35,9 +35,12 @@
 #include "Render/GraphicsContext.h"
 #include "Render/ImageCapture/ImageCaptureService.h"
 #include "Render/RenderPipeline.h"
+#include "Render/Features/RenderFeature.h"
 #include "Render/Renderer.h"
 #include "Render/Texture.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/CameraComponents.h"
+#include "Scene/Components/CoreComponents.h"
 #include "Scene/Components/ScriptComponents.h"
 #include "Scene/Components/SpriteComponents.h"
 #include "UI/Basic.h"
@@ -1583,7 +1586,8 @@ int wmain(int argc, wchar_t **argv)
     if (m3_script_only && (fs::exists(artifact_root) ||
         (!artifact_root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/native-ui/") &&
          !artifact_root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AI-Peripheral-Sprint/ai-native-gameplay-20261204/integration-shared/") &&
-         !artifact_root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AssetSystemStreaming_MainMerge_20261206_01/"))))
+         !artifact_root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/AssetSystemStreaming_MainMerge_20261206_01/") &&
+         !artifact_root.generic_string().starts_with("F:/AiluEngine/TestArtifacts/game-creation-toolkit/m2/"))))
     {
         return 2;
     }
@@ -1642,7 +1646,7 @@ int wmain(int argc, wchar_t **argv)
 
         Render::Camera camera(16.0f / 9.0f, 0.1f, 100.0f);
         camera.OutputSize(320u, 180u);
-        Camera::sCurrent = Camera::sScene = Camera::sMain = &camera;
+        Render::Camera::sCurrent = Render::Camera::sScene = Render::Camera::sMain = &camera;
 
         auto pipeline = MakeScope<GameUISmokePipeline>();
         Render::RenderPipeline::Register(pipeline.get());
@@ -1705,7 +1709,7 @@ int wmain(int argc, wchar_t **argv)
     }
 
     Application::Get()._is_playing_mode = false;
-    Camera::sCurrent = Camera::sScene = Camera::sMain = nullptr;
+    Render::Camera::sCurrent = Render::Camera::sScene = Render::Camera::sMain = nullptr;
     Render::RenderPipeline::Register(nullptr);
     app.Finalize();
     LogMgr::Shutdown();

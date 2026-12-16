@@ -4,6 +4,7 @@
 #include "Framework/Core/FnvHash.h"
 #include "Objects/Object.h"
 #include "Assets/AssetDatabase.h"
+#include "Assets/AssetStorage.h"
 #include "Assets/AssetEditor.h"
 #include "Automation/AutomationContentService.h"
 #include "Automation/AutomationVfxService.h"
@@ -52,6 +53,10 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
 
 using Ailu::Render::Texture2D;
 
@@ -111,6 +116,7 @@ namespace Ailu
             constexpr u64 kFnvOffset = 1469598103934665603ull;
             constexpr u32 kMaxRecipeAssets = 64u;
             constexpr u32 kMaxRecipeEntities = 256u;
+            constexpr size_t kMaxScriptBytes = 4u * 1024u * 1024u;
 
             String HashHex(StringView text)
             {
@@ -228,6 +234,130 @@ namespace Ailu
                 if (!input) return false;
                 out.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
                 return !input.bad();
+            }
+
+            bool ReadScriptSource(const Path &path, String &out)
+            {
+                out.clear();
+                std::ifstream input(path, std::ios::binary | std::ios::ate);
+                const auto length = input ? input.tellg() : std::streampos(-1);
+                if (length < 0 || static_cast<u64>(length) > kMaxScriptBytes)
+                    return false;
+                out.resize(static_cast<size_t>(length));
+                input.seekg(0);
+                return static_cast<bool>(input.read(out.data(), static_cast<std::streamsize>(length))) && out.find('\0') == String::npos;
+            }
+
+            bool ReplaceScriptSource(const Path &path, StringView source, const String &expected_hash, String &current_hash)
+            {
+                Path temporary = path;
+                temporary += Path(".pending-" + Guid::Generate().ToString());
+                if (!WriteTextAtomically(temporary, source))
+                    return false;
+
+                // Prepare the replacement first, then compare the live file immediately before ReplaceFileW.
+                // Windows has no pathname compare-and-swap primitive, so a noncooperating rename can still race this check.
+                String current;
+                bool replaced = false;
+                const DWORD attributes = GetFileAttributesW(path.c_str());
+                if (attributes != INVALID_FILE_ATTRIBUTES && !(attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_READONLY)) &&
+                    ReadScriptSource(path, current))
+                {
+                    current_hash = HashHex(current);
+                    if (current_hash == expected_hash)
+                        replaced = ReplaceFileW(path.c_str(), temporary.c_str(), nullptr, 0u, nullptr, nullptr) != FALSE;
+                }
+                std::error_code error;
+                std::filesystem::remove(temporary, error);
+                return replaced;
+            }
+
+            AutomationResult ResolveProjectScript(const AutomationObject &arguments, std::optional<AssetRecord> &asset, Path &source_path)
+            {
+                if (!ProjectManager::Get().HasOpenedProject())
+                    return AutomationResult::Fail("project_not_open", "Open a project before accessing scripts");
+                auto &resources = AssetSystem::Get();
+                if (const auto guid_it = arguments.find("asset_guid"); guid_it != arguments.end())
+                {
+                    if (!guid_it->second.IsString() || !LooksLikeGuid(guid_it->second.AsString()))
+                        return AutomationResult::Fail(AutomationErrors::kInvalidGuid, "asset_guid is invalid");
+                    asset = resources.Database().Find(Guid(guid_it->second.AsString()));
+                }
+                else if (const auto path_it = arguments.find("asset_path"); path_it != arguments.end() && path_it->second.IsString())
+                {
+                    String uri, error;
+                    if (!NormalizeProjectUri(path_it->second.AsString(), uri, error))
+                        return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, error);
+                    asset = resources.Database().Find(uri);
+                }
+                else
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "asset_guid or asset_path is required");
+
+                if (!asset)
+                    return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "script asset not found");
+                if (asset->_domain != EAssetDomain::kProject || asset->_type != ScriptAsset::StaticType() || !asset->_uri.starts_with("project://"))
+                    return AutomationResult::Fail(AutomationErrors::kAssetConflict, "a project ScriptAsset is required");
+                if (!resources.GetHandle<Object>(asset->_guid).ResolveMutableSnapshot())
+                {
+                    AssetDocumentHeader header;
+                    if (!LoadAssetDocumentHeader(ProjectSysPath(asset->_uri).wstring(), header) || header._guid != asset->_guid.ToString() ||
+                        NormalizeTypeName(header._asset_type) != NormalizeTypeName(asset->_type->FullName()))
+                        return AutomationResult::Fail(AutomationErrors::kAssetConflict, "Script document identity differs from its registered asset");
+                    if (!resources.LoadSnapshot<ScriptAsset>(asset->_uri))
+                        return AutomationResult::Fail(AutomationErrors::kContentWriteFailed, "Script asset could not be loaded");
+                }
+                const auto script = resources.LoadSnapshot<ScriptAsset>(asset->_guid);
+                if (!script || script->SourceFile().empty())
+                    return AutomationResult::Fail(AutomationErrors::kAssetConflict, "Script asset has no source file");
+                source_path = PathUtils::IsSystemPath(script->SourceFile()) ? PathUtils::FromUtf8(script->SourceFile())
+                                                                            : ProjectSysPath(script->SourceFile());
+                std::error_code ec;
+                const Path canonical = std::filesystem::canonical(source_path, ec);
+                const Path root = std::filesystem::canonical(resources.Storage().Root(EAssetDomain::kProject), ec);
+                const Path relative = canonical.lexically_relative(root);
+                if (ec || relative.empty() || relative.is_absolute() || *relative.begin() == ".." || canonical.extension() != ".lua")
+                    return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, "Script source must be a project asset Lua file");
+                return AutomationResult::Ok(AutomationValue{});
+            }
+
+            u32 ScriptErrorLine(StringView message)
+            {
+                for (size_t index = 0u; index < message.size(); ++index)
+                {
+                    if (message[index] != ':')
+                        continue;
+                    u32 line = 0u;
+                    size_t cursor = index + 1u;
+                    while (cursor < message.size() && message[cursor] >= '0' && message[cursor] <= '9' && line < 1000000u)
+                        line = line * 10u + static_cast<u32>(message[cursor++] - '0');
+                    if (line && cursor < message.size() && message[cursor] == ':')
+                        return line;
+                }
+                return 0u;
+            }
+
+            AutomationObject ScriptStatusValue(const AssetRecord &asset, const Path &path, StringView source)
+            {
+                const auto status = ScriptSystem::Get().GetScriptReloadStatus(asset._guid);
+                const String source_hash = HashHex(source);
+                String state = status._status;
+                if (state == "ready" && status._active_hash != source_hash)
+                    state = "pending";
+                return {{"asset_guid", AutomationValue(asset._guid.ToString())},
+                        {"asset_path", AutomationValue(asset._uri)},
+                        {"source_path", AutomationValue(AssetSystem::Get().Storage().GetUri(path))},
+                        {"source_hash", AutomationValue(source_hash)},
+                        {"content_hash", AutomationValue(source_hash)},
+                        {"active_hash", AutomationValue(status._active_hash)},
+                        {"generation", AutomationValue(status._generation)},
+                        {"instance_count", AutomationValue(status._instance_count)},
+                        {"adopted_count", AutomationValue(status._adopted_count)},
+                        {"observed_count", AutomationValue(status._observed_count)},
+                        {"failed_count", AutomationValue(status._failed_count)},
+                        {"status", AutomationValue(state)},
+                        {"message", AutomationValue(status._message)},
+                        {"line", AutomationValue(status._line)},
+                        {"available", AutomationValue(status._available)}};
             }
 
             std::optional<AssetRecord> CreateAndSaveAsset(const String &asset_path, const Ref<Object> &object)
@@ -2195,10 +2325,28 @@ return script
                 desc._input_schema.AddParam("asset_guid", "Script asset guid.", EAutomationValueType::kGuid);
                 desc._input_schema.AddParam("asset_path", "Script asset path.", EAutomationValueType::kString);
                 desc._input_schema.AddParam("source", "New Lua source.", EAutomationValueType::kString, true);
+                desc._input_schema.AddParam("expected_asset_guid", "Optional original ScriptAsset identity guard.", EAutomationValueType::kGuid);
                 desc._input_schema.AddParam("expected_hash", "Required current content hash (hex).", EAutomationValueType::kString);
                 desc._input_schema.AddParam("validate", "Compile the source before writing (default true).",
                                             EAutomationValueType::kBool);
                 registry.Register("asset.write_script", std::move(desc), HandleWriteScript);
+            }
+            {
+                AutomationMethodDesc desc;
+                desc._name = "script.validate";
+                desc._description = "Compile a project ScriptAsset source without executing it. Omit source to validate the current file.";
+                desc._permission = EAutomationPermission::kReadOnly;
+                desc._input_schema.AddParam("asset_path", "Project ScriptAsset URI.", EAutomationValueType::kString, true);
+                desc._input_schema.AddParam("source", "Optional candidate Lua source, up to 4 MiB.", EAutomationValueType::kString);
+                registry.Register("script.validate", std::move(desc), HandleValidateScript);
+            }
+            {
+                AutomationMethodDesc desc;
+                desc._name = "script.status";
+                desc._description = "Read the current source hash and observed runtime prototype and instance adoption state.";
+                desc._permission = EAutomationPermission::kReadOnly;
+                desc._input_schema.AddParam("asset_path", "Project ScriptAsset URI.", EAutomationValueType::kString, true);
+                registry.Register("script.status", std::move(desc), HandleScriptStatus);
             }
             {
                 AutomationMethodDesc desc;
@@ -2669,99 +2817,156 @@ return script
             const auto source_it = arguments.find("source");
             if (source_it == arguments.end() || !source_it->second.IsString())
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "source is required");
-
+            const String &source = source_it->second.AsString();
+            if (source.size() > kMaxScriptBytes || source.find('\0') != String::npos)
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "source must be at most 4 MiB and contain no NUL");
             std::optional<AssetRecord> asset;
-            if (const auto guid_it = arguments.find("asset_guid"); guid_it != arguments.end())
+            Path source_path;
+            const auto resolved = ResolveProjectScript(arguments, asset, source_path);
+            if (!resolved._success)
+                return resolved;
+            if (const auto expected = arguments.find("expected_asset_guid"); expected != arguments.end())
             {
-                const Guid guid(guid_it->second.AsString());
-                if (!guid.IsValid() || guid.IsEmpty())
-                    return AutomationResult::Fail(AutomationErrors::kInvalidGuid, "asset_guid is invalid");
-                asset = AssetSystem::Get().Database().Find(guid);
+                if (!expected->second.IsString() || !LooksLikeGuid(expected->second.AsString()))
+                    return AutomationResult::Fail(AutomationErrors::kInvalidGuid, "expected_asset_guid is invalid");
+                if (Guid(expected->second.AsString()) != asset->_guid)
+                {
+                    auto error = AutomationError::Make(AutomationErrors::kAssetConflict, "Script asset identity changed; no source was written");
+                    error._details.emplace("expected_asset_guid", expected->second);
+                    error._details.emplace("current_asset_guid", AutomationValue(asset->_guid.ToString()));
+                    return AutomationResult::Fail(std::move(error));
+                }
             }
-            else if (const auto path_it = arguments.find("asset_path"); path_it != arguments.end())
-            {
-                asset = AssetSystem::Get().Database().Find(path_it->second.AsString());
-            }
-            else
-            {
-                return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
-                                              "asset_guid or asset_path is required");
-            }
-            if (!asset)
-                return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "script asset not found");
-            if (!AssetSystem::Get().GetHandle<Object>(asset->_guid).ResolveMutableSnapshot() && asset->_type == ScriptAsset::StaticType())
-            {
-                // A reopened project initially has metadata records. Load through the owner before accessing the runtime object.
-                const String asset_path = asset->_uri;
-                AssetDocumentHeader header;
-                if (!LoadAssetDocumentHeader(AssetSystem::GetResSysPath(asset_path).wstring(), header) ||
-                    header._guid != asset->_guid.ToString() || NormalizeTypeName(header._asset_type) != AssetTypeName(asset))
-                    return AutomationResult::Fail(AutomationErrors::kAssetConflict,
-                                                  "Script document identity differs from its registered asset; no changes were made");
-                if (AssetSystem::Get().LoadSnapshot<ScriptAsset>(asset_path) == nullptr)
-                    return AutomationResult::Fail(AutomationErrors::kContentWriteFailed, "Script asset could not be loaded; no changes were made");
-                asset = AssetSystem::Get().Database().Find(asset_path);
-                if (!asset)
-                    return AutomationResult::Fail(AutomationErrors::kAssetNotFound, "Script asset is unavailable after loading");
-            }
-            const auto script = AssetSystem::Get().LoadSnapshot<ScriptAsset>(asset->_guid);
-            if (script == nullptr)
-                return AutomationResult::Fail(AutomationErrors::kAssetConflict, "asset is not a ScriptAsset");
-            if (script->SourceFile().empty())
-                return AutomationResult::Fail(AutomationErrors::kAssetConflict, "script asset has no source file");
-
-            const Path source_path = PathUtils::IsSystemPath(script->SourceFile())
-                                         ? Path(script->SourceFile())
-                                         : ProjectSysPath(script->SourceFile());
+            if (ProjectManager::Get().CurrentProject().IsReadOnly() || AssetSystem::Get().Storage().IsReadOnly(EAssetDomain::kProject))
+                return AutomationResult::Fail("project_read_only", "Script source cannot be written in a read-only project");
+            const auto revision = AssetSystem::Get().Authoring().EditState(asset->_guid)._revision;
             String previous;
-            const bool had_previous = ReadTextFile(source_path, previous);
-            std::error_code source_error;
-            const bool source_exists = std::filesystem::exists(source_path, source_error);
-            if (source_error || (source_exists && !had_previous))
+            if (!ReadScriptSource(source_path, previous))
                 return AutomationResult::Fail(AutomationErrors::kContentWriteFailed,
-                                              "Existing script source could not be read; no changes were made");
-            const String previous_hash = had_previous ? HashHex(previous) : String{};
+                                              "Existing script source could not be read or exceeds 4 MiB; no changes were made");
+            const String previous_hash = HashHex(previous);
+            String expected_hash = previous_hash;
             if (const auto expected_it = arguments.find("expected_hash"); expected_it != arguments.end())
             {
-                if (!expected_it->second.IsString() || expected_it->second.AsString() != previous_hash)
-                    return AutomationResult::Fail(AutomationErrors::kAssetConflict,
-                                                  std::format("content hash mismatch: current '{}', expected '{}'",
-                                                              previous_hash,
-                                                              expected_it->second.AsString()));
+                if (!expected_it->second.IsString())
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "expected_hash must be a string");
+                expected_hash = expected_it->second.AsString();
             }
+            const auto hash_conflict = [&](const String &current_hash)
+            {
+                auto error = AutomationError::Make(AutomationErrors::kAssetConflict,
+                    std::format("content hash mismatch: current '{}', expected '{}'", current_hash, expected_hash));
+                error._details.emplace("current_hash", AutomationValue(current_hash));
+                error._details.emplace("expected_hash", AutomationValue(expected_hash));
+                return AutomationResult::Fail(std::move(error));
+            };
+            if (expected_hash != previous_hash)
+                return hash_conflict(previous_hash);
 
             bool validate = true;
             if (const auto validate_it = arguments.find("validate"); validate_it != arguments.end())
                 validate = validate_it->second.AsBool();
+            if (arguments.contains("expected_hash"))
+                validate = true;
             String compile_error;
-            if (validate && !ValidateScript(source_it->second.AsString(), asset->_uri, compile_error))
+            if (validate && !ValidateScript(source, asset->_uri, compile_error))
                 return AutomationResult::Fail(AutomationErrors::kScriptCompileFailed, std::move(compile_error));
 
-            if (!WriteTextAtomically(source_path, source_it->second.AsString()))
+            // Compilation can take time. Recheck the actual file and owner immediately before atomic replacement.
+            String current;
+            if (!ReadScriptSource(source_path, current))
+                return AutomationResult::Fail(AutomationErrors::kContentWriteFailed, "Script source became unreadable before replacement");
+            const String current_hash = HashHex(current);
+            if (current_hash != expected_hash)
+                return hash_conflict(current_hash);
+            const auto current_asset = AssetSystem::Get().Database().Find(asset->_guid);
+            if (!current_asset || current_asset->_uri != asset->_uri || current_asset->_type != asset->_type ||
+                AssetSystem::Get().Authoring().EditState(asset->_guid)._revision != revision)
+                return AutomationResult::Fail(AutomationErrors::kAssetConflict, "Script asset identity or revision changed before replacement");
+
+            String replacement_hash;
+            if (!ReplaceScriptSource(source_path, source, expected_hash, replacement_hash))
+            {
+                if (!replacement_hash.empty() && replacement_hash != expected_hash)
+                    return hash_conflict(replacement_hash);
                 return AutomationResult::Fail(AutomationErrors::kContentWriteFailed,
-                                              std::format("failed to write '{}'", PathUtils::ToUtf8(source_path)));
+                                              std::format("failed to replace '{}'", PathUtils::ToUtf8(source_path)));
+            }
             const auto previous_revision = AssetSystem::Get().Authoring().EditState(asset->_guid)._revision;
             AssetSystem::Get().Authoring().MarkModified(asset->_guid);
             if (!AssetSystem::Get().Authoring().Save(asset->_guid))
             {
                 AssetSystem::Get().Authoring().RestoreRevision(asset->_guid, previous_revision);
-                std::error_code restore_error;
-                const bool restored = had_previous ? WriteTextAtomically(source_path, previous)
-                                                  : std::filesystem::remove(source_path, restore_error);
-                return AutomationResult::Fail(AutomationErrors::kContentWriteFailed,
-                    restored && !restore_error ? "Script declarations could not be saved; the previous source and asset were retained"
-                                               : "Script declaration save failed and its source could not be restored");
+                String on_disk_hash;
+                const bool restored = ReplaceScriptSource(source_path, previous, HashHex(source), on_disk_hash);
+                auto error = AutomationError::Make(AutomationErrors::kContentWriteFailed,
+                    restored ? "Script declarations could not be saved; the previous source and asset were retained"
+                             : "Script declaration save failed; source changed or could not be restored. Inspect the file before retrying");
+                error._details.emplace("state_restored", AutomationValue(restored));
+                error._details.emplace("asset_guid", AutomationValue(asset->_guid.ToString()));
+                error._details.emplace("asset_path", AutomationValue(asset->_uri));
+                error._details.emplace("expected_hash", AutomationValue(previous_hash));
+                error._details.emplace("written_hash", AutomationValue(HashHex(source)));
+                if (restored)
+                    on_disk_hash = previous_hash;
+                if (!on_disk_hash.empty())
+                    error._details.emplace("current_hash", AutomationValue(on_disk_hash));
+                AutomationArray failures;
+                if (!restored)
+                {
+                    failures.emplace_back(AutomationObject{{"code", AutomationValue(AutomationErrors::kContentWriteFailed)},
+                        {"message", AutomationValue("Source changed or could not be restored")}});
+                    error._details.emplace("recovery", AutomationValue("Inspect the current source and asset before retrying with the current identity and hash"));
+                }
+                error._details.emplace("rollback_failures", AutomationValue(std::move(failures)));
+                return AutomationResult::Fail(std::move(error));
             }
             ScriptSystem::Get().OnScriptFileChanged(source_path);
-            const String &source = source_it->second.AsString();
             const u32 line_count = static_cast<u32>(1u + std::count(source.begin(), source.end(), '\n'));
-            return AutomationResult::Ok(AutomationValue(AutomationObject{
-                {"asset_guid", AutomationValue(asset->_guid.ToString())},
-                {"asset_path", AutomationValue(asset->_uri)},
-                {"source_path", AutomationValue(PathUtils::ToUtf8(source_path))},
-                {"previous_hash", AutomationValue(previous_hash)},
-                {"content_hash", AutomationValue(HashHex(source))},
-                {"lines", AutomationValue(line_count)}}));
+            AutomationObject receipt = ScriptStatusValue(*asset, source_path, source);
+            receipt.emplace("previous_hash", AutomationValue(previous_hash));
+            receipt.emplace("lines", AutomationValue(line_count));
+            receipt.emplace("saved", AutomationValue(true));
+            receipt.emplace("compiled", AutomationValue(validate));
+            return AutomationResult::Ok(AutomationValue(std::move(receipt)));
+        }
+
+        AutomationResult AutomationContentService::HandleValidateScript(EditorAutomationContext &, const AutomationObject &arguments)
+        {
+            std::optional<AssetRecord> asset;
+            Path path;
+            const auto resolved = ResolveProjectScript(arguments, asset, path);
+            if (!resolved._success)
+                return resolved;
+            String source;
+            if (const auto candidate = arguments.find("source"); candidate != arguments.end())
+            {
+                if (!candidate->second.IsString())
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "source must be a string");
+                source = candidate->second.AsString();
+            }
+            else if (!ReadScriptSource(path, source))
+                return AutomationResult::Fail(AutomationErrors::kContentWriteFailed, "Script source could not be read or exceeds 4 MiB");
+            if (source.size() > kMaxScriptBytes || source.find('\0') != String::npos)
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "source must be at most 4 MiB and contain no NUL");
+            String message;
+            const bool valid = ValidateScript(source, asset->_uri, message);
+            return AutomationResult::Ok(AutomationValue(AutomationObject{{"asset_guid", AutomationValue(asset->_guid.ToString())},
+                {"asset_path", AutomationValue(asset->_uri)}, {"source_hash", AutomationValue(HashHex(source))},
+                {"valid", AutomationValue(valid)}, {"message", AutomationValue(message)}, {"line", AutomationValue(ScriptErrorLine(message))}}));
+        }
+
+        AutomationResult AutomationContentService::HandleScriptStatus(EditorAutomationContext &, const AutomationObject &arguments)
+        {
+            std::optional<AssetRecord> asset;
+            Path path;
+            const auto resolved = ResolveProjectScript(arguments, asset, path);
+            if (!resolved._success)
+                return resolved;
+            String source;
+            if (!ReadScriptSource(path, source))
+                return AutomationResult::Fail(AutomationErrors::kContentWriteFailed, "Script source could not be read or exceeds 4 MiB");
+            return AutomationResult::Ok(AutomationValue(ScriptStatusValue(*asset, path, source)));
         }
 
         AutomationResult AutomationContentService::HandleRecipePreview(EditorAutomationContext &context,
