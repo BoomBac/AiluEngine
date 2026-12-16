@@ -3523,6 +3523,22 @@ namespace Ailu
             for (const auto &clip : imported_clips)
                 clip->SkeletonGuid(imported_skeleton_guid);
         }
+        // Material GUIDs are assigned above, but the corresponding assets must be published before a Mesh
+        // can validate its persistent material references. Preserve the original import return object.
+        if (!outputs.empty())
+            ret_res = outputs.front()._object;
+        const auto dependency_order = [](const ImportOutput &output)
+        {
+            if (std::dynamic_pointer_cast<AnimationClip>(output._object))
+                return 2;
+            if (std::dynamic_pointer_cast<Mesh>(output._object) || std::dynamic_pointer_cast<SkeletonMesh>(output._object))
+                return 1;
+            return 0;
+        };
+        std::stable_sort(outputs.begin(), outputs.end(), [&](const ImportOutput &left, const ImportOutput &right)
+        {
+            return dependency_order(left) < dependency_order(right);
+        });
         Vector<Guid> committed_new_outputs;
         for (const auto &output : outputs)
         {
@@ -3547,15 +3563,13 @@ namespace Ailu
             if (!prepared || !SaveCandidate(output._record, std::move(candidate), expected, true))
             {
                 _import_settings.erase(output._record._guid);
-                for (const auto &guid : committed_new_outputs)
-                    Delete(guid);
+                for (auto guid = committed_new_outputs.rbegin(); guid != committed_new_outputs.rend(); ++guid)
+                    Delete(*guid);
                 LOG_ERROR("Import save failed; existing overwritten outputs and external sources are not an atomic batch");
                 return nullptr;
             }
             if (!output._existed)
                 committed_new_outputs.push_back(output._record._guid);
-            if (!ret_res)
-                ret_res = output._object;
         }
 
 		return ret_res;

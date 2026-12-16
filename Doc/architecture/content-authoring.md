@@ -500,3 +500,22 @@ Undo 保留原资源 Ref，恢复受影响字段；移除组件 Undo 保留完�
 
 事务失败 details 保留原 code/message 和恢复信息，另外返回实际 `failed_operation_index`（零起始）、`operation`、`failed_stage`，
 以及可用的 `temporary_id` / `property_path`；索引由 owner 执行/校验循环产生，不由客户端从 rollback 结果猜测。
+
+## Semantic composition conveniences
+
+Toolkit `Game.Assets()` projects stable `asset.query` URI-cursor pages and `asset.catalog_metadata` into a rebuildable JSON index. Search/type/tags/style
+and measured dimensions are external conveniences; AssetSystem remains authoritative. `Measure` explicitly prepares CPU metadata for selected meshes.
+`Scene.Layout` emits ordinary M1 transactions for on-ground/path/seeded scatter. It preserves budgets, explicit preview/apply and GUID/revision checks.
+
+`scene.raycast` is a read-only Edit-mode geometry query bound to one scene GUID/revision and one explicit static ground entity. It uses the existing
+CPU triangle trace and resolved hierarchy transforms, not an AABB-only hit or a new physics implementation. Results state triangle precision;
+unready/unsupported geometry is not a fabricated contact. Layout currently supports root entities and positive scale, transforms all eight bounds
+corners around the authored pivot, and checks spacing only against that layout's planned horizontal footprints. Complex slopes/full-scene collision
+remain outside that guarantee. Re-scatter appends by default; it does not silently replace arbitrary scene entities.
+
+`asset.import_mesh` is safe-write thin orchestration over AssetEditor.Import. It accepts bounded project-contained glTF2 sources/dependencies and an
+explicitly new destination directory, returns the actual registered outputs instead of guessing mesh names, and uses the shared glTF expansion
+preflight before decoding. Unsupported GLB/FBX/extensions are explicit. Failed imports preserve partial evidence and report incomplete restoration.
+`asset.move` is destructive and retains the existing AssetEditor.Move behavior: project/type/old URI/edit and published revision are rechecked,
+and the stable GUID is read back after moving. Failure conservatively reports state_restored=false because the existing bool owner cannot prove rollback.
+Neither wrapper writes the authoritative Catalog directly or bypasses normal persistence/permission checks.

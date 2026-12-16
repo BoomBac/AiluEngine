@@ -116,6 +116,7 @@ namespace Ailu
         class AutomationPipeServer;
         class ViewCaptureService;
         class AutomationVfxPreviewService;
+        class AutomationAssetPreviewService;
         class AutomationAnimationPreviewService;
         class AutomationUIPreviewService;
         class AutomationGameplayService;
@@ -289,6 +290,7 @@ namespace Ailu
             Scope<ViewCaptureService> _view_capture_service;
             Scope<AutomationVfxPreviewService> _vfx_preview_service;
             Delegate<>::Handle _vfx_preview_frontend_handle = Delegate<>::kInvalidHandle;
+            Scope<AutomationAssetPreviewService> _asset_preview_service;
             Scope<AutomationAnimationPreviewService> _animation_preview_service;
             Scope<AutomationUIPreviewService> _ui_preview_service;
             Scope<GameplayRunSession> _gameplay_session;

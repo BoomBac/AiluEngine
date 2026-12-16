@@ -1,5 +1,6 @@
 #include "Render/Mesh.h"
 #include "Framework/Common/FileManager.h"
+#include "Framework/Common/Allocator.hpp"
 #include "Framework/Interface/ImportSettings.h"
 #include "Framework/Common/Path.h"
 #include "Framework/Common/Log.h"
@@ -9,6 +10,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <format>
 #include <iostream>
 
 using Ailu::Render::Mesh;
@@ -140,17 +142,24 @@ namespace
     }
 }
 
-int main()
+int main(int argc, char **argv)
 {
     namespace fs = std::filesystem;
     using namespace Ailu;
 
+    const Path default_root(L"F:/AiluEngine/TestArtifacts/GltfPathSmoke");
+    const Path m3_root(L"F:/AiluEngine/TestArtifacts/game-creation-toolkit/m3");
+    const Path parent = argc == 2 ? Path(argv[1]).lexically_normal() : default_root;
+    if (argc > 2 || (argc == 2 && parent != m3_root))
+        return 2;
     const auto unique_id = std::chrono::steady_clock::now().time_since_epoch().count();
-    const Path fixture_root = Path(L"F:/AiluEngine/TestArtifacts/GltfPathSmoke") /
+    const Path fixture_root = parent /
                               (L"AiluEngine_GltfPath_中文_😀_" + std::to_wstring(unique_id));
     const Path valid_root = fixture_root / L"有效目录";
     const Path valid_gltf = valid_root / L"场景😀.gltf";
     const Path valid_buffer = valid_root / L"数据_日本😀.bin";
+    if (fs::exists(fixture_root))
+        return 2;
     fs::create_directories(valid_root);
     LogMgr::Init();
 
@@ -186,10 +195,38 @@ int main()
                escaped_path.empty(),
            "IMP-06", "glTF URI traversal beyond the import directory is rejected");
 
+    String budget_error;
+    Expect(GltfParser::ValidateImportBudget(valid_gltf.wstring(), budget_error), "GLTF-BUDGET", "valid scene passes preflight");
+    const Path budget_path = valid_root / L"budget.gltf";
+    const auto write_budget = [&](const String &json)
+    {
+        std::ofstream file(budget_path, std::ios::binary | std::ios::trunc);
+        file << json;
+    };
+    const String suffix = R"("meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],"accessors":[{"count":1000000}])";
+    write_budget(R"({"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0,"children":[0]}],)" + suffix + "}");
+    Expect(!GltfParser::ValidateImportBudget(budget_path.wstring(), budget_error) &&
+           budget_error == "glTF node cycle or depth limit exceeded", "GLTF-BUDGET", "self cycle rejects before parser recursion");
+    write_budget(R"({"scene":0,"scenes":[{"nodes":[0,0,0,0,0]}],"nodes":[{"mesh":0}],)" + suffix + "}");
+    Expect(!GltfParser::ValidateImportBudget(budget_path.wstring(), budget_error) &&
+           budget_error == "glTF expanded primitive or element budget exceeded", "GLTF-BUDGET", "repeated mesh counts each instance");
+    String shared = R"({"scene":0,"scenes":[{"nodes":[0]}],"nodes":[)";
+    for (int index = 0; index < 14; ++index)
+        shared += std::format(R"({{"children":[{0},{0}]}},)", index + 1);
+    String shared_suffix = suffix;
+    shared_suffix.replace(shared_suffix.find("1000000"), 7u, "1");
+    shared += R"({"mesh":0}],)" + shared_suffix + "}";
+    write_budget(shared);
+    Expect(!GltfParser::ValidateImportBudget(budget_path.wstring(), budget_error) &&
+           budget_error == "glTF node instance budget exceeded", "GLTF-BUDGET", "shared DAG expansion is bounded");
+
     CheckGeometry(valid_root);
     LogMgr::Get().Finalize();
     LogMgr::Shutdown();
-    fs::remove_all(fixture_root);
+    if (fs::weakly_canonical(fixture_root).parent_path() != fs::weakly_canonical(parent))
+        Expect(false, "IMP-05", "fixture deletion remains inside its selected root");
+    else
+        fs::remove_all(fixture_root);
     Expect(!fs::exists(fixture_root), "IMP-05", "isolated glTF fixture is removed");
 
     if (s_failures == 0)

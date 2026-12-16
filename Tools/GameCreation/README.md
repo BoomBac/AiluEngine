@@ -1,9 +1,11 @@
-# Game Creation SDK（M1 / M2）
+# Game Creation SDK（M1 / M2 / M3）
 
 Python 3.10+，仅标准库。连接**已经打开的任务私有 Editor**；不创建/替换用户 Editor、不在引擎内执行 Python。
 先由可信 host 按需配置 `--automation-grant`。SDK 默认只读，`allow_write=True` 只是本地同意，不会授予 host 权限。
 
 [Lua 文件迭代（M2）](lua-iteration.md) 提供更新/校验/状态、生命周期与恢复规则；不执行 C++ 热编译。
+
+[语义素材与场景布局（M3）](semantic-assets.md) 使用派生目录、实际原生预览和指定地面的普通事务放置。
 
 在 PowerShell 中将 `Tools/GameCreation` 加到 `PYTHONPATH`，或直接在该目录运行 `python -B -m ailu`。无需 pip。
 显式提供工程目录和既有 MCP sidecar 的 argv，不查找邻近工程或自动安装工具。

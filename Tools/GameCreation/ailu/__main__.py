@@ -37,6 +37,21 @@ def Main(argv=None):
     script_update.add_argument("--source", type=Path, required=True)
     script_update.add_argument("--expected-hash", required=True, help="Exact source hash observed before editing")
     script_update.add_argument("--expected-guid", required=True, help="Script GUID from the same reviewed status/receipt")
+    for name in ("assets-rebuild", "assets-refresh", "assets-status"):
+        commands.add_parser(name)
+    assets_search = commands.add_parser("assets-search")
+    assets_search.add_argument("query", nargs="?", default="")
+    assets_search.add_argument("--type")
+    assets_search.add_argument("--tag", action="append", default=[])
+    assets_search.add_argument("--style")
+    assets_search.add_argument("--size-min", type=float, help="Largest local AABB dimension in meters")
+    assets_search.add_argument("--size-max", type=float, help="Largest local AABB dimension in meters")
+    assets_search.add_argument("--limit", type=int, default=20)
+    asset_previews = commands.add_parser("assets-preview")
+    asset_previews.add_argument("uris", nargs="+", help="1..8 exact asset URIs or GUIDs")
+    asset_previews.add_argument("--project-guid", required=True)
+    asset_previews.add_argument("--output", type=Path, required=True, help="New project/.ailu/game-creation/previews/<run> directory")
+    asset_previews.add_argument("--resolution", type=int, default=256, choices=(128, 256))
     args = parser.parse_args(argv)
     try:
         runner = json.loads(args.runner)
@@ -58,6 +73,20 @@ def Main(argv=None):
                     raise ValueError("Apply requires --scene-guid and --expected-scene-revision from the reviewed scene")
                 result = game.RecipePreview(recipe) if args.preview else game.RecipeApply(
                     recipe, scene_guid=args.scene_guid, expected_scene_revision=args.expected_scene_revision)
+            elif args.command == "assets-preview":
+                result = game.AssetPreviews().ContactSheet(args.uris, project_guid=args.project_guid, output=args.output,
+                                                          resolution=args.resolution)
+            elif args.command.startswith("assets-"):
+                catalog = game.Assets()
+                if args.command == "assets-rebuild":
+                    result = catalog.Rebuild()
+                elif args.command == "assets-refresh":
+                    result = catalog.Refresh()
+                elif args.command == "assets-status":
+                    result = catalog.Status()
+                else:
+                    result = catalog.Search(args.query, type=args.type, tags=args.tag, style=args.style,
+                                            size_min=args.size_min, size_max=args.size_max, limit=args.limit)
             elif args.command in ("script-status", "script-validate", "script-update"):
                 source = None
                 if args.command != "script-status" and args.source is not None:

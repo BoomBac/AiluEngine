@@ -27,6 +27,7 @@
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Framework/Interface/ImportSettings.h"
+#include "Framework/Parser/GltfParser.h"
 #include "Framework/Script/ScriptSystem.h"
 #include "Input/InputActionAsset.h"
 #include "Input/InputComposite.h"
@@ -53,6 +54,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <set>
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -212,6 +214,209 @@ namespace Ailu
             Path ProjectSysPath(StringView uri)
             {
                 return AssetSystem::GetResSysPath(String(uri));
+            }
+
+            // Import is intentionally restricted to the glTF subset handled by the existing importer.
+            AutomationResult ImportProjectMesh(const AutomationObject &arguments)
+            {
+                namespace fs = std::filesystem;
+                constexpr u64 kMaxSourceBytes = 16ull * 1024 * 1024;
+                constexpr u64 kMaxDependencyBytes = 64ull * 1024 * 1024;
+                constexpr u64 kMaxTotalBytes = 128ull * 1024 * 1024;
+                constexpr size_t kMaxDependencies = 64u, kMaxOutputs = 256u;
+                if (!ProjectManager::Get().HasOpenedProject())
+                    return AutomationResult::Fail(AutomationErrors::kProjectNotOpen, "Open a project before importing a mesh");
+                auto &resources = AssetSystem::Get();
+                if (ProjectManager::Get().CurrentProject().IsReadOnly() || resources.Storage().IsReadOnly(EAssetDomain::kProject))
+                    return AutomationResult::Fail(AutomationErrors::kPermissionDenied, "The project is read-only");
+                const auto &manager = SceneManagement::SceneMgr::Get();
+                if (manager.IsPlaying() || manager.IsSimulating())
+                    return AutomationResult::Fail(AutomationErrors::kEditorInPlayMode, "Mesh import requires Edit mode");
+                const auto source_it = arguments.find("source_path"), dest_it = arguments.find("destination_dir");
+                if (arguments.size() != 2u || source_it == arguments.end() || dest_it == arguments.end() ||
+                    !source_it->second.IsString() || !dest_it->second.IsString())
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "source_path and destination_dir are required");
+
+                String source_uri, dest_uri, error;
+                if (!NormalizeProjectUri(source_it->second.AsString(), source_uri, error) ||
+                    !NormalizeProjectUri(dest_it->second.AsString(), dest_uri, error) ||
+                    source_uri != source_it->second.AsString() || dest_uri != dest_it->second.AsString() ||
+                    !source_uri.ends_with(".gltf") || dest_uri == "project://")
+                    return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, "Use canonical project URIs and a .gltf source; GLB is unsupported");
+                Path source, destination;
+                String checked;
+                if (!resources.Authoring().ResolveWritablePath(source_uri, checked, source, error) ||
+                    !resources.Authoring().ResolveWritablePath(dest_uri, checked, destination, error))
+                    return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, error);
+                std::error_code ec;
+                if (!fs::is_directory(destination.parent_path(), ec) || ec || fs::exists(destination, ec) || ec ||
+                    !resources.Database().QueryDirectoryAssets(EAssetDomain::kProject, dest_uri, true).empty())
+                    return AutomationResult::Fail(AutomationErrors::kAssetExists, "Destination must be a new directory under an existing project directory");
+
+                struct ReadLeases
+                {
+                    Vector<HANDLE> _handles;
+                    ~ReadLeases()
+                    {
+                        for (const HANDLE handle : _handles)
+                            CloseHandle(handle);
+                    }
+                    bool Acquire(const Path &path, u64 limit, u64 &size)
+                    {
+                        HANDLE handle = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+                        if (handle == INVALID_HANDLE_VALUE)
+                            return false;
+                        LARGE_INTEGER length{};
+                        if (!GetFileSizeEx(handle, &length) || length.QuadPart < 0 || static_cast<u64>(length.QuadPart) > limit)
+                        {
+                            CloseHandle(handle);
+                            return false;
+                        }
+                        _handles.push_back(handle);
+                        size = static_cast<u64>(length.QuadPart);
+                        return true;
+                    }
+                } leases;
+                leases._handles.reserve(kMaxDependencies + 1u);
+                u64 source_size = 0u;
+                if (!leases.Acquire(source, kMaxSourceBytes, source_size))
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Source is missing, busy, or exceeds 16 MiB");
+                if (!GltfParser::ValidateImportBudget(source.wstring(), error))
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, error);
+                String json(static_cast<size_t>(source_size), '\0');
+                std::ifstream stream(source, std::ios::binary);
+                if (!stream.read(json.data(), static_cast<std::streamsize>(json.size())) || json.find('\0') != String::npos)
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Cannot read glTF JSON");
+                AutomationValue parsed;
+                if (!AutomationJson::Read(json, parsed) || !parsed.IsObject())
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Invalid glTF JSON");
+                const auto &document = parsed.AsObject();
+                const auto asset = document.find("asset");
+                if (asset == document.end() || !asset->second.IsObject() || !asset->second.AsObject().contains("version") ||
+                    !asset->second.AsObject().at("version").IsString() || asset->second.AsObject().at("version").AsString() != "2.0")
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Only glTF 2.0 is supported");
+                for (const char *key : {"extensionsUsed", "extensionsRequired"})
+                    if (const auto it = document.find(key); it != document.end() &&
+                        (!it->second.IsArray() || !it->second.AsArray().empty()))
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "glTF extensions are not supported by this import endpoint");
+                for (const auto &[key, limit] : Vector<std::pair<String, size_t>>{
+                         {"buffers", kMaxDependencies}, {"images", kMaxDependencies}, {"materials", 64u}, {"meshes", 64u},
+                         {"nodes", 4096u}, {"accessors", 16384u}, {"bufferViews", 16384u}})
+                {
+                    if (const auto it = document.find(key); it != document.end() &&
+                        (!it->second.IsArray() || it->second.AsArray().size() > limit))
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "glTF array exceeds the import budget: " + key);
+                }
+                std::set<String> external;
+                u64 buffer_bytes = 0u;
+                for (const String &kind : {String("buffers"), String("images")})
+                {
+                    const auto entries = document.find(kind);
+                    if (entries == document.end())
+                        continue;
+                    for (const auto &entry : entries->second.AsArray())
+                    {
+                        if (!entry.IsObject())
+                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Invalid glTF resource entry");
+                        const auto &object = entry.AsObject();
+                        if (kind == "buffers")
+                        {
+                            const auto length = object.find("byteLength");
+                            if (length == object.end() || !length->second.IsInt() || length->second.AsFloat() < 0 ||
+                                length->second.AsFloat() > static_cast<f64>(kMaxDependencyBytes) ||
+                                buffer_bytes + length->second.AsUInt() > kMaxTotalBytes)
+                                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "glTF buffer budget exceeded");
+                            buffer_bytes += length->second.AsUInt();
+                        }
+                        const auto uri = object.find("uri");
+                        if (uri == object.end() || !uri->second.IsString())
+                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Embedded images and missing buffer URIs are unsupported");
+                        const String &value = uri->second.AsString();
+                        if (value.starts_with("data:"))
+                        {
+                            const auto comma = value.find(',');
+                            if (kind != "buffers" || comma == String::npos ||
+                                !(value.starts_with("data:application/octet-stream;base64,") ||
+                                  value.starts_with("data:application/gltf-buffer;base64,")))
+                                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Unsupported glTF data URI");
+                            continue;
+                        }
+                        if (value.empty() || value.size() > 512u || value.find_first_of("\\:%?#") != String::npos ||
+                            value.starts_with("/") || value.find("..") != String::npos)
+                            return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, "glTF dependencies must be contained relative paths");
+                        external.insert(value);
+                    }
+                }
+                if (external.size() > kMaxDependencies)
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Too many glTF dependencies");
+                const auto importer_uris = GltfParser::CollectExternalDependencyUris(source.wstring());
+                if (importer_uris.size() != external.size() ||
+                    std::any_of(importer_uris.begin(), importer_uris.end(), [&](const auto &uri) { return !external.contains(uri); }))
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "glTF dependency parser disagreement");
+                u64 total = source_size;
+                std::set<String> copied_names;
+                for (const auto &uri : external)
+                {
+                    Path dependency;
+                    if (!GltfParser::TryResolveExternalDependencyPath(source.wstring(), uri, dependency))
+                        return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, "Invalid glTF dependency path");
+                    String filename = PathUtils::ToUtf8(dependency.filename());
+                    std::transform(filename.begin(), filename.end(), filename.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                    if (!copied_names.insert(filename).second)
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "glTF dependency filenames must be unique");
+                    const String dependency_uri = resources.GetAssetUri(dependency);
+                    Path checked_path;
+                    if (!dependency_uri.starts_with("project://") ||
+                        !resources.Authoring().ResolveWritablePath(dependency_uri, checked, checked_path, error) ||
+                        checked_path != fs::absolute(dependency, ec).lexically_normal() || ec)
+                        return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, "glTF dependency is outside the project or uses a reparse path");
+                    u64 size = 0u;
+                    if (!leases.Acquire(checked_path, kMaxDependencyBytes, size) || total + size > kMaxTotalBytes)
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "glTF dependency is missing, busy, or exceeds the byte budget");
+                    total += size;
+                }
+                if (!fs::create_directory(destination, ec) || ec)
+                    return AutomationResult::Fail(AutomationErrors::kContentWriteFailed, "Could not create the new destination directory");
+
+                const auto partial_failure = [&](const String &message)
+                {
+                    auto result = AutomationResult::Fail(AutomationErrors::kContentWriteFailed, message);
+                    result._error._details.emplace("destination_dir", AutomationValue(dest_uri));
+                    result._error._details.emplace("state_restored", AutomationValue(false));
+                    result._error._details.emplace("rollback_failures", AutomationValue(AutomationArray{
+                        AutomationValue("Import may have written source files or assets; inspect the new destination before retrying")}));
+                    return result;
+                };
+                try
+                {
+                    MeshImportSetting setting;
+                    setting._is_copy = true;
+                    setting._is_combine_mesh = true;
+                    setting._import_flag = MeshImportSetting::kImportFlagMesh | MeshImportSetting::kImportFlagMaterial;
+                    if (!resources.Authoring().Import(source, destination, setting))
+                        return partial_failure("Mesh import failed; inspect the destination");
+                    const auto outputs = resources.Database().QueryDirectoryAssets(EAssetDomain::kProject, dest_uri, true);
+                    if (outputs.empty() || outputs.size() > kMaxOutputs)
+                        return partial_failure("Mesh import output count is invalid; inspect the destination");
+                    AutomationArray registered;
+                    bool has_mesh = false;
+                    for (const auto &output : outputs)
+                    {
+                        const String type = NormalizeTypeName(Ailu::AssetTypeName(output._type));
+                        has_mesh = has_mesh || type == "Ailu.Render.Mesh";
+                        registered.emplace_back(AutomationObject{{"asset_guid", AutomationValue(output._guid.ToString())},
+                            {"path", AutomationValue(output._uri)}, {"type", AutomationValue(type)}});
+                    }
+                    if (!has_mesh)
+                        return partial_failure("Mesh import produced no registered static Mesh");
+                    return AutomationResult::Ok(AutomationValue(AutomationObject{{"source_path", AutomationValue(source_uri)},
+                        {"destination_dir", AutomationValue(dest_uri)}, {"outputs", AutomationValue(std::move(registered))}}));
+                }
+                catch (const std::exception &exception)
+                {
+                    return partial_failure(String("Mesh import failed: ") + exception.what());
+                }
             }
 
             bool EnsureParentDirectory(const Path &path)
@@ -2315,6 +2520,19 @@ return script
                 desc._input_schema.AddParam("entity_guid", "Source entity for kind=prefab.", EAutomationValueType::kGuid);
                 AutomationTerrainService::AddCreateSchema(desc._input_schema);
                 registry.Register("asset.create", std::move(desc), HandleAssetCreate);
+            }
+            {
+                AutomationMethodDesc desc;
+                desc._name = "asset.import_mesh";
+                desc._description = "Import a bounded project-local glTF 2.0 into a new directory using the existing asset importer.";
+                desc._permission = EAutomationPermission::kSafeWrite;
+                desc._run_mode = EAutomationRunMode::kEdit;
+                desc._input_schema.AddParam("source_path", "Canonical project:// path to a .gltf source.", EAutomationValueType::kString, true);
+                desc._input_schema.AddParam("destination_dir", "New project:// directory under an existing directory.", EAutomationValueType::kString, true);
+                registry.Register("asset.import_mesh", std::move(desc), [](EditorAutomationContext &, const AutomationObject &arguments)
+                {
+                    return ImportProjectMesh(arguments);
+                });
             }
             {
                 AutomationMethodDesc desc;

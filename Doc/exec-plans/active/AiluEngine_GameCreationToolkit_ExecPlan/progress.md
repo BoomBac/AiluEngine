@@ -2,7 +2,7 @@
 
 ## Current Milestone
 
-**M2 — Lua File-first Iteration · PASS**
+**M3 — Semantic Asset Catalog & Scene Composition · PASS**
 M0 由用户明确 USER_SKIPPED；无待执行 M0 文件。M1 从现有工具/真实场景切入，不组织基准研究阶段。
 
 ## Progress
@@ -12,13 +12,13 @@ M0 由用户明确 USER_SKIPPED；无待执行 M0 文件。M1 从现有工具/�
 | M0 | USER_SKIPPED | 2026-12-16 用户要求跳过 |
 | M1 | PASS | acceptance-final-07 + prefab-01；全部必要 gate 通过，见最终记录 |
 | M2 | PASS | iteration-06 + ScriptRegression16/16 + UI热更子集；最终证据见文末 |
-| M3 | PENDING | M2 PASS 后 |
+| M3 | PASS | semantic-run-20261216-11 + 独立实图审查；最终证据见文末 |
 | M4 | PENDING | M3 PASS 后 |
 | M5 | PENDING | M4 PASS 后 |
 | M6 | PENDING | M5 PASS 后 |
 | M7 | PENDING | M6 PASS 后 |
 
-M1、M2 已签收。历史失败及检查点保留，最终状态以文末 outcome 为准。M3 未读取或实施。
+M1、M2、M3 已签收。历史失败及检查点保留，当前状态以文末为准。M4未读取或实施。
 
 ## Decision Log
 
@@ -47,15 +47,15 @@ M1、M2 已签收。历史失败及检查点保留，最终状态以文末 outco
 
 ## Blockers
 
-M2 等待核心 reload/module 状态实现及集中 Debug 构建；真实门禁尚 NOT_RUN。历史阻塞见下方检查点。
+当前 M3 无未解除阻塞。历史失败、资源等待和 NOT_RUN 检查点保留在下方，均不代表最终状态。
 
 ## Next Step
 
-完成 M2 当前 Engine/Editor/SDK 改动后集中 Debug 构建，执行同 run 好→坏→好、模块策略/多实例/清理及 NoLua 等必要门禁；M2 未 PASS 不进入 M3。
+M3 已完成并停止在本阶段；等待用户指定下一阶段。恢复时先核对分支、提交及工作树，再只加载获准 milestone。
 
 ## Outcomes / Known Follow-ups
 
-已交付标准库 SDK/CLI、共享 MCP transport、短文档与示例，以及真实场景/Prefab 验收。网页 A/B 未执行，shader 参数编辑与成品美术不属于本次交付。
+已交付标准库 SDK/CLI、Lua 迭代、派生语义目录、真实原生预览和事务布局，以及保存重开验收。网页 A/B 未执行，shader 参数编辑与成品美术不属于本次交付。
 
 ## Resume Protocol
 
@@ -298,3 +298,124 @@ Windows不提供任意非协作rename下的路径级CAS；timestamp polling可�
 没有把NOT_RUN/FAIL追记为原run PASS；未关闭其他用户进程。
 
 下一步仅在用户继续要求后加载M3；本次停在M2 PASS。当前milestone文件的Acceptance Criteria全部有上述真实证据，主工作区不由本任务修改。
+## M3 implementation checkpoint (2026-12-16)
+
+- 用户在同一独立worktree授权继续M3，baseline57c03709；工作树开始clean，M2 snapshot03逐文件校验保留。
+- 已读README/progress/当前m3，Architecture index及相关AssetSystem/content；未读M4。继续用户要求的全后台Editor验收。
+- 复用AssetSystem/AssetEditor、Automation registry、M1事务/Prefab。旧warm_living_room脚本中的asset.import/get_bounds/raycast在当前registry不存在，不能假装已有工具可用。
+- 派生JSON目录+独立labels、stable query pagination、metadata proof/CPU bounds、指定ground三角形raycast、M1布局便利层、有界真实asset preview正在接线。
+  不增第二资产库、不写Catalog、不在Engine引入AI/Python。不确定metadata或snapshot/source匹配保持unknown，Prefab无可信bounds则明确拒绝自动布局。
+- 本地定向资源检查不足30语义样本；用户曾授权官方CC0下载，随后明确暂停并自行准备。已停止网络：仅保存官方furniture页面，download-link返回forbidden，未下载ZIP。
+  当前等待用户资源目录/ZIP；不得用30虚拟记录替代许可素材AC。API smoke-only显式不满足完整语义gate。
+- 产物根F:/AiluEngine/TestArtifacts/game-creation-toolkit/m3。私有集中build脚本/三项CPU最小回归fixture已准备，尚未构建M3。
+- 根负责SDK/CLI接线、预览与HTML contact sheet及最终记录；阶段内并行实现catalog、layout、native metadata/raycast、preview、验收、build。
+
+下一步：完成source/snapshot proof与合法mesh导入/move owner薄接口，一批构建后跑后台API smoke；用户素材到位后完成30样本真实park/room、刷新、持久化与缩略图/场景实审。当前所有native/完整M3 gate均未PASS，不进入M4。
+### M3 proof/build checkpoint
+
+- SDK/CLI、catalog、layout、preview协议54/54 PASS（unit-tests-04.txt）。这不是native或30素材验收。
+- 新增asset.import_mesh仅复用AssetEditor到全新项目目录；source/依赖租约与共享GltfParser节点环/depth/实例/元素展开预算，失败保留结构化恢复证据。
+- 限定复核修复三处：重复节点放大/环在Parser前拒绝；Measure的当前源bounds与published CPU几何/ArtifactKey必须匹配才能布局；Move失败或postcondition不确定明确state_restored=false锁后续SDK写。
+- CPU Measure显式准备一个mesh，无GPU/DDC写；256条内容proof缓存，默认metadata不全量导入。source_match未知不伪装为当前源画面。
+- build01 FAIL：RapidJSON GetObject与Windows GetObjectW宏冲突，已改member iterator。
+- build02 FAIL：新preview源码缺AssetEditor完整include、EditorApp构造异常清理缺preview完整类型，已补直接include。
+- build03 FAIL：raycast调用未导出的Transform.ToMatrix，已按同一行向量顺序使用公开Math组合。
+- build04默认Debug已通过，相关targets在编译；为确保证据含编译期间到达的source/deps读租约与Move恢复分支，最终还需run05增量收口再复制snapshot01。
+  原失败日志/原preset恢复路径保留；M2 snapshot03未覆盖。此时未跑M3 Editor，不能签native PASS。
+- API-smoke driver具备真实导入/Measure/候选预算拒绝、snap proof、ground/seed/间距、preview/apply/Undo/保存重开、Move/源更新/delete stale、PNG与串行CLI。
+  --smoke-only显式不满足30许可素材与语义park/room gate。用户正在准备资源，下载暂停，未拿到正式素材目录。
+
+下一步：源码冻结，完成最终增量构建与必要CPU/GPU回归，再全后台API-smoke；待用户资源后完成full inventory场景。M3 IN_PROGRESS，不进入M4。
+### M3 resource and first native-run checkpoint
+
+- 用户提供 `D:/Downloads/AiluEngine_Free_3D_Assets`，资源阻塞已解除。下载继续暂停，D源包不修改。
+- `m3/sources/curated-20261216-01/inventory.json` 有30候选：15个KayKit树、9个Kenney桌、6个Kenney椅；各自CC0 notice/source/dependency SHA保留。
+  Kenney GLB在F派生目录拆为gltf+bin，明确记录KHR_materials_unlit→现有PBR的差异，非改扩展名或假模型；KayKit源与依赖原样复制。最终尺寸/画面仍需native验。
+- run04默认Debug PASS，AssetDiagnostics test缺ComponentEditorHelpers三个链接符号，补实际owner源；run05该闭包已过，新增Mesh raycast测试缺SceneService符号；run06直接加全SceneService又引Dock/FirstPerson符号。
+  现在将原raycast实现独立production Geometry TU，Editor和smoke共用RegisterGeometry，不删原ray/stale断言，不扩整套UI依赖。
+- snapshot01明确为run06 Editor/Engine有效快照（Mesh target仍FAIL），用于尽早真实接口反馈；不是最终全PASS二进制。
+- semantic-run-20261216-01 FAIL：隐藏审计与glTF循环/重复展开拒绝通过；随后有效repo Sentry导入报Mesh material dependency unavailable。
+  源文件原就无材质，验收未strip。源码定位AssetEditor先排Mesh再Material、先绑定新GUID再按原序保存，引用目标尚未发布。
+  已修普通owner依赖发布顺序（Material/Skeleton→Mesh→Clip）、保持原返回对象、逆序清理新输出；新增真实AssetPersistence导入/重开回归待运行。
+- CPU native-regressions-01：Catalog PASS166 records、Scene PASS189 checks；Diagnostics AV，由CDB定位无EditorApp时仍挂UI进度，已仅守卫观察者。
+  gltf-regression-01独立CPU PASS；这些证据对应snapshot01 Engine，导入owner修复后需最终匹配新Engine重验。
+- 所有失败日志/CDB/partial outputs保留；driver清理异常不再掩盖首错，不绕过SDK写锁或在旧partial目录重放。
+
+下一步run07集中收口（含资产持久化回归），最终匹配快照上后台full inventory重跑、查看缩略图/park图像，M3仍IN_PROGRESS、不进入M4。
+### M3 snapshot03 / automated chain checkpoint
+
+- run08 Debug与全部相关targets PASS；最终当前snapshot03 Editor56C98BFB…、Engine719B98C7…，同Engine的有效CPU证据按实际owning source匹配复用，变化的Diagnostics另复跑。
+- CPU Catalog166 records、Diagnostics48、Scene189、Gltf、Persistence118 PASS。新真实import case从不支持GPU的CPU host迁至既有HiddenCompat Mesh host，未绕CPU guard；Mesh 79 checks PASS，含Material GUID/slot/deps、ray/stale。
+  Mesh窗口1376次20ms抽样均hidden/非前台；首个wrapper因PS变量大小写冲突启动前失败保留，未声称其启动了进程。
+- 几何与完整来源proof已分层：geometry_source_matches严查当前source/type/edit/Ready和CPU位置索引；snapshot_source_matches另要求完整key/native artifact。
+  direct authoring发布没有Loader key不是几何错误，也不被伪装成完整来源匹配。运行中真实改源几何未重导入会被布局拒绝，源恢复后重测通过，scene revision不变。
+- semantic run03/04/06是driver契约假设失败：不支持的全局dependency complete、FBX已知source证明、AABB零厚度。保留unknown/原生padding真实字段，按当前公开事实验证核心GUID边/真实glTF几何/triangle hit，原run仍FAIL。
+- run05发现真实SDK重复Capture丢thumbnail ref，已按相同_ThumbnailProof保留并加回归；run07发现stale plan先查地面再查Scene导致错误层级，已复用M1_CheckScene先拒绝并加回归。
+- run08为Stage丢index的fixture接线失败；run09成功导入30但后台publication1→2使旧只读测量token失效，已仅在GUID/URI/type/edit/source全部未变且pub严格前进时有界重观察，保存重试证据，不能用于持久写。
+- 当前Python 59项（unit-tests-07）通过。所有原失败、SDK锁写、partial产物保留，未追记原run PASS。
+- semantic-run-20261216-10 自动完整链路exit0：30导入/标签许可、三查询/缩略图、seed/ground/pivot/spacing、18个Park布局、资产引用复用、CLI、保存新Editor重开与材质GUID/slot/deps一致。
+  root与验收agent实际查看semantic-park.png后视觉未通过：ground近白过曝，furniture/path不可辨；3个真实灰色mesh缩略图形状可辨，不能据此声称源颜色正确。
+  该run保持AUTOMATED_PASS_VISUAL_REVIEW_REQUIRED，整体M3未PASS。将只调整fixture正常灯/材质/相机再拍图，数值/持久化断言不放宽、不改Renderer。
+
+下一步：视觉run11 wide+furniture近景实际审查、收录时延与限制、最终diff/证据聚合；M3仍IN_PROGRESS，不进入M4。
+## 2026-12-16 M3 final acceptance — PASS
+
+本节替代以上未完成检查点的当前状态，保留每次原始失败，不追改旧 run 结论。M4 未读取或实施。
+
+### Delivery / decisions
+
+- 独立工作树 `C:/Users/liusongchen_e/.codex/worktrees/game-creation-m1/AiluEngine`，分支 `codex/game-creation-m1`，M2 baseline `57c03709ce9fa4657c0b316bc6e92c4078a09b30`。
+- 派生 JSON catalog、独立有 provenance/revision 的 labels、CLI/search/refresh/Measure、原生 top-N PNG contact sheet；AssetSystem 保持权威。
+- PlaceOnGround / PlaceAlongPath / seeded Scatter 编译为 M1 普通 Plan，保留预算、精确 scene/asset revision、preview、Undo、save 边界。
+- 复用 AssetEditor import/move、CPU PrepareMesh、既有三角形 trace、AssetPreviewGenerator/ImageCapture；没有 Engine AI/Python 或第三方 Python 依赖。
+- 几何 proof 与完整 snapshot 来源 proof 分开。未知完整来源不冒充 matched；已改源但未重导入的旧 resident 几何被拒绝布局。
+- 用户 `D:/Downloads/AiluEngine_Free_3D_Assets` 不修改。30 个 CC0 实际模型为 15 KayKit 树、9 Kenney 桌、6 Kenney 椅，notice/source/dependency SHA 在 inventory。
+  Kenney GLB 在 F 盘派生为 glTF+BIN；保留原/派生 hash，明确 KHR_materials_unlit→当前 PBR 差异，不声称材质完全等价。未下载 ZIP。
+
+### Final validation
+
+证据根：`F:/AiluEngine/TestArtifacts/game-creation-toolkit/m3/`。
+
+| 层级 | 结果 | 证据 |
+|---|---|---|
+| Python 协议/目录/预览/布局/CLI | PASS 59/59 | `unit-tests-07.txt` |
+| Debug 编译链接 | PASS 默认及六个相关 targets | `build-20261216-08/logs/build-complete.json` / `build-debug.log` / `build-targets.log` |
+| CPU Catalog / Scene / glTF | PASS 166 records / 189 checks / glTF | `native-regressions-02/result.json` 对应三项；不用该 run 的旧 Persistence 失败作为 PASS |
+| CPU Persistence | PASS 118 checks | `native-regressions-03/result.json` |
+| CPU Diagnostics | PASS 48 checks | `native-regressions-04/result.json`，使用最终 exe |
+| 原生 Mesh HiddenCompat | PASS 79 checks | `mesh-placement-02/run/report.json`，包含真实导入材质 GUID/槽/依赖和 ray/stale |
+| 真实语义全链路 | PASS 自动断言 | `semantic-run-20261216-11/report.json`，原结果保留 `AUTOMATED_PASS_VISUAL_REVIEW_REQUIRED` |
+| PNG transport / 数值分析 | PASS 独立记录 | 同 run `capture-analysis.json`，两张 960×540 实图、hash及采样亮度；不从亮度推断品质 |
+| 实图可读性 | PASS_FUNCTIONAL_READABILITY | 同 run `acceptance-evaluation.json`、`root-visual-review.json`，两位实际审查 |
+| Cook / Player / 网页 A/B | NA 本阶段 | 未运行，不记 PASS |
+
+最终 snapshot `binary-snapshot-20261216-03` 的 SHA256：Editor `56C98BFBBA83A5FABEFFD8133B30F07C6DDCE6156B8B5CCEE4E4597BDDFBD9FF`，
+Engine `719B98C78F7F8FA9EE796EB836E9B9EA05CB0FE43CBC7E30396F773A5D1E8DE0`，
+MCP `3125DDD2DEE1E1873963705DBEB327295A5ECD5AD5C7EC8A2B24D278714F7E9C`；完整 smoke hash 见 build-complete 与最终聚合。
+
+30 次正常导入后执行三类实际查询、尺寸过滤、真实树/桌/椅缩略图；18 个 Park 实例（8 路径、2 桌、4 椅、4 树）复用资产 GUID。
+同 seed 坐标一致；保守 AABB 底部相对真实 triangle hit 的计算误差最大 0.0m，最小计划水平 AABB 间距 0.485714m。
+该数值不是逐顶点接触证明：已有 bounds 有约 0.02m padding，路径经正常 Plan 额外抬高 0.02m 避免共面。
+布局保留 ManualKeep 和 smoke 实体；正常地面和相机将 Park 放在 z=60。保存新 Editor 重开后实体、引用、材质槽与依赖一致。
+移动 GUID 跟随、改源拒绝、删除 stale、派生重建保留人工标签、错误/未知候选、Undo/冲突等断言有真实或单元证据，不用搜索速度替代安全性。
+
+全景 frame 2246 / scene revision 16 / camera GUID `29c3b467-2fe3-4e52-9888-6c9c9dd082a0`，能辨认树冠、路径和两组家具；近景能辨桌腿和前后座椅。
+全景 SHA `ffcde0109eae1fb12a2358aeb8c905bdd2088cb63e3d7e4a26fc6b3517ca27e3`，近景 `a1cbd7ac9982e05a6c3801ccfbdf4ece79edd8294a36f6cc0dd0816e4e06b45a`。
+限制：平地、浅色材质、弱接触阴影；灰色原生 Mesh 缩略图证明几何可读，不证明源颜色或成品美术质量。
+
+Editor 使用后台 SW_HIDE；run11 的 start/after_work/reopen 三点审计均 owned HWND hidden、foreground 非所属 PID，不能声称连续观测。
+Mesh 宿主 20ms 抽样 1376 次 visible=0 / foreground-owned=0，仍仅为采样证据；未抢输入。
+
+### Costs / failures / outcome
+
+同机单次固定顺序样本：20 次实时 raw query 0.789571s/20 RPC，20 次 warm cached search 0.040658s/0 RPC；rebuild 5.435963s，
+30 项显式测量/labels 的 semantic index 23.466786s；smoke layout 3.121557s、semantic layout 2.959805s。
+查询新鲜度不同，冷成本与 ground 重检仍存在；没有稳定加速倍数、网页 A/B 或受控编译提速结论。
+机制、取舍、对比与限制见 `Doc/performance/2026/2026-12-16-semantic-assets.md`。
+
+保留 build01–07 的编译/链接错误、CPU 无 UI progress observer AV、错误 CPU graphics-host 的 Persistence AV、Mesh wrapper01 启动前失败及 CDB。
+语义 run01–09 的实际导入顺序/SDK thumbnail/stale 顺序缺陷及 driver 契约/接线/publication 观察失败均保留，已分别修复并复测。
+run10 自动断言成功但画面过曝不可读，整体未签收；run11 只调整正常 fixture 灯/材质/相机后实图通过，未降低数值、持久化或材质依赖断言。
+最终聚合 `acceptance-summary-final.json`、完整 staged patch `final-source.patch` 和 `final-source-hashes.json` 位于证据根。
+
+M3 所有必要 AC 已满足，状态 PASS；M4 仍 PENDING。无需为 M3 额外下载资源或手写资产描述。

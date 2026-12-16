@@ -113,5 +113,26 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(game.ScriptUpdate.call_args.args[1].encode("utf-8"), source)
 
+    def test_assets_search_forwards_filters_as_readonly(self):
+        game = MagicMock()
+        game.Assets().Search.return_value = [{"guid": "tree", "metadata_status": "unknown"}]
+        code, result, connector, _ = self.RunCli(["assets-search", "户外树木", "--type", "mesh", "--tag", "outdoor",
+                                                "--size-min", "3", "--size-max", "10", "--limit", "4"], game)
+        self.assertEqual(code, 0)
+        self.assertFalse(connector.call_args.kwargs["allow_write"])
+        game.Assets().Search.assert_called_once_with("户外树木", type="mesh", tags=["outdoor"], style=None,
+                                                     size_min=3.0, size_max=10.0, limit=4)
+        self.assertEqual(result["result"][0]["metadata_status"], "unknown")
+
+    def test_assets_rebuild_refresh_status_use_existing_catalog(self):
+        for command, method in (("assets-rebuild", "Rebuild"), ("assets-refresh", "Refresh"), ("assets-status", "Status")):
+            with self.subTest(command=command):
+                game = MagicMock()
+                getattr(game.Assets(), method).return_value = {"count": 3}
+                code, result, _, _ = self.RunCli([command], game)
+                self.assertEqual(code, 0)
+                self.assertEqual(result["result"], {"count": 3})
+                getattr(game.Assets(), method).assert_called_once_with()
+
 if __name__ == "__main__":
     unittest.main()

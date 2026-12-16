@@ -30,6 +30,7 @@
 #include "Automation/AutomationScatterService.h"
 #include "Automation/AutomationVfxPreviewService.h"
 #include "Automation/AutomationAnimationPreviewService.h"
+#include "Automation/AutomationAssetPreviewService.h"
 #include "Automation/AutomationCommand.h"
 #include "Automation/AutomationEditorService.h"
 #include "Automation/AutomationGameplayService.h"
@@ -777,6 +778,7 @@ namespace Ailu
                 _console_registry = MakeScope<ConsoleCommandRegistry>();
 
             _vfx_preview_service = MakeScope<AutomationVfxPreviewService>();
+            _asset_preview_service = MakeScope<AutomationAssetPreviewService>();
             _animation_preview_service = MakeScope<AutomationAnimationPreviewService>();
             _view_capture_service = MakeScope<ViewCaptureService>();
             if (!is_cpu_only && UI::UIManager::Get() != nullptr)
@@ -787,6 +789,8 @@ namespace Ailu
             {
                 if (_view_capture_service)
                     _view_capture_service->Tick();
+                if (_asset_preview_service)
+                    _asset_preview_service->Tick();
                 if (_animation_preview_service)
                 {
                     _animation_preview_service->Tick();
@@ -796,6 +800,8 @@ namespace Ailu
             {
                 if (_view_capture_service)
                     _view_capture_service->BeforeRender();
+                if (_asset_preview_service)
+                    _asset_preview_service->BeforeRender();
                 if (_animation_preview_service)
                 {
                     _animation_preview_service->BeforeRender();
@@ -871,6 +877,7 @@ namespace Ailu
                                                    return _vfx_preview_service->InspectRuntime(context, arguments);
                                                });
                 _vfx_preview_service->Register(_automation_service->Registry());
+                _asset_preview_service->Register(_automation_service->Registry());
                 _animation_preview_service->Register(_automation_service->Registry());
                 AutomationWriteService::Register(_automation_service->Registry());
                 AutomationPhysicsService::Register(_automation_service->Registry());
@@ -1038,6 +1045,11 @@ namespace Ailu
             {
                 _ui_preview_service->Shutdown();
                 _ui_preview_service.reset();
+            }
+            if (_asset_preview_service)
+            {
+                _asset_preview_service->Shutdown();
+                _asset_preview_service.reset();
             }
             if (_animation_preview_service)
             {

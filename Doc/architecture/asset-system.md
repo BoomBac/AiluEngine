@@ -1029,3 +1029,25 @@ Types, reflected field order, metadata, defaults, document versions and custom s
 AssetDocument.cpp implements the existing scene/animation custom serializers, and real cross-family handlers can use
 the compatibility aggregate. New generated pairs are produced by AiluHeadTool, which also retires the aggregate's
 previous definitions through its same-stem final generated include.
+
+## Semantic catalog metadata and isolated previews
+
+Editor Automation exposes `asset.catalog_metadata` as a bounded read-only projection of the normal Catalog and published handles.
+The default query does not prepare every asset or create GPU resources. `prepare_mesh:true` explicitly invokes the existing MeshAssetHandler CPU
+PrepareMesh path for one supported glTF source. Source/dependency leases and a shared GltfParser expansion preflight bound input bytes,
+node depth/cycles/instances and expanded accessor elements before decoding. It does not write DDC or instantiate runtime GPU objects.
+The bounded 256-entry owner cache is keyed by GUID/type/edit revision and live document/source/dependency proof; changed proof invalidates it.
+
+Source-derived bounds are local meters and separate from the published snapshot. Placement requires `geometry_source_matches`: current source/type/edit proof and the CPU position/index hash must match the current Ready published mesh.
+`snapshot_source_matches` separately requires the complete artifact key (or native artifact) proof; direct authoring imports may legitimately lack that key. Native .almesh sources use the corresponding CPU artifact proof.
+Unknown metadata or source/snapshot relationships remain explicit; source changes do not silently reimport assets. Prefab member/root metadata
+is available, but recursive bounds are currently unknown, so automatic layout refuses those Prefabs.
+
+The external Toolkit maintains a disposable project `.ailu/game-creation/asset-catalog-v1.json` and an independent revisioned manual labels file.
+These are derived observations and authoring suggestions, not AssetDatabase replacements. GUID/type bind annotations, and local license notice
+hashes prove file identity without inferring license applicability from asset names. Missing cache can be rebuilt through normal native queries.
+
+AutomationAssetPreviewService is Editor project-service owned. Explicit requests use existing AssetPreviewGenerator/ImageCaptureService and a
+natural render hook, one active request, 60-second deadline, at most eight retained jobs and bounded PNG reads. Mesh/Material/Sprite/Texture are
+supported; Prefab preview is explicitly unsupported. Source hash, published revision and source_match are distinct receipt fields. Preview requests
+may cold-load the selected asset; ordinary catalog Search does not import or capture. Shutdown/cancel retains normal owner/fence cleanup.

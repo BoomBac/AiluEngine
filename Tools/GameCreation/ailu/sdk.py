@@ -143,6 +143,23 @@ class Game:
     def Scene(self):
         return Scene(self)
 
+    def Assets(self):
+        """Derived semantic catalog; AssetSystem remains authoritative."""
+        from .catalog import Catalog
+        if not hasattr(self, "_catalog"):
+            self._catalog = Catalog(self)
+        return self._catalog
+
+    def AssetPreviews(self):
+        """Explicit bounded previews; no automatic full-catalog GPU loading."""
+        from .previews import AssetPreviews
+        return AssetPreviews(self, self.Assets())
+
+    def ImportMesh(self, source_uri, destination_uri):
+        """Import project-local glTF through AssetEditor into an explicitly new directory."""
+        return self.Call("asset.import_mesh", {"source_path": _Uri(source_uri, writable=True),
+                                               "destination_dir": _Uri(destination_uri, writable=True)})
+
     def ScriptCreate(self, uri, source):
         _Uri(uri, writable=True)
         if not uri.endswith((".alasset", ".lua")) or not isinstance(source, str) or not source:
@@ -232,6 +249,9 @@ class Game:
         return dict(result.get("structuredContent") or {}, output=str(path.resolve()))
 
     call = Call
+    assets = Assets
+    asset_previews = AssetPreviews
+    import_mesh = ImportMesh
     capabilities = Capabilities
     scene = Scene
     capture = Capture
@@ -314,6 +334,11 @@ class Scene:
         _CheckScene(self._game, self._guid, self._revision)
         return Plan(self, self._guid, self._revision)
 
+    def Layout(self, catalog=None):
+        """Build an ordinary transaction with explicit ground geometry checks."""
+        from .placement import Placement
+        return Placement(self, catalog if catalog is not None else self._game.Assets())
+
     def Save(self):
         _CheckScene(self._game, self._guid, self._revision)
         return self._game.Call("scene.save", {"expected_scene_guid": self._guid,
@@ -321,6 +346,7 @@ class Scene:
 
     query = Query
     inspect = Inspect
+    layout = Layout
     plan = Plan
     save = Save
     refresh = Refresh

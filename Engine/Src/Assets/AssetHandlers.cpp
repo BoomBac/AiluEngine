@@ -80,6 +80,7 @@
 #include <unordered_set>
 #include <type_traits>
 #include <thread>
+#include <Windows.h>
 
 namespace Ailu
 {
@@ -1659,6 +1660,127 @@ namespace
 Ref<AssetPreparedData> MeshAssetHandler::Prepare(const AssetPrepareContext &context)
 {
     return PrepareMesh(context, IAssetHandler::Prepare(context));
+}
+
+bool MeshAssetHandler::ReadCatalogBounds(const AssetPrepareContext &context, AABB &bounds, AssetArtifactKey &key, u64 &geometry_hash, String &error)
+{
+    error.clear();
+    auto fail = [&error](const char *message) { error = message; return false; };
+    constexpr u64 kMaxDocumentBytes = 4ull * 1024ull * 1024ull;
+    constexpr u64 kMaxSourceBytes = 16ull * 1024ull * 1024ull;
+    constexpr u64 kMaxDependencyBytes = 64ull * 1024ull * 1024ull;
+    if (!context._record || context._record->_type != Mesh::StaticType())
+        return fail("A static Mesh owner is required");
+    struct ReadLeases
+    {
+        Vector<HANDLE> _handles;
+        ~ReadLeases()
+        {
+            for (const HANDLE handle : _handles)
+                CloseHandle(handle);
+        }
+        bool Acquire(const Path &path, u64 limit, u64 &size)
+        {
+            const HANDLE handle = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (handle == INVALID_HANDLE_VALUE)
+                return false;
+            LARGE_INTEGER length{};
+            if (!GetFileSizeEx(handle, &length) || length.QuadPart < 0 || static_cast<u64>(length.QuadPart) > limit)
+            {
+                CloseHandle(handle);
+                return false;
+            }
+            _handles.push_back(handle);
+            size = static_cast<u64>(length.QuadPart);
+            return true;
+        }
+    } leases;
+    leases._handles.reserve(66u);
+    std::error_code ec;
+    u64 document_size = 0u;
+    if (!leases.Acquire(context._system_path, kMaxDocumentBytes, document_size))
+        return fail("Mesh document is unavailable or exceeds the catalog budget");
+    MeshAssetHandler handler;
+    const auto base = handler.IAssetHandler::Prepare(context);
+    if (!base || !base->_error.empty() || base->_document_text.size() > kMaxDocumentBytes)
+        return fail("Mesh document could not be prepared");
+    JsonArchive archive;
+    MeshAssetDocument document;
+    if (!archive.LoadFromString(base->_document_text) || !AssetDocumentInternal::DeserializeAssetDocument(archive, document))
+        return fail("Mesh document could not be decoded");
+    const Path source = context.ResolvePath(ResolveExternalAssetPath(context._record->_uri, document._file));
+    if (source.extension() != ".gltf")
+        return fail("Explicit catalog preparation currently supports glTF sources");
+    const auto canonical_source = std::filesystem::canonical(source, ec);
+    if (ec)
+        return fail("glTF source could not be resolved");
+    bool mounted = false;
+    for (const auto &[scheme, root] : context._mount_roots)
+    {
+        const auto canonical_root = std::filesystem::canonical(root, ec);
+        if (ec)
+            continue;
+        const auto relative = canonical_source.lexically_relative(canonical_root);
+        if (!relative.empty() && !relative.is_absolute() && *relative.begin() != "..")
+            mounted = true;
+    }
+    if (!mounted)
+        return fail("glTF source is outside the mounted asset roots");
+    u64 source_size = 0u;
+    if (!leases.Acquire(source, kMaxSourceBytes, source_size))
+        return fail("glTF source exceeds the catalog budget or is unavailable");
+    const auto dependencies = GltfParser::CollectExternalDependencyUris(source.wstring());
+    if (dependencies.size() > 64u)
+        return fail("glTF dependency count exceeds the catalog budget");
+    u64 dependency_bytes = 0u;
+    u64 dependency_hash = Hash::kFnv1a64OffsetBasis;
+    for (const auto &uri : dependencies)
+    {
+        Path dependency;
+        if (!GltfParser::TryResolveExternalDependencyPath(source.wstring(), uri, dependency))
+            return fail("glTF dependency path is outside the source directory");
+        u64 size = 0u;
+        if (!leases.Acquire(dependency, kMaxDependencyBytes - dependency_bytes, size))
+            return fail("glTF dependencies exceed the catalog budget or are unavailable");
+        dependency_bytes += size;
+        SourceFingerprint fingerprint;
+        fingerprint._file_size = size;
+        fingerprint._last_write_time = static_cast<i64>(std::filesystem::last_write_time(dependency, ec).time_since_epoch().count());
+        std::ifstream dependency_input(dependency, std::ios::binary);
+        if (ec || !dependency_input)
+            return fail("glTF dependency could not be fingerprinted");
+        fingerprint._content_hash = Hash::kFnv1a64OffsetBasis;
+        std::array<char, 65536> buffer{};
+        while (dependency_input)
+        {
+            dependency_input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+            fingerprint._content_hash = Hash::Fnv1a64(buffer.data(), static_cast<size_t>(dependency_input.gcount()), fingerprint._content_hash);
+        }
+        if (!dependency_input.eof() || dependency_input.bad())
+            return fail("glTF dependency could not be fingerprinted");
+        const u64 entry_hash = HashArtifactDependency(uri, fingerprint);
+        for (u32 shift = 0u; shift < sizeof(entry_hash); ++shift)
+            dependency_hash = Hash::Fnv1a64Byte(dependency_hash, static_cast<u8>(entry_hash >> (shift * 8u)));
+    }
+    // Bound declared accessor expansion before the existing parser allocates vertex/index arrays.
+    std::ifstream input(source, std::ios::binary);
+    String json(static_cast<size_t>(source_size), '\0');
+    if (!input.read(json.data(), static_cast<std::streamsize>(json.size())))
+        return fail("glTF source could not be read");
+    if (!GltfParser::ValidateImportBudget(source.wstring(), error))
+        return false;
+    AssetPrepareContext inspection = context;
+    inspection._derived_data_cache = nullptr;
+    const auto prepared = std::dynamic_pointer_cast<PreparedMesh>(PrepareMesh(inspection, base));
+    if (!prepared || !prepared->_error.empty() || prepared->_artifact._bounds.empty() || prepared->_artifact._is_skeleton ||
+        prepared->_artifact._vertex_count > 1000000u || prepared->_artifact._triangle_count > 333333u ||
+        prepared->_artifact_key._source_hash != Hash::Fnv1a64(json.data(), json.size()) ||
+        prepared->_artifact_key._dependency_hash != dependency_hash)
+        return fail("CPU mesh preparation failed or exceeded the catalog budget");
+    bounds = prepared->_artifact._bounds[0];
+    key = prepared->_artifact_key;
+    geometry_hash = HashMeshGeometry(prepared->_artifact);
+    return true;
 }
 
 Ref<AssetPreparedData> SkeletonMeshAssetHandler::Prepare(const AssetPrepareContext &context)

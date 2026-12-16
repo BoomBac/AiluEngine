@@ -2153,6 +2153,7 @@ target_sources(VfxRuntimeAutomationSmoke PRIVATE ${vfx_authoring_sources})
 
 # CPU-only coverage for asset diagnostics queries and caller-owned load request cleanup.
 add_executable(AssetDiagnosticsAutomationSmoke EXCLUDE_FROM_ALL AssetDiagnosticsAutomationSmoke.cpp ${vfx_authoring_sources})
+target_sources(AssetDiagnosticsAutomationSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditorHelpers.cpp")
 ailu_configure_test_target(AssetDiagnosticsAutomationSmoke)
 add_custom_command(TARGET AssetDiagnosticsAutomationSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AssetDiagnosticsAutomationSmoke>"
@@ -2195,6 +2196,7 @@ add_dependencies(ailu_test_targets TransactionRecoverySmoke)
 # Shared authored placement acceptance. Launch separately through the task Gpu wrapper with a fresh artifact directory.
 add_executable(MeshPlacementAutomationSmoke EXCLUDE_FROM_ALL MeshPlacementAutomationSmoke.cpp ${vfx_authoring_sources})
 target_sources(MeshPlacementAutomationSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditorHelpers.cpp")
+target_sources(MeshPlacementAutomationSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationSceneGeometry.cpp")
 ailu_configure_test_target(MeshPlacementAutomationSmoke)
 add_custom_command(TARGET MeshPlacementAutomationSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:MeshPlacementAutomationSmoke>"
