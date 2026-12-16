@@ -600,7 +600,8 @@ namespace Ailu
                     {
                         // Up 始终交给 capture_target
                         e._target = UIManager::Get()->_capture_target;
-                        event._is_handled = DispatchEvent(e);
+                        const bool up_handled = DispatchEvent(e);
+                        event._is_handled = up_handled;
 
                         // 判断 Click（按下和抬起在同一元素上）
                         if (UIManager::Get()->_capture_target == target)
@@ -626,7 +627,9 @@ namespace Ailu
                                 dbl._mouse_delta = local_mouse_delta;
                                 dbl._target = UIManager::Get()->_capture_target;
                                 dbl._key_code = event._key_code;
-                                event._is_handled = DispatchEvent(dbl);
+                                dbl._is_handled = false;
+                                const bool dbl_handled = DispatchEvent(dbl);
+                                event._is_handled = up_handled || dbl_handled;
 
                                 // 消费本次双击，重置点击状态，避免多次叠加
                                 ResetClickState();
@@ -640,7 +643,9 @@ namespace Ailu
                                 click._mouse_delta = local_mouse_delta;
                                 click._target = UIManager::Get()->_capture_target;
                                 click._key_code = event._key_code;
-                                event._is_handled = DispatchEvent(click);
+                                click._is_handled = false;
+                                const bool click_handled = DispatchEvent(click);
+                                event._is_handled = up_handled || click_handled;
 
                                 // 更新点击状态，等待潜在第二次点击
                                 _last_click_time = now;

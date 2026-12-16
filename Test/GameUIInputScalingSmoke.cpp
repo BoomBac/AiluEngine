@@ -675,6 +675,144 @@ namespace
                     pipeline.GetProducedGameViewOutput()._texture.get() == pipeline.GetTarget(0),
                 "Destroying HUD must update produced output to scene target");
 
+        // Preview Canvas with SetClipChildren + SetWantsMouseEvents + Image child must receive
+        // middle-button pan, bare mouse wheel stepless zoom (120.0f delta), and middle double-click.
+        {
+            auto preview_widget = MakeRef<UI::Widget>();
+            preview_widget->Name("PreviewInteractionSmoke");
+            auto root = MakeRef<UI::Canvas>();
+            auto *preview_canvas = root->AddChild<UI::Canvas>();
+            preview_canvas->SetClipChildren(true);
+            preview_canvas->SetWantsMouseEvents(true);
+            auto *image = preview_canvas->AddChild<UI::Image>();
+            image->SetHitTestVisible(false);
+            preview_widget->AddToWidget(root);
+            preview_widget->SetInputWindow(&app.GetWindow());
+            preview_widget->SetPosition({0.0f, 0.0f});
+            preview_widget->SetSize({800.0f, 600.0f});
+            preview_canvas->GetSlotAs<UI::CanvasSlot>().Position({0.0f, 32.0f}).Size({800.0f, 544.0f});
+            image->GetSlotAs<UI::CanvasSlot>().Position({100.0f, 50.0f}).Size({600.0f, 400.0f});
+            Vector2f total_pan = Vector2f::kZero;
+            Vector2f last_pan_pos = Vector2f::kZero;
+            bool is_panning = false;
+            f32 zoom = 1.0f;
+            u32 down_count = 0u;
+            u32 up_count = 0u;
+            u32 single_clicks = 0u;
+            u32 double_clicks = 0u;
+            preview_canvas->OnMouseDown() += [&](UI::UIEvent &e)
+            {
+                if (e._key_code == kMBUTTON)
+                {
+                    ++down_count;
+                    is_panning = true;
+                    last_pan_pos = e._mouse_position;
+                    e._is_handled = true;
+                }
+            };
+            preview_canvas->OnMouseMove() += [&](UI::UIEvent &e)
+            {
+                if (is_panning && ui_mgr->_capture_target == preview_canvas)
+                {
+                    total_pan += e._mouse_position - last_pan_pos;
+                    last_pan_pos = e._mouse_position;
+                    e._is_handled = true;
+                }
+            };
+            preview_canvas->OnMouseUp() += [&](UI::UIEvent &e)
+            {
+                if (is_panning && e._key_code == kMBUTTON)
+                {
+                    ++up_count;
+                    is_panning = false;
+                    e._is_handled = true;
+                }
+            };
+            preview_canvas->OnMouseScroll() += [&](UI::UIEvent &e)
+            {
+                const f32 steps = std::clamp(e._scroll_delta / 120.0f, -8.0f, 8.0f);
+                zoom = std::clamp(zoom * std::pow(1.1f, steps), 0.1f, 4.0f);
+                e._is_handled = true;
+            };
+            preview_canvas->OnMouseClick() += [&](UI::UIEvent &e)
+            {
+                if (e._key_code == kMBUTTON)
+                    ++single_clicks;
+            };
+            preview_canvas->OnMouseDoubleClick() += [&](UI::UIEvent &e)
+            {
+                if (e._key_code == kMBUTTON)
+                {
+                    ++double_clicks;
+                    e._is_handled = true;
+                }
+            };
+            ui_mgr->RegisterWidget(preview_widget);
+            preview_widget->PreUpdate(0.0f);
+            preview_widget->Update(0.0f);
+
+            // Bare wheel stepless zoom inside preview area (including over Image child).
+            InputRouteState::Get().BeginFrame();
+            SendSyntheticMouseMove(app, {300.0f, 200.0f});
+            MouseScrollEvent scroll_up(120.0f);
+            scroll_up._window = &app.GetWindow();
+            app.DispatchEvent(scroll_up);
+            Require(scroll_up.Handled(), "Preview canvas must handle bare wheel scroll");
+            RequireNear(zoom, 1.1f, 1e-4f, "Single 120 wheel notch must zoom by 1.1x");
+            InputRouteState::Get().BeginFrame();
+            MouseScrollEvent half_scroll(60.0f);
+            half_scroll._window = &app.GetWindow();
+            app.DispatchEvent(half_scroll);
+            RequireNear(zoom, 1.1f * std::pow(1.1f, 0.5f), 1e-4f, "Fractional wheel delta must zoom steplessly");
+
+            // Toolbar area outside preview_canvas must not zoom.
+            InputRouteState::Get().BeginFrame();
+            SendSyntheticMouseMove(app, {300.0f, 10.0f});
+            MouseScrollEvent toolbar_scroll(120.0f);
+            toolbar_scroll._window = &app.GetWindow();
+            app.DispatchEvent(toolbar_scroll);
+            Require(!toolbar_scroll.Handled(), "Scroll outside preview_canvas must not trigger preview zoom");
+
+            // Middle-button drag pan & double-click reset inside preview_canvas.
+            InputRouteState::Get().BeginFrame();
+            SendSyntheticMouseMove(app, {300.0f, 200.0f});
+            MouseButtonPressedEvent mmb_down(kMBUTTON);
+            mmb_down._window = &app.GetWindow();
+            app.DispatchEvent(mmb_down);
+            Require(mmb_down.Handled() && ui_mgr->_capture_target == preview_canvas, "MMB down must capture preview_canvas");
+            InputRouteState::Get().BeginFrame();
+            SendSyntheticMouseMove(app, {345.0f, 225.0f});
+            RequireNear(total_pan.x, 45.0f, 0.01f, "MMB drag pan x must not double-count");
+            RequireNear(total_pan.y, 25.0f, 0.01f, "MMB drag pan y must not double-count");
+            InputRouteState::Get().BeginFrame();
+            MouseButtonReleasedEvent mmb_up(kMBUTTON);
+            mmb_up._window = &app.GetWindow();
+            app.DispatchEvent(mmb_up);
+            Require(ui_mgr->_capture_target == nullptr, "MMB up must clear capture");
+            InputRouteState::Get().BeginFrame();
+            SendSyntheticMouseMove(app, {300.0f, 200.0f});
+            for (u32 click_idx = 0u; click_idx < 2u; ++click_idx)
+            {
+                InputRouteState::Get().BeginFrame();
+                MouseButtonPressedEvent click_down(kMBUTTON);
+                click_down._window = &app.GetWindow();
+                app.DispatchEvent(click_down);
+                InputRouteState::Get().BeginFrame();
+                MouseButtonReleasedEvent click_up(kMBUTTON);
+                click_up._window = &app.GetWindow();
+                app.DispatchEvent(click_up);
+            }
+            if (!(down_count == 3u && up_count == 3u && single_clicks == 2u && double_clicks == 1u))
+            {
+                std::ostringstream oss;
+                oss << "Unexpected MMB click/double-click counts: downs=" << down_count
+                    << " ups=" << up_count << " single_clicks=" << single_clicks
+                    << " double_clicks=" << double_clicks;
+                throw std::runtime_error(oss.str());
+            }
+            ui_mgr->UnRegisterWidget(preview_widget.get());
+        }
+
         svc->ClearEditorGameViewHost(editor_host.get());
         ui_mgr->UnRegisterWidget(editor_host.get());
         Render::Camera::sCurrent = &camera;

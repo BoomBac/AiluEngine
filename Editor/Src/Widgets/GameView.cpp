@@ -48,10 +48,12 @@ namespace Ailu::Editor
         SetTitle("GameView");
         _preview_canvas = _view_canvas->AddChild<Canvas>();
         _preview_canvas->SetClipChildren(true);
+        _preview_canvas->SetWantsMouseEvents(true);
         _preview_canvas->Name("GameViewPreviewCanvas");
         _view_canvas->RemoveChild(_source);
         _source = _preview_canvas->AddChild<GameViewImage>();
         _source->Name("RenderViewportImage");
+        _source->SetHitTestVisible(false);
         static_cast<GameViewImage *>(_source)->_on_arranged = [this]() { UpdateGameUIHost(_host_active); };
         BuildToolbar();
         LoadPreviewSettings();
@@ -60,16 +62,18 @@ namespace Ailu::Editor
             if (event._key_code != kMBUTTON)
                 return;
             _is_panning = true;
-            UIManager::Get()->_capture_target = _preview_canvas;
+            _pan_last_mouse = event._mouse_position;
             event._is_handled = true;
         };
         _preview_canvas->OnMouseMove() += [this](UIEvent &event)
         {
             if (!_is_panning || UIManager::Get()->_capture_target != _preview_canvas)
                 return;
-            if (!_preview_settings._fit_to_window)
+            const Vector2f delta = event._mouse_position - _pan_last_mouse;
+            _pan_last_mouse = event._mouse_position;
+            if (!_preview_settings._fit_to_window && (delta.x != 0.0f || delta.y != 0.0f))
             {
-                _preview_settings._pan += event._mouse_delta;
+                _preview_settings._pan += delta;
                 UpdatePreviewLayout();
             }
             event._is_handled = true;
@@ -83,21 +87,24 @@ namespace Ailu::Editor
         };
         _preview_canvas->OnMouseScroll() += [this](UIEvent &event)
         {
-            if (!(Input::IsKeyDown(EKey::kCONTROL) || Input::IsKeyDown(EKey::kLCONTROL) || Input::IsKeyDown(EKey::kRCONTROL)))
+            if (event._scroll_delta == 0.0f)
                 return;
-            const auto old_rect = _source->GetArrangeRect();
             const f32 old_zoom = _preview_layout._preview_scale;
-            if (old_zoom <= 0.0f || old_rect.z <= 0.0f || old_rect.w <= 0.0f)
+            if (old_zoom <= 0.0f || _preview_layout._image_rect.z <= 0.0f || _preview_layout._image_rect.w <= 0.0f)
                 return;
-            _preview_settings._fit_to_window = false;
-            _preview_settings._zoom = std::clamp(old_zoom * std::pow(1.1f, event._scroll_delta), 0.1f, 4.0f);
-            const f32 ratio = _preview_settings._zoom / old_zoom;
-            const Vector2f content_center = _preview_canvas->GetContentRect().xy + _preview_canvas->GetContentRect().zw * 0.5f;
-            const Vector2f image_center_old = old_rect.xy + old_rect.zw * 0.5f;
+            constexpr f32 kWheelDelta = 120.0f;
+            const f32 wheel_steps = std::clamp(event._scroll_delta / kWheelDelta, -8.0f, 8.0f);
+            const f32 new_zoom = std::clamp(old_zoom * std::pow(1.1f, wheel_steps), 0.1f, 4.0f);
+            const f32 ratio = new_zoom / old_zoom;
+            const Vector4f canvas_rect = _preview_canvas->GetContentRect();
+            const Vector2f content_center = canvas_rect.xy + canvas_rect.zw * 0.5f;
+            const Vector2f image_center_old = canvas_rect.xy + (_preview_layout._image_rect.xy - _preview_layout._content_rect.xy) +
+                                              _preview_layout._image_rect.zw * 0.5f;
             const Vector2f current_pan = image_center_old - content_center;
+            _preview_settings._fit_to_window = false;
+            _preview_settings._zoom = new_zoom;
             _preview_settings._pan = current_pan + (event._mouse_position - image_center_old) * (1.0f - ratio);
-            _zoom_dropdown->SetSelectedIndex(-1, false);
-            _zoom_dropdown->SetDisplayText(std::format("{:.0f}%", _preview_settings._zoom * 100.0f));
+            SyncToolbarControls();
             UpdatePreviewLayout();
             SavePreviewSettings();
             event._is_handled = true;
@@ -108,7 +115,7 @@ namespace Ailu::Editor
                 return;
             _preview_settings._fit_to_window = true;
             _preview_settings._pan = Vector2f::kZero;
-            _zoom_dropdown->SetSelectedIndex(0, false);
+            SyncToolbarControls();
             UpdatePreviewLayout();
             SavePreviewSettings();
             event._is_handled = true;

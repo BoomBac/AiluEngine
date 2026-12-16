@@ -248,6 +248,7 @@ namespace Ailu
             UI::Canvas *_preview_canvas = nullptr;
             UI::Dropdown *_zoom_dropdown = nullptr;
             bool _is_panning = false;
+            Vector2f _pan_last_mouse = Vector2f::kZero;
             bool _host_active = false;
             bool _resolution_error = false;
             bool _force_output_commit = true;
