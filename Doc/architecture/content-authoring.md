@@ -528,3 +528,17 @@ Installed source resides in `project://Scripts/gameplay/*.lua`, with normal `.al
 Modules own ordinary instance-local tables; controllers own wallets, occupancy and borrowed UI/input lifetimes. Interaction candidate queries run at the explicit operation boundary. Runtime prefab creation changes the Play clone, without authoring/saving Edit assets. Loaded module changes retain the existing M2 `restart_required` contract. Sample controllers explicitly require restart for state that cannot migrate through bounded scalar `self.state`.
 
 `input:pop_context(name)` pairs with the existing `push_context`: it delegates to the InputSystem context owner, returns false for missing/inactive contexts, and does not create a second input layer. Authoritative game controllers release their pushed context on destroy and before refusing unsupported stateful reload. This is explicit caller cleanup, not a new automatic ownership guarantee for all scripts.
+
+## Declarative Widget and visual composition
+
+`Game.UI()` is an external typed AST compiler for existing Text/Image/Button/ProgressBar and Canvas/Border/HorizontalBox/VerticalBox controls.
+It discovers the native slot schema, derives stable element GUIDs from the exact asset URI and explicit node ID, validates through `ui.validate`,
+and submits normal `asset.create kind=widget`. Targeted `add_child` and `set_text` use `ui.patch` with an explicit current revision; dirty or stale
+assets conflict. Native WidgetAsset remains authoritative and editable. Node IDs are source identities, never runtime handles. Inherited theme
+styles and supported persistent font overrides do not change the global Editor theme; no runtime AST interpreter or StyleAsset is introduced.
+
+`Game.Visuals()` creates or explicitly adopts one caller-owned zero-intensity directional light. Its three finite recipes compile into existing
+Scene transactions, with a receipt bound to exact Scene GUID/revision and managed property snapshots. Manual changes conflict, repeated application
+is `no_change`, and restore covers captured fields. A created zero-intensity light remains reusable after restore. Sky/IBL, fog/AO, bloom/tone mapping,
+camera exposure and project quality remain unchanged and are explicitly diagnosed. The 2D recipe selects the existing orthographic camera and Sprite
+path; it does not alter renderer algorithms or promise immunity from arbitrary preexisting environment settings.

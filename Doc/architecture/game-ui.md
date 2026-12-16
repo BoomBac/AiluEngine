@@ -228,3 +228,15 @@ Native Player Tab/Enter events then use the ordinary GameUI navigation/Submit pa
 Native mouse button UI events currently resolve the accurate platform cursor position, while MouseMoved carries message coordinates.
 Posting background button messages alone therefore does not prove a pointer hit at their lParam coordinates. A keyboard acceptance run
 must report keyboard Submit, not a strict pointer receipt; foreground physical-pointer behavior and semantic `ui.interact` are separate evidence.
+
+## Gameplay capture with live UI evidence
+
+`gameplay.capture` optionally accepts 1..128 unique full `widget_handles` for the actual GameView composite. It validates current Widget generation,
+completed gameplay step and active runtime Scene, then delegates to the existing ViewCaptureService metadata/readback path. The capture guard retains
+a weak run lifetime and checks exact run ID/instance/step; stop, step advancement or scene replacement cannot become evidence for the earlier request.
+Metadata includes actual layout revision/frame and output dimensions. Completed PNG transport alone does not prove UI visibility, hit-test correctness
+or visual readability; callers compare live metadata, actual pixels and input-caused state changes separately.
+
+Game UI callbacks run at the UI dispatch boundary. Scene mutations such as spawning a facility should be queued by the controller and consumed in
+its normal `on_update` safe point so transform propagation finishes before scene render preparation. This is ordinary controller sequencing, without
+new scheduling or rollback guarantees. The project-local M5 park example uses one bounded pending request and charges only after successful placement.

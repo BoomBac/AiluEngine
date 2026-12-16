@@ -160,6 +160,16 @@ class Game:
         from .previews import AssetPreviews
         return AssetPreviews(self, self.Assets())
 
+    def UI(self):
+        """Compile and edit ordinary WidgetAssets through native authoring owners."""
+        from .ui import WidgetBuilder
+        return WidgetBuilder(self)
+
+    def Visuals(self):
+        """Preview scoped existing light/camera fields; no renderer configuration layer."""
+        from .visuals import Visuals
+        return Visuals(self)
+
     def ImportMesh(self, source_uri, destination_uri):
         """Import project-local glTF through AssetEditor into an explicitly new directory."""
         return self.Call("asset.import_mesh", {"source_path": _Uri(source_uri, writable=True),
@@ -255,6 +265,8 @@ class Game:
 
     call = Call
     assets = Assets
+    ui = UI
+    visuals = Visuals
     asset_previews = AssetPreviews
     import_mesh = ImportMesh
     capabilities = Capabilities

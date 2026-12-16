@@ -88,3 +88,8 @@ Recipe JSON 使用现有 `game.recipe.preview` schema，不是新格式。CLI ap
 
 测试入口：`python -B -m unittest discover -s Tools/GameCreation/tests -p "test_*.py" -v`。
 真实验收需私有 Empty 工程、任务二进制和 Desktop 资源锁，见 tests 下 runner；结果以计划 progress 和实际报告为准。
+
+Widget composition uses `game.UI()` / `game.ui()`: see [ui-authoring.md](ui-authoring.md) and `examples/ui_kit/author.py` for the typed AST,
+stable node identity, revision-guarded local patches and ordinary Lua binding. `game.Visuals()` / `game.visuals()` supplies three finite,
+scene-local recipes with preview, apply, no-change and restore receipts; see [visual-presets.md](visual-presets.md). The examples keep the
+native WidgetAsset, Scene and AssetSystem as the authoritative editable content. They add no Engine/Player Python dependency.

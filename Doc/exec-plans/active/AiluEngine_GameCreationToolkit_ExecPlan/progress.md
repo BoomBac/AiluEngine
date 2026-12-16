@@ -2,7 +2,7 @@
 
 ## Current Milestone
 
-**M4 — Composable Gameplay Kit · PASS（本轮停在 M4）**
+**M5 — Declarative Game UI & Visual Presets · PASS（本轮停在 M5）**
 M0 由用户明确 USER_SKIPPED；无待执行 M0 文件。M1 从现有工具/真实场景切入，不组织基准研究阶段。
 
 ## Progress
@@ -13,12 +13,12 @@ M0 由用户明确 USER_SKIPPED；无待执行 M0 文件。M1 从现有工具/�
 | M1 | PASS | acceptance-final-07 + prefab-01；全部必要 gate 通过，见最终记录 |
 | M2 | PASS | iteration-06 + ScriptRegression16/16 + UI热更子集；最终证据见文末 |
 | M3 | PASS | semantic-run-20261216-11 + 独立实图审查；最终证据见文末 |
-| M4 | PASS | native-run05 + native-visual01 + final snapshot02；本轮停在 M4 |
-| M5 | PENDING | M4 PASS 后 |
+| M4 | PASS | native-run05 + native-visual01 + final snapshot02 |
+| M5 | PASS | ui-run08 + presets-run03 + WidgetEditor02 + 独立实图审查；见文末 |
 | M6 | PENDING | M5 PASS 后 |
 | M7 | PENDING | M6 PASS 后 |
 
-M1、M2、M3、M4 已签收。历史失败及检查点保留，当前状态以文末为准。本轮停在 M4，M5 未实施。
+M1、M2、M3、M4、M5 已签收。历史失败及检查点保留，当前状态以文末为准。本轮停在 M5；M6 未读取或实施。
 
 ## Decision Log
 
@@ -481,3 +481,69 @@ occupancy仅本控制器格网；movement样例是非物理实体，物理对象
 性能收益为源码复杂度与复用证据，无受控时延/网页A/B或稳定加速倍数。机制、取舍、对比和局限见 `Doc/performance/2026/2026-12-16-gameplay-kit.md`。
 
 M4所有必要AC通过，状态PASS；本轮停止，不加载或实施M5。
+
+## 2026-12-16 M5 implementation checkpoint
+
+- 核对独立工作树干净，branch codex/game-creation-m1，HEAD fc3bea09f1b294286f0bf5cad1dddbed097d20fb。主工作区不改，不重建工作树。
+- 已读当前README/progress/m5-ui-visual-authoring及UI架构/渲染验收skill。只实施M5，未加载M6。
+- 并行实现WidgetBuilder、scoped视觉preset与原生验收；root整合M4 park案例、构建和最终证据。
+- 初步入口：asset.create kind=widget、ui.describe/validate/patch/save/preview、普通Lua UI binding和M4模块；视觉preset仅现有可写light/camera fields，未支持的sky/postprocess字段明确unsupported。
+- 引用的Doc/editor-theme-visual-validation.md在该checkout不存在；游戏内UI遵循现有game-ui/ui-layout owner及native测试，不修改Editor主题或UI renderer。
+- 所有M5验收初始NOT_RUN，产物F:/AiluEngine/TestArtifacts/game-creation-toolkit/m5/独立run，默认build-debug与后台隐藏/共享资源锁。
+
+### M5 first verification checkpoint
+
+- WidgetBuilder和视觉配方模块已落地，static01 Python82/82 PASS；其后新增缺图像McpError来源定位负例，builder子集9/9 PASS，最终全套待收口。
+- Build01默认Debug/Editor/Player/AiluBuild及WidgetValidation/Authoring/Runtime已编译，最后GameUIInputScalingSmoke使用RenderFeature完整类型却缺直接include，原FAIL保留；补直接include待build02。
+- 源码确认ViewCaptureService已有严格UI复合/同run-step/readback元数据路径，但gameplay.capture未暴露widget_handles入口，M5验收不能假设已支持。正在现有owner加窄参数接通，不改Renderer、不新增capture框架。
+- M5 Widget原生创建/真实点击/Player、3D预设对照/2D sprite、实际视觉仍NOT_RUN，未签收。
+
+### M5 final verification checkpoint (not final)
+
+- Build02/03/04 PASS；仅 build-debug。最终 snapshot03 与先前CPU/GPU测试的 Engine SHA256 同为 3748A4A5654B4EB8C2AD24F8A08F75C6C38B7867252208C32F1ADBD7601B5752，后两次仅调整 WidgetEditor 测试。
+- CPU WidgetAssetValidationSmoke/WidgetAuthoringSmoke PASS；完整 GameUIRuntimeSmoke/GameUIInputScalingSmoke PASS。static04 Python84/84 PASS。
+- presets-run01 FAIL缺Test import路径，run02 FAIL texture/source文件名不匹配；run03真实应用/恢复/冲突/保存重开/固定相机capture/2D数值 PASS，独立 visual-review01/presets.json 实图审查 PASS（基础可读性，非商业画风或丰富阴影证明）。
+- ui-run01 FAIL因无效0 layout token，改为合法过期revision而保持冲突oracle。run02 FAIL真实UI callback直接spawn导致render读取dirty transform，改为有界请求于on_update消费。run03 FAIL把被Win32限制的请求尺寸当实际尺寸；读取effective窗口rect修复。run04 FAIL native slot默认随机name导致相同AST冲突，改为稳定node_id.slot。run05 FAIL连续缩放触发现有32-size/face缓存；统一20/24字体后run06连续三比例、native UI事件、Cook/relocated标准Player PASS。
+- run06实图提示新增Extra按钮无行为；run07补齐真实status事件并通过，但标签替换未生效仍是Extra。run08修正为Status并重新完整验收中；不修改旧run结论。
+- ui-run-editor01真实WidgetEditor打开/编辑/保存已通过，全局ReloadAsset返回false使该run FAIL。最终测试改用原生WidgetAssetHandler Prepare/Load从真实磁盘重读，并单独真实Editor重开；此最终原生执行尚NOT_RUN。
+- 所有上述原生Editor/Player隐藏启动、复用Desktop锁，无前台/光标输入。Player只声称后台Tab/Enter提交；语义pointer_click/hit-test与物理指针证据分开。
+- Next: 完成run08、最终WidgetEditor磁盘读回、最终实际图片复查、文档收口/diff/提交。M5仍IN_PROGRESS；M6未读取或实施。
+## 2026-12-16 M5 final acceptance — PASS
+
+本节替代以上 M5 中间检查点，不改旧 run。Current Milestone 保持 M5 PASS；本轮停止，不进入 M6。
+
+### Delivery / architecture
+
+- 外部 typed Widget AST、Text/Image/Button/ProgressBar、Canvas/Border/Row/Column及dashboard/pause_menu helper；编译为真实WidgetAsset，node/slot身份稳定。HUD12节点、menu6节点，重复原生create复用asset/element GUID；新增Status按钮后保留手工TitleText文本和slot。dirty/stale/revision、非法slot/重复id/错误图片都有正式诊断。
+- UI修改、Undo、保存、Script资源、Prefab放置和视觉属性全部沿既有owner；唯一生产C++补口是gameplay.capture可选live widget_handles及run/step/lifetime检查，复用既有ViewCaptureService合成/metadata/readback。未改Renderer、Engine AI/Python或新增持久框架。
+- 三种视觉recipe管理显式工具灯和选定相机projection；preview列affected fields，手工字段/Scene revision冲突，重复no_change、无重复实体，restore仅捕获范围。sky/IBL、fog/AO、bloom/tone、exposure/quality保留并诊断。字体统一20/24，继承现有theme与按钮状态，不改Editor主题。
+- 普通Lua消费M4 economy/placement、借用Scene HUD、拥有独立pause menu；实际按钮提交建造请求于on_update消费，成功生成才扣费。热重载重绑后一次click只产生一次事件，旧menu generation退休；购买后的不可迁移状态明确restart_required。
+
+### Validation layers / evidence
+
+所有路径以下均相对 `F:/AiluEngine/TestArtifacts/game-creation-toolkit/m5/`。
+
+| 层级 | 最终证据与结果 |
+|---|---|
+| Python | static-20261216-04/tests.log，84/84 PASS |
+| Debug build | build-20261216-04/result.json PASS；默认ALL_BUILD及Player/AiluBuild/定向UI targets，命令仅cmake --build --preset build-debug |
+| CPU原生 | cpu-regressions-20261216-01：WidgetAssetValidationSmoke、WidgetAuthoringSmoke exit0 |
+| 完整GPU runtime/input | gpu-regressions-20261216-01/run-01/result.json，两项完整smoke PASS，无script-only跳过 |
+| 实际WidgetEditor | ui-run-editor-20261216-02/lifecycle-01/report.json，28 checks PASS；Registry打开真实Editor、编辑publish/save、WidgetAssetHandler从磁盘重读并Editor重开；原始树/GUID不变 |
+| 实际UI与三比例 | ui-run-20261216-08/report.json：保存重开、native preview、真实语义hit/click、余额100→75/设施1/容量8、Status事件、暂停冻结/恢复增长、reload与capture负例 PASS |
+| Capture transport/数值 | 同run08，实际856×478、771×478、602×478；Widget metadata与layout revision/frame/PNG核对，控件ROI非空；pause捕获同时绑定HUD/menu |
+| Cook/标准Player | 同run08/player/player-report.json PASS；Cook21资产，relocated标准Player，Assets/Library/Config不可用后后台Tab/Enter建造/暂停/恢复与事件断言；源目录指纹恢复 |
+| 预设原生/capture/数值 | presets-run-20261216-03/report.json PASS自动层；同一3D固定视角960×540，保存重开一致；2D原生Sprite+正交，亮灯前后中心ROI差值[0,0,0] |
+| 实际实图审查 | visual-review-20261216-01/ui-final08.json、presets.json，独立实际打开图片 PASS；root另检最终HUD/暂停及预设 |
+
+最终不可变 binary-snapshot-20261216-03：Editor SHA256 0EBF9EA91AE8CCDCC55EFD6268AB7A5927F3F9D9FC2B00A470ECD1A24884CCA3；Engine SHA256 3748A4A5654B4EB8C2AD24F8A08F75C6C38B7867252208C32F1ADBD7601B5752。CPU/GPU/preset早期snapshot使用同一Engine；后续Editor改动仅测试扩展，生产capture代码未变。最终汇总 `final-20261216-01/acceptance-summary.json`。
+
+### Limits / retained failures / next step
+
+- 所有旧FAIL与AUTOMATED_PASS_VISUAL_REVIEW_REQUIRED保持原样，原因和修正见上个checkpoint。Build01缺include、UI01–05、presets01/02和WidgetEditor01失败均未改预期或回填PASS；run06/07为较早内容，最终以run08和独立审查为准。
+- 背景Player输入证据是键盘Submit；Editor pointer_click是正式语义路由。前台物理指针、Dock可视交互、B1主题重新验收及网页A/B为NOT_RUN，不冒充上述证据。
+- WidgetEditor02实际编辑器实例无Dock/Focus，visual_acceptance仍NOT_RUN；游戏内UI视觉单独由实际GameView/Player图像验收。
+- 窄窗口HUD遮挡部分左侧场景；普通scale mode并非完整responsive布局。20/24字体完成三比例，但任意大量连续缩放仍受现有32-size/face缓存限制。
+- 视觉只证明本Debug/DX12/GTX1050简单场景的基础主体可读；不保证丰富阴影、商业画风或任意场景的雾/曝光。2D使用已有默认atlas作测试图，不是新美术资源。
+- 性能机制、失败尝试和证据等级见 `Doc/performance/2026/2026-12-16-ui-visual-authoring.md`，无耗时加速倍数或网页A/B结论。
+- M5必要AC全部满足；下一步仅diff审查/本分支保存提交。本轮不读取或实施M6。

@@ -5,9 +5,11 @@
 #if defined(AILU_ENABLE_EDITOR_TEST_HARNESSES) && AILU_ENABLE_EDITOR_TEST_HARNESSES
 #include "EditorApp.h"
 #include "Assets/WidgetAsset.h"
+#include "Assets/AssetHandlers.h"
 #include "Automation/AutomationJson.h"
 #include "Automation/AutomationService.h"
 #include "Editors/Widget/WidgetEditor.h"
+#include "Widgets/AssetEditorRegistry.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/AssetSystem.h"
 #include "AssetSystemTestAccess.h"
@@ -104,6 +106,106 @@ namespace Ailu::Tests::WidgetEditorLifecycleSmoke
             receipt.Check(AssetSystem::Get().GetHandle<WidgetAsset>(asset).ResolveMutableSnapshot().get() == candidate.get(), "registered source is the actual published candidate");
         }
 
+        const UI::UIElement *FindNamedElement(const UI::UIElement *element, StringView name)
+        {
+            if (element == nullptr || element->Name() == name)
+            {
+                return element;
+            }
+            for (const auto &child : element->GetChildren())
+            {
+                if (const auto *found = FindNamedElement(child.get(), name))
+                {
+                    return found;
+                }
+            }
+            return nullptr;
+        }
+
+        void CheckAuthoredEditor(Receipt &receipt, const String &folder, const String &name, const String &root_name)
+        {
+            auto &resources = AssetSystem::Get();
+            const auto record = resources.Database().Find("project://UI/" + name + ".alasset");
+            receipt.Check(record.has_value(), "locate authored " + name);
+            const auto source = resources.LoadSnapshot<WidgetAsset>(record->_guid);
+            receipt.Check(source != nullptr && source->Root() != nullptr && source->Root()->Name() == root_name,
+                          "load authored " + name + " with expected root");
+            const Guid root_guid = source->Root()->GuidValue();
+            const String source_body = SerializeWidgetAuthoringBody(*source);
+            const auto *title = FindNamedElement(source->Root(), "TitleText");
+            const auto *extra = FindNamedElement(source->Root(), "ExtraButton");
+            const Guid title_guid = title != nullptr ? title->GuidValue() : Guid::EmptyGuid();
+            const Guid extra_guid = extra != nullptr ? extra->GuidValue() : Guid::EmptyGuid();
+            if (name == "ParkDashboard")
+            {
+                receipt.Check(title != nullptr && extra != nullptr, "HUD retains hand-edited TitleText and ExtraButton");
+            }
+
+            // Never modify the authored source. The fixture retains the real tree and its element identities.
+            const String fixture_uri = "project://WidgetLifecycle/" + folder + "/" + name + ".alasset";
+            receipt.Check(!resources.Database().Find(fixture_uri) && !std::filesystem::exists(AssetSystem::GetResSysPath(fixture_uri)),
+                          "fixture does not overwrite " + name);
+            auto fixture = MakeRef<WidgetAsset>(name);
+            fixture->SetDesignSize(source->DesignSize());
+            fixture->SetRoot(CloneUIElementTree(source->RootRef()));
+            const auto created = resources.Authoring().CreateAndSave(fixture_uri, fixture);
+            receipt.Check(created._success, "create isolated editor fixture for " + name);
+            const Guid asset = created._guid;
+            auto editor = std::dynamic_pointer_cast<WidgetEditor>(AssetEditorRegistry::Get().CreateEditor(asset));
+            receipt.Check(editor != nullptr && editor->HasAsset() && editor->GetAssetGuid() == asset &&
+                              editor->GetWidgetAsset() != nullptr && editor->GetWidgetAsset()->Root() != nullptr &&
+                              editor->GetWidgetAsset()->Root()->GuidValue() == root_guid,
+                          "registry opens real WidgetEditor with original root identity");
+            auto *candidate = editor->GetAssetObject<WidgetAsset>();
+            receipt.Check(candidate != nullptr && candidate->Root() != nullptr, "editor owns an editable WidgetAsset");
+            const String edited_name = root_name + "Edited";
+            candidate->Root()->Name(edited_name);
+            receipt.Check(editor->PublishChanges() && editor->IsDirty(), "publish the real WidgetEditor edit session");
+            editor->Close();
+            editor.reset();
+
+            // Reopening refreshes the designer's isolated tree from the published edit before Save synchronizes it.
+            editor = std::dynamic_pointer_cast<WidgetEditor>(AssetEditorRegistry::Get().CreateEditor(asset));
+            receipt.Check(editor != nullptr && editor->GetWidgetAsset() != nullptr && editor->GetWidgetAsset()->Root() != nullptr &&
+                              editor->GetWidgetAsset()->Root()->Name() == edited_name && editor->Save(),
+                          "save the edited WidgetAsset through the real WidgetEditor");
+            editor->Close();
+            editor.reset();
+
+            const auto fixture_record = resources.Database().Find(asset);
+            receipt.Check(fixture_record.has_value(), "locate saved fixture record");
+            AssetPrepareContext prepare;
+            prepare._record = &*fixture_record;
+            prepare._system_path = AssetSystem::GetResSysPath(fixture_uri);
+            WidgetAssetHandler widget_handler;
+            IAssetHandler &handler = widget_handler;
+            AssetLoadContext load;
+            load._record = &*fixture_record;
+            load._storage = &resources.Storage();
+            load._resource_mgr = &resources;
+            load._system_path = prepare._system_path;
+            // Read and decode the saved document without requesting a global render-boundary reload.
+            load._prepared = handler.Prepare(prepare);
+            const auto loaded = handler.Load(load);
+            const auto disk_asset = std::dynamic_pointer_cast<WidgetAsset>(loaded._object);
+            receipt.Check(loaded && loaded._document_guid == asset && disk_asset != nullptr && disk_asset->Root() != nullptr &&
+                              disk_asset->Root()->GuidValue() == root_guid && disk_asset->Root()->Name() == edited_name &&
+                              (title_guid.IsEmpty() || disk_asset->Root()->FindChildByGuid(title_guid) != nullptr) &&
+                              (extra_guid.IsEmpty() || disk_asset->Root()->FindChildByGuid(extra_guid) != nullptr),
+                          "real WidgetAssetHandler reads persisted edit and identities from disk");
+            auto reopened = std::dynamic_pointer_cast<WidgetEditor>(AssetEditorRegistry::Get().CreateEditor(asset));
+            receipt.Check(reopened != nullptr && reopened->GetAssetGuid() == asset && reopened->GetWidgetAsset() != nullptr &&
+                              reopened->GetWidgetAsset()->Root() != nullptr, "registry reopens saved WidgetEditor");
+            const auto *saved_root = reopened->GetWidgetAsset()->Root();
+            receipt.Check(saved_root->GuidValue() == root_guid && saved_root->Name() == edited_name &&
+                              (title_guid.IsEmpty() || saved_root->FindChildByGuid(title_guid) != nullptr) &&
+                              (extra_guid.IsEmpty() || saved_root->FindChildByGuid(extra_guid) != nullptr),
+                          "saved editor retains root, edit and hand-edited element identities");
+            reopened->Close();
+            const auto original = resources.LoadSnapshot<WidgetAsset>(record->_guid);
+            receipt.Check(original != nullptr && SerializeWidgetAuthoringBody(*original) == source_body,
+                          "authored source remains unchanged");
+        }
         void CopiedDispatch(Receipt &receipt, const Guid &asset, StringView mode)
         {
             auto state = MakeRef<ProbeState>();
@@ -182,7 +284,11 @@ namespace Ailu::Tests::WidgetEditorLifecycleSmoke
             const bool safe_merge_task = selected_task.parent_path() == merge_suite && task_name.starts_with("widget-") &&
                 task_name.size() <= 40u && std::all_of(task_name.begin(), task_name.end(), [](unsigned char value)
                     { return (value >= 'a' && value <= 'z') || (value >= '0' && value <= '9') || value == '-'; });
-            const fs::path allowed = safe_merge_task ? selected_task : legacy_allowed;
+            const fs::path game_creation_root = fs::weakly_canonical(L"F:/AiluEngine/TestArtifacts/game-creation-toolkit/m5");
+            const bool safe_game_creation_task = selected_task.parent_path() == game_creation_root && task_name.starts_with("ui-run-") &&
+                task_name.size() > 7u && task_name.size() <= 48u && std::all_of(task_name.begin(), task_name.end(), [](unsigned char value)
+                    { return (value >= 'a' && value <= 'z') || (value >= '0' && value <= '9') || value == '-'; });
+            const fs::path allowed = safe_game_creation_task ? selected_task : safe_merge_task ? selected_task : legacy_allowed;
             const fs::path root = fs::weakly_canonical(fresh_output);
             if (!expected_project.is_absolute() || !fresh_output.is_absolute() || project.filename() != "project" || project != allowed / "project" ||
                 root.parent_path() != allowed || fs::exists(root) || !Application::IsMainThread() ||
@@ -201,6 +307,14 @@ namespace Ailu::Tests::WidgetEditorLifecycleSmoke
             receipt->_root = root;
             receipt->Check(app.GetAutomationService() != nullptr && app.GetAutomationService()->IsReady(), "initialized actual Editor harness owner");
             auto &resources = AssetSystem::Get();
+            if (safe_game_creation_task)
+            {
+                CheckAuthoredEditor(*receipt, folder, "ParkDashboard", "HudCanvas");
+                CheckAuthoredEditor(*receipt, folder, "ParkPause", "MenuCanvas");
+                receipt->_result = "PASS";
+                receipt->Write();
+                return true;
+            }
             const String uri = "project://WidgetLifecycle/" + folder + "/Widget.alasset";
             receipt->Check(!resources.Database().Find(uri) && !fs::exists(AssetSystem::GetResSysPath(uri)), "fixture never overwrites existing asset");
             const auto created = resources.Authoring().CreateAndSave(uri, MakeRef<WidgetAsset>("Lifecycle"));

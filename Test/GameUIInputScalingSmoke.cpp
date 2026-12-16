@@ -22,6 +22,7 @@
 #include "Render/ImageCapture/ImageCaptureService.h"
 #include "Render/RenderPipeline.h"
 #include "Render/Renderer.h"
+#include "Render/Features/RenderFeature.h"
 #include "Render/Texture.h"
 #include "Scene/Scene.h"
 #include "UI/Basic.h"

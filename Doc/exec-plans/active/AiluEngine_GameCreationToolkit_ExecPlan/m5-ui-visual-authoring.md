@@ -1,6 +1,6 @@
 # M5 — Declarative Game UI & Visual Presets
 
-> 前置 M4 PASS。将引擎现有 UI 与渲染功能包装为 Agent 易创作的少量、可编辑、即用能力。
+> M5 PASS · 2026-12-16。本轮停在 M5。前置 M4 PASS。将引擎现有 UI 与渲染功能包装为 Agent 易创作的少量、可编辑、即用能力。
 
 ## Purpose / Scope / Non-goals
 
@@ -44,11 +44,18 @@ game.ui.create("project://UI/HUD.alasset", hud, design_size=(1280, 720))
 
 ## Validation / Acceptance Criteria
 
-- [ ] Builder 产生真实 WidgetAsset，Editor 可打开和编辑；重开保存/资产引用/GUID 正确。非法 slot、重复 id、错误图片引用、多版本/用户改动冲突有定位。
-- [ ] HUD 值实际更新、按钮真实命中、暂停/恢复可操作，至少三种窗口比例，真实 capture + layout/hit-test 证据；实例销毁和脚本重载没有重复订阅。
-- [ ] 三个 preset 应用、保存/重开，3D 对比真正截图、主体清晰，无新增 Renderer 架构；2D Unlit 正常、相同 preset 重复应用无重复实体。
-- [ ] 原生 Game UI preview、相关 runtime test、M4 park Cook/Player（若 UI 影响交付）通过。性能/视觉结论注明环境；更新 progress PASS。
+- [x] Builder 产生真实 WidgetAsset，Editor 可打开和编辑；重开保存/资产引用/GUID 正确。非法 slot、重复 id、错误图片引用、多版本/用户改动冲突有定位。
+- [x] HUD 值实际更新、按钮真实命中、暂停/恢复可操作，至少三种窗口比例，真实 capture + layout/hit-test 证据；实例销毁和脚本重载没有重复订阅。
+- [x] 三个 preset 应用、保存/重开，3D 对比真正截图、主体清晰，无新增 Renderer 架构；2D Unlit 正常、相同 preset 重复应用无重复实体。
+- [x] 原生 Game UI preview、相关 runtime test、M4 park Cook/Player（若 UI 影响交付）通过。性能/视觉结论注明环境；更新 progress PASS。
 
 ## Known Follow-ups / Outcomes / Resume Protocol
 
-虚拟化大型列表、复杂响应式布局、rich animation、动态 UI 生成和额外预设应由实际创作证据驱动。保留原 WidgetAsset 为唯一权威。初始 NOT_RUN。
+虚拟化大型列表、复杂响应式布局、rich animation、动态 UI 生成和额外预设应由实际创作证据驱动。保留原 WidgetAsset 为唯一权威。初始 NOT_RUN；最终验收 PASS，证据与历史失败见 progress.md 的 M5 final acceptance。
+
+## Outcomes — 2026-12-16
+
+已交付 `ailu/ui.py`、`ailu/visuals.py` 和 `examples/ui_kit/`；使用方法见 Toolkit 的 ui-authoring.md/visual-presets.md。
+最终 ui-run08、presets-run03、WidgetEditor02、完整CPU/GPU回归、84个Python合同及Debug构建通过。WidgetEditor实际打开/编辑/保存/磁盘读取独立于Dock视觉；后台Player键盘输入独立于Editor语义pointer_click。详细证据、失败保留及NOT_RUN边界在progress，不以PNG存在替代行为。
+
+本次没有新增UI renderer或Renderer预设热路径。连续多尺寸字体缓存上限、窄窗口遮挡、非管理环境字段与物理前台输入边界保留，不扩大保证。M5完成后等待用户另行授权后续阶段；本轮不进入M6。
