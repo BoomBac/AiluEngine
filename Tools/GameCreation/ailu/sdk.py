@@ -150,6 +150,11 @@ class Game:
             self._catalog = Catalog(self)
         return self._catalog
 
+    def Kit(self):
+        """Install the bundled, versioned gameplay scripts through the asset owner."""
+        from .kit import GameplayKit
+        return GameplayKit(self)
+
     def AssetPreviews(self):
         """Explicit bounded previews; no automatic full-catalog GPU loading."""
         from .previews import AssetPreviews

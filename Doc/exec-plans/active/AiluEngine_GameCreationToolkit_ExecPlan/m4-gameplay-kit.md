@@ -55,12 +55,53 @@ B：探索/训练场，角色移动、相机跟随、购买或与道具交互。
 
 ## Validation / Acceptance Criteria
 
-- [ ] 模块可单独/组合安装；manifest、hash、license、依赖清楚；重复安装、用户修改冲突、错误依赖均有明确结果。
-- [ ] 两个项目真实运行，共享至少两模块；普通 Lua/Prefab authoring，不改 Engine 来实现游戏专有逻辑。
-- [ ] movement/camera、互动、成功/失败购买、取消/无效放置、释放 occupancy、场景 stop/reload 的行为断言通过；两实例状态隔离、事件和 UI/输入订阅无泄漏。
-- [ ] 两个样例保存重开；至少 park 原型走 Cook + relocated standard Player，源项目隐藏后验证正常资产依赖/实际输入，不能用 harness 截图代替正式 Player。
-- [ ] 相关模板、Lua/Physics/Prefab 回归通过，记录代码量/复用次数与限制。progress PASS。
+- [x] 模块可单独/组合安装；manifest、hash、license、依赖清楚；重复安装、用户修改冲突、错误依赖均有明确结果。
+- [x] 两个项目真实运行，共享至少两模块；普通 Lua/Prefab authoring，不改 Engine 来实现游戏专有逻辑。
+- [x] movement/camera、互动、成功/失败购买、取消/无效放置、释放 occupancy、场景 stop/reload 的行为断言通过；两实例状态隔离、事件和 UI/输入订阅无泄漏。
+- [x] 两个样例保存重开；至少 park 原型走 Cook + relocated standard Player，源项目隐藏后验证正常资产依赖/实际输入，不能用 harness 截图代替正式 Player。
+- [x] 相关模板、Lua/Physics/Prefab 回归通过，记录代码量/复用次数与限制。progress PASS。
 
 ## Known Follow-ups / Outcomes / Resume Protocol
 
 后续玩法以真实游戏需要再提取；不提前全面铺模块。寻路若现有 API 未支持，只在 M7 使用固定路径/简易 waypoint 示例，不升级出独立导航系统。初始 NOT_RUN，M4 gate 通过后才进入 M5。
+
+## Current Milestone / Progress
+
+2026-12-16: IN_PROGRESS. Five versioned Lua modules, project-local installer and two ordinary 3D sample controllers implemented. Native acceptance remains open; M5 is not loaded or implemented.
+
+## Decision Log
+
+- Extract transform movement only for nonphysics actors; physics entities require an injected existing movement/body callback. No new CharacterSystem.
+- Controllers use literal typed Script references to preserve module Cook dependencies; require alone is not sufficient.
+- Controller stateful hot reload explicitly reports restart_required. Stop/restart resets runtime clone, wallet and occupancy.
+- Generic missing `input:pop_context` is a thin binding to existing InputSystem owner, generated through AHT. Polling controllers add no input/UI event subscription.
+- Installer commits normal ScriptAssets individually and retains partial receipts. Same source/version reuses identity; user edits conflict without overwrite.
+
+## Surprises & Discoveries
+
+- Lua PushContext had no public matching pop. Existing LoadActionAsset removes prior contexts; samples use one authoritative game controller and pair their own push/destroy cleanup.
+- M2 migrates bounded scalar state and retires callbacks; it cannot migrate occupancy entity handles. Explicit restart avoids silently rebuilding an empty map over existing runtime entities.
+
+## Validation checkpoint
+
+- `m4/static-20261216-01`: Python 66/66 PASS; ProjectTemplateContentCheck PASS. This is neither native behavior nor Cook acceptance.
+- Debug/native/Player/visual AC: NOT_RUN until the task-owned hidden executions complete. All failures will be retained under unique M4 run directories.
+
+## Outcomes / Resume Protocol
+
+Resume from progress.md and this milestone only. Verify actual dirty diff/build state and use the current private worktree; do not alter main checkout. Do not enter M5. Performance mechanism and evidence levels are recorded in `Doc/performance/2026/2026-12-16-gameplay-kit.md`.
+
+## Final Validation / Outcomes（2026-12-16）
+
+M4 PASS，本轮停在M4。当前状态以progress.md文末final acceptance为准；以上checkpoint是历史。
+
+- 独立/组合安装、manifest/hash/license/dependency、复用/人工改动冲突/错误依赖：67项Python及两项目真实安装通过。
+- 两个项目同源五模块，实际共享camera/interaction/economy；普通Lua/Prefab/Widget/InputAction，无Engine专有玩法。控制器125/83行，模块350行。
+- native-run05 probe26、两项目保存重开、movement/camera、购买成败、取消/无效/占用/移除、停止重启及reload策略通过。原生钱包两实例隔离、输入pop幂等、UI旧handle拒绝通过，无新增native订阅。
+- park正式Cook/relocated标准Player，在Assets/Library/Config隐藏时通过16项实际原生键消息/实体快照检查；源目录精确恢复，23资产typed闭包，无all-assets roots。
+- Debug build05、最终snapshot02四项CPU回归及模板静态检查通过。native-visual01两项目原生尺寸Editor画面及标准Player画面实际功能可读性审查通过；capture、数值与视觉证据分别记录。
+
+### Known Follow-ups / Resume Protocol
+
+强制resize到960×540的Editor capture漏HUD，未修复且不计该路径PASS；原生866×478与标准Player1600×900分别通过，不声称分辨率矩阵通过。控制器/模块运行状态更新需restart，任意callback外部副作用没有通用rollback。
+完整原始失败、NOT_RUN及路径见progress和 `F:/AiluEngine/TestArtifacts/game-creation-toolkit/m4/acceptance-summary-final.json`。性能机制/取舍见 `Doc/performance/2026/2026-12-16-gameplay-kit.md`。完成阶段提交后停止，本轮不进入M5。

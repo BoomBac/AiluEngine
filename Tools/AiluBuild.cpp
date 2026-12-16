@@ -1,6 +1,7 @@
 #include "BuildPipeline/BuildPipeline.h"
 #include "Framework/Common/CrashHandler.h"
 #include "Framework/Common/Log.h"
+#include "Framework/Common/LogAppender.h"
 #include "Framework/Common/BuildIdentity.h"
 #include "Framework/Common/Path.h"
 #include "Framework/Common/TimeMgr.h"

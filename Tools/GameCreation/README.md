@@ -7,6 +7,8 @@ Python 3.10+，仅标准库。连接**已经打开的任务私有 Editor**；不
 
 [语义素材与场景布局（M3）](semantic-assets.md) 使用派生目录、实际原生预览和指定地面的普通事务放置。
 
+[Gameplay Kit（M4）](gameplay-kit.md) 通过现有 ScriptAsset 接口安装可组合玩法模块。
+
 在 PowerShell 中将 `Tools/GameCreation` 加到 `PYTHONPATH`，或直接在该目录运行 `python -B -m ailu`。无需 pip。
 显式提供工程目录和既有 MCP sidecar 的 argv，不查找邻近工程或自动安装工具。
 

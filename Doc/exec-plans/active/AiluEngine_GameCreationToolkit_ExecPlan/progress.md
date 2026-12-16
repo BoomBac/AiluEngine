@@ -2,7 +2,7 @@
 
 ## Current Milestone
 
-**M3 — Semantic Asset Catalog & Scene Composition · PASS**
+**M4 — Composable Gameplay Kit · PASS（本轮停在 M4）**
 M0 由用户明确 USER_SKIPPED；无待执行 M0 文件。M1 从现有工具/真实场景切入，不组织基准研究阶段。
 
 ## Progress
@@ -13,12 +13,12 @@ M0 由用户明确 USER_SKIPPED；无待执行 M0 文件。M1 从现有工具/�
 | M1 | PASS | acceptance-final-07 + prefab-01；全部必要 gate 通过，见最终记录 |
 | M2 | PASS | iteration-06 + ScriptRegression16/16 + UI热更子集；最终证据见文末 |
 | M3 | PASS | semantic-run-20261216-11 + 独立实图审查；最终证据见文末 |
-| M4 | PENDING | M3 PASS 后 |
+| M4 | PASS | native-run05 + native-visual01 + final snapshot02；本轮停在 M4 |
 | M5 | PENDING | M4 PASS 后 |
 | M6 | PENDING | M5 PASS 后 |
 | M7 | PENDING | M6 PASS 后 |
 
-M1、M2、M3 已签收。历史失败及检查点保留，当前状态以文末为准。M4未读取或实施。
+M1、M2、M3、M4 已签收。历史失败及检查点保留，当前状态以文末为准。本轮停在 M4，M5 未实施。
 
 ## Decision Log
 
@@ -419,3 +419,65 @@ run10 自动断言成功但画面过曝不可读，整体未签收；run11 只�
 最终聚合 `acceptance-summary-final.json`、完整 staged patch `final-source.patch` 和 `final-source-hashes.json` 位于证据根。
 
 M3 所有必要 AC 已满足，状态 PASS；M4 仍 PENDING。无需为 M3 额外下载资源或手写资产描述。
+
+## 2026-12-16 M4 implementation checkpoint
+
+- Existing worktree/branch/HEAD verified: codex/game-creation-m1 / d1bf3564653740d168b50ed0c45f76909499c8ee; initially clean. Main checkout untouched.
+- Minimal entrances: public asset.create ScriptAsset/InputAction/Prefab/Widget, ordinary scene transactions, Lua require, gameplay session, AiluBuild and standard Player.
+- Cook does not infer require edges; controllers retain literal typed Script dependencies. Loaded module edits retain M2 restart_required.
+- All M4 gates initially NOT_RUN; no M5 implementation. Parallel work scoped to SDK installation, thin Lua modules, native acceptance and Player helper.
+
+### M4 verification checkpoint (not final)
+
+- Five modules and SDK installer implemented. Two project-local samples share exact module hashes; literal typed Script refs close Cook dependencies.
+- `m4/static-20261216-01`: Python66/66 and template static validation PASS.
+- `m4/build-20261216-03`: Debug default + Editor/Player/AiluBuild and selected native targets PASS. build04 isolated Character fixture rebuild PASS. Final formatting-only PopContext build05 repeats default/selected targets PASS.
+- Build01 failed AiluBuild FileAppender incomplete declaration; direct LogAppender include added. Build02 failed Physics3DScriptSmoke ScriptEntity incomplete declaration; direct include added. Original logs retained.
+- CPU native-regressions01: ScriptRegression16/16, Physics3DScript PASS; two other commands returned usage (not PASS). Run02 Scene/Prefab189 PASS, Character reload fixture FAIL because its replacement chunk wrote a global at top level, forbidden by M2. Move version observation into on_create, retain all assertions. Run03 Character26 PASS. Final snapshot02 run04 all four PASS with Engine8778AF37… .
+- Native run01 FAIL: on_create probe correctly rejected nested Scene mutation during initial Prefab loading. Probe moved to normal first on_update, no owner guard changed. Run02 native26 + both project saves/reopens, runtime behavior and standard Player/Cook PASS, visual still unaccepted.
+- Run03 FAIL: palette import destination parent absent; create only the empty parent before public ImportMesh. Run04 both Editors PASS with actual palette colors and source Prefab seed retired via ordinary Undo. Its Player seal refused mismatched Engine versions while the final build updated mutable outputs. No mismatch check relaxed.
+- Immutable `m4/binary-snapshot-20261216-02` now contains paired Editor/Player/AiluBuild/RuntimeSuite, same Engine hash. Current native-run05 uses it; no further builds or binary mutations planned.
+- GameView activation + native HUD exact-text/layout readiness added before image capture; screenshot existence is not acceptance. Standard Player also checks actual entity GUID/position and deletion via owned snapshots, in addition to native key-caused events.
+- All native launches hidden and use existing GPU/Desktop resource lock. Main checkout unchanged. M4 remains IN_PROGRESS; visual/final aggregation open; M5 untouched.
+
+## 2026-12-16 M4 final acceptance — PASS
+
+本节替代以上 M4 中间检查点；旧 run 保持原结论。只完成 M4，本轮不进入 M5。
+
+### Delivery / decisions
+
+- gameplay1.0.0 五个普通Lua模块、MIT license、source/hash/deps/API manifest。`Game.Kit().Install` 通过原生ScriptAsset owner独立/组合安装、依赖排序、复用GUID；人工修改/错误依赖冲突，部分失败保留receipts，无全局框架或Engine AI/Python。
+- 两个独立项目安装同源五模块，实际共享camera/interaction/economy；movement仅training，placement仅park。控制器125/83物理行，五模块350行（314非空非注释行；不含SDK/测试）。
+- GUID/revision、保存、Prefab和事务均沿既有owner；Prefab临时源实例经其唯一已知事务的普通Undo清理。运行放置只修改Play clone；失败/取消不收费、成功后扣费、移除释放occupancy且不退款。
+- 唯一运行API补口 `input:pop_context` 调用既有InputSystem；AHT正常生成绑定。每场景一个输入owner，KitPark/KitTraining context，销毁清理。模块无native UI/input订阅，钱包/occupancy实例局部；stateful controller/module更新明确restart_required。
+- direct typed Script/Prefab/InputAction字面量闭合Cook依赖，正式park包23资产，没有all-assets roots。manifest是派生记录，不编辑registry seed。项目运行无Toolkit/MCP/开发机源项目依赖。
+- 原始小glTF调色板经普通ImportMesh形成Material；无下载/生图，D盘源包不改。源文件写前校验client write/unknown-write锁/项目Edit状态，独占新建；Build先完成原生owner写授权。额外权限保护负例单测通过，生成Lua/模块内容与实跑项目规范化换行后逐项一致。
+
+### Final validation
+
+证据根 `F:/AiluEngine/TestArtifacts/game-creation-toolkit/m4/`，聚合 `acceptance-summary-final.json`。
+
+| 层级 | 结果 | 证据 |
+|---|---|---|
+| Python / 模板静态 | PASS67/67 / PASS | static-20261216-02 |
+| Debug default + Player/AiluBuild/相关目标 | PASS | build-20261216-05；build03/04亦分别通过 |
+| Lua / Physics / Character / Scene-Prefab | PASS16/16 / PASS /26 /189 | native-regressions-20261216-04 |
+| 实际模块、两实例状态/事件、输入释放 | PASS26条原生断言 | native-run-20261216-05/probe |
+| 两项目保存重开、玩法、停止重启、reload策略及UI handle换代 | PASS | 同run park/training report |
+| 正式Cook + relocated standard Player | PASS16项，实际实体GUID/世界坐标/删除、原生键消息；Assets/Library/Config隐藏运行后精确恢复 | 同run park-player |
+| capture transport / 数值 | PASS，单列 | native-visual-20261216-01/visual-report及两份analysis；Player manifests/pixels |
+| 实图功能可读性 | PASS_FUNCTIONAL_READABILITY | root-visual-review-final.json；root与独立agent实际查看 |
+| 网页A/B、全模板Player矩阵、前台物理输入 | NOT_RUN | 不计PASS |
+
+不可变snapshot02的Engine SHA256 `8778AF37A28E599147B0342D1C18F7AB07E566A91FDBD1BFD3FA902730AEC72E`；Editor/Player/AiluBuild/RuntimeSuite配对一致，完整hash见snapshot02/hashes.json。
+原生程序隐藏启动并复用Desktop/GPU锁；Editor审计点和Player按键guard均hidden/非所属前台PID。只声称采样证据与后台原生WM_KEYDOWN/UP，不声称前台物理输入或连续观察。
+
+### Failures / known follow-ups / outcome
+
+原build01/02、native01/03/04、CPU usage/Character失败均保留，原因及修复见上个检查点；不放宽余额、实体或生命周期断言。
+强制960×540的Editor捕获漏HUD仍未修复、不计该路径PASS。原生866×478的两个Editor画面与正式Player1600×900均实际可读；验收脚本默认使用原生尺寸，不将此扩成任意分辨率矩阵。
+occupancy仅本控制器格网；movement样例是非物理实体，物理对象需已有body回调。无通用碰撞/导航/存档/完成品美术保证；任意callback外部副作用没有全局rollback。
+旧Debug退出的Type静态metadata分配提示保留，不声称全引擎allocator无泄漏；本阶段验证模块实例、UI handle与输入生命周期。
+性能收益为源码复杂度与复用证据，无受控时延/网页A/B或稳定加速倍数。机制、取舍、对比和局限见 `Doc/performance/2026/2026-12-16-gameplay-kit.md`。
+
+M4所有必要AC通过，状态PASS；本轮停止，不加载或实施M5。

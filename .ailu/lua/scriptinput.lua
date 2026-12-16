@@ -56,6 +56,10 @@ function ScriptInput:load_action_asset(asset_path) end
 ---@return boolean
 function ScriptInput:push_context(context_name) end
 
+---@param context_name string
+---@return boolean
+function ScriptInput:pop_context(context_name) end
+
 ---@param enabled boolean
 ---@return boolean
 function ScriptInput:set_relative_mouse_mode(enabled) end

@@ -1,6 +1,6 @@
 # AiluEngine · Game Creation Toolkit ExecPlan
 
-> 状态：M1 PASS，M2 PASS，M3 PASS · 2026-12-16 · 仓库 BoomBac/AiluEngine · M0 明确跳过，直接从 M1 开始。
+> 状态：M1 PASS，M2 PASS，M3 PASS，M4 PASS（本轮停在 M4） · 2026-12-16 · 仓库 BoomBac/AiluEngine · M0 明确跳过，直接从 M1 开始。
 > 这是跨创作、脚本、资产、玩法、UI、验收、编辑器交互的长期任务。按 milestone 文件执行，不要一次加载全部文档。
 > 建议放入 `Doc/exec-plans/active/AiluEngine_GameCreationToolkit_ExecPlan/`，不要替换既有 AI Native 计划。
 
@@ -121,5 +121,5 @@ External Agent / Python files / CLI       Human Editor
 
 ## Outcomes / Resume Protocol
 
-M1、M2、M3 已完成实现与真实验收；M4 尚未开始，后续 milestone 未实施。状态唯一入口 [progress.md](progress.md)。
+M1、M2、M3、M4 已完成实现与真实验收；本轮停在 M4，后续 milestone 未实施。状态唯一入口 [progress.md](progress.md)。
 每次恢复只读 README、progress 和当前 mX 文件；再读其 Relevant Files 和最近的失败证据。先核对当前 branch/dirty 状态，继续未完成步骤。只有当前 gate PASS 后提交阶段记录并更新 Current Milestone；若源码或证据与旧决策冲突，先记 Surprises & Discoveries，并以最新事实为准。不得跳过必要验收或擅自进入后续阶段。

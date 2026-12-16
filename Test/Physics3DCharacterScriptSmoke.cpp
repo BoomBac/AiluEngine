@@ -36,9 +36,10 @@ namespace
     void Require(const Physics3DResult &result, const char *message) { Check(bool(result), message); }
     String Source(u32 version)
     {
-        return "reload_version = " + std::to_string(version) + R"lua(
+        return "local kVersion = " + std::to_string(version) + R"lua(
 local fixture = {}
 function fixture:on_create()
+    reload_version = kVersion
     self.character = physics3d.character(self.entity)
     saved_character = self.character
     create_count = (create_count or 0) + 1
