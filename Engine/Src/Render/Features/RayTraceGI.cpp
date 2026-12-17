@@ -419,6 +419,12 @@ namespace Ailu
             const auto view = _view_passes.find(view_id);
             return view != _view_passes.end() ? view->second._pass->_frame_counter : 0u;
         }
+
+        bool RayTraceGI::UsesSoftwareRayTracing() const noexcept
+        {
+            return !(_use_hardware_ray_tracing && g_pGfxContext != nullptr &&
+                     g_pGfxContext->IsHardwareRayTracingSupported());
+        }
         PathTracingDenoiserDiagnostics RayTraceGI::DenoiserDiagnostics() const
         {
             std::lock_guard lock(_denoiser_diagnostics_mutex);

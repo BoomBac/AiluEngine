@@ -27,6 +27,7 @@
 #include "Render/Features/RTXDI.h"
 #include "Render/Features/VolumetricFog.h"
 #include "Render/Features/DDGI.h"
+#include "Scene/Components/GIComponents.h"
 #include "Render/Features/Surfel/SurfelGI.h"
 #include "Render/2D/SpriteRenderFeature.h"
 #include "Render/Vfx/VfxRenderFeature.h"
@@ -139,9 +140,9 @@ namespace Ailu::Render
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, TemporalAA));
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, SSAO));
         _raytrace_gi = register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, RayTraceGI));
-        register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, RTXDI), false);
+        _rtxdi = register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, RTXDI), false);
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, VolumetricFog));
-        register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, DDGIFeature));
+        _ddgi = register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, DDGIFeature));
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, SurfelGIFeature));
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, SpriteRenderFeature));
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, VfxRenderFeature));
@@ -591,6 +592,24 @@ namespace Ailu::Render
     {
     }
 
+    bool Renderer::RequiresSoftwareRayTracing(const Scene &s) const
+    {
+        const bool path_tracing_enabled = _is_use_raytracing.load() && _raytrace_gi != nullptr &&
+                                          _raytrace_gi->IsActive() && IsFeatureRequested(*_raytrace_gi);
+        if (path_tracing_enabled &&
+            (_raytrace_gi->UsesSoftwareRayTracing() ||
+             (_rtxdi != nullptr && _rtxdi->IsActive() && IsFeatureRequested(*_rtxdi))))
+        {
+            return true;
+        }
+        if (_ddgi != nullptr && _ddgi->IsActive() && IsFeatureRequested(*_ddgi) &&
+            !_ddgi->UsesInlineRayTracing() && !s.GetRegister().View<ECS::DDGIVolumeComponent>().empty())
+        {
+            return true;
+        }
+        return false;
+    }
+
     SceneRenderPreparation &Renderer::PrepareSceneRenderData(const Scene &s)
     {
         PROFILE_BLOCK_CPU("RenderPrepare.Scene")
@@ -610,6 +629,8 @@ namespace Ailu::Render
             _environment_system.Update(s);
         if (should_prepare)
         {
+            if (RequiresSoftwareRayTracing(s))
+                const_cast<Scene &>(s).EnsureSoftwareRayTracingData();
             entry._preparation->Prepare(s, *_cur_fs, _environment_system.Runtime(), entry._last_used_frame);
             _terrain_renderer->PrepareResources(entry._preparation->Data(), frame_index);
         }

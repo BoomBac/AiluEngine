@@ -14,6 +14,17 @@ must remain in RenderGraph so resource lifetime and transitions cover the actual
 The cubemap generation pass owns a validated builtin cube mesh Ref throughout recording/execution; callbacks do not
 depend on locking a mutable global weak mesh snapshot at draw time.
 
+### Mesh stream ingestion
+
+Mesh::CreateFromStreams borrows four tightly packed little-endian float32 attribute streams and per-submesh uint32 index byte ranges
+only for the call. It copies directly into Mesh-owned arrays under explicit vector component-layout assertions; input alignment is not assumed.
+Index range protection is fused into per-submesh bounds observation before BVH or GPU access. Existing derived-data/index-reorder behavior is retained.
+Vertex/IndexBuffer CPU backing remains independently owned for asynchronous uploads and geometry snapshots; neither buffer borrows packet storage.
+Blender Live Link keeps its existing wire layout. Full numeric scans are opt-in through AILU_BLENDER_LIVE_LINK_VALIDATE_MESH_DATA=1 at Plugin load,
+default off; structural/count checks and the required index access protection remain enabled. This is separate from GPU-ready or visual acceptance.
+Live Link snapshot ingestion requests raster-ready Mesh buffers without eager software BVH generation, including prototypes.
+Software-tracing consumers use Scene::EnsureSoftwareRayTracingData; delayed index reordering is synchronized into existing IndexBuffers on the owner thread.
+
 ### Standalone window presentation
 
 `RenderPipeline::SetWindowPresentation(true)` opts into presenting the primary camera output to the main Application
@@ -72,6 +83,17 @@ the old session before creating a new filter. Color-only remains the default pen
 - `Engine/Inc/Render/GraphicsContext.h`
 
 ### Postprocess exposure
+
+`PostprocessSettings::_color_grading` stores optional analytic Color Grading in the existing Volume/document hierarchy.
+`ToneMappingPass` captures these settings by value and applies the grade after its sole display-exposure/pre-exposure
+conversion, before None/ACES/AgX/Standard and the existing Output Gamma. Metering remains upstream of Bloom and grading.
+The grade uses scene-linear Rec.709 RGB: Bradford LMS white adaptation, linear filter, log-luminance contrast around 0.18,
+saturation and HDR luminance-weighted RGB Lift/Gamma/Gain. Grading Gamma is a midtone brightness multiplier, separate
+from the existing post-tonemap output Gamma. Disabled and fully neutral grades bypass all grading math. No additional
+pass, texture, history or render dependency is introduced. Settings are reflected and exposed through the Volume's
+native Inspector and Automation paths `_settings._color_grading.*`; missing fields retain neutral defaults.
+Implementation details and unverified visual/performance limits are recorded in
+`Doc/performance/2026/2026-12-16-color-grading.md`.
 
 `PostprocessStack` selects the upscaled, TAA, or scene HDR color and records histogram metering before Bloom.
 `AutoExposurePass` builds a 64-bin log2-luminance histogram from sparse samples, clips configured percentiles,
@@ -609,6 +631,32 @@ Is it GPU resource?
 Feature 自己拥有历史资源；不要增加隐式的全局 CurrentCamera/CurrentScene 上下文。
 
 ## Directional shadow near-plane coverage
+
+Directional surface shadow filtering in `shadow.hlsli` statically selects PCSS with `AILU_DIRECTIONAL_SHADOW_PCSS=1` (default),
+or the existing fixed-radius 16-tap PCF with `=0`. PCSS defaults to a 32-tap blocker disk (including an explicit center tap)
+and a 32-tap comparison-filter disk. `AILU_DIRECTIONAL_PCSS_BLOCKER_SAMPLES` and `AILU_DIRECTIONAL_PCSS_FILTER_SAMPLES`
+allow static overrides (at least two blocker taps and one filter tap). A 32+64 override is a higher-quality option;
+the former 64+128 configuration is retained only as a reference budget. No runtime quality branch or new resource is needed.
+Separate interleaved-gradient-noise rotations decorrelate their distributions
+per raster pixel. Pixel coordinates are reconstructed with the current view VP and `_ScreenParams.zw` (width/height;
+`.xy` contains reciprocals). Seeds do not use frame index; TAA can further reduce spatial sampling grain.
+The casting light's existing `_LightParam0` supplies
+`LightData::_angular_radius` in degrees (an angular radius, not diameter); PCSS uses `tan(radians(clamp(angle, 0, 5)))`.
+The former fixed `AILU_DIRECTIONAL_PCSS_TAN_HALF_ANGLE` macro is no longer used.
+The orthographic matrix's depth-row length converts device-depth differences to world distance; the cascade sphere radius
+converts world penumbra size to UV. This applies to camera cascades and the shared single-orthographic probe path without
+new CPU constants, resources or runtime keywords. Volumetric lighting retains `ApplyCascadeShadowHard`.
+PCSS evaluates world-position derivatives before divergent cascade selection and derives the receiver-plane depth gradient
+for the selected orthographic map. Blocker depths are compared at snapped texel centers against that plane; separation is
+measured relative to the plane rather than the center pixel. Filter comparisons correct each tap's depth and conservatively
+bias for the hardware 2x2 footprint. The existing PCF radius is the minimum reconstruction footprint for sub-texel penumbrae
+in distant cascades. Nearly singular receiver-plane gradients fall back to zero; geometry discontinuities and extreme grazing
+angles remain limitations of derivative-based correction. PCSS converts depths with `DeviceDepthToLogic` and compensates
+the static LESS comparison sampler under reversed Z.
+Samples outside the selected map are treated as lit; no neighboring cascade is sampled to extend its coverage.
+Highcourt's scoped image comparisons and small-displacement limitations are recorded in
+`Doc/performance/2026/2026-12-16-directional-pcss-sampling.md`; subsequent budget selection is documented in
+`Doc/performance/2026/2026-12-16-directional-pcss-budget.md`. They do not establish full-scene temporal acceptance.
 
 `DrawShadowView` sets `_ZBufferParams.z = 1` in the shadow-only camera buffer for directional views, including
 camera cascades and probe orthographic shadows. Other shadow views leave it zero; point shadows retain their

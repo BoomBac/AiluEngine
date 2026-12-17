@@ -81,7 +81,7 @@ namespace Ailu
                                  }
                              });
 
-            AddFloatInputRow(context._content, "Gamma", std::format("{:.3f}", settings->_tone_mapping._gamma),
+            AddFloatInputRow(context._content, "Output Gamma", std::format("{:.3f}", settings->_tone_mapping._gamma),
                              [editor_context](f32 value)
                              {
                                  if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
@@ -100,6 +100,103 @@ namespace Ailu
                     volume->_settings._tone_mapping._mode = static_cast<Render::EToneMappingMode>(index);
                     editor_context.MarkSceneDirty();
                 }
+            };
+
+            auto *grading_panel = context._content->AddChild<UI::CollapsibleView>("Color Grading");
+            grading_panel->GetSlotAs<UI::LinearSlot>()
+                .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
+            grading_panel->SetCollapsed(true);
+            auto *grading_content = grading_panel->GetContent()->AddChild<UI::VerticalBox>();
+            grading_content->SetPadding(UI::Padding(2.0f, 2.0f, 2.0f, 2.0f));
+            const auto &grading = settings->_color_grading;
+            AddCheckBoxRow(grading_content, "Enabled", grading._enabled)->_on_click += [editor_context](bool value)
+            {
+                if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
+                {
+                    volume->_settings._color_grading._enabled = value;
+                    editor_context.MarkSceneDirty();
+                }
+            };
+            const auto add_grading_slider = [grading_content, editor_context](const String &label, f32 value,
+                f32 Render::ColorGradingSettings::*member, f32 minimum, f32 maximum, const String &tooltip)
+            {
+                auto *slider = AddFloatSliderRow(grading_content, label, minimum, maximum, value,
+                    [editor_context, member, minimum, maximum](f32 new_value)
+                {
+                    if (!std::isfinite(new_value))
+                        return;
+                    if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
+                    {
+                        volume->_settings._color_grading.*member = std::clamp(new_value, minimum, maximum);
+                        editor_context.MarkSceneDirty();
+                    }
+                });
+                slider->SetTooltip(tooltip);
+            };
+            add_grading_slider("Temperature", grading._temperature, &Render::ColorGradingSettings::_temperature, -100.0f, 100.0f,
+                "Relative adjustment. Positive values warm the image.");
+            add_grading_slider("Tint", grading._tint, &Render::ColorGradingSettings::_tint, -100.0f, 100.0f,
+                "Positive values shift toward magenta. Negative values shift toward green.");
+            add_grading_slider("Saturation", grading._saturation, &Render::ColorGradingSettings::_saturation, 0.0f, 2.0f, {});
+            add_grading_slider("Contrast", grading._contrast, &Render::ColorGradingSettings::_contrast, 0.0f, 2.0f, {});
+
+            auto *filter_button = AddButtonRow(grading_content, "Color Filter", FormatColorButtonText(
+                Vector4f(grading._color_filter.x, grading._color_filter.y, grading._color_filter.z, 1.0f)));
+            filter_button->SetTooltip("Linear RGB multipliers applied to the image.");
+            const Weak<UI::Button> weak_filter_button = std::static_pointer_cast<UI::Button>(filter_button->SharedFromThis());
+            filter_button->OnMouseClick() += [editor_context, weak_filter_button](UI::UIEvent &event)
+            {
+                auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>();
+                if (volume == nullptr)
+                    return;
+                const auto &filter = volume->_settings._color_grading._color_filter;
+                ShowEditorColorPicker(event._current_target, Color(filter.x, filter.y, filter.z, 1.0f), "ColorGradingFilter",
+                    [editor_context, weak_filter_button](Color value)
+                {
+                    auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>();
+                    if (volume == nullptr || !std::isfinite(value.x) || !std::isfinite(value.y) || !std::isfinite(value.z))
+                        return;
+                    auto &filter = volume->_settings._color_grading._color_filter;
+                    filter = {std::clamp(value.x, 0.0f, 4.0f), std::clamp(value.y, 0.0f, 4.0f), std::clamp(value.z, 0.0f, 4.0f)};
+                    if (const auto button = weak_filter_button.lock())
+                        button->SetText(FormatColorButtonText(Vector4f(filter.x, filter.y, filter.z, 1.0f)));
+                    editor_context.MarkSceneDirty();
+                });
+                event._is_handled = true;
+            };
+
+            const auto add_grading_vector = [grading_content, editor_context](const String &label, const Vector3f &value,
+                Vector3f Render::ColorGradingSettings::*member, f32 minimum, f32 maximum, const String &tooltip)
+            {
+                const auto inputs = AddVec3InputRow(grading_content, label, std::format("{:.2f}", value.x), std::format("{:.2f}", value.y),
+                    std::format("{:.2f}", value.z), [editor_context, member, minimum, maximum](int axis, f32 new_value)
+                {
+                    if (!std::isfinite(new_value))
+                        return;
+                    if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
+                    {
+                        (volume->_settings._color_grading.*member)[axis] = std::clamp(new_value, minimum, maximum);
+                        editor_context.MarkSceneDirty();
+                    }
+                });
+                for (auto *input : inputs)
+                    input->SetTooltip(tooltip);
+            };
+            add_grading_vector("Lift RGB", grading._lift, &Render::ColorGradingSettings::_lift, -1.0f, 1.0f,
+                "Shadow offsets scaled by middle gray.");
+            add_grading_vector("Grading Gamma RGB", grading._gamma, &Render::ColorGradingSettings::_gamma, 0.2f, 3.0f,
+                "Midtone brightness per channel. Values above 1 brighten midtones.");
+            add_grading_vector("Gain RGB", grading._gain, &Render::ColorGradingSettings::_gain, 0.0f, 4.0f,
+                "Highlight multipliers per channel.");
+            AddButtonRow(grading_content, "Color Grading", "Reset")->OnMouseClick() += [editor_context](UI::UIEvent &event)
+            {
+                if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
+                {
+                    volume->_settings._color_grading = Render::ColorGradingSettings{};
+                    editor_context.MarkSceneDirty();
+                    editor_context.RequestRebuild();
+                }
+                event._is_handled = true;
             };
 
             auto *auto_exposure_panel = context._content->AddChild<UI::CollapsibleView>("Auto Exposure");

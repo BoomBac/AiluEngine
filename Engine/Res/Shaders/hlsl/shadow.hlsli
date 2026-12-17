@@ -160,9 +160,144 @@ static const float2 poissonDisk[64] =
 
 #define _SOFT_SAMPLE_COUNT 16
 
+// Static shader selection: 0 keeps the fixed-radius PCF path, 1 enables directional PCSS.
+#ifndef AILU_DIRECTIONAL_SHADOW_PCSS
+#define AILU_DIRECTIONAL_SHADOW_PCSS 1
+#endif
 
-float ApplyCascadeShadow(float nl, float3 cam_pos, float3 world_pos, float shadow_distance, float constant_bias, float slope_bias)
+#if AILU_DIRECTIONAL_SHADOW_PCSS
+#ifndef AILU_DIRECTIONAL_PCSS_BLOCKER_SAMPLES
+#define AILU_DIRECTIONAL_PCSS_BLOCKER_SAMPLES 32
+#endif
+#ifndef AILU_DIRECTIONAL_PCSS_FILTER_SAMPLES
+#define AILU_DIRECTIONAL_PCSS_FILTER_SAMPLES 32
+#endif
+#if AILU_DIRECTIONAL_PCSS_BLOCKER_SAMPLES < 2 || AILU_DIRECTIONAL_PCSS_FILTER_SAMPLES < 1
+#error Directional PCSS requires at least two blocker samples and one filter sample.
+#endif
+static const int kPcssBlockerSampleCount = AILU_DIRECTIONAL_PCSS_BLOCKER_SAMPLES;
+static const int kPcssFilterSampleCount = AILU_DIRECTIONAL_PCSS_FILTER_SAMPLES;
+
+float2 CascadePcssDisk(int sample_index, int sample_count, float2 rotation)
 {
+    // The unrolled base disk folds to constants; only the final rotation depends on the pixel.
+    float radius = sqrt((float(sample_index) + 0.5f) / float(sample_count));
+    float sine, cosine;
+    sincos(float(sample_index) * 2.39996323f, sine, cosine);
+    float2 disk = float2(cosine, sine) * radius;
+    return float2(dot(disk, float2(rotation.x, -rotation.y)), dot(disk, rotation.yx));
+}
+
+float2 CascadePcssRotation(float2 pixel_position, float2 stream_offset)
+{
+    // Interleaved gradient noise decorrelates neighboring kernels without frame-varying noise or temporal-AA dependence.
+    float noise = frac(52.9829189f * frac(dot(pixel_position + stream_offset, float2(0.06711056f, 0.00583715f))));
+    float sine, cosine;
+    sincos(noise * 6.283185307f, sine, cosine);
+    return float2(cosine, sine);
+}
+
+float2 CascadeReceiverDepthGradient(int cascade_index, float3 world_dx, float3 world_dy)
+{
+    float3 shadow_dx = mul(_DirectionalShadowMatrix[cascade_index], float4(world_dx, 0.0f)).xyz;
+    float3 shadow_dy = mul(_DirectionalShadowMatrix[cascade_index], float4(world_dy, 0.0f)).xyz;
+    float2 uv_dx = shadow_dx.xy * float2(0.5f, -0.5f);
+    float2 uv_dy = shadow_dy.xy * float2(0.5f, -0.5f);
+    float determinant = uv_dx.x * uv_dy.y - uv_dx.y * uv_dy.x;
+    if (abs(determinant) < 1e-4f * max(length(uv_dx) * length(uv_dy), 1e-20f))
+    {
+        return 0.0f;
+    }
+    return float2(uv_dy.y * shadow_dx.z - uv_dx.y * shadow_dy.z, uv_dx.x * shadow_dy.z - uv_dy.x * shadow_dx.z) / determinant;
+}
+
+float SampleCascadePcss(float2 shadow_uv, float receiver_depth, int cascade_index, float angular_radius_degrees, float2 depth_gradient,
+                        float2 pixel_position)
+{
+    // Orthographic device depth is affine: row 2 has length 1 / (far - near), even under reversed Z.
+    float depth_range = rcp(max(length(_DirectionalShadowMatrix[cascade_index][2].xyz), 1e-6f));
+    float world_to_uv = 0.5f * rsqrt(max(_DirectionalShadowSplit[cascade_index].w, 1e-6f));
+    float receiver_distance = DeviceDepthToLogic(receiver_depth) * depth_range;
+    // LightData::_angular_radius / _LightParam0 is an angular RADIUS in degrees, not a full cone angle.
+    float angular_radius = tan(radians(clamp(angular_radius_degrees, 0.0f, 5.0f)));
+    float2 texel_size = _DirectionalShadowMapParams.xy;
+    float2 search_radius = max(texel_size, receiver_distance * angular_radius * world_to_uv);
+    float2 blocker_rotation = CascadePcssRotation(pixel_position, float2(0.0f, 0.0f));
+    float2 filter_rotation = CascadePcssRotation(pixel_position, float2(73.0f, 191.0f));
+    float blocker_separation_sum = 0.0f;
+    float blocker_count = 0.0f;
+    [unroll]
+    for (int sample_index = 0; sample_index < kPcssBlockerSampleCount; ++sample_index)
+    {
+        // Keep one explicit center tap for blockers thinner than the search disk's inner stratum.
+        float2 disk = sample_index == 0 ? 0.0f : CascadePcssDisk(sample_index - 1, kPcssBlockerSampleCount - 1, blocker_rotation);
+        float2 sample_uv = shadow_uv + disk * search_radius;
+        if (any(sample_uv < 0.0f) || any(sample_uv >= 1.0f))
+        {
+            continue;
+        }
+        // Compare at the actual point-sampled texel center, not at the unsnapped requested UV.
+        sample_uv = (floor(sample_uv / texel_size) + 0.5f) * texel_size;
+        float sample_depth = _MainLightShadowMap.SampleLevel(g_PointClampSampler, float3(sample_uv, cascade_index), 0).r;
+        if (DeviceDepthToLogic(sample_depth) >= 1.0f)
+        {
+            continue;
+        }
+        float plane_depth = receiver_depth + dot(depth_gradient, sample_uv - shadow_uv);
+        float separation = DeviceDepthToLogic(plane_depth) - DeviceDepthToLogic(sample_depth);
+        if (separation > 1e-6f)
+        {
+            blocker_separation_sum += separation;
+            blocker_count += 1.0f;
+        }
+    }
+    // Parallel light rays: penumbra radius = blocker/receiver world separation * tan(angular radius).
+    // Keep the reconstruction filter even when a sparse blocker search misses a sub-texel silhouette.
+    float separation = blocker_separation_sum / max(blocker_count, 1.0f) * depth_range;
+    // Preserve the existing PCF reconstruction footprint when the physical penumbra is sub-texel in a distant cascade.
+    float2 filter_radius = max(texel_size * _DirectionalShadowMapParams.z, separation * angular_radius * world_to_uv);
+    // Account for the 2x2 footprint inside a hardware comparison sample as well as its center offset.
+    float footprint_bias = dot(abs(depth_gradient), texel_size) * 0.5f + 1e-6f;
+    float visibility = 0.0f;
+    [unroll]
+    for (int filter_index = 0; filter_index < kPcssFilterSampleCount; ++filter_index)
+    {
+        float2 sample_uv = shadow_uv + CascadePcssDisk(filter_index, kPcssFilterSampleCount, filter_rotation) * filter_radius;
+        // Treat unavailable coverage as lit, independently of the fixed sampler's black border.
+        if (any(sample_uv < 0.0f) || any(sample_uv > 1.0f))
+        {
+            visibility += 1.0f;
+            continue;
+        }
+        sample_uv = clamp(sample_uv, texel_size * 0.5f, 1.0f - texel_size * 0.5f);
+        float comparison_depth = receiver_depth + dot(depth_gradient, sample_uv - shadow_uv);
+#if defined(_REVERSED_Z)
+        comparison_depth += footprint_bias;
+#else
+        comparison_depth -= footprint_bias;
+#endif
+        float comparison = _MainLightShadowMap.SampleCmpLevelZero(g_ShadowSampler, float3(sample_uv, cascade_index), comparison_depth).r;
+        // The existing static comparison sampler uses LESS for both depth conventions.
+#if defined(_REVERSED_Z)
+        comparison = 1.0f - comparison;
+#endif
+        visibility += comparison;
+    }
+    return visibility / float(kPcssFilterSampleCount);
+}
+#endif
+
+float ApplyCascadeShadow(float nl, float3 cam_pos, float3 world_pos, float shadow_distance, float constant_bias, float slope_bias,
+                         float angular_radius_degrees)
+{
+#if AILU_DIRECTIONAL_SHADOW_PCSS
+    // Derivatives must be evaluated before the per-pixel cascade selection diverges.
+    float3 world_dx = ddx(world_pos);
+    float3 world_dy = ddy(world_pos);
+    float4 clip_position = mul(_MatrixVP, float4(world_pos, 1.0f));
+    // _ScreenParams = (inverse width, inverse height, width, height).
+    float2 pixel_position = floor((clip_position.xy / clip_position.w * float2(0.5f, -0.5f) + 0.5f) * _ScreenParams.zw);
+#endif
 	float dis = distance(cam_pos.xyz,world_pos);
 	float z_bias = GetShadowDepthBias(nl, constant_bias, slope_bias);
 	float atten = saturate((_DirectionalShadowParams.y * (1.0 - dis * _DirectionalShadowParams.z)));
@@ -184,6 +319,11 @@ float ApplyCascadeShadow(float nl, float3 cam_pos, float3 world_pos, float shado
 			float2 shadow_uv;
 			shadow_uv.x = shadow_coord.x * 0.5f + 0.5f;
 			shadow_uv.y = shadow_coord.y * -0.5f + 0.5f;
+#if AILU_DIRECTIONAL_SHADOW_PCSS
+            float2 depth_gradient = CascadeReceiverDepthGradient(cascade_index, world_dx, world_dy);
+            float visibility = SampleCascadePcss(shadow_uv, depth, cascade_index, angular_radius_degrees, depth_gradient, pixel_position);
+            return lerp(1.0f, visibility, atten);
+#else
 			float shadow_factor = 0.0;
 			for (int i = 0; i < _SOFT_SAMPLE_COUNT; i++)
 			{
@@ -194,6 +334,7 @@ float ApplyCascadeShadow(float nl, float3 cam_pos, float3 world_pos, float shado
 			shadow_factor /= _SOFT_SAMPLE_COUNT;
 			shadow_factor =  (1.0 - shadow_factor);
 			return 1.0 - shadow_factor * atten;
+#endif
 		}
 	}
 	return 1.0;

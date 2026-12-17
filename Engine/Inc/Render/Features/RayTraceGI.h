@@ -38,6 +38,7 @@ namespace Ailu
             u64 GetViewDispatchCount(u64 view_id) const;
             // Owner-thread diagnostic: RNG frame index bound for the view's current path dispatch.
             u32 GetViewSampleIndex(u64 view_id) const;
+            bool UsesSoftwareRayTracing() const noexcept;
             EDenoiserStatus DenoiserStatus() const;
             String DenoiserReason() const;
             PathTracingDenoiserDiagnostics DenoiserDiagnostics() const;

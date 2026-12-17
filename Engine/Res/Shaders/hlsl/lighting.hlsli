@@ -182,7 +182,7 @@ float3 CalculateLightPBR(SurfaceData surface, float3 world_pos, float2 screen_uv
 		if(_DirectionalLights[i]._shadowmap_index != -1)
 		{
 			shadow_factor = ApplyCascadeShadow(shading_data.nl, _CameraPos.xyz, world_pos, _DirectionalLights[i]._ShadowDistance,
-			                                   _DirectionalLights[i]._constant_bias, _DirectionalLights[i]._slope_bias);
+			                                   _DirectionalLights[i]._constant_bias, _DirectionalLights[i]._slope_bias, _DirectionalLights[i]._LightParam0);
 		}
 		light_data.shadow_atten = shadow_factor;
 		float3 f = CookTorranceBRDF(surface, shading_data, diffuse_scale, dielectric_specular);

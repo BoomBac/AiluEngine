@@ -227,8 +227,17 @@ namespace Ailu::Editor
             FIELD("Bloom Intensity", _settings._bloom._intensity);
             FIELD("Bloom Radius", _settings._bloom._radius);
             FIELD("Exposure", _settings._tone_mapping._exposure);
-            FIELD("Gamma", _settings._tone_mapping._gamma);
+            FIELD("Output Gamma", _settings._tone_mapping._gamma);
             ENUM_FIELD("Tone Mapping", _settings._tone_mapping._mode, "None", "ACES", "AgX", "Standard");
+            FIELD("Color Grading Enabled", _settings._color_grading._enabled);
+            RANGE("Temperature", _settings._color_grading._temperature, -100, 100);
+            RANGE("Tint", _settings._color_grading._tint, -100, 100);
+            AXES_RANGE("Color Filter", _settings._color_grading._color_filter, 3, 0, 4);
+            RANGE("Saturation", _settings._color_grading._saturation, 0, 2);
+            RANGE("Contrast", _settings._color_grading._contrast, 0, 2);
+            AXES_RANGE("Lift", _settings._color_grading._lift, 3, -1, 1);
+            AXES_RANGE("Grading Gamma", _settings._color_grading._gamma, 3, 0.2f, 3);
+            AXES_RANGE("Gain", _settings._color_grading._gain, 3, 0, 4);
             FIELD("Depth of Field Enabled", _settings._depth_of_field._enabled);
             RANGE("Maximum CoC Diameter (px)", _settings._depth_of_field._maximum_coc_diameter_px, 0, 64);
             RANGE("Aperture Blade Count", _settings._depth_of_field._aperture_blade_count, 3, 9);

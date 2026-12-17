@@ -71,6 +71,8 @@ namespace Ailu
         class RenderGraphTextureDebugger;
         class SceneRenderPreparation;
         class RayTraceGI;
+        class RTXDI;
+        class DDGIFeature;
         struct CBufferPerCameraData;
         using SceneManagement::Scene;
 
@@ -161,6 +163,7 @@ namespace Ailu
             std::atomic<bool> _is_use_raytracing{false};
         private:
             SceneRenderPreparation &PrepareSceneRenderData(const Scene &s);
+            bool RequiresSoftwareRayTracing(const Scene &s) const;
             ViewRenderData &PrepareViews(const Scene &s, const Camera &cam, const RenderPassContext &rendering_data);
             void PrepareFrameViews(const Scene &s, const Vector<Camera *> &cameras);
             void DispatchViewCulls(const Scene &s, u32 first_view_index, SceneRenderPreparation &preparation);
@@ -225,6 +228,8 @@ namespace Ailu
             Scope<DepthOnlyPass> _depth_only_pass;
             Vector<RenderPass *> _render_passes;
             RayTraceGI *_raytrace_gi = nullptr;
+            RTXDI *_rtxdi = nullptr;
+            DDGIFeature *_ddgi = nullptr;
             TerrainRenderer *_terrain_renderer = nullptr;
 
             ResolvedRenderViewConfig _last_resolved_view_config{};

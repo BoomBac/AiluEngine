@@ -18,7 +18,8 @@ namespace Ailu::Render
         ToneMappingPass();
 
         RDG::RGHandle Record(RDG::RenderGraph &graph, RDG::RGHandle source, const RenderPassContext &rendering_data,
-                             const ToneMappingSettings &settings, RDG::RGHandle exposure_ev, f32 scalar_exposure);
+                             const ToneMappingSettings &settings, const ColorGradingSettings &color_grading,
+                             RDG::RGHandle exposure_ev, f32 scalar_exposure);
 
     private:
         AssetRef<Shader> _shader;

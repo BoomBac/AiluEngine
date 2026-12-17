@@ -65,6 +65,44 @@ namespace Render
         f32 _gamma = 1.0f;
     };
 
+    // Scene-linear Rec.709 grading after exposure, before the display transform. All defaults are identity.
+    ASTRUCT()
+    struct AILU_API ColorGradingSettings
+    {
+        GENERATED_BODY()
+
+        APROPERTY()
+        bool _enabled = false;
+
+        // Relative artistic controls, not Kelvin: positive temperature warms, positive tint adds magenta.
+        APROPERTY(Range(-100.0f, 100.0f))
+        f32 _temperature = 0.0f;
+
+        APROPERTY(Range(-100.0f, 100.0f))
+        f32 _tint = 0.0f;
+
+        // Linear RGB multipliers; no sRGB decoding is applied to these coefficients.
+        APROPERTY(Range(0.0f, 4.0f))
+        Vector3f _color_filter = Vector3f::kOne;
+
+        APROPERTY(Range(0.0f, 2.0f))
+        f32 _saturation = 1.0f;
+
+        APROPERTY(Range(0.0f, 2.0f))
+        f32 _contrast = 1.0f;
+
+        // RGB shadow offsets in units of middle gray (0.18), fading out towards highlights.
+        APROPERTY(Range(-1.0f, 1.0f))
+        Vector3f _lift = Vector3f::kZero;
+
+        // RGB midtone brightness multipliers with a smooth EV-domain mask; independent of ToneMappingSettings::_gamma.
+        APROPERTY(Range(0.2f, 3.0f))
+        Vector3f _gamma = Vector3f::kOne;
+
+        APROPERTY(Range(0.0f, 4.0f))
+        Vector3f _gain = Vector3f::kOne;
+    };
+
     AENUM()
     enum class EExposureMeteringMode : u8
     {
@@ -227,6 +265,9 @@ namespace Render
 
         APROPERTY()
         LensFlareSettings _lens_flare;
+
+        APROPERTY()
+        ColorGradingSettings _color_grading;
     };
 
     AILU_API PostprocessSettings ResolvePostprocessSettings(const SceneManagement::Scene &scene);

@@ -76,7 +76,7 @@ namespace Ailu::Render
         if (settings._bloom._enabled)
             color = _bloom.Record(graph, color, rendering_data, settings._bloom);
         // Exposure is shared by all view transforms, including the uncompressed None mode.
-        color = _tone_mapping.Record(graph, color, rendering_data, settings._tone_mapping, exposure_ev,
+        color = _tone_mapping.Record(graph, color, rendering_data, settings._tone_mapping, settings._color_grading, exposure_ev,
                                      scalar_exposure);
         // 只登记后处理链的最终输出，不改写 _color_target：注册在 PostprocessStack 之前的 Pass 会在
         // 录制阶段读取 _color_target，改写它会让这些 Pass 绑定到后处理资源上。

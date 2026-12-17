@@ -159,6 +159,7 @@ namespace Ailu
         void ClearProbeSelection();
         ECS::Entity GetSelectedProbeEntity() const { return _selected_probe_entity; }
         u32 GetSelectedProbeIndex() const { return _selected_probe_index; }
+        bool UsesInlineRayTracing() const noexcept { return _use_inline_ray_tracing; }
 
     private:
         class LightingBindingsPass final : public RenderPass

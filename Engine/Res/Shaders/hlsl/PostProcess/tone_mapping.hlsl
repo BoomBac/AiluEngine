@@ -17,6 +17,7 @@ Texture2D<float> _AutoExposureEVTex : register(t1);
 #include "../common.hlsli"
 #include "../fullscreen_quad.hlsli"
 #include "../color_space_utils.hlsli"
+#include "color_grading.hlsli"
 
 FullScreenPSInput FullscreenVSMain(FullScreenVSInput i);
 
@@ -25,6 +26,12 @@ PerMaterialCBufferBegin
     int _ToneMappingMode;
     float _Gamma;
     int _UseAutoExposureEV;
+    float4 _GradingWhiteBalance; // xyz: Bradford LMS ratios; w: white-balance active.
+    float4 _GradingControls; // x: saturation, y: contrast, z: enabled.
+    float4 _GradingFilter;
+    float4 _GradingLift;
+    float4 _GradingGamma;
+    float4 _GradingGain;
 PerMaterialCBufferEnd
 
 // Rec.709 Minimal AgX: scene-linear HDR input, display-linear SDR output.
@@ -61,6 +68,11 @@ float4 ToneMappingPS(FullScreenPSInput input) : SV_TARGET
 {
     float exposure = _UseAutoExposureEV != 0 ? exp2(_AutoExposureEVTex.Load(int3(0, 0, 0))) : _Exposure;
     float3 color = _SourceTex.Sample(g_LinearClampSampler, input.uv).rgb * (exposure / GetPreExposure());
+    if (_GradingControls.z != 0.0)
+    {
+        color = ApplyColorGrading(color, _GradingWhiteBalance, _GradingFilter.rgb, _GradingControls.x, _GradingControls.y,
+                                 _GradingLift.rgb, _GradingGamma.rgb, _GradingGain.rgb);
+    }
     if (_ToneMappingMode == 1)
         color = ACESFilm(color);
     else if (_ToneMappingMode == 2)
