@@ -9,6 +9,11 @@
 #include "Render/GraphicsContext.h"
 #include "Framework/Common/JobSystem.h"
 #include "Framework/Common/TimeMgr.h"
+#include <bit>
+#include <cstddef>
+#include <cstring>
+#include <limits>
+#include <type_traits>
 
 namespace Ailu::Render
 {
@@ -21,6 +26,26 @@ namespace Ailu::Render
             destination.reserve(source.size());
             destination.clear();
             for (auto &value : source) destination.emplace_back(std::move(value));
+        }
+
+        // Wire streams contain consecutive IEEE float32 components. These assertions establish the exact
+        // component representation of the engine vectors. Copy into already constructed objects, never
+        // reinterpret the unaligned packet as an array of Vector types. Vector assignment is nontrivial.
+        static_assert(std::endian::native == std::endian::little && sizeof(f32) == 4u && std::numeric_limits<f32>::is_iec559);
+        static_assert(std::is_standard_layout_v<Vector2f> && std::is_standard_layout_v<Vector3f> && std::is_standard_layout_v<Vector4f>);
+        static_assert(sizeof(Vector2f) == 2u * sizeof(f32) && offsetof(Vector2f, x) == 0u && offsetof(Vector2f, y) == sizeof(f32));
+        static_assert(sizeof(Vector3f) == 3u * sizeof(f32) && offsetof(Vector3f, x) == 0u && offsetof(Vector3f, y) == sizeof(f32)
+                      && offsetof(Vector3f, z) == 2u * sizeof(f32));
+        static_assert(sizeof(Vector4f) == 4u * sizeof(f32) && offsetof(Vector4f, x) == 0u && offsetof(Vector4f, y) == sizeof(f32)
+                      && offsetof(Vector4f, z) == 2u * sizeof(f32) && offsetof(Vector4f, w) == 3u * sizeof(f32));
+        static_assert(sizeof(u32) == 4u && std::is_trivially_copyable_v<u32>);
+
+        template<typename T>
+        void CopyFloatStream(OwnedHeapVector<T, EMemoryTag::kResource> &destination, std::span<const u8> source)
+        {
+            destination.resize(source.size() / sizeof(T));
+            if (!source.empty())
+                std::memcpy(static_cast<void *>(destination.data()), source.data(), source.size());
         }
     }
 
@@ -194,7 +219,10 @@ namespace Ailu::Render
 		}
 		mesh->SetBounds(std::span<const AABB>(mesh_bounds.data(), mesh_bounds.size()));
 		if (build_derived_data)
-			mesh->Apply();
+		{
+			mesh->BuildDerivedData();
+			mesh->UploadGpuResources();
+		}
 		else
 		{
 			// Synthetic raster-only meshes intentionally do not build CPU triangle/BVH data.
@@ -203,6 +231,74 @@ namespace Ailu::Render
 		}
 		return mesh;
 	}
+    Ref<Mesh> Mesh::CreateFromStreams(String name, std::span<const u8> positions, std::span<const u8> normals,
+                                      std::span<const u8> tangents, std::span<const u8> uvs,
+                                      std::span<const std::span<const u8>> submesh_indices, const AABB &bounds,
+                                      bool build_derived_data)
+    {
+        CpuDiagnosticScope diagnostic_scope("mesh.create_from_streams");
+        if (positions.empty() || positions.size() % sizeof(Vector3f) != 0u || tangents.size() > std::numeric_limits<u32>::max() || submesh_indices.empty()
+            || submesh_indices.size() > std::numeric_limits<u16>::max())
+            return {};
+        const size_t vertex_count = positions.size() / sizeof(Vector3f);
+        if (vertex_count > std::numeric_limits<u32>::max() || normals.size() / sizeof(Vector3f) != vertex_count
+            || normals.size() % sizeof(Vector3f) != 0u || tangents.size() / sizeof(Vector4f) != vertex_count
+            || tangents.size() % sizeof(Vector4f) != 0u || uvs.size() / sizeof(Vector2f) != vertex_count
+            || uvs.size() % sizeof(Vector2f) != 0u)
+            return {};
+        u64 triangle_count = 0u;
+        for (const auto indices : submesh_indices)
+        {
+            if (indices.size() % (3u * sizeof(u32)) != 0u || indices.size() > std::numeric_limits<u32>::max())
+                return {};
+            triangle_count += indices.size() / (3u * sizeof(u32));
+            if (triangle_count > std::numeric_limits<u32>::max())
+                return {};
+        }
+
+        auto mesh = MakeRef<Mesh>(std::move(name));
+        CopyFloatStream(mesh->_vertices, positions);
+        CopyFloatStream(mesh->_normals, normals);
+        CopyFloatStream(mesh->_tangents, tangents);
+        CopyFloatStream(mesh->_uvs[0], uvs);
+        mesh->_vertex_count = static_cast<u32>(vertex_count);
+        mesh->_submeshes.reserve(submesh_indices.size());
+        Vector<AABB> mesh_bounds;
+        mesh_bounds.reserve(submesh_indices.size() + 1u);
+        mesh_bounds.push_back(bounds);
+        for (const auto source : submesh_indices)
+        {
+            mesh->_submeshes.emplace_back(mesh->ID());
+            auto &indices = mesh->_submeshes.back()._indices;
+            indices.resize(source.size() / sizeof(u32));
+            if (!source.empty())
+                std::memcpy(indices.data(), source.data(), source.size());
+
+            // Index validation is required before dereferencing positions. Fuse it with the existing
+            // per-submesh bounds pass so malformed input cannot reach BVH construction or GPU upload.
+            AABB submesh_bounds = AABB::Infinity();
+            for (const u32 index : indices)
+            {
+                if (index >= vertex_count)
+                    return {};
+                AABB::Encapsulate(submesh_bounds, mesh->_vertices[index]);
+            }
+            mesh_bounds.push_back(indices.empty() ? bounds : submesh_bounds);
+        }
+        mesh->SetBounds(std::span<const AABB>(mesh_bounds.data(), mesh_bounds.size()));
+        if (build_derived_data)
+        {
+            mesh->BuildDerivedData();
+            mesh->UploadGpuResources();
+        }
+        else
+        {
+            mesh->_triangle_count = static_cast<u32>(triangle_count);
+            mesh->UploadGpuResources();
+        }
+        return mesh;
+    }
+
 	Mesh::~Mesh()
 	{
 		Clear();
@@ -294,6 +390,7 @@ namespace Ailu::Render
 		index_data.assign(indices.begin(), indices.end());
 		_submeshes.emplace_back(ID());
 		_submeshes.back()._indices = std::move(index_data);
+		_triangle_count += static_cast<u32>(indices.size() / 3u);
 		_derived_data_ready = false;
 		++_geometry_revision;
 	}
@@ -301,9 +398,17 @@ namespace Ailu::Render
 	{
 		Submesh submesh(ID());
 		MoveRangeToOwned(submesh._indices, indices);
+		_triangle_count += static_cast<u32>(submesh._indices.size() / 3u);
 		_submeshes.emplace_back(std::move(submesh));
 		_derived_data_ready = false;
 		++_geometry_revision;
+	}
+	void Mesh::RecalculateTriangleCount() noexcept
+	{
+		u32 total = 0u;
+		for (const auto &submesh : _submeshes)
+			total += static_cast<u32>(submesh._indices.size() / 3u);
+		_triangle_count = total;
 	}
 	std::span<const u32> Mesh::GetIndices(u16 submesh_index) const noexcept
 	{
@@ -383,37 +488,18 @@ namespace Ailu::Render
 	}
 
 	static void CalculateTriangleBounds(u64 start_triangle_index, u64 end_triangle_index, std::span<const Vector3f> vertices,
-		std::span<const Vector3f> normals, std::span<const Vector2f> uv0, std::span<const u32> indices,
-		Vector<AABB> &triangle_bounds, Vector<TriangleData> &triangle_data)
+		std::span<const u32> indices, Vector<AABB> &triangle_bounds)
 	{
 		for (u64 i = start_triangle_index; i < end_triangle_index; i++)
 		{
-			u32 index0 = indices[i * 3 + 0];
-			u32 index1 = indices[i * 3 + 1];
-			u32 index2 = indices[i * 3 + 2];
-			Vector3f v0 = vertices[index0];
-			Vector3f v1 = vertices[index1];
-			Vector3f v2 = vertices[index2];
+			const u32 index0 = indices[i * 3u + 0u];
+			const u32 index1 = indices[i * 3u + 1u];
+			const u32 index2 = indices[i * 3u + 2u];
 			AABB aabb = AABB::Infinity();
-			AABB::Encapsulate(aabb, v0);
-			AABB::Encapsulate(aabb, v1);
-			AABB::Encapsulate(aabb, v2);
+			AABB::Encapsulate(aabb, vertices[index0]);
+			AABB::Encapsulate(aabb, vertices[index1]);
+			AABB::Encapsulate(aabb, vertices[index2]);
 			triangle_bounds[i] = aabb;
-			triangle_data[i].v0 = v0;
-			triangle_data[i].v1 = v1;
-			triangle_data[i].v2 = v2;
-			if (normals.size())
-			{
-				triangle_data[i].n0 = normals[index0];
-				triangle_data[i].n1 = normals[index1];
-				triangle_data[i].n2 = normals[index2];
-			}
-			if (uv0.size())
-			{
-				triangle_data[i].uv0 = uv0[index0];
-				triangle_data[i].uv1 = uv0[index1];
-				triangle_data[i].uv2 = uv0[index2];
-			}
 		}
 	}
 
@@ -435,8 +521,17 @@ namespace Ailu::Render
 		_triangle_data.reserve(_triangle_count);
 		_triangle_bounds.reserve(_triangle_count);
 		{
-            TIMER_BLOCK(std::format("Mesh::Generate Bounds and BVH({})", _name))
-			u32 global_triangle_offset = 0u;
+			const auto vertices = GetVertices();
+			const auto normals = GetNormals();
+			const auto uv0 = GetUVs(0);
+			const bool has_normals = !normals.empty();
+			const bool has_uv0 = !uv0.empty();
+			if (_submeshes.size() == 1u)
+			{
+				const u32 single_tris = static_cast<u32>(_submeshes[0]._indices.size() / 3u);
+				if (single_tris > 0u)
+					_bvh_nodes.reserve(static_cast<size_t>(single_tris) * 2u + 1u);
+			}
 			for (u16 submesh_index = 0u; submesh_index < static_cast<u16>(_submeshes.size()); ++submesh_index)
 			{
 				auto &submesh = _submeshes[submesh_index];
@@ -445,9 +540,8 @@ namespace Ailu::Render
 					continue;
 
 				Vector<AABB> local_triangle_bounds(triangle_count);
-				Vector<TriangleData> local_triangle_data(triangle_count);
-				CalculateTriangleBounds(0, triangle_count, GetVertices(), GetNormals(), GetUVs(0),
-                    std::span<const u32>(submesh._indices.data(), submesh._indices.size()), local_triangle_bounds, local_triangle_data);
+				CalculateTriangleBounds(0, triangle_count, vertices,
+                    std::span<const u32>(submesh._indices.data(), submesh._indices.size()), local_triangle_bounds);
 
 				BVHBuilder builder(local_triangle_bounds);
 				auto result = builder.Build();
@@ -456,20 +550,42 @@ namespace Ailu::Render
 				for (u32 new_idx = 0u; new_idx < result._reordered_indices.size(); ++new_idx)
 				{
 					const u32 old_idx = result._reordered_indices[new_idx];
-					_triangle_data.push_back(local_triangle_data[old_idx]);
 					_triangle_bounds.push_back(local_triangle_bounds[old_idx]);
 
 					const u32 old_base = old_idx * 3u;
 					const u32 new_base = new_idx * 3u;
-					reordered_indices[new_base + 0u] = submesh._indices[old_base + 0u];
-					reordered_indices[new_base + 1u] = submesh._indices[old_base + 1u];
-					reordered_indices[new_base + 2u] = submesh._indices[old_base + 2u];
+					const u32 index0 = submesh._indices[old_base + 0u];
+					const u32 index1 = submesh._indices[old_base + 1u];
+					const u32 index2 = submesh._indices[old_base + 2u];
+					reordered_indices[new_base + 0u] = index0;
+					reordered_indices[new_base + 1u] = index1;
+					reordered_indices[new_base + 2u] = index2;
+
+					TriangleData tri{};
+					tri.v0 = vertices[index0];
+					tri.v1 = vertices[index1];
+					tri.v2 = vertices[index2];
+					if (has_normals)
+					{
+						tri.n0 = normals[index0];
+						tri.n1 = normals[index1];
+						tri.n2 = normals[index2];
+					}
+					if (has_uv0)
+					{
+						tri.uv0 = uv0[index0];
+						tri.uv1 = uv0[index1];
+						tri.uv2 = uv0[index2];
+					}
+					_triangle_data.push_back(tri);
 				}
 				MoveRangeToOwned(submesh._indices, reordered_indices);
 
 				_submesh_bvh_node_ranges[submesh_index] = Vector2UInt{ static_cast<u32>(_bvh_nodes.size()), static_cast<u32>(result._nodes.size()) };
-				_bvh_nodes.insert(_bvh_nodes.end(), result._nodes.begin(), result._nodes.end());
-				global_triangle_offset += triangle_count;
+				if (_submeshes.size() == 1u)
+					MoveRangeToOwned(_bvh_nodes, result._nodes);
+				else
+					_bvh_nodes.insert(_bvh_nodes.end(), result._nodes.begin(), result._nodes.end());
 			}
 		}
 		_derived_data_ready = true;
@@ -512,7 +628,7 @@ namespace Ailu::Render
 			++_geometry_revision;
 		}
 	}
-	void Mesh::BuildDerivedData()
+	void Mesh::BuildDerivedDataCpu()
 	{
 	    CpuDiagnosticScope diagnostic_scope("mesh.build_derived_data");
 	    PROFILE_BLOCK_CPU("mesh.build_derived_data");
@@ -523,10 +639,27 @@ namespace Ailu::Render
 		CpuDiagnosticCollector::Count("mesh.derived_vertices", _vertices.size());
 	}
 
+	void Mesh::SyncIndexBuffersFromSubmeshes()
+	{
+		for (size_t i = 0u; i < _submeshes.size() && i < _index_buffers.size(); ++i)
+		{
+			if (_index_buffers[i] != nullptr && !_submeshes[i]._indices.empty())
+			{
+				_index_buffers[i]->SetData(reinterpret_cast<const u8 *>(_submeshes[i]._indices.data()),
+				                           static_cast<u32>(_submeshes[i]._indices.size() * sizeof(u32)));
+			}
+		}
+	}
+
+	void Mesh::BuildDerivedData()
+	{
+		BuildDerivedDataCpu();
+		SyncIndexBuffersFromSubmeshes();
+	}
+
 	void Mesh::Apply()
 	{
-		if (!_derived_data_ready)
-			BuildDerivedData();
+		RecalculateTriangleCount();
 		UploadGpuResources();
 	}
 
@@ -707,10 +840,14 @@ namespace Ailu::Render
 				TransformCoord(global_pose_palette[joint._self], Vector3f::kZero));
 	}
 
+	void SkeletonMesh::BuildDerivedData()
+	{
+		// Skinned meshes are not included in Scene software BLAS; skip CPU BVH construction.
+		RecalculateTriangleCount();
+	}
+
 	void SkeletonMesh::Apply()
 	{
-		if (!_derived_data_ready)
-			BuildDerivedData();
 		u8 count = 0;
 		Vector<VertexBufferLayoutDesc> desc_list;
 		u8 vert_index = 0u, normal_index = 0u, uv_index = 0u, tangent_index = 0u, prev_vert_index = 0u;
@@ -788,28 +925,6 @@ namespace Ailu::Render
 			}
 		}
 		_triangle_count /= 3u;
-		if (_vertices.size() && !_derived_data_ready)
-		{
-			_triangle_data.resize(_triangle_count);
-			u64 tri_index = 0u;
-			for (u64 i = 0u; i < _submeshes.size(); i++)
-			{
-				const auto &indices = GetIndices((u16)i);
-				for (u64 j = 0; j + 2 < indices.size(); j += 3)
-				{
-					_triangle_data[tri_index].v0 = _vertices[indices[j + 0]];
-					_triangle_data[tri_index].v1 = _vertices[indices[j + 1]];
-					_triangle_data[tri_index].v2 = _vertices[indices[j + 2]];
-					_triangle_data[tri_index].n0 = _normals[indices[j + 0]];
-					_triangle_data[tri_index].n1 = _normals[indices[j + 1]];
-					_triangle_data[tri_index].n2 = _normals[indices[j + 2]];
-					_triangle_data[tri_index].uv0 = _uvs[0][indices[j + 0]];
-					_triangle_data[tri_index].uv1 = _uvs[0][indices[j + 1]];
-					_triangle_data[tri_index].uv2 = _uvs[0][indices[j + 2]];
-					++tri_index;
-				}
-			}
-		}
 	}
 #pragma endregion
 	//----------------------------------------------------------------------SkinedMesh---------------------------------------------------------------------------

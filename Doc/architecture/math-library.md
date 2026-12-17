@@ -35,6 +35,11 @@ The unused Archive class and Transform/Camera/Skeleton/Joint text operators are 
 modern JsonArchive/FArchive documents; their current serialized fields and legacy JSON defaults remain unchanged.
 No generated reflection files or asset serialization formats are changed for this separation.
 
+Engine BVHBuilder owns a transient scratch workspace within each synchronous Build call. Its five bin/prefix/suffix arrays
+allocate lazily at the first binning node and are reset/overwritten before reuse by depth-first child construction.
+Parent nodes consume all scratch data before recursion; no workspace persists in the Builder or escapes to another thread.
+SAH/partition, node layout and primitive reorder semantics remain unchanged; a single Builder is not a concurrent-build interface.
+
 ## Validation scope
 
 `AiluMath/tests/MathSmoke.cpp` checks vector operations, translation/inverse, quaternion/matrix consistency,

@@ -219,6 +219,7 @@ namespace Ailu
             u64 SoftwareGeometryRebuildCount() const { return _software_geometry_rebuild_count; }
             u64 TlasSkippedRebuildCount() const { return _tlas_skipped_rebuild_count; }
             u32 GetBLASNodeCount() const { return _blas_node_count; };
+            void EnsureSoftwareRayTracingData();
         private:
             void BeginUpdate();
             void BeginLateUpdate();

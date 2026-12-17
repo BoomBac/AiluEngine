@@ -27,6 +27,7 @@
 #include "Animation/AnimationSystem.h"
 #include "Audio/AudioSystem.h"
 #include "Framework/Common/Application.h"
+#include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Window.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Math/QuaternionMatrix.h"
@@ -2090,6 +2091,56 @@ namespace Ailu::SceneManagement
         _dirty = false;
     }
 
+    void Scene::EnsureSoftwareRayTracingData()
+    {
+        AL_ASSERT(Application::Instance() == nullptr || Application::IsMainThread());
+        std::unordered_set<Render::Mesh *> pending_meshes;
+        Vector<Render::Mesh *> meshes_to_build;
+        u32 entity_idx = 0u;
+        bool has_derived_meshes = false;
+        for (auto &c : _register.View<ECS::StaticMeshComponent>())
+        {
+            const ECS::Entity entity = _register.GetEntity<ECS::StaticMeshComponent>(entity_idx++);
+            if (!IsEntityEnabled(entity) || !_register.IsComponentEnabled<ECS::StaticMeshComponent>(entity))
+                continue;
+            if (c._p_mesh == nullptr || c._p_mesh->GetVertices().empty())
+                continue;
+            if (c._p_mesh->HasDerivedData())
+            {
+                has_derived_meshes = true;
+                continue;
+            }
+            if (pending_meshes.insert(c._p_mesh.get()).second)
+                meshes_to_build.push_back(c._p_mesh.get());
+        }
+        if (!meshes_to_build.empty())
+        {
+            CpuDiagnosticScope diagnostic_scope("scene.ensure_software_rt_bvh");
+            PROFILE_BLOCK_CPU("scene.ensure_software_rt_bvh");
+            if (auto *jobs = JobSystem::TryGet(); jobs != nullptr && meshes_to_build.size() > 1u)
+            {
+                JobGroup build_group;
+                for (Render::Mesh *mesh_ptr : meshes_to_build)
+                    jobs->Dispatch(build_group, [mesh_ptr]() { mesh_ptr->BuildDerivedDataCpu(); });
+                jobs->Wait(build_group);
+            }
+            else
+            {
+                for (Render::Mesh *mesh_ptr : meshes_to_build)
+                    mesh_ptr->BuildDerivedDataCpu();
+            }
+            for (Render::Mesh *mesh_ptr : meshes_to_build)
+                mesh_ptr->SyncIndexBuffersFromSubmeshes();
+            has_derived_meshes = true;
+            _dirty = true;
+            _tlas_dirty = true;
+        }
+        if (_tlas_buffer != nullptr && has_derived_meshes && !_blas_buffer)
+            _dirty = true;
+        UpdateAccelerationStructures();
+        UpdateGpuSceneIfNeeded();
+    }
+
     void Scene::EndUpdate()
     {
         _register.WaitForSystems();
@@ -2285,32 +2336,35 @@ namespace Ailu::SceneManagement
                     _mesh_bvh_node_triangle_offset[key] = ranges._triangle_offsets[submesh_index];
                 }
             }
-            BufferDesc buf_desc;
-            buf_desc._element_num = _triangle_count;
-            buf_desc._element_size = sizeof(TriangleData);
-            buf_desc._is_random_write = false;
-            buf_desc._target = EGPUBufferTarget::kStructured;
-            buf_desc._size = buf_desc._element_size * buf_desc._element_num;
-            _scene_mesh_data = GPUBuffer::Create(buf_desc);
-            _scene_mesh_data->Name(std::format("{}_mesh_data_buffer", Name()));
-
-            _scene_mesh_data->SetData(reinterpret_cast<const u8 *>(triangles.data()), _triangle_count * sizeof(Render::TriangleData));
-            buf_desc._element_num = (u32) mesh_bvh_nodes.size();
-            buf_desc._element_size = sizeof(LBVHNode);
-            buf_desc._size = buf_desc._element_size * buf_desc._element_num;
-            Vector<LBVHNode> gpu_nodes;
-            gpu_nodes.reserve(mesh_bvh_nodes.size());
-            for (u64 i = 0; i < mesh_bvh_nodes.size(); i++)
+            _blas_node_count = static_cast<u32>(mesh_bvh_nodes.size());
+            if (_tlas_buffer != nullptr)
             {
-                const auto &node = mesh_bvh_nodes[i];
-                gpu_nodes.emplace_back(node._aabb._min,(f32)node._child_index_or_first, node._aabb._max, (f32)node._count_or_flag);
+                BufferDesc buf_desc;
+                buf_desc._element_num = _triangle_count;
+                buf_desc._element_size = sizeof(TriangleData);
+                buf_desc._is_random_write = false;
+                buf_desc._target = EGPUBufferTarget::kStructured;
+                buf_desc._size = buf_desc._element_size * buf_desc._element_num;
+                _scene_mesh_data = GPUBuffer::Create(buf_desc);
+                _scene_mesh_data->Name(std::format("{}_mesh_data_buffer", Name()));
+
+                _scene_mesh_data->SetData(reinterpret_cast<const u8 *>(triangles.data()), _triangle_count * sizeof(Render::TriangleData));
+                buf_desc._element_num = static_cast<u32>(mesh_bvh_nodes.size());
+                buf_desc._element_size = sizeof(LBVHNode);
+                buf_desc._size = buf_desc._element_size * buf_desc._element_num;
+                Vector<LBVHNode> gpu_nodes;
+                gpu_nodes.reserve(mesh_bvh_nodes.size());
+                for (u64 i = 0; i < mesh_bvh_nodes.size(); i++)
+                {
+                    const auto &node = mesh_bvh_nodes[i];
+                    gpu_nodes.emplace_back(node._aabb._min,(f32)node._child_index_or_first, node._aabb._max, (f32)node._count_or_flag);
+                }
+                _blas_buffer = GPUBuffer::Create(buf_desc);
+                _blas_buffer->Name(std::format("{}_blas_buffer", Name()));
+                _blas_buffer->SetData(reinterpret_cast<const u8 *>(gpu_nodes.data()), static_cast<u32>(gpu_nodes.size() * sizeof(LBVHNode)));
+                CpuDiagnosticCollector::Count("scene.gpu_scene_triangle_bytes", triangles.size() * sizeof(TriangleData));
+                CpuDiagnosticCollector::Count("scene.gpu_scene_blas_bytes", gpu_nodes.size() * sizeof(LBVHNode));
             }
-            _blas_buffer = GPUBuffer::Create(buf_desc);
-            _blas_buffer->Name(std::format("{}_blas_buffer", Name()));
-            _blas_buffer->SetData(reinterpret_cast<const u8 *>(gpu_nodes.data()), static_cast<u32>(gpu_nodes.size() * sizeof(LBVHNode)));
-            _blas_node_count = (u32)gpu_nodes.size();
-            CpuDiagnosticCollector::Count("scene.gpu_scene_triangle_bytes", triangles.size() * sizeof(TriangleData));
-            CpuDiagnosticCollector::Count("scene.gpu_scene_blas_bytes", gpu_nodes.size() * sizeof(LBVHNode));
         }
         CpuDiagnosticCollector::Count("scene.gpu_scene_unique_meshes", unique_meshes.size());
     }

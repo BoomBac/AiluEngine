@@ -1,4 +1,5 @@
 #include "Render/Mesh.h"
+#include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Interface/ImportSettings.h"
@@ -140,6 +141,104 @@ namespace
             Expect(meshes.empty(), "GLTF-MODE", "unsupported strip/fan is skipped rather than imported as a triangle list");
         }
     }
+    void WriteGlb(const Ailu::Path &path, const Ailu::String &json_text, const Ailu::Vector<Ailu::u8> &bin_payload)
+    {
+        auto pad_size = [](size_t size) -> size_t
+        {
+            return (size + 3u) & ~size_t(3u);
+        };
+        const size_t json_padded_size = pad_size(json_text.size());
+        const size_t bin_padded_size = pad_size(bin_payload.size());
+        const Ailu::u32 total_length = static_cast<Ailu::u32>(12u + 8u + json_padded_size + 8u + bin_padded_size);
+
+        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        auto write_u32 = [&file](Ailu::u32 value)
+        {
+            file.write(reinterpret_cast<const char *>(&value), sizeof(value));
+        };
+
+        // GLB 2.0 header: magic "glTF", version 2, total byte length.
+        write_u32(0x46546C67u);
+        write_u32(2u);
+        write_u32(total_length);
+
+        // JSON chunk ("JSON"), padded with ASCII spaces.
+        write_u32(static_cast<Ailu::u32>(json_padded_size));
+        write_u32(0x4E4F534Au);
+        file.write(json_text.data(), static_cast<std::streamsize>(json_text.size()));
+        for (size_t i = json_text.size(); i < json_padded_size; ++i)
+            file.put(' ');
+
+        // BIN chunk ("BIN\0"), padded with zero bytes.
+        write_u32(static_cast<Ailu::u32>(bin_padded_size));
+        write_u32(0x004E4942u);
+        if (!bin_payload.empty())
+            file.write(reinterpret_cast<const char *>(bin_payload.data()), static_cast<std::streamsize>(bin_payload.size()));
+        for (size_t i = bin_payload.size(); i < bin_padded_size; ++i)
+            file.put('\0');
+    }
+
+    void CheckGlb(const Ailu::Path &root)
+    {
+        using namespace Ailu;
+        const f32 positions[] = {0, 0, 0, 1, 0, 1, 0, 1, 1};
+        const f32 normals[] = {-0.577350269f, -0.577350269f, 0.577350269f,
+                               -0.577350269f, -0.577350269f, 0.577350269f,
+                               -0.577350269f, -0.577350269f, 0.577350269f};
+        const f32 uv0[] = {0, 0, 1, 0, 0, 1};
+        const u16 indices[] = {0, 1, 2};
+
+        Vector<u8> bin(102u, 0u);
+        std::memcpy(bin.data() + 0u, positions, sizeof(positions));
+        std::memcpy(bin.data() + 36u, normals, sizeof(normals));
+        std::memcpy(bin.data() + 72u, uv0, sizeof(uv0));
+        std::memcpy(bin.data() + 96u, indices, sizeof(indices));
+
+        const String json_text =
+                R"({"asset":{"version":"2.0"},"scenes":[{"nodes":[0]}],"nodes":[{"name":"BinaryMesh","mesh":0,"scale":[2,3,4]}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3}]}],"buffers":[{"byteLength":102}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36},{"buffer":0,"byteOffset":72,"byteLength":24},{"buffer":0,"byteOffset":96,"byteLength":6}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"}]})";
+
+        const Path glb_path = root / L"二进制模型😀.glb";
+        WriteGlb(glb_path, json_text, bin);
+
+        const auto glb_uris = GltfParser::CollectExternalDependencyUris(glb_path.wstring());
+        Expect(glb_uris.empty(), "GLB-DEPS", "self-contained GLB reports no external dependency URIs");
+
+        GltfParser parser;
+        parser.Parser(glb_path.wstring(), MeshImportSetting{});
+        List<Ref<Mesh>> meshes;
+        parser.GetMeshes(meshes);
+        Expect(meshes.size() == 1, "GLB-GEOMETRY", "GLB mesh imports without GPU initialization");
+        if (meshes.size() != 1)
+            return;
+
+        const auto &mesh = meshes.front();
+        const auto vertices = mesh->GetVertices();
+        const auto imported_normals = mesh->GetNormals();
+        const auto tangents = mesh->GetTangents();
+        const auto imported_indices = mesh->GetIndices(0);
+        Expect(vertices.size() == 3 && imported_normals.size() == 3 && tangents.size() == 3 && imported_indices.size() == 3,
+               "GLB-GEOMETRY", "GLB positions, normals, tangents and indices survive import");
+        if (vertices.size() != 3 || imported_normals.size() != 3 || tangents.size() != 3 || imported_indices.size() != 3)
+            return;
+
+        const Vector3f expected_normal = Normalize(Vector3f{-0.5f, -1.0f / 3.0f, -0.25f});
+        const Vector3f expected_tangent = Normalize(Vector3f{2.0f, 0.0f, -4.0f});
+        const Vector3f geometric_normal = Normalize(CrossProduct(
+                vertices[imported_indices[1]] - vertices[imported_indices[0]],
+                vertices[imported_indices[2]] - vertices[imported_indices[0]]));
+        Expect(DotProduct(geometric_normal, expected_normal) > 0.999f, "GLB-WINDING",
+               "GLB triangle faces the transformed source normal");
+        for (size_t index = 0; index < 3; ++index)
+        {
+            Expect(DotProduct(imported_normals[index], expected_normal) > 0.999f, "GLB-NORMAL",
+                   "GLB normals match transformed source normals");
+            const Vector3f tangent = tangents[index].xyz;
+            Expect(DotProduct(tangent, expected_tangent) > 0.999f, "GLB-TANGENT",
+                   "GLB UV tangent follows transformed U axis");
+            Expect(tangents[index].w == -1.0f, "GLB-TANGENT",
+                   "GLB tangent handedness matches Z reflection");
+        }
+    }
 }
 
 int main(int argc, char **argv)
@@ -221,6 +320,7 @@ int main(int argc, char **argv)
            budget_error == "glTF node instance budget exceeded", "GLTF-BUDGET", "shared DAG expansion is bounded");
 
     CheckGeometry(valid_root);
+    CheckGlb(valid_root);
     LogMgr::Get().Finalize();
     LogMgr::Shutdown();
     if (fs::weakly_canonical(fixture_root).parent_path() != fs::weakly_canonical(parent))

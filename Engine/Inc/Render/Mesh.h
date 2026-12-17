@@ -101,9 +101,17 @@ namespace Ailu
                                             HeapVector<Vector2f, EMemoryTag::kResource> &&uvs,
                                             HeapVector<HeapVector<u32, EMemoryTag::kResource>, EMemoryTag::kResource> &&submeshes,
                                             const AABB &bounds, bool build_derived_data = true);
+            // Copies little-endian float32 attribute streams and uint32 indices into Mesh-owned storage.
+            // Input spans are borrowed only for this call. Invalid lengths or indices return nullptr.
+            static Ref<Mesh> CreateFromStreams(String name, std::span<const u8> positions, std::span<const u8> normals,
+                                               std::span<const u8> tangents, std::span<const u8> uvs,
+                                               std::span<const std::span<const u8>> submesh_indices, const AABB &bounds,
+                                               bool build_derived_data = true);
             virtual void Apply();
             // Rebuilds local triangles/BVH. Owners must also publish matching bounds via SetBounds after position/layout changes.
             virtual void BuildDerivedData();
+            void BuildDerivedDataCpu();
+            void SyncIndexBuffersFromSubmeshes();
             virtual void UploadGpuResources();
             virtual void Clear();
 
@@ -131,6 +139,7 @@ namespace Ailu
             void AddSubmesh(std::span<const u32> indices);
             void AddSubmesh(HeapVector<u32, EMemoryTag::kResource> &&indices);
             void SetVerticesCount(u32 count) { _vertex_count = count; }
+            void RecalculateTriangleCount() noexcept;
             //-----------------------------------------
             // Accessors
             //-----------------------------------------
@@ -235,6 +244,7 @@ namespace Ailu
             ~SkeletonMesh();
             CpuPayloadUsage GetCpuPayloadUsage() const override;
             void Apply() final;
+            void BuildDerivedData() final;
             void Clear() final;
             void SetBoneWeights(std::span<const Vector4f> bone_weights);
             void SetBoneWeights(HeapVector<Vector4f, EMemoryTag::kResource> &&bone_weights);

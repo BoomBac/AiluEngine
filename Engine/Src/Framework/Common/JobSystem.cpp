@@ -131,6 +131,11 @@ namespace Ailu
         throw std::logic_error("JobSystem::Get requires an initialized EngineRuntime or JobSystem::Init");
     }
 
+    JobSystem *JobSystem::TryGet() noexcept
+    {
+        return s_active_jobs.load(std::memory_order_acquire);
+    }
+
     Job *JobSystem::JobPool::Fetch()
     {
         std::lock_guard lock(_mutex);

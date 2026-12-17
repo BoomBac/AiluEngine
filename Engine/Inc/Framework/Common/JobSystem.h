@@ -224,6 +224,7 @@ namespace Ailu
         static void Init(u32 thread_count = std::thread::hardware_concurrency());
         static void Shutdown();
         static JobSystem &Get();
+        static JobSystem *TryGet() noexcept;
         // A directly constructed worker pool is local to its owner.
         explicit JobSystem(u32 thread_count = std::thread::hardware_concurrency());
         ~JobSystem();

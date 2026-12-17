@@ -1,21 +1,34 @@
-#include <optional>
-#include "Framework/Common/StringUtils.h"
-#include "Framework/Common/StringConversion.h"
-#include <set>
+#include "pch.h"
+#include <Ext/rapidjson/inc/document.h>
 #include <fstream>
 #include <functional>
-#include <numeric>
-#include "Render/Mesh.h"
-#include "Animation/Clip.h"
-#include "Render/Texture.h"
+#include <optional>
 #include "Framework/Parser/GltfParser.h"
+#include "Animation/Clip.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/FileManager.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Path.h"
-#include "pch.h"
+#include "Framework/Common/StringConversion.h"
+#include "Framework/Common/StringUtils.h"
+#include "Render/Mesh.h"
+#include "Render/Texture.h"
 
-#include <Ext/rapidjson/inc/document.h>
+#include <array>
+#include <memory>
+#include <numeric>
+#include <set>
+
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#endif
+#define CGLTF_IMPLEMENTATION
+#include "Ext/cgltf/cgltf.h"
+#undef CGLTF_IMPLEMENTATION
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 
 using namespace Ailu::Render;
 
@@ -23,118 +36,45 @@ namespace Ailu
 {
     namespace
     {
-        constexpr u32 kGltfModeTriangles = 4u;
-        constexpr u32 kComponentTypeByte = 5120u;
-        constexpr u32 kComponentTypeUnsignedByte = 5121u;
-        constexpr u32 kComponentTypeShort = 5122u;
-        constexpr u32 kComponentTypeUnsignedShort = 5123u;
-        constexpr u32 kComponentTypeUnsignedInt = 5125u;
-        constexpr u32 kComponentTypeFloat = 5126u;
         constexpr f32 kBoundsPadding = 0.01f;
 
         using Mat4 = std::array<f32, 16>;
 
-        struct GltfBuffer
+        struct AlDeleter
         {
-            Vector<u8> _data;
-            String _uri;
+            void operator()(u8 *ptr) const noexcept
+            {
+                if (ptr != nullptr)
+                    AL_FREE(ptr);
+            }
         };
 
-        struct GltfBufferView
+        struct CgltfDataDeleter
         {
-            i32 _buffer = -1;
-            u64 _byte_offset = 0u;
-            u64 _byte_length = 0u;
-            u64 _byte_stride = 0u;
+            void operator()(cgltf_data *data) const noexcept
+            {
+                if (data != nullptr)
+                    cgltf_free(data);
+            }
         };
 
-        struct GltfAccessor
+        // Keep the source container buffer alive until after cgltf_free() because GLB buffers point into it.
+        struct ParsedGltfAsset
         {
-            i32 _buffer_view = -1;
-            u64 _byte_offset = 0u;
-            u32 _count = 0u;
-            u32 _component_type = 0u;
-            String _type;
-            bool _normalized = false;
-            bool _sparse = false;
-        };
-
-        struct GltfImage
-        {
-            String _uri;
-            i32 _buffer_view = -1;
-        };
-
-        struct GltfTexture
-        {
-            i32 _source = -1;
-        };
-
-        struct GltfMaterial
-        {
-            String _name;
-            Color _base_color = Color(1.0f);
-            f32 _roughness = 1.0f;
-            i32 _base_color_texture = -1;
-            i32 _normal_texture = -1;
-        };
-
-        struct GltfPrimitive
-        {
-            i32 _position = -1;
-            i32 _normal = -1;
-            i32 _texcoord0 = -1;
-            i32 _indices = -1;
-            i32 _material = -1;
-            u32 _mode = kGltfModeTriangles;
-        };
-
-        struct GltfMeshDef
-        {
-            String _name;
-            Vector<GltfPrimitive> _primitives;
-        };
-
-        struct GltfNode
-        {
-            String _name;
-            i32 _mesh = -1;
-            i32 _skin = -1;
-            Mat4 _local_matrix = Mat4{1.0f, 0.0f, 0.0f, 0.0f,
-                                      0.0f, 1.0f, 0.0f, 0.0f,
-                                      0.0f, 0.0f, 1.0f, 0.0f,
-                                      0.0f, 0.0f, 0.0f, 1.0f};
-            Vector<i32> _children;
-        };
-
-        struct GltfScene
-        {
-            Vector<i32> _nodes;
-        };
-
-        struct GltfDocument
-        {
-            Vector<GltfBuffer> _buffers;
-            Vector<GltfBufferView> _buffer_views;
-            Vector<GltfAccessor> _accessors;
-            Vector<GltfImage> _images;
-            Vector<GltfTexture> _textures;
-            Vector<GltfMaterial> _materials;
-            Vector<GltfMeshDef> _meshes;
-            Vector<GltfNode> _nodes;
-            Vector<GltfScene> _scenes;
-            i32 _scene = -1;
+            std::unique_ptr<u8, AlDeleter> _file_buffer;
+            u64 _file_size = 0u;
+            std::unique_ptr<cgltf_data, CgltfDataDeleter> _data;
         };
 
         struct NodeInstance
         {
-            i32 _node_index = -1;
-            i32 _mesh_index = -1;
+            const cgltf_node *_node = nullptr;
+            const cgltf_mesh *_mesh = nullptr;
             String _name;
-            Mat4 _world_matrix = Mat4{1.0f, 0.0f, 0.0f, 0.0f,
-                                      0.0f, 1.0f, 0.0f, 0.0f,
-                                      0.0f, 0.0f, 1.0f, 0.0f,
-                                      0.0f, 0.0f, 0.0f, 1.0f};
+            Mat4 _world_matrix = {1.0f, 0.0f, 0.0f, 0.0f,
+                                  0.0f, 1.0f, 0.0f, 0.0f,
+                                  0.0f, 0.0f, 1.0f, 0.0f,
+                                  0.0f, 0.0f, 0.0f, 1.0f};
             bool _has_skin = false;
         };
 
@@ -150,78 +90,24 @@ namespace Ailu
             bool _has_uv0 = false;
         };
 
-        constexpr Mat4 IdentityMatrix()
+        bool IsDataUri(StringView uri)
         {
-            return Mat4{1.0f, 0.0f, 0.0f, 0.0f,
-                        0.0f, 1.0f, 0.0f, 0.0f,
-                        0.0f, 0.0f, 1.0f, 0.0f,
-                        0.0f, 0.0f, 0.0f, 1.0f};
+            return StringUtils::BeginWith(StringUtils::ToLower(String(uri)), "data:");
         }
 
-        bool IsDataUri(const String &uri)
+        bool IsPathWithinBase(const Path &base_dir, const Path &candidate)
         {
-            return StringUtils::BeginWith(StringUtils::ToLower(uri), "data:");
-        }
-
-        std::optional<Vector<u8>> DecodeBase64DataUri(const String &uri)
-        {
-            auto comma = uri.find(',');
-            if (comma == String::npos)
-                return std::nullopt;
-
-            String header = StringUtils::ToLower(uri.substr(0, comma));
-            if (!StringUtils::EndWith(header, ";base64"))
+            const Path normalized_base = fs::absolute(base_dir).lexically_normal();
+            const Path normalized_candidate = fs::absolute(candidate).lexically_normal();
+            const Path relative_to_base = normalized_candidate.lexically_relative(normalized_base);
+            if (relative_to_base.empty())
+                return false;
+            for (const auto &component : relative_to_base)
             {
-                LOG_WARNING("GltfParser only supports base64 data URIs, skip unsupported payload");
-                return std::nullopt;
+                if (component == L"..")
+                    return false;
             }
-
-            const String payload = uri.substr(comma + 1);
-            static constexpr i16 kInvalid = -1;
-            static constexpr std::array<i16, 256> kDecodeTable = []()
-            {
-                std::array<i16, 256> table{};
-                table.fill(kInvalid);
-                for (u8 index = 0; index < 26; ++index)
-                {
-                    table[static_cast<u8>('A' + index)] = index;
-                    table[static_cast<u8>('a' + index)] = index + 26;
-                }
-                for (u8 index = 0; index < 10; ++index)
-                    table[static_cast<u8>('0' + index)] = index + 52;
-                table[static_cast<u8>('+')] = 62;
-                table[static_cast<u8>('/')] = 63;
-                return table;
-            }();
-
-            Vector<u8> out;
-            out.reserve((payload.size() * 3u) / 4u);
-
-            u32 accumulator = 0u;
-            i32 bits_collected = 0;
-            for (char c: payload)
-            {
-                if (c == '=')
-                    break;
-                if (std::isspace(static_cast<unsigned char>(c)))
-                    continue;
-
-                i16 value = kDecodeTable[static_cast<u8>(c)];
-                if (value == kInvalid)
-                {
-                    LOG_WARNING("Invalid base64 payload found in glTF data URI");
-                    return std::nullopt;
-                }
-
-                accumulator = (accumulator << 6u) | static_cast<u32>(value);
-                bits_collected += 6;
-                if (bits_collected >= 8)
-                {
-                    bits_collected -= 8;
-                    out.emplace_back(static_cast<u8>((accumulator >> bits_collected) & 0xffu));
-                }
-            }
-            return out;
+            return true;
         }
 
         bool TryResolveDependencyPath(const WString &gltf_sys_path, const String &uri, WString &out_path)
@@ -236,119 +122,106 @@ namespace Ailu
 
             const Path base_dir = fs::absolute(Path(gltf_sys_path).parent_path()).lexically_normal();
             const Path resolved = (base_dir / relative_path).lexically_normal();
-            const Path relative_to_base = resolved.lexically_relative(base_dir);
-            for (const auto &component : relative_to_base)
-            {
-                if (component == L"..")
-                    return false;
-            }
+            if (!IsPathWithinBase(base_dir, resolved))
+                return false;
 
             out_path = PathUtils::FormatFilePath(resolved.wstring());
             return true;
         }
 
-        Mat4 Multiply(const Mat4 &lhs, const Mat4 &rhs)
+        cgltf_result CgltfReadExternalFile(
+                const struct cgltf_memory_options * /*memory_options*/,
+                const struct cgltf_file_options *file_options,
+                const char *path_utf8,
+                cgltf_size *size,
+                void **data)
         {
-            Mat4 result{};
-            for (u32 col = 0u; col < 4u; ++col)
+            if (file_options == nullptr || file_options->user_data == nullptr || path_utf8 == nullptr || data == nullptr)
+                return cgltf_result_invalid_options;
+
+            const Path &base_dir = *static_cast<const Path *>(file_options->user_data);
+            Path resolved_path;
+            if (!PathUtils::TryPathFromUtf8(StringView(path_utf8), resolved_path) || !IsPathWithinBase(base_dir, resolved_path))
+                return cgltf_result_file_not_found;
+
+            auto [file_data, file_size] = FileManager::ReadFile(resolved_path);
+            if (file_data == nullptr)
+                return cgltf_result_file_not_found;
+
+            if (size != nullptr && *size > 0u && file_size < *size)
             {
-                for (u32 row = 0u; row < 4u; ++row)
+                AL_FREE(file_data);
+                return cgltf_result_data_too_short;
+            }
+
+            if (size != nullptr)
+                *size = static_cast<cgltf_size>(file_size);
+            *data = file_data;
+            return cgltf_result_success;
+        }
+
+        void CgltfReleaseExternalFile(
+                const struct cgltf_memory_options * /*memory_options*/,
+                const struct cgltf_file_options * /*file_options*/,
+                void *data)
+        {
+            if (data != nullptr)
+                AL_FREE(data);
+        }
+
+        bool ParseGltfAsset(const WString &sys_path, bool load_buffers, ParsedGltfAsset &out_asset)
+        {
+            auto [raw_data, raw_size] = FileManager::ReadFile(sys_path);
+            if (raw_data == nullptr)
+            {
+                LOG_ERROR(L"Failed to read glTF/GLB file {}", sys_path);
+                return false;
+            }
+
+            out_asset._file_buffer.reset(raw_data);
+            out_asset._file_size = raw_size;
+
+            const Path base_dir = fs::absolute(Path(sys_path).parent_path()).lexically_normal();
+            cgltf_options options{};
+            options.file.read = &CgltfReadExternalFile;
+            options.file.release = &CgltfReleaseExternalFile;
+            options.file.user_data = const_cast<Path *>(&base_dir);
+
+            cgltf_data *parsed_data = nullptr;
+            const cgltf_result parse_result = cgltf_parse(&options, out_asset._file_buffer.get(), out_asset._file_size, &parsed_data);
+            out_asset._data.reset(parsed_data);
+            if (parse_result != cgltf_result_success || out_asset._data == nullptr)
+            {
+                LOG_ERROR(L"Failed to parse glTF/GLB file {} (cgltf result {})", sys_path, static_cast<i32>(parse_result));
+                return false;
+            }
+
+            if (!load_buffers)
+                return true;
+
+            for (cgltf_size index = 0u; index < out_asset._data->buffers_count; ++index)
+            {
+                const char *uri = out_asset._data->buffers[index].uri;
+                if (uri == nullptr || uri[0] == '\0' || IsDataUri(uri))
+                    continue;
+
+                WString dependency_path;
+                if (!TryResolveDependencyPath(sys_path, uri, dependency_path))
                 {
-                    f32 value = 0.0f;
-                    for (u32 index = 0u; index < 4u; ++index)
-                        value += lhs[index * 4u + row] * rhs[col * 4u + index];
-                    result[col * 4u + row] = value;
+                    LOG_ERROR("glTF buffer URI escapes the import directory or is not valid UTF-8: {}", uri);
+                    return false;
                 }
             }
-            return result;
-        }
 
-        Mat4 TranslationMatrix(const Vector3f &translation)
-        {
-            Mat4 result = IdentityMatrix();
-            result[12] = translation.x;
-            result[13] = translation.y;
-            result[14] = translation.z;
-            return result;
-        }
-
-        Mat4 ScaleMatrix(const Vector3f &scale)
-        {
-            Mat4 result = IdentityMatrix();
-            result[0] = scale.x;
-            result[5] = scale.y;
-            result[10] = scale.z;
-            return result;
-        }
-
-        Mat4 RotationMatrix(const Vector4f &rotation)
-        {
-            const f32 x = rotation.x;
-            const f32 y = rotation.y;
-            const f32 z = rotation.z;
-            const f32 w = rotation.w;
-
-            const f32 xx = x * x;
-            const f32 yy = y * y;
-            const f32 zz = z * z;
-            const f32 xy = x * y;
-            const f32 xz = x * z;
-            const f32 yz = y * z;
-            const f32 wx = w * x;
-            const f32 wy = w * y;
-            const f32 wz = w * z;
-
-            const f32 m00 = 1.0f - 2.0f * (yy + zz);
-            const f32 m01 = 2.0f * (xy - wz);
-            const f32 m02 = 2.0f * (xz + wy);
-            const f32 m10 = 2.0f * (xy + wz);
-            const f32 m11 = 1.0f - 2.0f * (xx + zz);
-            const f32 m12 = 2.0f * (yz - wx);
-            const f32 m20 = 2.0f * (xz - wy);
-            const f32 m21 = 2.0f * (yz + wx);
-            const f32 m22 = 1.0f - 2.0f * (xx + yy);
-
-            return Mat4{m00, m10, m20, 0.0f,
-                        m01, m11, m21, 0.0f,
-                        m02, m12, m22, 0.0f,
-                        0.0f, 0.0f, 0.0f, 1.0f};
-        }
-
-        Mat4 ComposeNodeMatrix(const rapidjson::Value &node)
-        {
-            if (node.HasMember("matrix") && node["matrix"].IsArray() && node["matrix"].Size() == 16u)
+            const String utf8_path = PathUtils::ToUtf8(Path(sys_path));
+            const cgltf_result buffer_result = cgltf_load_buffers(&options, out_asset._data.get(), utf8_path.c_str());
+            if (buffer_result != cgltf_result_success)
             {
-                Mat4 result{};
-                for (u32 index = 0u; index < 16u; ++index)
-                    result[index] = static_cast<f32>(node["matrix"][index].GetDouble());
-                return result;
+                LOG_ERROR(L"Failed to load glTF/GLB buffers for {} (cgltf result {})", sys_path, static_cast<i32>(buffer_result));
+                return false;
             }
 
-            Vector3f translation = Vector3f::kZero;
-            Vector3f scale = Vector3f{1.0f, 1.0f, 1.0f};
-            Vector4f rotation = Vector4f{0.0f, 0.0f, 0.0f, 1.0f};
-
-            if (node.HasMember("translation") && node["translation"].IsArray() && node["translation"].Size() == 3u)
-            {
-                translation = Vector3f{static_cast<f32>(node["translation"][0].GetDouble()),
-                                       static_cast<f32>(node["translation"][1].GetDouble()),
-                                       static_cast<f32>(node["translation"][2].GetDouble())};
-            }
-            if (node.HasMember("scale") && node["scale"].IsArray() && node["scale"].Size() == 3u)
-            {
-                scale = Vector3f{static_cast<f32>(node["scale"][0].GetDouble()),
-                                 static_cast<f32>(node["scale"][1].GetDouble()),
-                                 static_cast<f32>(node["scale"][2].GetDouble())};
-            }
-            if (node.HasMember("rotation") && node["rotation"].IsArray() && node["rotation"].Size() == 4u)
-            {
-                rotation = Vector4f{static_cast<f32>(node["rotation"][0].GetDouble()),
-                                    static_cast<f32>(node["rotation"][1].GetDouble()),
-                                    static_cast<f32>(node["rotation"][2].GetDouble()),
-                                    static_cast<f32>(node["rotation"][3].GetDouble())};
-            }
-
-            return Multiply(TranslationMatrix(translation), Multiply(RotationMatrix(rotation), ScaleMatrix(scale)));
+            return true;
         }
 
         Vector3f TransformPoint(const Mat4 &matrix, const Vector3f &value)
@@ -410,190 +283,131 @@ namespace Ailu
             return Normalize(Vector3f{value.x, value.y, -value.z});
         }
 
-        u32 ComponentCount(const String &type)
+        bool ValidateBufferView(const cgltf_buffer_view *view, cgltf_size required_size)
         {
-            if (type == "SCALAR") return 1u;
-            if (type == "VEC2") return 2u;
-            if (type == "VEC3") return 3u;
-            if (type == "VEC4") return 4u;
-            if (type == "MAT4") return 16u;
-            return 0u;
+            if (view == nullptr || view->buffer == nullptr || view->buffer->data == nullptr)
+                return false;
+            if (view->offset > view->buffer->size || view->size > view->buffer->size - view->offset)
+                return false;
+            return required_size <= view->size;
         }
 
-        u64 ComponentSize(u32 component_type)
+        bool ValidateAccessorRange(const cgltf_accessor *accessor, bool allow_sparse)
         {
-            switch (component_type)
+            if (accessor == nullptr || accessor->count == 0u)
+                return false;
+            if (accessor->is_sparse && !allow_sparse)
+                return false;
+
+            const cgltf_size element_size = cgltf_calc_size(accessor->type, accessor->component_type);
+            if (element_size == 0u)
+                return false;
+
+            if (accessor->buffer_view != nullptr)
             {
-                case kComponentTypeByte:
-                case kComponentTypeUnsignedByte:
-                    return 1u;
-                case kComponentTypeShort:
-                case kComponentTypeUnsignedShort:
-                    return 2u;
-                case kComponentTypeUnsignedInt:
-                case kComponentTypeFloat:
-                    return 4u;
-                default:
-                    return 0u;
+                const cgltf_size stride = accessor->stride == 0u ? element_size : accessor->stride;
+                const cgltf_size span = stride * (accessor->count - 1u);
+                if (accessor->offset > accessor->buffer_view->size || span > accessor->buffer_view->size - accessor->offset)
+                    return false;
+                const cgltf_size required_size = accessor->offset + span + element_size;
+                if (!ValidateBufferView(accessor->buffer_view, required_size))
+                    return false;
             }
-        }
-
-        template<typename T>
-        T ReadScalar(const u8 *data)
-        {
-            T value{};
-            memcpy(&value, data, sizeof(T));
-            return value;
-        }
-
-        f32 ReadComponentAsFloat(const u8 *data, u32 component_type, bool normalized)
-        {
-            switch (component_type)
+            else if (!accessor->is_sparse)
             {
-                case kComponentTypeByte:
-                {
-                    const i8 value = ReadScalar<i8>(data);
-                    if (!normalized)
-                        return static_cast<f32>(value);
-                    return std::max(static_cast<f32>(value) / 127.0f, -1.0f);
-                }
-                case kComponentTypeUnsignedByte:
-                {
-                    const u8 value = ReadScalar<u8>(data);
-                    return normalized ? static_cast<f32>(value) / 255.0f : static_cast<f32>(value);
-                }
-                case kComponentTypeShort:
-                {
-                    const i16 value = ReadScalar<i16>(data);
-                    if (!normalized)
-                        return static_cast<f32>(value);
-                    return std::max(static_cast<f32>(value) / 32767.0f, -1.0f);
-                }
-                case kComponentTypeUnsignedShort:
-                {
-                    const u16 value = ReadScalar<u16>(data);
-                    return normalized ? static_cast<f32>(value) / 65535.0f : static_cast<f32>(value);
-                }
-                case kComponentTypeUnsignedInt:
-                    return static_cast<f32>(ReadScalar<u32>(data));
-                case kComponentTypeFloat:
-                    return ReadScalar<f32>(data);
-                default:
-                    return 0.0f;
+                return false;
             }
+
+            if (accessor->is_sparse)
+            {
+                const cgltf_accessor_sparse &sparse = accessor->sparse;
+                const cgltf_size index_size = cgltf_component_size(sparse.indices_component_type);
+                if (index_size == 0u)
+                    return false;
+                const cgltf_size indices_req = sparse.indices_byte_offset + index_size * sparse.count;
+                const cgltf_size values_req = sparse.values_byte_offset + element_size * sparse.count;
+                if (!ValidateBufferView(sparse.indices_buffer_view, indices_req) ||
+                    !ValidateBufferView(sparse.values_buffer_view, values_req))
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         template<size_t ComponentNum>
-        bool ReadFloatAccessor(const GltfDocument &document, i32 accessor_index, const char *expected_type, Vector<std::array<f32, ComponentNum>> &out_values)
+        bool ReadFloatAccessor(const cgltf_accessor *accessor, cgltf_type expected_type, Vector<f32> &out_values)
         {
-            if (accessor_index < 0 || accessor_index >= static_cast<i32>(document._accessors.size()))
+            if (accessor == nullptr || accessor->type != expected_type)
                 return false;
-
-            const auto &accessor = document._accessors[accessor_index];
-            if (accessor._sparse)
+            if (!ValidateAccessorRange(accessor, true))
             {
-                LOG_WARNING("Sparse glTF accessors are not supported yet");
-                return false;
-            }
-            if (accessor._buffer_view < 0 || accessor._buffer_view >= static_cast<i32>(document._buffer_views.size()))
-                return false;
-            if (accessor._type != expected_type)
-                return false;
-
-            const auto &view = document._buffer_views[accessor._buffer_view];
-            if (view._buffer < 0 || view._buffer >= static_cast<i32>(document._buffers.size()))
-                return false;
-
-            const auto &buffer = document._buffers[view._buffer];
-            const u64 component_size = ComponentSize(accessor._component_type);
-            if (component_size == 0u)
-                return false;
-
-            const u64 element_size = component_size * ComponentNum;
-            const u64 stride = view._byte_stride == 0u ? element_size : view._byte_stride;
-            const u64 start = view._byte_offset + accessor._byte_offset;
-            const u64 required_size = accessor._count == 0u ? 0u : start + stride * (static_cast<u64>(accessor._count) - 1u) + element_size;
-            if (required_size > buffer._data.size())
-            {
-                LOG_ERROR("glTF accessor range is out of bounds");
+                LOG_ERROR("glTF accessor range is out of bounds or unreadable");
                 return false;
             }
 
-            out_values.resize(accessor._count);
-            for (u32 element_index = 0u; element_index < accessor._count; ++element_index)
+            const cgltf_size total_floats = accessor->count * ComponentNum;
+            out_values.resize(total_floats);
+            const cgltf_size unpacked = cgltf_accessor_unpack_floats(accessor, out_values.data(), total_floats);
+            if (unpacked != total_floats)
             {
-                const u8 *element = buffer._data.data() + start + stride * element_index;
-                for (size_t component_index = 0u; component_index < ComponentNum; ++component_index)
-                {
-                    out_values[element_index][component_index] = ReadComponentAsFloat(
-                            element + component_index * component_size,
-                            accessor._component_type,
-                            accessor._normalized);
-                }
+                out_values.clear();
+                return false;
             }
             return true;
         }
 
-        bool ReadIndexAccessor(const GltfDocument &document, i32 accessor_index, HeapVector<u32, EMemoryTag::kResource> &out_indices)
+        bool ReadIndexAccessor(const cgltf_accessor *accessor, HeapVector<u32, EMemoryTag::kResource> &out_indices)
         {
-            if (accessor_index < 0 || accessor_index >= static_cast<i32>(document._accessors.size()))
+            if (accessor == nullptr || accessor->type != cgltf_type_scalar)
                 return false;
-
-            const auto &accessor = document._accessors[accessor_index];
-            if (accessor._sparse)
+            if (accessor->is_sparse)
             {
                 LOG_WARNING("Sparse glTF index accessors are not supported yet");
                 return false;
             }
-            if (accessor._buffer_view < 0 || accessor._buffer_view >= static_cast<i32>(document._buffer_views.size()))
+            if (accessor->component_type != cgltf_component_type_r_8u &&
+                accessor->component_type != cgltf_component_type_r_16u &&
+                accessor->component_type != cgltf_component_type_r_32u)
+            {
+                LOG_WARNING("Unsupported glTF index component type {}", static_cast<u32>(accessor->component_type));
                 return false;
-            if (accessor._type != "SCALAR")
-                return false;
-
-            const auto &view = document._buffer_views[accessor._buffer_view];
-            if (view._buffer < 0 || view._buffer >= static_cast<i32>(document._buffers.size()))
-                return false;
-
-            const auto &buffer = document._buffers[view._buffer];
-            const u64 component_size = ComponentSize(accessor._component_type);
-            const u64 stride = view._byte_stride == 0u ? component_size : view._byte_stride;
-            const u64 start = view._byte_offset + accessor._byte_offset;
-            const u64 required_size = accessor._count == 0u ? 0u : start + stride * (static_cast<u64>(accessor._count) - 1u) + component_size;
-            if (required_size > buffer._data.size())
+            }
+            if (!ValidateAccessorRange(accessor, false))
             {
                 LOG_ERROR("glTF index accessor range is out of bounds");
                 return false;
             }
 
-            out_indices.resize(accessor._count);
-            for (u32 element_index = 0u; element_index < accessor._count; ++element_index)
+            out_indices.resize(accessor->count);
+            const cgltf_size unpacked = cgltf_accessor_unpack_indices(accessor, out_indices.data(), sizeof(u32), accessor->count);
+            if (unpacked != accessor->count)
             {
-                const u8 *element = buffer._data.data() + start + stride * element_index;
-                switch (accessor._component_type)
-                {
-                    case kComponentTypeUnsignedByte:
-                        out_indices[element_index] = ReadScalar<u8>(element);
-                        break;
-                    case kComponentTypeUnsignedShort:
-                        out_indices[element_index] = ReadScalar<u16>(element);
-                        break;
-                    case kComponentTypeUnsignedInt:
-                        out_indices[element_index] = ReadScalar<u32>(element);
-                        break;
-                    default:
-                        LOG_WARNING("Unsupported glTF index component type {}", accessor._component_type);
-                        return false;
-                }
+                out_indices.clear();
+                return false;
             }
             return true;
         }
 
-        void CalculateNormals(const HeapVector<Vector3f, EMemoryTag::kResource> &positions,
-                              const Vector<HeapVector<u32, EMemoryTag::kResource>> &submesh_indices,
-                              HeapVector<Vector3f, EMemoryTag::kResource> &normals)
+        const cgltf_accessor *FindAttributeAccessor(const cgltf_primitive &primitive, cgltf_attribute_type type, cgltf_int index = 0)
+        {
+            for (cgltf_size attr_index = 0u; attr_index < primitive.attributes_count; ++attr_index)
+            {
+                const cgltf_attribute &attr = primitive.attributes[attr_index];
+                if (attr.type == type && attr.index == index)
+                    return attr.data;
+            }
+            return nullptr;
+        }
+
+        void CalculateNormals(
+                const HeapVector<Vector3f, EMemoryTag::kResource> &positions,
+                const Vector<HeapVector<u32, EMemoryTag::kResource>> &submesh_indices,
+                HeapVector<Vector3f, EMemoryTag::kResource> &normals)
         {
             normals.assign(positions.size(), Vector3f::kZero);
-            for (const auto &indices: submesh_indices)
+            for (const auto &indices : submesh_indices)
             {
                 for (size_t index = 0u; index + 2u < indices.size(); index += 3u)
                 {
@@ -612,7 +426,7 @@ namespace Ailu
                 }
             }
 
-            for (auto &normal: normals)
+            for (auto &normal : normals)
             {
                 if (DotProduct(normal, normal) > Math::kFloatEpsilon)
                     normal = Normalize(normal);
@@ -621,324 +435,81 @@ namespace Ailu
             }
         }
 
-        String ResolveTexturePath(const GltfDocument &document, i32 texture_index, const WString &gltf_sys_path)
+        String ResolveTexturePath(const cgltf_texture *texture, const WString &gltf_sys_path)
         {
-            if (texture_index < 0 || texture_index >= static_cast<i32>(document._textures.size()))
+            if (texture == nullptr || texture->image == nullptr)
                 return {};
 
-            const auto &texture = document._textures[texture_index];
-            if (texture._source < 0 || texture._source >= static_cast<i32>(document._images.size()))
-                return {};
-
-            const auto &image = document._images[texture._source];
-            if (image._uri.empty())
+            const cgltf_image *image = texture->image;
+            if (image->uri == nullptr || image->uri[0] == '\0')
             {
-                if (image._buffer_view >= 0)
+                if (image->buffer_view != nullptr)
                     LOG_WARNING("Embedded glTF image bufferViews are not exported as external texture assets yet");
                 return {};
             }
-            if (IsDataUri(image._uri))
+            if (IsDataUri(image->uri))
             {
                 LOG_WARNING("glTF data URI textures are not exported as external texture assets yet");
                 return {};
             }
 
             WString resolved_path;
-            if (!TryResolveDependencyPath(gltf_sys_path, image._uri, resolved_path))
+            if (!TryResolveDependencyPath(gltf_sys_path, image->uri, resolved_path))
             {
-                LOG_ERROR("glTF external image URI escapes the import directory or is not valid UTF-8: {}", image._uri);
+                LOG_ERROR("glTF external image URI escapes the import directory or is not valid UTF-8: {}", image->uri);
                 return {};
             }
             return ToChar(resolved_path);
         }
 
         Mesh::ImportedMaterialInfo BuildMaterialInfo(
-                const GltfDocument &document,
-                const GltfPrimitive &primitive,
+                const cgltf_primitive &primitive,
                 u16 slot,
                 const String &mesh_name,
                 const WString &gltf_sys_path)
         {
             Mesh::ImportedMaterialInfo info(slot, std::format("{}_{}", mesh_name, slot));
-            if (primitive._material < 0 || primitive._material >= static_cast<i32>(document._materials.size()))
+            if (primitive.material == nullptr)
                 return info;
 
-            const auto &material = document._materials[primitive._material];
-            if (!material._name.empty())
-                info._name = material._name;
-            info._diffuse = material._base_color;
-            info._roughness = material._roughness;
-            info._textures[0] = ResolveTexturePath(document, material._base_color_texture, gltf_sys_path);
-            info._textures[1] = ResolveTexturePath(document, material._normal_texture, gltf_sys_path);
+            const cgltf_material *material = primitive.material;
+            if (material->name != nullptr && material->name[0] != '\0')
+                info._name = material->name;
+
+            if (material->has_pbr_metallic_roughness)
+            {
+                const auto &pbr = material->pbr_metallic_roughness;
+                info._diffuse = Color(
+                        pbr.base_color_factor[0],
+                        pbr.base_color_factor[1],
+                        pbr.base_color_factor[2],
+                        pbr.base_color_factor[3]);
+                info._roughness = pbr.roughness_factor;
+                info._textures[0] = ResolveTexturePath(pbr.base_color_texture.texture, gltf_sys_path);
+            }
+            info._textures[1] = ResolveTexturePath(material->normal_texture.texture, gltf_sys_path);
             return info;
         }
 
-        bool LoadBufferData(const WString &gltf_sys_path, const rapidjson::Value &buffer_value, GltfBuffer &out_buffer)
+        void CollectNodeInstancesRecursive(const cgltf_node *node, Vector<NodeInstance> &out_instances)
         {
-            if (!buffer_value.HasMember("uri") || !buffer_value["uri"].IsString())
-            {
-                LOG_ERROR("glTF buffer without uri is unsupported, .glb is not handled by GltfParser");
-                return false;
-            }
-
-            out_buffer._uri = buffer_value["uri"].GetString();
-            if (IsDataUri(out_buffer._uri))
-            {
-                auto decoded = DecodeBase64DataUri(out_buffer._uri);
-                if (!decoded.has_value())
-                    return false;
-                out_buffer._data = std::move(decoded.value());
-                return true;
-            }
-
-            WString dependency_path;
-            if (!TryResolveDependencyPath(gltf_sys_path, out_buffer._uri, dependency_path))
-            {
-                LOG_ERROR("glTF buffer URI escapes the import directory or is not valid UTF-8: {}", out_buffer._uri);
-                return false;
-            }
-            auto [file_data, file_size] = FileManager::ReadFile(dependency_path);
-            if (file_data == nullptr)
-            {
-                LOG_ERROR(L"Failed to read glTF buffer {}", dependency_path);
-                return false;
-            }
-
-            out_buffer._data.assign(file_data, file_data + file_size);
-            AL_FREE(file_data);
-            return true;
-        }
-
-        bool LoadGltfDocument(const WString &sys_path, GltfDocument &out_document)
-        {
-            String json_text;
-            if (!FileManager::ReadFile(sys_path, json_text))
-            {
-                LOG_ERROR(L"Failed to read glTF file {}", sys_path);
-                return false;
-            }
-
-            rapidjson::Document document;
-            document.Parse(json_text.c_str());
-            if (document.HasParseError() || !document.IsObject())
-            {
-                LOG_ERROR(L"Failed to parse glTF file {}", sys_path);
-                return false;
-            }
-
-            if (document.HasMember("scene") && document["scene"].IsInt())
-                out_document._scene = document["scene"].GetInt();
-
-            if (document.HasMember("buffers") && document["buffers"].IsArray())
-            {
-                for (const auto &buffer_value: document["buffers"].GetArray())
-                {
-                    GltfBuffer buffer;
-                    if (!LoadBufferData(sys_path, buffer_value, buffer))
-                        return false;
-                    out_document._buffers.emplace_back(std::move(buffer));
-                }
-            }
-
-            if (document.HasMember("bufferViews") && document["bufferViews"].IsArray())
-            {
-                for (const auto &view_value: document["bufferViews"].GetArray())
-                {
-                    GltfBufferView view;
-                    if (view_value.HasMember("buffer") && view_value["buffer"].IsInt())
-                        view._buffer = view_value["buffer"].GetInt();
-                    if (view_value.HasMember("byteOffset") && view_value["byteOffset"].IsUint64())
-                        view._byte_offset = view_value["byteOffset"].GetUint64();
-                    if (view_value.HasMember("byteLength") && view_value["byteLength"].IsUint64())
-                        view._byte_length = view_value["byteLength"].GetUint64();
-                    if (view_value.HasMember("byteStride") && view_value["byteStride"].IsUint64())
-                        view._byte_stride = view_value["byteStride"].GetUint64();
-                    out_document._buffer_views.emplace_back(view);
-                }
-            }
-
-            if (document.HasMember("accessors") && document["accessors"].IsArray())
-            {
-                for (const auto &accessor_value: document["accessors"].GetArray())
-                {
-                    GltfAccessor accessor;
-                    if (accessor_value.HasMember("bufferView") && accessor_value["bufferView"].IsInt())
-                        accessor._buffer_view = accessor_value["bufferView"].GetInt();
-                    if (accessor_value.HasMember("byteOffset") && accessor_value["byteOffset"].IsUint64())
-                        accessor._byte_offset = accessor_value["byteOffset"].GetUint64();
-                    if (accessor_value.HasMember("count") && accessor_value["count"].IsUint())
-                        accessor._count = accessor_value["count"].GetUint();
-                    if (accessor_value.HasMember("componentType") && accessor_value["componentType"].IsUint())
-                        accessor._component_type = accessor_value["componentType"].GetUint();
-                    if (accessor_value.HasMember("type") && accessor_value["type"].IsString())
-                        accessor._type = accessor_value["type"].GetString();
-                    if (accessor_value.HasMember("normalized") && accessor_value["normalized"].IsBool())
-                        accessor._normalized = accessor_value["normalized"].GetBool();
-                    accessor._sparse = accessor_value.HasMember("sparse");
-                    out_document._accessors.emplace_back(accessor);
-                }
-            }
-
-            if (document.HasMember("images") && document["images"].IsArray())
-            {
-                for (const auto &image_value: document["images"].GetArray())
-                {
-                    GltfImage image;
-                    if (image_value.HasMember("uri") && image_value["uri"].IsString())
-                        image._uri = image_value["uri"].GetString();
-                    if (image_value.HasMember("bufferView") && image_value["bufferView"].IsInt())
-                        image._buffer_view = image_value["bufferView"].GetInt();
-                    out_document._images.emplace_back(std::move(image));
-                }
-            }
-
-            if (document.HasMember("textures") && document["textures"].IsArray())
-            {
-                for (const auto &texture_value: document["textures"].GetArray())
-                {
-                    GltfTexture texture;
-                    if (texture_value.HasMember("source") && texture_value["source"].IsInt())
-                        texture._source = texture_value["source"].GetInt();
-                    out_document._textures.emplace_back(texture);
-                }
-            }
-
-            if (document.HasMember("materials") && document["materials"].IsArray())
-            {
-                for (const auto &material_value: document["materials"].GetArray())
-                {
-                    GltfMaterial material;
-                    if (material_value.HasMember("name") && material_value["name"].IsString())
-                        material._name = material_value["name"].GetString();
-
-                    if (material_value.HasMember("pbrMetallicRoughness") && material_value["pbrMetallicRoughness"].IsObject())
-                    {
-                        const auto &pbr = material_value["pbrMetallicRoughness"];
-                        if (pbr.HasMember("baseColorFactor") && pbr["baseColorFactor"].IsArray() && pbr["baseColorFactor"].Size() >= 3u)
-                        {
-                            f32 r = static_cast<f32>(pbr["baseColorFactor"][0].GetDouble());
-                            f32 g = static_cast<f32>(pbr["baseColorFactor"][1].GetDouble());
-                            f32 b = static_cast<f32>(pbr["baseColorFactor"][2].GetDouble());
-                            f32 a = pbr["baseColorFactor"].Size() > 3u ? static_cast<f32>(pbr["baseColorFactor"][3].GetDouble()) : 1.0f;
-                            material._base_color = Color(r, g, b, a);
-                        }
-                        if (pbr.HasMember("roughnessFactor") && pbr["roughnessFactor"].IsNumber())
-                            material._roughness = static_cast<f32>(pbr["roughnessFactor"].GetDouble());
-                        if (pbr.HasMember("baseColorTexture") && pbr["baseColorTexture"].IsObject())
-                        {
-                            const auto &texture = pbr["baseColorTexture"];
-                            if (texture.HasMember("index") && texture["index"].IsInt())
-                                material._base_color_texture = texture["index"].GetInt();
-                        }
-                    }
-
-                    if (material_value.HasMember("normalTexture") && material_value["normalTexture"].IsObject())
-                    {
-                        const auto &texture = material_value["normalTexture"];
-                        if (texture.HasMember("index") && texture["index"].IsInt())
-                            material._normal_texture = texture["index"].GetInt();
-                    }
-
-                    out_document._materials.emplace_back(std::move(material));
-                }
-            }
-
-            if (document.HasMember("meshes") && document["meshes"].IsArray())
-            {
-                for (const auto &mesh_value: document["meshes"].GetArray())
-                {
-                    GltfMeshDef mesh;
-                    if (mesh_value.HasMember("name") && mesh_value["name"].IsString())
-                        mesh._name = mesh_value["name"].GetString();
-                    if (mesh_value.HasMember("primitives") && mesh_value["primitives"].IsArray())
-                    {
-                        for (const auto &primitive_value: mesh_value["primitives"].GetArray())
-                        {
-                            GltfPrimitive primitive;
-                            if (primitive_value.HasMember("mode") && primitive_value["mode"].IsUint())
-                                primitive._mode = primitive_value["mode"].GetUint();
-                            if (primitive_value.HasMember("indices") && primitive_value["indices"].IsInt())
-                                primitive._indices = primitive_value["indices"].GetInt();
-                            if (primitive_value.HasMember("material") && primitive_value["material"].IsInt())
-                                primitive._material = primitive_value["material"].GetInt();
-                            if (primitive_value.HasMember("attributes") && primitive_value["attributes"].IsObject())
-                            {
-                                const auto &attributes = primitive_value["attributes"];
-                                if (attributes.HasMember("POSITION") && attributes["POSITION"].IsInt())
-                                    primitive._position = attributes["POSITION"].GetInt();
-                                if (attributes.HasMember("NORMAL") && attributes["NORMAL"].IsInt())
-                                    primitive._normal = attributes["NORMAL"].GetInt();
-                                if (attributes.HasMember("TEXCOORD_0") && attributes["TEXCOORD_0"].IsInt())
-                                    primitive._texcoord0 = attributes["TEXCOORD_0"].GetInt();
-                            }
-                            mesh._primitives.emplace_back(primitive);
-                        }
-                    }
-                    out_document._meshes.emplace_back(std::move(mesh));
-                }
-            }
-
-            if (document.HasMember("nodes") && document["nodes"].IsArray())
-            {
-                for (const auto &node_value: document["nodes"].GetArray())
-                {
-                    GltfNode node;
-                    if (node_value.HasMember("name") && node_value["name"].IsString())
-                        node._name = node_value["name"].GetString();
-                    if (node_value.HasMember("mesh") && node_value["mesh"].IsInt())
-                        node._mesh = node_value["mesh"].GetInt();
-                    if (node_value.HasMember("skin") && node_value["skin"].IsInt())
-                        node._skin = node_value["skin"].GetInt();
-                    node._local_matrix = ComposeNodeMatrix(node_value);
-                    if (node_value.HasMember("children") && node_value["children"].IsArray())
-                    {
-                        for (const auto &child_value: node_value["children"].GetArray())
-                        {
-                            if (child_value.IsInt())
-                                node._children.emplace_back(child_value.GetInt());
-                        }
-                    }
-                    out_document._nodes.emplace_back(std::move(node));
-                }
-            }
-
-            if (document.HasMember("scenes") && document["scenes"].IsArray())
-            {
-                for (const auto &scene_value: document["scenes"].GetArray())
-                {
-                    GltfScene scene;
-                    if (scene_value.HasMember("nodes") && scene_value["nodes"].IsArray())
-                    {
-                        for (const auto &node_value: scene_value["nodes"].GetArray())
-                        {
-                            if (node_value.IsInt())
-                                scene._nodes.emplace_back(node_value.GetInt());
-                        }
-                    }
-                    out_document._scenes.emplace_back(std::move(scene));
-                }
-            }
-
-            return true;
-        }
-
-        void CollectNodeInstancesRecursive(const GltfDocument &document, i32 node_index, const Mat4 &parent_matrix, Vector<NodeInstance> &out_instances)
-        {
-            if (node_index < 0 || node_index >= static_cast<i32>(document._nodes.size()))
+            if (node == nullptr)
                 return;
 
-            const auto &node = document._nodes[node_index];
-            const Mat4 world_matrix = Multiply(parent_matrix, node._local_matrix);
-            if (node._mesh >= 0 && node._mesh < static_cast<i32>(document._meshes.size()))
+            if (node->mesh != nullptr)
             {
-                String name = node._name;
-                if (name.empty())
-                    name = document._meshes[node._mesh]._name;
-                out_instances.emplace_back(NodeInstance{node_index, node._mesh, std::move(name), world_matrix, node._skin >= 0});
+                Mat4 world_matrix{};
+                cgltf_node_transform_world(node, world_matrix.data());
+
+                String name = node->name != nullptr ? node->name : "";
+                if (name.empty() && node->mesh->name != nullptr)
+                    name = node->mesh->name;
+
+                out_instances.emplace_back(NodeInstance{node, node->mesh, std::move(name), world_matrix, node->skin != nullptr});
             }
 
-            for (i32 child_index: node._children)
-                CollectNodeInstancesRecursive(document, child_index, world_matrix, out_instances);
+            for (cgltf_size child_index = 0u; child_index < node->children_count; ++child_index)
+                CollectNodeInstancesRecursive(node->children[child_index], out_instances);
         }
     }// namespace
 
@@ -1152,33 +723,23 @@ namespace Ailu
 
     Vector<String> GltfParser::CollectExternalDependencyUris(const WString &sys_path)
     {
-        String json_text;
-        if (!FileManager::ReadFile(sys_path, json_text))
-            return {};
-
-        rapidjson::Document document;
-        document.Parse(json_text.c_str());
-        if (document.HasParseError() || !document.IsObject())
+        ParsedGltfAsset asset;
+        if (!ParseGltfAsset(sys_path, false, asset))
             return {};
 
         std::set<String> unique_uris;
-        auto collect_uris = [&unique_uris](const rapidjson::Value &array)
+        for (cgltf_size index = 0u; index < asset._data->buffers_count; ++index)
         {
-            for (const auto &item: array.GetArray())
-            {
-                if (!item.IsObject() || !item.HasMember("uri") || !item["uri"].IsString())
-                    continue;
-
-                const String uri = item["uri"].GetString();
-                if (!IsDataUri(uri))
-                    unique_uris.emplace(uri);
-            }
-        };
-
-        if (document.HasMember("buffers") && document["buffers"].IsArray())
-            collect_uris(document["buffers"]);
-        if (document.HasMember("images") && document["images"].IsArray())
-            collect_uris(document["images"]);
+            const char *uri = asset._data->buffers[index].uri;
+            if (uri != nullptr && uri[0] != '\0' && !IsDataUri(uri))
+                unique_uris.emplace(uri);
+        }
+        for (cgltf_size index = 0u; index < asset._data->images_count; ++index)
+        {
+            const char *uri = asset._data->images[index].uri;
+            if (uri != nullptr && uri[0] != '\0' && !IsDataUri(uri))
+                unique_uris.emplace(uri);
+        }
 
         return Vector<String>(unique_uris.begin(), unique_uris.end());
     }
@@ -1277,7 +838,7 @@ namespace Ailu
         u64 total_vertex_count = 0u;
         bool has_normals = false;
         bool has_uv0 = false;
-        for (const auto &mesh: _loaded_meshes)
+        for (const auto &mesh : _loaded_meshes)
         {
             total_vertex_count += mesh->GetVertices().size();
             has_normals |= !mesh->GetNormals().empty();
@@ -1296,7 +857,7 @@ namespace Ailu
         Vector3f bounds_max{};
         combined_mesh->_bounds.clear();
 
-        for (const auto &mesh: _loaded_meshes)
+        for (const auto &mesh : _loaded_meshes)
         {
             const auto mesh_positions = mesh->GetVertices();
             const auto mesh_normals = mesh->GetNormals();
@@ -1324,7 +885,7 @@ namespace Ailu
                 HeapVector<u32, EMemoryTag::kResource> combined_indices;
                 const auto indices = mesh->GetIndices(submesh_index);
                 combined_indices.reserve(indices.size());
-                for (u32 index: indices)
+                for (u32 index : indices)
                     combined_indices.emplace_back(index + vertex_offset);
                 combined_mesh->AddSubmesh(combined_indices);
 
@@ -1361,7 +922,7 @@ namespace Ailu
         {
             bounds_min = combined_mesh->GetVertices().front();
             bounds_max = combined_mesh->GetVertices().front();
-            for (const auto &position: combined_mesh->GetVertices())
+            for (const auto &position : combined_mesh->GetVertices())
             {
                 bounds_min = Min(bounds_min, position);
                 bounds_max = Max(bounds_max, position);
@@ -1385,43 +946,35 @@ namespace Ailu
 
     void GltfParser::ParserImpl(const WString &sys_path)
     {
-        GltfDocument document;
-        if (!LoadGltfDocument(sys_path, document))
+        ParsedGltfAsset asset;
+        if (!ParseGltfAsset(sys_path, true, asset))
             return;
 
+        const cgltf_data *data = asset._data.get();
         Vector<NodeInstance> node_instances;
-        if (!document._scenes.empty())
+        if (data->scenes_count > 0u)
         {
-            const i32 scene_index = document._scene >= 0 && document._scene < static_cast<i32>(document._scenes.size()) ? document._scene : 0;
-            for (i32 node_index: document._scenes[scene_index]._nodes)
-                CollectNodeInstancesRecursive(document, node_index, IdentityMatrix(), node_instances);
+            const cgltf_scene *active_scene = data->scene != nullptr ? data->scene : &data->scenes[0];
+            for (cgltf_size node_index = 0u; node_index < active_scene->nodes_count; ++node_index)
+                CollectNodeInstancesRecursive(active_scene->nodes[node_index], node_instances);
         }
         else
         {
-            Vector<bool> is_child(document._nodes.size(), false);
-            for (const auto &node: document._nodes)
-            {
-                for (i32 child_index: node._children)
-                {
-                    if (child_index >= 0 && child_index < static_cast<i32>(is_child.size()))
-                        is_child[child_index] = true;
-                }
-            }
-
             bool found_root = false;
-            for (i32 node_index = 0; node_index < static_cast<i32>(document._nodes.size()); ++node_index)
+            for (cgltf_size node_index = 0u; node_index < data->nodes_count; ++node_index)
             {
-                if (!is_child[node_index])
+                const cgltf_node *node = &data->nodes[node_index];
+                if (node->parent == nullptr)
                 {
-                    CollectNodeInstancesRecursive(document, node_index, IdentityMatrix(), node_instances);
+                    CollectNodeInstancesRecursive(node, node_instances);
                     found_root = true;
                 }
             }
 
             if (!found_root)
             {
-                for (i32 node_index = 0; node_index < static_cast<i32>(document._nodes.size()); ++node_index)
-                    CollectNodeInstancesRecursive(document, node_index, IdentityMatrix(), node_instances);
+                for (cgltf_size node_index = 0u; node_index < data->nodes_count; ++node_index)
+                    CollectNodeInstancesRecursive(&data->nodes[node_index], node_instances);
             }
         }
 
@@ -1435,14 +988,15 @@ namespace Ailu
         for (size_t instance_index = 0u; instance_index < node_instances.size(); ++instance_index)
         {
             const auto &instance = node_instances[instance_index];
-            const auto &mesh_def = document._meshes[instance._mesh_index];
+            const cgltf_mesh *mesh_def = instance._mesh;
+            const String mesh_def_name = mesh_def->name != nullptr ? mesh_def->name : "";
             String mesh_name = instance._name;
             if (mesh_name.empty())
-                mesh_name = mesh_def._name.empty() ? std::format("{}_{}", file_name, instance_index) : mesh_def._name;
+                mesh_name = mesh_def_name.empty() ? std::format("{}_{}", file_name, instance_index) : mesh_def_name;
 
             if (!_import_setting._mesh_name.empty() && !_import_setting._is_combine_mesh)
             {
-                if (mesh_name != _import_setting._mesh_name && mesh_def._name != _import_setting._mesh_name)
+                if (mesh_name != _import_setting._mesh_name && mesh_def_name != _import_setting._mesh_name)
                     continue;
             }
 
@@ -1450,64 +1004,78 @@ namespace Ailu
                 LOG_WARNING("glTF skin data is currently loaded as static mesh: {}", mesh_name);
 
             Vector<GltfPrimitiveBuildData> primitive_data_list;
-            primitive_data_list.reserve(mesh_def._primitives.size());
-            for (u16 primitive_index = 0u; primitive_index < mesh_def._primitives.size(); ++primitive_index)
+            primitive_data_list.reserve(mesh_def->primitives_count);
+            for (cgltf_size primitive_index = 0u; primitive_index < mesh_def->primitives_count; ++primitive_index)
             {
-                const auto &primitive = mesh_def._primitives[primitive_index];
-                if (primitive._mode != kGltfModeTriangles)
+                const cgltf_primitive &primitive = mesh_def->primitives[primitive_index];
+                if (primitive.type != cgltf_primitive_type_triangles)
                 {
-                    LOG_WARNING("Skip unsupported glTF primitive mode {} in mesh {}", primitive._mode, mesh_name);
+                    LOG_WARNING("Skip unsupported glTF primitive mode {} in mesh {}", static_cast<u32>(primitive.type), mesh_name);
                     continue;
                 }
-                if (primitive._position < 0)
+
+                const cgltf_accessor *position_accessor = FindAttributeAccessor(primitive, cgltf_attribute_type_position);
+                if (position_accessor == nullptr)
                     continue;
 
-                Vector<std::array<f32, 3>> raw_positions;
-                if (!ReadFloatAccessor<3>(document, primitive._position, "VEC3", raw_positions))
+                Vector<f32> raw_positions;
+                if (!ReadFloatAccessor<3>(position_accessor, cgltf_type_vec3, raw_positions))
                 {
                     LOG_WARNING("Skip glTF primitive without readable POSITION accessor in mesh {}", mesh_name);
                     continue;
                 }
 
                 GltfPrimitiveBuildData primitive_data;
-                primitive_data._material = BuildMaterialInfo(document, primitive, primitive_index, mesh_name, sys_path);
-                primitive_data._positions.resize(raw_positions.size());
-                for (size_t index = 0u; index < raw_positions.size(); ++index)
+                primitive_data._material = BuildMaterialInfo(primitive, static_cast<u16>(primitive_index), mesh_name, sys_path);
+
+                const size_t vertex_count = position_accessor->count;
+                primitive_data._positions.resize(vertex_count);
+                for (size_t index = 0u; index < vertex_count; ++index)
                 {
-                    Vector3f position{raw_positions[index][0], raw_positions[index][1], raw_positions[index][2]};
+                    const Vector3f position{
+                            raw_positions[index * 3u + 0u],
+                            raw_positions[index * 3u + 1u],
+                            raw_positions[index * 3u + 2u]};
                     primitive_data._positions[index] = ToEnginePosition(TransformPoint(instance._world_matrix, position));
                 }
 
-                if (primitive._normal >= 0)
+                if (const cgltf_accessor *normal_accessor = FindAttributeAccessor(primitive, cgltf_attribute_type_normal))
                 {
-                    Vector<std::array<f32, 3>> raw_normals;
-                    if (ReadFloatAccessor<3>(document, primitive._normal, "VEC3", raw_normals) && raw_normals.size() == primitive_data._positions.size())
+                    Vector<f32> raw_normals;
+                    if (ReadFloatAccessor<3>(normal_accessor, cgltf_type_vec3, raw_normals) && normal_accessor->count == vertex_count)
                     {
                         primitive_data._has_normals = true;
-                        primitive_data._normals.resize(raw_normals.size());
-                        for (size_t index = 0u; index < raw_normals.size(); ++index)
+                        primitive_data._normals.resize(vertex_count);
+                        for (size_t index = 0u; index < vertex_count; ++index)
                         {
-                            Vector3f normal{raw_normals[index][0], raw_normals[index][1], raw_normals[index][2]};
+                            const Vector3f normal{
+                                    raw_normals[index * 3u + 0u],
+                                    raw_normals[index * 3u + 1u],
+                                    raw_normals[index * 3u + 2u]};
                             primitive_data._normals[index] = ToEngineDirection(TransformNormal(instance._world_matrix, normal));
                         }
                     }
                 }
 
-                if (primitive._texcoord0 >= 0)
+                if (const cgltf_accessor *uv0_accessor = FindAttributeAccessor(primitive, cgltf_attribute_type_texcoord, 0))
                 {
-                    Vector<std::array<f32, 2>> raw_uv0;
-                    if (ReadFloatAccessor<2>(document, primitive._texcoord0, "VEC2", raw_uv0) && raw_uv0.size() == primitive_data._positions.size())
+                    Vector<f32> raw_uv0;
+                    if (ReadFloatAccessor<2>(uv0_accessor, cgltf_type_vec2, raw_uv0) && uv0_accessor->count == vertex_count)
                     {
                         primitive_data._has_uv0 = true;
-                        primitive_data._uv0.resize(raw_uv0.size());
-                        for (size_t index = 0u; index < raw_uv0.size(); ++index)
-                            primitive_data._uv0[index] = Vector2f{raw_uv0[index][0], raw_uv0[index][1]};
+                        primitive_data._uv0.resize(vertex_count);
+                        for (size_t index = 0u; index < vertex_count; ++index)
+                        {
+                            primitive_data._uv0[index] = Vector2f{
+                                    raw_uv0[index * 2u + 0u],
+                                    raw_uv0[index * 2u + 1u]};
+                        }
                     }
                 }
 
-                if (primitive._indices >= 0)
+                if (primitive.indices != nullptr)
                 {
-                    if (!ReadIndexAccessor(document, primitive._indices, primitive_data._indices))
+                    if (!ReadIndexAccessor(primitive.indices, primitive_data._indices))
                     {
                         LOG_WARNING("Skip glTF primitive with unreadable index accessor in mesh {}", mesh_name);
                         continue;
@@ -1536,7 +1104,7 @@ namespace Ailu
                 {
                     Vector3f bounds_min = primitive_data._positions.front();
                     Vector3f bounds_max = primitive_data._positions.front();
-                    for (u32 vertex_index: primitive_data._indices)
+                    for (u32 vertex_index : primitive_data._indices)
                     {
                         if (vertex_index >= primitive_data._positions.size())
                             continue;
@@ -1565,9 +1133,8 @@ namespace Ailu
             Vector3f bounds_max{};
             bool has_bounds = false;
 
-            for (const auto &primitive_data: primitive_data_list)
+            for (const auto &primitive_data : primitive_data_list)
             {
-                const u32 vertex_offset = static_cast<u32>(positions.size());
                 positions.insert(positions.end(), primitive_data._positions.begin(), primitive_data._positions.end());
                 if (!primitive_data._has_normals)
                     need_recalculate_normals = true;
@@ -1576,7 +1143,7 @@ namespace Ailu
             }
 
             u32 vertex_offset = 0u;
-            for (const auto &primitive_data: primitive_data_list)
+            for (const auto &primitive_data : primitive_data_list)
             {
                 if (!need_recalculate_normals)
                     normals.insert(normals.end(), primitive_data._normals.begin(), primitive_data._normals.end());
@@ -1589,7 +1156,7 @@ namespace Ailu
                 }
 
                 HeapVector<u32, EMemoryTag::kResource> indices = primitive_data._indices;
-                for (auto &index: indices)
+                for (auto &index : indices)
                     index += vertex_offset;
                 submesh_indices.emplace_back(indices);
                 mesh->AddSubmesh(indices);

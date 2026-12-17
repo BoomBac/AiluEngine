@@ -1553,10 +1553,12 @@ namespace Ailu::Editor
                             result._max = b.Center() + dmax;
                             return result;
                         };
-                        if (auto sk_comp = r.GetComponent<ECS::StaticMeshComponent>(layer._selected_entity); sk_comp != nullptr)
+                        if (auto sk_comp = r.GetComponent<ECS::StaticMeshComponent>(layer._selected_entity); sk_comp != nullptr && sk_comp->_p_mesh != nullptr)
                         {
                             if (s_draw_mesh_bvh)
                             {
+                                if (!sk_comp->_p_mesh->HasDerivedData())
+                                    sk_comp->_p_mesh->BuildDerivedData();
                                 const auto &nodes = sk_comp->_p_mesh->GetBVHNodes();
                                 static i32 draw_idx = -1;
                                 ImGui::SliderInt("MeshBVH Index", &draw_idx, -1, (i32) nodes.size() - 1);
@@ -1577,7 +1579,7 @@ namespace Ailu::Editor
                                         }
                                     }
                                 }
-                                else
+                                else if (draw_idx >= 0 && draw_idx < (i32) nodes.size())
                                 {
                                     const auto &n = nodes[draw_idx];
                                     Render::Gizmo::DrawAABB(n._aabb);
@@ -1606,7 +1608,7 @@ namespace Ailu::Editor
                                 const auto &tri_bounds = sk_comp->_p_mesh->GetTriangleBounds();
                                 static i32 draw_idx = -1;
                                 ImGui::SliderInt("Tri Index", &draw_idx, -1, (i32) tri.size() - 1);
-                                if (draw_idx != -1)
+                                if (draw_idx >= 0 && draw_idx < (i32) tri.size() && draw_idx < (i32) tri_bounds.size())
                                 {
                                     Render::Gizmo::DrawAABB(tri_bounds[draw_idx], Colors::kGreen);
                                     draw_tri(tri[draw_idx].v0, tri[draw_idx].v1, tri[draw_idx].v2, Colors::kCyan);
