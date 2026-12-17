@@ -23,7 +23,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'Test/BlenderLinkValidation'))
 import runner as lifecycle
 HEADER = struct.Struct('<IHHIQ')
-FEATURES = ['instance_batch_v1', 'mesh_prototype_v1', 'static_mesh_batch_v1', 'scene_display_v1', 'world_environment_v1', 'sync_modes_v1']
+FEATURES = ['instance_batch_v1', 'mesh_prototype_v1', 'static_mesh_batch_v1', 'scene_display_v1', 'world_environment_v1', 'sync_modes_v1',
+            'material_uv_transform_v1', 'material_scalar_channel_v1', 'preview_emission_v1']
 
 
 def write_json(path, value):

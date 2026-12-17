@@ -131,6 +131,87 @@ namespace
         }
     }
 
+    void CheckScalarTextureChannels()
+    {
+        rapidjson::Document document;
+        document.SetObject();
+        std::array<u32, 2u> channels{3u, 3u};
+        Require(ReadScalarTextureChannels(document, channels) && channels[0] == 0u && channels[1] == 0u,
+            "missing scalar channel fields default to legacy Red, including reusing a nonzero parse output");
+        for (u32 roughness = 0u; roughness < 5u; ++roughness)
+        {
+            for (u32 metallic = 0u; metallic < 5u; ++metallic)
+            {
+                document.SetObject();
+                document.AddMember("roughness_channel", roughness, document.GetAllocator());
+                document.AddMember("metallic_channel", metallic, document.GetAllocator());
+                Require(ReadScalarTextureChannels(document, channels) && channels[0] == roughness && channels[1] == metallic,
+                    "RGBA and RGB-luminance scalar channel indices remain independent");
+            }
+        }
+        for (const auto *field : {"roughness_channel", "metallic_channel"})
+        {
+            for (const auto *invalid : {"-1", "5", "4294967296", "1.0", "0.5", "null", "true", "\"G\"", "[]", "{}"})
+            {
+                const String payload = String("{\"") + field + "\":" + invalid + "}";
+                document.Parse(payload.c_str());
+                Require(!document.HasParseError() && !ReadScalarTextureChannels(document, channels),
+                    "malformed scalar channel fields reject before texture admission");
+            }
+        }
+        document.SetArray();
+        Require(!ReadScalarTextureChannels(document, channels), "scalar channel reader rejects nonobject payloads");
+    }
+
+    void CheckPreviewDustRecipe()
+    {
+        rapidjson::Document document;
+        document.SetObject();
+        PreviewDustRecipe recipe;
+        Require(ReadPreviewDustRecipe(document, recipe) && !recipe._enabled, "legacy material payload has no dust route");
+        constexpr const char *kValid = R"({"dust_recipe":{"schema":1,"emission_rgb":[0.4,0.6,1],"fresnel_ior":2.15,
+            "fresnel_scale":5,"ramp_positions":[0.045,0.727],"ramp_values":[5,0],"strength_scale":0.05,
+            "spatial_gain":0,"spatial_floor":1,"control_rows":[]}})";
+        document.Parse(kValid);
+        Require(ReadPreviewDustRecipe(document, recipe) && recipe._enabled && recipe._control_count == 0u &&
+            recipe._emission.w == .05f && recipe._fresnel_ramp.x == 2.15f && recipe._ramp_spatial.x == 5.f,
+            "dust parameters preserve numeric values without a material-name special case");
+        auto &allocator = document.GetAllocator();
+        auto &controls = document["dust_recipe"]["control_rows"];
+        for (u32 control = 0u; control < 2u; ++control)
+        {
+            rapidjson::Value rows(rapidjson::kArrayType);
+            for (u32 row = 0u; row < 3u; ++row)
+            {
+                rapidjson::Value values(rapidjson::kArrayType);
+                for (u32 column = 0u; column < 4u; ++column)
+                    values.PushBack(column == row ? 1.f : 0.f, allocator);
+                rows.PushBack(values, allocator);
+            }
+            controls.PushBack(rows, allocator);
+        }
+        Require(ReadPreviewDustRecipe(document, recipe) && recipe._control_count == 2u && recipe._control_rows[5].z == 1.f,
+            "two affine world-to-control matrices retain their independent rows");
+        controls[0][0][0].SetDouble(std::numeric_limits<double>::infinity());
+        Require(!ReadPreviewDustRecipe(document, recipe), "nonfinite dust coordinate transforms reject");
+        for (const auto *name : {"schema", "emission_rgb", "fresnel_ior", "fresnel_scale", "ramp_positions", "ramp_values",
+                                "strength_scale", "spatial_gain", "spatial_floor", "control_rows"})
+        {
+            document.Parse(kValid);
+            document["dust_recipe"].RemoveMember(name);
+            Require(!ReadPreviewDustRecipe(document, recipe), "partial dust recipe rejects rather than falling back to opaque PBR");
+        }
+        document.Parse(kValid);
+        document["dust_recipe"]["ramp_positions"][1].SetFloat(.01f);
+        Require(!ReadPreviewDustRecipe(document, recipe), "nonascending dust ramp positions reject");
+        document.Parse(kValid);
+        document["dust_recipe"]["fresnel_ior"].SetFloat(0.f);
+        Require(!ReadPreviewDustRecipe(document, recipe), "zero dust IOR rejects");
+        document.Parse(kValid);
+        document.AddMember("normal_path", "unexpected.png", document.GetAllocator());
+        Require(!ReadPreviewDustRecipe(document, recipe), "dust additive route cannot hide a PBR normal texture binding");
+    }
+
     void CheckCanonicalPayload()
     {
         const auto canonical = [](const char *text, bool omit_transport = false)
@@ -166,6 +247,19 @@ namespace
         Write(source, "abc");
         const auto original_time = fs::last_write_time(source);
         String original_digest;
+        {
+            SourceLease lease(source, nullptr, false);
+            Require(lease.Size() == 3u && lease.Digest().empty(), "read-only lease does not claim a content proof");
+            const HANDLE writer = CreateFileW(source.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            const DWORD write_error = GetLastError();
+            if (writer != INVALID_HANDLE_VALUE)
+                CloseHandle(writer);
+            Require(writer == INVALID_HANDLE_VALUE && write_error == ERROR_SHARING_VIOLATION, "hashless lease excludes concurrent writers");
+            const bool removed = DeleteFileW(source.c_str()) != FALSE;
+            const DWORD delete_error = GetLastError();
+            Require(!removed && delete_error == ERROR_SHARING_VIOLATION, "hashless lease excludes replacement");
+        }
         {
             SourceLease lease(source);
             original_digest = lease.Digest();
@@ -295,6 +389,8 @@ int wmain(int argc, wchar_t **argv)
     {
         CheckTextureRecipe();
         CheckMaterialUVTransforms();
+        CheckScalarTextureChannels();
+        CheckPreviewDustRecipe();
         CheckCanonicalPayload();
         CheckSourceSnapshots(root);
         CheckBoundedWeakFacts();

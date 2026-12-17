@@ -14,6 +14,7 @@
 #include "Assets/AssetRegistry.h"
 #include "LiveLinkSession.h"
 #include "LiveLinkProtocol.h"
+#include "LiveLinkMeshPayload.h"
 #include "Assets/AssetEditor.h"
 #include <stdexcept>
 #include "Framework/Common/Application.h"
@@ -317,6 +318,10 @@ namespace Ailu
             }
             if (command._type != ELiveLinkCommandType::kMessage)
                 return;
+            const auto type = static_cast<ELiveLinkMessageType>(command._message_type);
+            const bool first_full_sync = type == ELiveLinkMessageType::kFullSyncBegin && !_first_full_sync_seen;
+            if (type == ELiveLinkMessageType::kFullSyncBegin)
+                _first_full_sync_seen = true;
             if (command._message_type == static_cast<unsigned short>(ELiveLinkMessageType::kObjectUpsert))
             {
                 _last_object_upsert_succeeded = false;
@@ -336,7 +341,6 @@ namespace Ailu
             else if (_scene != nullptr && _reuse_enabled && !ReuseScopeMatches(*active_scene))
                 ResetSceneState();
 
-            const auto type = static_cast<ELiveLinkMessageType>(command._message_type);
             if (type == ELiveLinkMessageType::kFullSyncBegin)
             {
                 _prototype_assets.clear();
@@ -344,12 +348,24 @@ namespace Ailu
                 document.Parse(reinterpret_cast<const char*>(command._payload.data()), command._payload.size());
                 std::string session_guid;
                 if (!document.IsObject() || !ReadString(document, "session_guid", session_guid))
-                    return;
-                _last_apply_succeeded = Begin(session_guid);
-                if (_last_apply_succeeded)
                 {
-                    const auto mode = document.FindMember("sync_mode");
-                    _preview_mode = mode != document.MemberEnd() && mode->value.IsString() && std::string_view(mode->value.GetString()) == "preview";
+                    ResetSceneState(_reuse_enabled);
+                    return;
+                }
+                _last_apply_succeeded = Begin(session_guid);
+                if (!_last_apply_succeeded)
+                {
+                    ResetSceneState(_reuse_enabled);
+                    return;
+                }
+                const auto mode = document.FindMember("sync_mode");
+                _preview_mode = mode != document.MemberEnd() && mode->value.IsString() && std::string_view(mode->value.GetString()) == "preview";
+                _residency_batch = AssetSystem::Get().BeginResidencyObservationBatch();
+                _cold_source_active = first_full_sync && _preview_mode;
+                _last_sync_hashless = _cold_source_active;
+                if (_cold_source_active)
+                {
+                    _cold_batch_id = Guid::Generate().ToString();
                 }
             }
             else if (_scene == nullptr || _needs_full_resync)
@@ -390,7 +406,7 @@ namespace Ailu
             else if (type == ELiveLinkMessageType::kMeshPrototypeUpsert)
                 _last_apply_succeeded = UpsertMesh(command._payload, true);
             else if (type == ELiveLinkMessageType::kMeshStaticBatchUpsert)
-                _last_apply_succeeded = UpsertMesh(command._payload, true, false, true);
+                _last_apply_succeeded = UpsertMesh(command._payload, true, true);
             else if (type == ELiveLinkMessageType::kInstanceBatchUpsert)
                 _last_apply_succeeded = UpsertInstanceBatch(std::string(
                     reinterpret_cast<const char*>(command._payload.data()), command._payload.size()));
@@ -438,6 +454,8 @@ namespace Ailu
             _prototype_assets.clear();
             if (_staging_scene)
                 ResetSceneState(_reuse_enabled);
+            else if (_needs_full_resync || _full_sync_failed)
+                FinishColdSourceBatch();
         }
     }
 
@@ -446,10 +464,55 @@ namespace Ailu
         return "project://BlenderLiveLink/" + _session_guid + "/" + category + "/" + guid + ".alasset";
     }
 
+    const LiveLinkReuse::SourceLease &LiveLinkSession::ColdSourceLease(const Path &path)
+    {
+        auto &lease = _cold_source_leases[path];
+        if (!lease)
+            lease = std::make_unique<LiveLinkReuse::SourceLease>(path, nullptr, false);
+        return *lease;
+    }
+
+    String LiveLinkSession::SourceTextureKey(const Path &path, const TextureImportSetting &settings, const String &hash, String role) const
+    {
+        if (!UseColdSources())
+            return TextureReuseKey(path, settings, hash, std::move(role));
+        String path_text;
+        if (!PathUtils::TryPathToUtf8(path, path_text))
+            throw std::runtime_error("Live Link texture path cannot form a UTF-8 identity");
+        String key = "BlenderColdTexture/1;" + _cold_batch_id;
+        LiveLinkReuse::AppendValue(key, role.size());
+        key += role;
+        LiveLinkReuse::AppendValue(key, path_text.size());
+        key += path_text;
+        key += LiveLinkReuse::TextureRecipe(settings);
+        return key;
+    }
+
+    void LiveLinkSession::FinishColdSourceBatch() noexcept
+    {
+        _cold_source_active = false;
+        _cold_source_leases.clear();
+        _cold_batch_id.clear();
+        if (_residency_batch != 0u)
+        {
+            const u64 batch = _residency_batch;
+            _residency_batch = 0u;
+            try
+            {
+                AssetSystem::Get().EndResidencyObservationBatch(batch);
+            }
+            catch (...)
+            {
+                LOG_WARNING("[BlenderLiveLink] Residency observation batch could not be ended");
+            }
+        }
+    }
+
     String LiveLinkSession::NewTextureVersionPath(const String &cache_key) const
     {
         auto &resources = AssetSystem::Get();
-        const String stem = LiveLinkReuse::TextureVersionName(cache_key);
+        const String stem = cache_key.starts_with("BlenderColdTexture/1;")
+            ? Guid::Generate().ToString() : LiveLinkReuse::TextureVersionName(cache_key);
         for (u32 attempt = 0u; attempt < 32u; ++attempt)
         {
             const String uri = AssetPath("Textures", stem + (attempt == 0u ? String{} : "_" + Guid::Generate().ToString().substr(0u, 8u)));
@@ -621,6 +684,8 @@ namespace Ailu
 
     Ref<Object> LiveLinkSession::FindReusable(const String &key, const Type *type)
     {
+        if (UseColdSources())
+            return nullptr;
         if (!_reuse_enabled && type != Render::Mesh::StaticType())
             return nullptr;
         CpuDiagnosticScope lookup_scope("live_link.reuse_lookup");
@@ -699,6 +764,8 @@ namespace Ailu
 
     void LiveLinkSession::RememberReusable(const String &key, const Ref<Object> &object, String input, String source_hash) noexcept
     {
+        if (UseColdSources())
+            return;
         if (!object || (!_reuse_enabled && object->GetType() != Render::Mesh::StaticType()))
             return;
         try
@@ -1039,37 +1106,22 @@ namespace Ailu
         return true;
     }
 
-    bool LiveLinkSession::UpsertMesh(const std::vector<unsigned char>& payload, bool prototype_only,
-                                     bool build_derived_data, bool transient)
+    bool LiveLinkSession::UpsertMesh(const std::vector<unsigned char>& payload, bool prototype_only, bool transient)
     {
         CpuDiagnosticScope diagnostic_scope("live_link.mesh_upsert", payload.size());
         PROFILE_BLOCK_CPU("live_link.mesh_upsert");
         constexpr size_t kGuidSize = 36u;
-        constexpr size_t kFixedHeaderSize = kGuidSize + sizeof(u64) + sizeof(u32) * 2u + sizeof(f32) * 6u;
-        if (payload.size() < kFixedHeaderSize || _scene == nullptr)
+        CpuDiagnosticScope payload_scope("live_link.mesh_payload_view", payload.size());
+        LiveLinkMesh::PayloadView decoded;
+        if (_scene == nullptr || !LiveLinkMesh::DecodePayload(payload, decoded))
             return false;
-        const std::string guid_text(reinterpret_cast<const char*>(payload.data()), kGuidSize);
+        payload_scope.Finish();
+        const std::string guid_text(decoded._guid);
         const auto entity_iter = _entities.find(guid_text);
         if (!prototype_only && (entity_iter == _entities.end() || !_scene->IsValidEntity(entity_iter->second)))
             return false;
 
-        size_t offset = kGuidSize;
-        u64 revision = 0u;
-        u32 vertex_count = 0u;
-        u32 submesh_count = 0u;
-        std::array<f32, 6> bounds_values{};
-        if (!ReadValue(payload, offset, revision) || !ReadValue(payload, offset, vertex_count)
-            || !ReadValue(payload, offset, submesh_count) || vertex_count == 0u || submesh_count == 0u
-            || vertex_count > 16u * 1024u * 1024u || submesh_count > 65535u)
-            return false;
-        for (f32& value : bounds_values)
-        {
-            if (!ReadValue(payload, offset, value) || !std::isfinite(value))
-                return false;
-        }
-        const u64 vertex_bytes = static_cast<u64>(vertex_count) * (3u + 3u + 4u + 2u) * sizeof(f32);
-        if (vertex_bytes > payload.size() - offset)
-            return false;
+        const u64 revision = decoded._revision;
 
         // GUID and revision identify the object update; the remaining validated bytes identify shared geometry.
         const std::span<const unsigned char> geometry(payload.data() + kGuidSize + sizeof(u64),
@@ -1080,8 +1132,11 @@ namespace Ailu
         {
             const auto asset_guid = AssetSystem::Get().GetAssetGuid(cached._mesh.get());
             // Built meshes reorder triangle indices for BVH. The wire cache remains byte-exact; the admitted actual snapshot proves no later mutation.
-            const bool valid_asset = asset_guid.IsEmpty() ? transient && CurrentMeshMatches(*cached._mesh, geometry, cached._material_slots)
-                : FindReusable("Mesh/" + asset_guid.ToString(), Render::Mesh::StaticType()) == cached._mesh;
+            const bool valid_asset = UseColdSources()
+                ? (asset_guid.IsEmpty() ? transient : AssetSystem::Get().GetHandle<Render::Mesh>(asset_guid).ResolveMutableSnapshot() == cached._mesh)
+                    && CurrentMeshMatches(*cached._mesh, geometry, cached._material_slots)
+                : asset_guid.IsEmpty() ? transient && CurrentMeshMatches(*cached._mesh, geometry, cached._material_slots)
+                                       : FindReusable("Mesh/" + asset_guid.ToString(), Render::Mesh::StaticType()) == cached._mesh;
             if (valid_asset)
                 break;
             CpuDiagnosticCollector::Count("live_link.mesh_reuse_invalid_current");
@@ -1114,79 +1169,22 @@ namespace Ailu
         CpuDiagnosticCollector::Count("live_link.mesh_cache_misses");
         CpuDiagnosticScope decode_scope("live_link.decode_mesh", payload.size());
 
-        HeapVector<Vector3f, EMemoryTag::kResource> positions;
-        HeapVector<Vector3f, EMemoryTag::kResource> normals;
-        HeapVector<Vector4f, EMemoryTag::kResource> tangents;
-        HeapVector<Vector2f, EMemoryTag::kResource> uvs;
-        positions.reserve(vertex_count);
-        normals.reserve(vertex_count);
-        tangents.reserve(vertex_count);
-        uvs.reserve(vertex_count);
-        auto read_float = [&payload, &offset](f32& value)
-        {
-            return ReadValue(payload, offset, value) && std::isfinite(value);
-        };
-        for (u32 index = 0u; index < vertex_count; ++index)
-        {
-            f32 x = 0.f, y = 0.f, z = 0.f;
-            if (!read_float(x) || !read_float(y) || !read_float(z))
-                return false;
-            positions.emplace_back(x, y, z);
-        }
-        for (u32 index = 0u; index < vertex_count; ++index)
-        {
-            f32 x = 0.f, y = 0.f, z = 0.f;
-            if (!read_float(x) || !read_float(y) || !read_float(z))
-                return false;
-            normals.emplace_back(x, y, z);
-        }
-        for (u32 index = 0u; index < vertex_count; ++index)
-        {
-            f32 x = 0.f, y = 0.f, z = 0.f, w = 0.f;
-            if (!read_float(x) || !read_float(y) || !read_float(z) || !read_float(w))
-                return false;
-            tangents.emplace_back(x, y, z, w);
-        }
-        for (u32 index = 0u; index < vertex_count; ++index)
-        {
-            f32 x = 0.f, y = 0.f;
-            if (!read_float(x) || !read_float(y))
-                return false;
-            uvs.emplace_back(x, y);
-        }
-
-        HeapVector<HeapVector<u32, EMemoryTag::kResource>, EMemoryTag::kResource> submeshes;
-        std::vector<u32> material_slots;
-        submeshes.reserve(submesh_count);
-        u64 total_indices = 0u;
-        for (u32 index = 0u; index < submesh_count; ++index)
-        {
-            u32 material_slot = 0u;
-            u32 index_count = 0u;
-            if (!ReadValue(payload, offset, material_slot) || !ReadValue(payload, offset, index_count)
-                || index_count % 3u != 0u || index_count > vertex_count * 3ull
-                || static_cast<u64>(index_count) * sizeof(u32) > payload.size() - offset)
-                return false;
-            total_indices += index_count;
-            if (total_indices > static_cast<u64>(vertex_count) * 3u)
-                return false;
-            HeapVector<u32, EMemoryTag::kResource> indices;
-            material_slots.push_back(material_slot);
-            indices.reserve(index_count);
-            for (u32 index_value = 0u; index_value < index_count; ++index_value)
-            {
-                u32 value = 0u;
-                if (!ReadValue(payload, offset, value) || value >= vertex_count)
-                    return false;
-                indices.push_back(value);
-            }
-            submeshes.push_back(std::move(indices));
-        }
-        if (offset != payload.size())
+        if (_validate_mesh_data && !LiveLinkMesh::ValidateData(decoded))
             return false;
+        std::vector<u32> material_slots;
+        std::vector<std::span<const u8>> index_streams;
+        material_slots.reserve(decoded._submeshes.size());
+        index_streams.reserve(decoded._submeshes.size());
+        u64 total_indices = 0u;
+        for (const auto &submesh : decoded._submeshes)
+        {
+            material_slots.push_back(submesh._material_slot);
+            index_streams.push_back(submesh._indices);
+            total_indices += submesh._indices.size() / sizeof(u32);
+        }
         decode_scope.Finish();
-        CpuDiagnosticCollector::Count("live_link.mesh_decoded_vertices", vertex_count);
-        CpuDiagnosticCollector::Count("live_link.mesh_decoded_submeshes", submesh_count);
+        CpuDiagnosticCollector::Count("live_link.mesh_decoded_vertices", decoded._vertex_count);
+        CpuDiagnosticCollector::Count("live_link.mesh_decoded_submeshes", decoded._submeshes.size());
         CpuDiagnosticCollector::Count("live_link.mesh_decoded_triangles", total_indices / 3u);
 
         const auto previous_revision = _mesh_revisions.find(guid_text);
@@ -1196,8 +1194,8 @@ namespace Ailu
             : _scene->GetRegister().GetComponent<ECS::StaticMeshComponent>(entity_iter->second);
         const auto equal_bytes = [](const auto& source, const auto& incoming)
         {
-            return source.size() == incoming.size() && (source.empty()
-                || std::memcmp(source.data(), incoming.data(), source.size() * sizeof(incoming[0])) == 0);
+            return source.size_bytes() == incoming.size() && (source.empty()
+                || std::memcmp(source.data(), incoming.data(), incoming.size()) == 0);
         };
         if (existing && existing->_p_mesh)
         {
@@ -1208,11 +1206,11 @@ namespace Ailu
                 && AssetSystem::Get().Authoring().CanReuseSavedAsset(asset_guid, record->_uri, Render::Mesh::StaticType(),
                                                                     AssetSystem::Get().GetHandle<Render::Mesh>(asset_guid).GetRevision())
                 && CurrentMeshMatches(*previous, geometry, material_slots)
-                && previous->SubmeshCount() == submeshes.size() && equal_bytes(previous->GetVertices(), positions)
-                && equal_bytes(previous->GetNormals(), normals) && equal_bytes(previous->GetTangents(), tangents)
-                && equal_bytes(previous->GetUVs(), uvs);
+                && previous->SubmeshCount() == index_streams.size() && equal_bytes(previous->GetVertices(), decoded._positions)
+                && equal_bytes(previous->GetNormals(), decoded._normals) && equal_bytes(previous->GetTangents(), decoded._tangents)
+                && equal_bytes(previous->GetUVs(), decoded._uvs);
             for (u16 index = 0u; identical && index < previous->SubmeshCount(); ++index)
-                identical = equal_bytes(previous->GetIndices(index), submeshes[index]);
+                identical = equal_bytes(previous->GetIndices(index), index_streams[index]);
             if (identical)
             {
                 CpuDiagnosticCollector::Count("live_link.mesh_existing_component_hits");
@@ -1222,10 +1220,14 @@ namespace Ailu
                 return true;
             }
         }
+        const auto &bounds_values = decoded._bounds;
         const AABB bounds(Vector3f(bounds_values[0], bounds_values[1], bounds_values[2]),
             Vector3f(bounds_values[3], bounds_values[4], bounds_values[5]));
-        auto mesh = Render::Mesh::CreateFromData("BlenderLiveLink_" + guid_text, std::move(positions),
-            std::move(normals), std::move(tangents), std::move(uvs), std::move(submeshes), bounds, build_derived_data);
+        // Transport publishes raster-ready geometry; software tracing/debug consumers request derived data when needed.
+        auto mesh = Render::Mesh::CreateFromStreams("BlenderLiveLink_" + guid_text, decoded._positions,
+            decoded._normals, decoded._tangents, decoded._uvs, index_streams, bounds, false);
+        if (!mesh)
+            return false;
         if (prototype_only)
         {
             if (transient)
@@ -1364,8 +1366,11 @@ namespace Ailu
         document.Parse(payload.data(), payload.size());
         std::string material_guid;
         std::array<Vector4f, 5u> transforms;
+        std::array<u32, 2u> scalar_channels;
+        LiveLinkReuse::PreviewDustRecipe dust_recipe;
         if (!document.IsObject() || !ReadString(document, "material_guid", material_guid) || !IsSourceGuid(material_guid)
-            || !LiveLinkReuse::ReadMaterialUVTransforms(document, transforms))
+            || !LiveLinkReuse::ReadMaterialUVTransforms(document, transforms) || !LiveLinkReuse::ReadScalarTextureChannels(document, scalar_channels)
+            || !LiveLinkReuse::ReadPreviewDustRecipe(document, dust_recipe))
             return false;
         if (_preview_material_payloads.size() >= 4096u && !_preview_material_payloads.contains(material_guid))
             return false;
@@ -1388,10 +1393,15 @@ namespace Ailu
             String hash;
             try
             {
-                auto &lease = leases[path];
-                if (!lease)
-                    lease = std::make_unique<LiveLinkReuse::SourceLease>(path);
-                hash = lease->Digest();
+                if (UseColdSources())
+                    ColdSourceLease(path);
+                else
+                {
+                    auto &lease = leases[path];
+                    if (!lease)
+                        lease = std::make_unique<LiveLinkReuse::SourceLease>(path);
+                    hash = lease->Digest();
+                }
             }
             catch (const std::exception &error)
             {
@@ -1399,7 +1409,7 @@ namespace Ailu
                 CpuDiagnosticCollector::Count("live_link.texture_source_validation_failures");
                 return false;
             }
-            const auto key = TextureReuseKey(path, settings, hash);
+            const auto key = SourceTextureKey(path, settings, hash);
             if (!_preview_textures.contains(key))
             {
                 if (_preview_textures.size() >= 4096u)
@@ -1408,12 +1418,14 @@ namespace Ailu
                 entry._path = path;
                 entry._settings = MaterialTextureSettings(document, usage);
                 entry._hash = hash;
+                entry._read_lease_source = UseColdSources();
                 entry._key = key;
                 _preview_textures.emplace(key, std::move(entry));
             }
             keys.push_back(key);
         }
         _preview_material_inputs.insert_or_assign(material_guid, std::move(keys));
+        _preview_material_cold_sources.insert_or_assign(material_guid, UseColdSources());
         _preview_material_payloads.insert_or_assign(material_guid, payload);
         return true;
     }
@@ -1431,7 +1443,10 @@ namespace Ailu
             return false;
         if (!IsSourceGuid(material_guid)) return false;
         std::array<Vector4f, 5u> uv_transforms;
-        if (!LiveLinkReuse::ReadMaterialUVTransforms(document, uv_transforms))
+        std::array<u32, 2u> scalar_channels;
+        LiveLinkReuse::PreviewDustRecipe dust_recipe;
+        if (!LiveLinkReuse::ReadMaterialUVTransforms(document, uv_transforms) || !LiveLinkReuse::ReadScalarTextureChannels(document, scalar_channels)
+            || !LiveLinkReuse::ReadPreviewDustRecipe(document, dust_recipe))
             return false;
         // These are command-local borrows; persistent reuse facts remain weak and bounded.
         _textures.clear();
@@ -1460,14 +1475,19 @@ namespace Ailu
                 if (!TryNativePath(std::string_view(field->value.GetString(), field->value.GetStringLength()), input._path))
                     throw std::runtime_error("Invalid Live Link texture path");
                 input._path = std::filesystem::absolute(input._path).lexically_normal();
-                auto &lease = source_leases[input._path];
-                if (!lease)
-                    lease = std::make_unique<LiveLinkReuse::SourceLease>(input._path);
-                input._hash = lease->Digest();
+                if (UseColdSources())
+                    ColdSourceLease(input._path);
+                else
+                {
+                    auto &lease = source_leases[input._path];
+                    if (!lease)
+                        lease = std::make_unique<LiveLinkReuse::SourceLease>(input._path);
+                    input._hash = lease->Digest();
+                }
                 auto settings = MaterialTextureSettings(document, usage);
                 if (_preview_mode)
                     settings._max_size = ETextureMaxSize::k512x512;
-                input._key = TextureReuseKey(input._path, settings, input._hash);
+                input._key = SourceTextureKey(input._path, settings, input._hash);
                 if (_preview_mode && _resolving_preview_material && !_preview_textures.contains(input._key))
                     return false; // A changed source/recipe must never fall back to synchronous original-image loading.
                 input._reused = PreparedPreviewTexture(input._key);
@@ -1500,7 +1520,7 @@ namespace Ailu
             inputs.emplace(field_name, std::move(input));
         }
         const String material_key = "Material/" + material_guid;
-        if (complete_inputs && std::all_of(inputs.begin(), inputs.end(), [](const auto &entry) { return entry.second._reused != nullptr; }))
+        if (!UseColdSources() && complete_inputs && std::all_of(inputs.begin(), inputs.end(), [](const auto &entry) { return entry.second._reused != nullptr; }))
         {
             if (const auto reused = std::dynamic_pointer_cast<Render::Material>(FindReusable(material_key, Render::Material::StaticType())))
             {
@@ -1542,6 +1562,14 @@ namespace Ailu
         }
         if (!material)
             return false;
+        if (!material->IsStandardLit())
+        {
+            // A recipe can disappear after an edit. Restore ordinary PBR before applying authoritative material fields.
+            const auto standard = AssetSystem::Get().LoadSnapshot<Render::Shader>("engine://Shaders/hlsl/defered_standard_lit.alasset");
+            if (!standard)
+                return false;
+            material->ChangeShader(standard.get());
+        }
         const auto read_float = [&document](const char* key, f32& output)
         {
             const auto field = document.FindMember(key);
@@ -1582,6 +1610,8 @@ namespace Ailu
         material->SetCullMode(double_sided ? Render::ECullMode::kNone : Render::ECullMode::kBack);
         material->SetFloat("_RoughnessValue", std::clamp(roughness, 0.f, 1.f));
         material->SetFloat("_MetallicValue", std::clamp(metallic, 0.f, 1.f));
+        material->SetInt("_RoughnessChannel", static_cast<i32>(scalar_channels[0]));
+        material->SetInt("_MetallicChannel", static_cast<i32>(scalar_channels[1]));
         material->SetFloat("_Transmission", std::clamp(transmission, 0.f, 1.f));
         material->SetFloat("_IOR", std::max(ior, 1.f));
         f32 specular_level = 0.5f;
@@ -1770,6 +1800,24 @@ namespace Ailu
         for (const auto &[usage, index] : pending_bindings)
             material->SetTexture(usage, pending_textures[index]._texture.get());
         auto& resources = AssetSystem::Get();
+        if (dust_recipe._enabled)
+        {
+            const auto dust_shader = resources.LoadSnapshot<Render::Shader>("engine://Shaders/hlsl/blender_dust.alasset");
+            if (!dust_shader)
+                return false;
+            // Classify while Standard, then persist the dedicated shader as an ordinary asset dependency.
+            material->SurfaceType(Render::ESurfaceType::kTransparent);
+            material->ChangeShader(dust_shader.get());
+            material->SetCullMode(double_sided ? Render::ECullMode::kNone : Render::ECullMode::kBack);
+            material->SetVector("_DustEmission", dust_recipe._emission);
+            material->SetVector("_DustFresnelRamp", dust_recipe._fresnel_ramp);
+            material->SetVector("_DustRampSpatial", dust_recipe._ramp_spatial);
+            material->SetInt("_DustControlCount", static_cast<i32>(dust_recipe._control_count));
+            constexpr std::array<const char *, 6u> kDustRows{"_DustControl0Row0", "_DustControl0Row1", "_DustControl0Row2",
+                "_DustControl1Row0", "_DustControl1Row1", "_DustControl1Row2"};
+            for (size_t row = 0u; row < kDustRows.size(); ++row)
+                material->SetVector(kDustRows[row], dust_recipe._control_rows[row]);
+        }
         AssetCreateRequest request;
         request._uri = AssetPath("Materials", material_guid + "_" + Guid::Generate().ToString().substr(0u, 8u));
         request._object = material;
@@ -2033,12 +2081,25 @@ namespace Ailu
             if (!TryNativePath(path, pending._external_source_path))
                 throw std::runtime_error("Live Link world texture path is not valid UTF-8");
             pending._external_source_path = std::filesystem::absolute(pending._external_source_path).lexically_normal();
-            auto &lease = source_leases[pending._external_source_path];
-            if (!lease)
-                lease = std::make_unique<LiveLinkReuse::SourceLease>(pending._external_source_path);
-            pending._source_hash = lease->Digest();
-            pending._cache_key = TextureReuseKey(pending._external_source_path, pending._settings, pending._source_hash, "World/" + role);
+            if (UseColdSources())
+                ColdSourceLease(pending._external_source_path);
+            else
+            {
+                auto &lease = source_leases[pending._external_source_path];
+                if (!lease)
+                    lease = std::make_unique<LiveLinkReuse::SourceLease>(pending._external_source_path);
+                pending._source_hash = lease->Digest();
+            }
+            pending._cache_key = SourceTextureKey(pending._external_source_path, pending._settings, pending._source_hash, "World/" + role);
             world_keys[role] = pending._cache_key;
+            if (UseColdSources())
+            {
+                if (auto existing = PreparedPreviewTexture(pending._cache_key))
+                {
+                    _textures.insert_or_assign(pending._cache_key, std::move(existing));
+                    return;
+                }
+            }
             if (auto reused = std::dynamic_pointer_cast<Render::Texture2D>(FindReusable(pending._cache_key, Render::Texture2D::StaticType())))
             {
                 _textures.insert_or_assign(pending._cache_key, std::move(reused));
@@ -2063,6 +2124,28 @@ namespace Ailu
         if (!RegisterTextures(pending_textures))
             return false;
         auto &resources = AssetSystem::Get();
+        if (UseColdSources())
+        {
+            // World maps already have their preview-sized GPU textures. Reuse the normal refinement path to obtain
+            // a verified original after preview readiness. Environment consumers retain GUID handles.
+            for (const auto &pending : pending_textures)
+            {
+                const auto guid = resources.GetAssetGuid(pending._texture.get());
+                auto &asset = _pending_assets.at(guid.ToString());
+                asset._preview_only = true;
+                asset._preview_snapshot = pending._texture;
+                PreviewTexture entry;
+                entry._path = pending._external_source_path;
+                entry._settings = pending._settings;
+                entry._key = pending._cache_key;
+                entry._uri = pending._uri;
+                entry._texture = pending._texture;
+                entry._revision = resources.GetHandle<Render::Texture2D>(guid).GetRevision();
+                entry._preview_done = true;
+                entry._read_lease_source = true;
+                _preview_textures.emplace(entry._key, std::move(entry));
+            }
+        }
         const Guid lighting = resources.GetAssetGuid(_textures.at(world_keys.at("Lighting")).get());
         const Guid background = resources.GetAssetGuid(_textures.at(world_keys.at("Background")).get());
         if (lighting.IsEmpty() || background.IsEmpty())
@@ -2258,6 +2341,8 @@ namespace Ailu
             _target_scene_id = 0u;
             _full_sync_active = false;
             _preview_committed = _preview_mode;
+            if (!_preview_mode)
+                FinishColdSourceBatch();
             DiscardUncommittedAssets();
             _mesh_cache.Prune();
             CpuDiagnosticCollector::Count("live_link.reuse_fact_entries", _reuse_facts.Size());
@@ -2298,6 +2383,8 @@ namespace Ailu
 
     void LiveLinkSession::ResetSceneState(bool keep_resource_facts) noexcept
     {
+        FinishColdSourceBatch();
+        _last_sync_hashless = false;
         ResetPreviewTextures();
         _scene = nullptr;
         _staging_scene.reset();

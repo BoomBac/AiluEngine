@@ -1,0 +1,12 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "D2C40B72-AE60-4B47-8F64-123AE6C99601",
+        "_asset_type": "Ailu::Render::Shader",
+        "_asset_name": "blender_dust",
+        "_dependencies": []
+    },
+    "_file": "blender_dust.hlsl",
+    "_vs_entry": "DustVSMain",
+    "_ps_entry": "DustPSMain"
+}

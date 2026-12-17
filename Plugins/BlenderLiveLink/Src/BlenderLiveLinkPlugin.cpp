@@ -36,7 +36,13 @@ namespace Ailu
             _dupenv_s(&disable_mesh_cache, &cache_option_size, "AILU_BLENDER_LIVE_LINK_DISABLE_MESH_CACHE");
             const bool share_meshes = disable_mesh_cache == nullptr || std::string_view(disable_mesh_cache) != "1";
             std::free(disable_mesh_cache);
-            _session = MakeScope<LiveLinkSession>(share_meshes);
+            char *validation_text = nullptr;
+            size_t validation_text_size = 0u;
+            _dupenv_s(&validation_text, &validation_text_size, "AILU_BLENDER_LIVE_LINK_VALIDATE_MESH_DATA");
+            const bool validate_mesh_data = validation_text != nullptr && std::string_view(validation_text) == "1";
+            std::free(validation_text);
+            _session = MakeScope<LiveLinkSession>(share_meshes, validate_mesh_data);
+            _host->LogInfo(validate_mesh_data ? "[BlenderLiveLink] Mesh data validation: enabled" : "[BlenderLiveLink] Mesh data validation: disabled");
             _diagnostics = MakeScope<LiveLinkDiagnostics>();
             _control = MakeScope<LiveLinkControl>();
             _automation = dynamic_cast<IPluginAutomationHost*>(_host);

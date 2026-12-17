@@ -332,6 +332,45 @@ namespace Ailu
                     });
             }
 
+            void AddColorGradingFloatField(ComponentDescriptor &desc, StringView path, StringView display_name,
+                                           f32 Render::ColorGradingSettings::*member, f32 minimum, f32 maximum)
+            {
+                AddField<ECS::PostprocessVolumeComponent>(desc, path, display_name, EAutomationValueType::kFloat, "Color Grading",
+                    [member](const ECS::PostprocessVolumeComponent &component)
+                    {
+                        return AutomationValue(component._settings._color_grading.*member);
+                    }, [member, minimum, maximum](ECS::PostprocessVolumeComponent &component, const AutomationValue &value)
+                    {
+                        if (!value.IsNumber() || !std::isfinite(value.AsFloat()) ||
+                            static_cast<f32>(value.AsFloat()) < minimum || static_cast<f32>(value.AsFloat()) > maximum)
+                            return false;
+                        component._settings._color_grading.*member = static_cast<f32>(value.AsFloat());
+                        return true;
+                    });
+            }
+
+            void AddColorGradingVectorField(ComponentDescriptor &desc, StringView path, StringView display_name,
+                                            Vector3f Render::ColorGradingSettings::*member, f32 minimum, f32 maximum)
+            {
+                AddField<ECS::PostprocessVolumeComponent>(desc, path, display_name, EAutomationValueType::kVector, "Color Grading",
+                    [member](const ECS::PostprocessVolumeComponent &component)
+                    {
+                        return ToAutomationValue(component._settings._color_grading.*member);
+                    }, [member, minimum, maximum](ECS::PostprocessVolumeComponent &component, const AutomationValue &value)
+                    {
+                        if (!value.IsArray() || value.AsArray().size() != 3)
+                            return false;
+                        for (const auto &channel : value.AsArray())
+                        {
+                            if (!channel.IsNumber() || !std::isfinite(channel.AsFloat()) ||
+                                static_cast<f32>(channel.AsFloat()) < minimum || static_cast<f32>(channel.AsFloat()) > maximum)
+                                return false;
+                        }
+                        component._settings._color_grading.*member = ToVector3f(value);
+                        return true;
+                    });
+            }
+
             template<typename TComp>
             void AddField(ComponentDescriptor &desc, StringView path, StringView display_name,
                           EAutomationValueType type, StringView category,
@@ -808,6 +847,15 @@ namespace Ailu
                         c._light._range = static_cast<f32>(v.AsFloat());
                         return true;
                     });
+                AddField<ECS::LightComponent>(desc, "_light._angular_radius", "Angular Radius", EAutomationValueType::kFloat, "Light",
+                    [](const ECS::LightComponent &c) { return AutomationValue(c._light._angular_radius); },
+                    [](ECS::LightComponent &c, const AutomationValue &v)
+                    {
+                        if (!v.IsNumber() || !std::isfinite(v.AsFloat()) || v.AsFloat() < 0.0 || v.AsFloat() > 5.0)
+                            return false;
+                        c._light._angular_radius = static_cast<f32>(v.AsFloat());
+                        return true;
+                    });
                 AddField<ECS::LightComponent>(desc, "_shadow._is_cast_shadow", "Cast Shadow", EAutomationValueType::kBool, "Light",
                                               [](const ECS::LightComponent &c) { return ToAutomationValue(c._shadow._is_cast_shadow); },
                                               [](ECS::LightComponent &c, const AutomationValue &v) { c._shadow._is_cast_shadow = ToBool(v); return true; });
@@ -1278,6 +1326,33 @@ namespace Ailu
                 ComponentDescriptor desc;
                 desc._stable_type = "Ailu.ECS.PostprocessVolumeComponent";
                 desc._display_name = "Postprocess Volume";
+                AddField<ECS::PostprocessVolumeComponent>(desc, "_settings._color_grading._enabled", "Color Grading Enabled",
+                    EAutomationValueType::kBool, "Color Grading", [](const ECS::PostprocessVolumeComponent &component)
+                    {
+                        return AutomationValue(component._settings._color_grading._enabled);
+                    }, [](ECS::PostprocessVolumeComponent &component, const AutomationValue &value)
+                    {
+                        if (!value.IsBool())
+                            return false;
+                        component._settings._color_grading._enabled = value.AsBool();
+                        return true;
+                    });
+                AddColorGradingFloatField(desc, "_settings._color_grading._temperature", "Temperature",
+                    &Render::ColorGradingSettings::_temperature, -100.0f, 100.0f);
+                AddColorGradingFloatField(desc, "_settings._color_grading._tint", "Tint",
+                    &Render::ColorGradingSettings::_tint, -100.0f, 100.0f);
+                AddColorGradingVectorField(desc, "_settings._color_grading._color_filter", "Color Filter",
+                    &Render::ColorGradingSettings::_color_filter, 0.0f, 4.0f);
+                AddColorGradingFloatField(desc, "_settings._color_grading._saturation", "Saturation",
+                    &Render::ColorGradingSettings::_saturation, 0.0f, 2.0f);
+                AddColorGradingFloatField(desc, "_settings._color_grading._contrast", "Contrast",
+                    &Render::ColorGradingSettings::_contrast, 0.0f, 2.0f);
+                AddColorGradingVectorField(desc, "_settings._color_grading._lift", "Lift",
+                    &Render::ColorGradingSettings::_lift, -1.0f, 1.0f);
+                AddColorGradingVectorField(desc, "_settings._color_grading._gamma", "Grading Gamma",
+                    &Render::ColorGradingSettings::_gamma, 0.2f, 3.0f);
+                AddColorGradingVectorField(desc, "_settings._color_grading._gain", "Gain",
+                    &Render::ColorGradingSettings::_gain, 0.0f, 4.0f);
                 AddAutoExposureFloatField(desc, "_settings._auto_exposure._scene_luminance_to_cd_m2",
                     "Scene Luminance to cd/m2", &Render::AutoExposureSettings::_scene_luminance_to_cd_m2,
                     1.0e-6f, 1.0e6f);

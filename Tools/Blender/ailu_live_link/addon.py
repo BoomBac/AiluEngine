@@ -134,6 +134,9 @@ def _FullSync(context, link, request_id="", mode="full"):
         raise ValueError("Invalid sync mode; expected preview or full")
     if mode == "preview" and not (link.control_supported and link.sync_modes_supported):
         raise RuntimeError("Preview requires negotiated manual_control_v1 and sync_modes_v1")
+    if mode == "preview" and not (getattr(link, "scalar_channels_supported", False) and
+                                  getattr(link, "preview_emission_supported", False) and link.uv_transforms_supported):
+        raise RuntimeError("Preview material support differs between Engine and Blender. Update both before syncing.")
     if link.control_busy:
         raise RuntimeError("Blender is busy with another analysis or sync")
     if not link.connected or context.scene is None:

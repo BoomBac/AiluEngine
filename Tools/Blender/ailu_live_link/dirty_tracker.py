@@ -71,6 +71,8 @@ def _uses_data(material, value, visited=None):
                 return True
             if _same_id(getattr(node, "image", None), value):
                 return True
+            if _same_id(getattr(node, "object", None), value):
+                return True
             if node.type == "GROUP" and uses_tree(node.node_tree):
                 return True
         return False

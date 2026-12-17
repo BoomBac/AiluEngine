@@ -11,6 +11,7 @@
 #include "Render/Shader.h"
 #include "Scene/Scene.h"
 #include "Scene/Components/MeshComponents.h"
+#include "Scene/Components/EnvironmentComponents.h"
 #include <algorithm>
 #include <chrono>
 #include <stdexcept>
@@ -24,6 +25,7 @@ namespace Ailu
 
     void LiveLinkSession::ResetPreviewTextures() noexcept
     {
+        FinishColdSourceBatch();
         try
         {
             if (!_preview_textures.empty())
@@ -45,8 +47,10 @@ namespace Ailu
         }
         _preview_material_payloads.clear();
         _preview_material_inputs.clear();
+        _preview_material_cold_sources.clear();
         _preview_textures.clear();
         _preview_mode = _resolving_preview_material = _preview_committed = false;
+        _resolving_cold_material = false;
         _preview_frame_ready = false;
         _preview_gpu_ready_present_count = ~u64{0u};
     }
@@ -87,6 +91,10 @@ namespace Ailu
                     for (const auto &[property, texture] : material->BoundTextures())
                         if (previews.contains(texture.get()))
                             return true;
+        for (const auto &world : scene->GetRegister().View<ECS::EnvironmentComponent>())
+            for (const auto &guid : {world._texture, world._background_texture})
+                if (!guid.IsEmpty() && previews.contains(AssetSystem::Get().GetHandle<Render::Texture2D>(guid).ResolveMutableSnapshot().get()))
+                    return true;
         return false;
     }
 
@@ -249,6 +257,7 @@ namespace Ailu
                     request._source_reference = entry._uri + PathUtils::ToUtf8(entry._path.extension());
                     request._external_source_path = entry._path;
                     request._expected_source_hash = entry._hash;
+                    request._allow_unverified_external_source = entry._read_lease_source && !entry._upload_is_full && entry._hash.empty();
                     request._import_setting = &settings;
                     if (!RegisterDeferred(request, {}, entry._hash))
                         throw std::runtime_error("Prepared texture deferred publication failed");
@@ -258,7 +267,8 @@ namespace Ailu
                     entry._revision = resources.GetHandle<Render::Texture2D>(guid).GetRevision();
                     _pending_assets.at(guid.ToString())._preview_only = !entry._upload_is_full;
                     _pending_assets.at(guid.ToString())._preview_snapshot = entry._upload_is_full ? previous : texture;
-                    RememberReusable(entry._key, texture, {}, entry._hash);
+                    if (!entry._read_lease_source)
+                        RememberReusable(entry._key, texture, {}, entry._hash);
                     resources.ReleaseExternalTexturePrepare(entry._ticket);
                     entry._ticket = {};
                     if (entry._upload_is_full)
@@ -282,8 +292,13 @@ namespace Ailu
                         fail(status._error);
                     else if (status._state == EAssetRequestState::kReady)
                     {
-                        if (!status._artifact || status._source_hash != entry._hash)
+                        const bool unverified_preview = entry._read_lease_source && !entry._upload_is_full;
+                        const bool computed_original = entry._read_lease_source && entry._upload_is_full && entry._hash.empty();
+                        if (!status._artifact || (unverified_preview ? status._source_hash_verified || !status._source_hash.empty()
+                            : !status._source_hash_verified || status._source_hash.empty() || (!computed_original && status._source_hash != entry._hash)))
                             throw std::runtime_error("Prepared texture lacks its source proof");
+                        if (computed_original)
+                            entry._hash = status._source_hash;
                         entry._uploading = CreateTextureFromArtifact(*status._artifact);
                         if (!entry._uploading)
                             throw std::runtime_error("Prepared texture GPU creation failed");
@@ -314,8 +329,10 @@ namespace Ailu
                 continue;
             }
             _resolving_preview_material = true;
+            _resolving_cold_material = _preview_material_cold_sources.at(it->first);
             const bool applied = UpsertMaterial(it->second);
             _resolving_preview_material = false;
+            _resolving_cold_material = false;
             if (!applied)
             {
                 _full_sync_failed = true;
@@ -323,9 +340,21 @@ namespace Ailu
                 LOG_ERROR("[BlenderLiveLink] Prepared preview material publication failed");
             }
             _preview_material_inputs.erase(it->first);
+            _preview_material_cold_sources.erase(it->first);
             it = _preview_material_payloads.erase(it);
             if (std::chrono::steady_clock::now() - tick_start >= std::chrono::milliseconds(4))
                 break;
+        }
+
+        if (_needs_full_resync || _full_sync_failed)
+        {
+            FinishColdSourceBatch();
+            return;
+        }
+
+        if (!_full_sync_active && _preview_frame_ready && _preview_material_payloads.empty())
+        {
+            FinishColdSourceBatch();
         }
 
         size_t active = std::count_if(_preview_textures.begin(), _preview_textures.end(), [](const auto &item)
@@ -339,8 +368,10 @@ namespace Ailu
             if (entry._ticket || entry._preview_failed || entry._full_done || entry._full_failed)
                 continue;
             const bool full = entry._preview_done;
-            if (full && (!_preview_frame_ready || _full_sync_active))
+            if (full && (!_preview_frame_ready || _full_sync_active || !_preview_material_payloads.empty()))
+            {
                 continue;
+            }
             if (full)
             {
                 const auto texture = entry._texture.lock();
@@ -353,7 +384,10 @@ namespace Ailu
                 }
             }
             entry._upload_is_full = full;
-            entry._ticket = resources.RequestExternalTexturePrepare(entry._path, entry._settings, entry._hash, full ? 0u : 512u);
+            const auto validation = entry._read_lease_source && entry._hash.empty()
+                ? (full ? EExternalTextureSourceValidation::kComputeSha256 : EExternalTextureSourceValidation::kReadLease)
+                : EExternalTextureSourceValidation::kSha256;
+            entry._ticket = resources.RequestExternalTexturePrepare(entry._path, entry._settings, entry._hash, full ? 0u : 512u, validation);
             if (!entry._ticket)
                 throw std::runtime_error("External texture preparation ticket was rejected");
             ++active;
@@ -361,11 +395,14 @@ namespace Ailu
     }
     catch (const std::exception &error)
     {
+        FinishColdSourceBatch();
         _resolving_preview_material = false;
+        _resolving_cold_material = false;
         _full_sync_failed = _full_sync_active;
         _needs_full_resync = true;
         _preview_material_payloads.clear();
         _preview_material_inputs.clear();
+        _preview_material_cold_sources.clear();
         LOG_ERROR("[BlenderLiveLink] Preview texture update failed: {}", error.what());
     }
 }

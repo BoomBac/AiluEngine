@@ -1,4 +1,19 @@
 project (Test)
+add_executable(BlenderMeshPayloadSmoke EXCLUDE_FROM_ALL BlenderMeshPayloadSmoke.cpp)
+target_compile_features(BlenderMeshPayloadSmoke PRIVATE cxx_std_20)
+target_include_directories(BlenderMeshPayloadSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Plugins/BlenderLiveLink/Inc")
+set_target_properties(BlenderMeshPayloadSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME BlenderMeshPayloadSmoke COMMAND BlenderMeshPayloadSmoke)
+add_executable(BVHBuilderEquivalenceSmoke EXCLUDE_FROM_ALL BVHBuilderEquivalenceSmoke.cpp
+    "${CMAKE_SOURCE_DIR}/Engine/Src/Framework/Math/BVHBuilder.cpp")
+target_compile_features(BVHBuilderEquivalenceSmoke PRIVATE cxx_std_20)
+target_include_directories(BVHBuilderEquivalenceSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Inc")
+target_compile_definitions(BVHBuilderEquivalenceSmoke PRIVATE AILU_BUILD_DLL)
+target_link_libraries(BVHBuilderEquivalenceSmoke PRIVATE Ailu::Math)
+set_target_properties(BVHBuilderEquivalenceSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME BVHBuilderEquivalenceSmoke COMMAND BVHBuilderEquivalenceSmoke)
 # These standalone targets use the production out-of-line string utilities without linking the Engine DLL.
 # Utils.cpp also owns the compatibility UTF conversion calls, whose implementation is StringEncoding.cpp.
 set(AILU_STANDALONE_UTILS_SOURCES
@@ -1111,6 +1126,12 @@ add_custom_command(TARGET BlenderMeshCacheSmoke POST_BUILD
     VERBATIM)
 
 add_executable(BlenderLiveLinkReuseSmoke EXCLUDE_FROM_ALL BlenderLiveLinkReuseSmoke.cpp)
+add_executable(BlenderMeshIngestSmoke EXCLUDE_FROM_ALL BlenderMeshIngestSmoke.cpp)
+ailu_configure_test_target(BlenderMeshIngestSmoke)
+add_custom_command(TARGET BlenderMeshIngestSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:BlenderMeshIngestSmoke>"
+    VERBATIM)
+
 ailu_configure_test_target(BlenderLiveLinkReuseSmoke)
 target_include_directories(BlenderLiveLinkReuseSmoke PRIVATE "${ENGINE_ROOT_PATH}/Ext/rapidjson/inc")
 target_link_libraries(BlenderLiveLinkReuseSmoke PRIVATE advapi32)
@@ -2004,9 +2025,18 @@ add_custom_command(TARGET TextureExternalPreviewSmoke POST_BUILD
     VERBATIM)
 add_dependencies(ailu_test_targets TextureExternalPreviewSmoke)
 
+add_executable(TextureExrDecodeSmoke EXCLUDE_FROM_ALL TextureExrDecodeSmoke.cpp)
+ailu_configure_test_target(TextureExrDecodeSmoke)
+target_link_libraries(TextureExrDecodeSmoke PRIVATE OpenEXR::OpenEXR ole32)
+set_target_properties(TextureExrDecodeSmoke PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET TextureExrDecodeSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:TextureExrDecodeSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets TextureExrDecodeSmoke)
+
 add_executable(TexturePrepareProbe EXCLUDE_FROM_ALL TexturePrepareProbe.cpp)
 ailu_configure_test_target(TexturePrepareProbe)
-target_link_libraries(TexturePrepareProbe PRIVATE ole32 advapi32)
+target_link_libraries(TexturePrepareProbe PRIVATE DirectXTex ole32 advapi32)
 set_target_properties(TexturePrepareProbe PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
 add_custom_command(TARGET TexturePrepareProbe POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:TexturePrepareProbe>"
@@ -2020,6 +2050,15 @@ add_custom_command(TARGET ExternalTexturePrepareSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:ExternalTexturePrepareSmoke>"
     VERBATIM)
 add_dependencies(ailu_test_targets ExternalTexturePrepareSmoke)
+
+add_executable(ExternalTexturePrepareProbe EXCLUDE_FROM_ALL ExternalTexturePrepareProbe.cpp)
+ailu_configure_test_target(ExternalTexturePrepareProbe)
+target_link_libraries(ExternalTexturePrepareProbe PRIVATE Psapi)
+set_target_properties(ExternalTexturePrepareProbe PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_custom_command(TARGET ExternalTexturePrepareProbe POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:ExternalTexturePrepareProbe>"
+    VERBATIM)
+add_dependencies(ailu_test_targets ExternalTexturePrepareProbe)
 
 add_executable(AssetRegistrySmoke EXCLUDE_FROM_ALL AssetRegistrySmoke.cpp)
 ailu_configure_test_target(AssetRegistrySmoke)

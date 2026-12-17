@@ -8,6 +8,7 @@
 #include "Assets/AssetLoadTypes.h"
 #include "Framework/Interface/ImportSettings.h"
 #include <memory>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -41,7 +42,8 @@ namespace Ailu
     class LiveLinkSession final
     {
     public:
-        explicit LiveLinkSession(bool share_meshes = true) : _mesh_cache(share_meshes ? 1024u * 1024u * 1024u : 0u) {}
+        explicit LiveLinkSession(bool share_meshes = true, bool validate_mesh_data = false)
+            : _mesh_cache(share_meshes ? 1024u * 1024u * 1024u : 0u), _validate_mesh_data(validate_mesh_data) {}
         ~LiveLinkSession();
         void Apply(const LiveLinkCommand& command) noexcept;
         void Clear() noexcept;
@@ -65,8 +67,7 @@ namespace Ailu
         void RemoveObjectMaterialGuids(const std::string &object_guid) noexcept;
         void ClearObjectMaterialGuids() noexcept;
         bool UpsertInstanceBatch(const std::string& payload);
-        bool UpsertMesh(const std::vector<unsigned char>& payload, bool prototype_only = false,
-                        bool build_derived_data = true, bool transient = false);
+        bool UpsertMesh(const std::vector<unsigned char>& payload, bool prototype_only = false, bool transient = false);
         bool RegisterMesh(const Ref<Render::Mesh>& mesh);
         bool RegisterDeferred(const AssetCreateRequest &request, std::span<const AssetDependency> dependencies = {}, String source_hash = {});
         bool RegisterTextures(std::span<const LiveLinkPendingTexture> textures);
@@ -93,6 +94,14 @@ namespace Ailu
         void End() noexcept;
         void ResetSceneState(bool keep_resource_facts = false) noexcept;
         bool CommitStagedScene();
+        bool UseColdSources() const noexcept { return _cold_source_active && (_full_sync_active || _resolving_cold_material); }
+        const LiveLinkReuse::SourceLease &ColdSourceLease(const Path &path);
+        String SourceTextureKey(const Path &path, const TextureImportSetting &settings, const String &hash, String role = "Texture") const;
+        void FinishColdSourceBatch() noexcept;
+        bool _first_full_sync_seen = false, _cold_source_active = false, _last_sync_hashless = false;
+        String _cold_batch_id;
+        std::map<Path, std::unique_ptr<LiveLinkReuse::SourceLease>> _cold_source_leases;
+        u64 _residency_batch = 0u;
         Ref<SceneManagement::Scene> _staging_scene;
         SceneManagement::Scene *_target_scene = nullptr;
         ObjectId _target_scene_id = 0u;
@@ -135,12 +144,15 @@ namespace Ailu
             Ref<Render::Texture2D> _uploading;
             u64 _revision = 0u;
             bool _preview_done = false, _preview_failed = false, _full_done = false, _full_failed = false, _upload_is_full = false;
+            bool _read_lease_source = false;
             String _error;
         };
         std::unordered_map<String, PreviewTexture> _preview_textures;
         std::unordered_map<std::string, std::string> _preview_material_payloads;
         std::unordered_map<std::string, std::vector<String>> _preview_material_inputs;
+        std::unordered_map<std::string, bool> _preview_material_cold_sources;
         bool _preview_mode = false, _resolving_preview_material = false, _preview_committed = false;
+        bool _resolving_cold_material = false;
         bool _preview_frame_ready = false;
         u64 _preview_gpu_ready_present_count = ~u64{0u};
         bool _saving_assets = false;
@@ -173,6 +185,7 @@ namespace Ailu
         std::unordered_map<std::string, AssetRef<Render::Mesh>> _prototype_assets;
         std::unordered_set<const Render::Mesh*> _transient_meshes;
         LiveLinkMeshCache _mesh_cache;
+        bool _validate_mesh_data = false;
         std::unordered_map<std::string, AssetRef<Render::Material>> _materials;
         std::unordered_map<std::string, Ref<Render::Texture2D>> _textures;
         std::unordered_map<std::string, u64> _mesh_revisions;

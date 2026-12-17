@@ -1061,9 +1061,69 @@ def _PreviewImagePath(image):
     return ""
 
 
+def _PreviewTextureBinding(socket, prefix, groups, uv_info, link, approximations, normal=False):
+    """Keep original pixels; publish proven UV/channel/factor operations for the existing runtime sampler."""
+    from . import texture_processing
+    image_nodes = []
+
+    def record(event, target, context):
+        if event == "VISITED_NODE" and target.is_linked and target.links[0].from_node.type == "TEX_IMAGE":
+            image_nodes.append((target.links[0].from_node, context))
+
+    source = _image_source(socket, normal_map=normal, groups=groups, approximations=approximations, recorder=record, uv_info=uv_info)
+    if source is None:
+        return {prefix + "_path": ""}
+    image, selected = source
+    path = _PreviewImagePath(image)
+    result = {prefix + "_path": path}
+    if not path:
+        return result
+    for image_node, context in reversed(image_nodes):
+        if image_node.image != image:
+            continue
+        metadata = ImageCoordinateMetadata(image_node, context)
+        if image.source == "TILED":
+            # The existing preview contract selects one encoded tile. UV scale/offset remains valid on that tile;
+            # this does not claim a full UDIM sampler or change which tile the preview exports.
+            metadata = dict(metadata, image_source="FILE", image_available=True)
+            approximations.add("preview: first UDIM tile only")
+        transform = ImageUvTransform(metadata, uv_info)
+        if transform is not None:
+            sx, sy, ox, oy = transform
+            result[prefix + "_uv_transform"] = [sx, sy, ox, 1.0 - sy - oy]
+        break
+    scalar = prefix in {"roughness", "metallic"}
+    recipe = texture_processing.Plan(socket, uv_info, groups, scalar=scalar) if not normal else None
+    factor = [1.0] * (4 if prefix == "base_color" else 3) if prefix in {"base_color", "emission"} else 1.0
+    selector = selected if selected is not None else 0
+    if recipe is not None and recipe["image"] == image:
+        # Multiplicative finite 2D expressions commute with linear-light filtering and need no PNG/pixel readback.
+        # Nonzero bias/cross-channel color operations keep the explicitly reported preview approximation.
+        scale, bias = recipe["scale"][:3], recipe["bias"][:3]
+        if not any(bias) and (not scalar and recipe["source_channel"] is None or scalar and len(set(scale)) == 1):
+            if scalar:
+                selector = recipe["source_channel"] if recipe["source_channel"] is not None else 4
+                factor = float(scale[0])
+            else:
+                factor = list(scale) + ([1.0] if prefix == "base_color" else [])
+            diagnostics.Count("preview_runtime_affine_routes")
+        elif recipe.get("processed"):
+            approximations.add("preview: non-multiplicative affine expression omitted")
+    if scalar:
+        if selected is None and recipe is None and image.colorspace_settings.name == "Non-Color":
+            selector = 4  # Blender's unseparated RGB-to-scalar conversion.
+        if selector != 0 and not getattr(link, "scalar_channels_supported", False):
+            raise RuntimeError("Scalar texture channels require an updated Engine and Blender add-on.")
+        result[prefix + "_channel"] = selector
+        diagnostics.Count("preview_scalar_channel_routes")
+    if not normal:
+        result[prefix] = factor
+    return result
+
+
 @diagnostics.Timed("preview_material_export")
 def _ExportPreviewMaterial(material, link, obj):
-    from . import material_bake
+    from . import material_bake, preview_emission
     value = {
         "material_guid": material_bake.material_guid(material, obj), "name": material.name_full,
         "base_color": list(material.diffuse_color), "roughness": float(material.roughness), "metallic": float(material.metallic),
@@ -1078,19 +1138,31 @@ def _ExportPreviewMaterial(material, link, obj):
         value.update(base_color=[0.0] * 4, alpha_test=True)
         link.send_json(protocol.MATERIAL_UPSERT, value)
         return
+    dust = preview_emission.Plan(material)
+    if dust is not None:
+        if not getattr(link, "preview_emission_supported", False):
+            raise RuntimeError("Transparent emission preview requires an updated Engine and Blender add-on.")
+        # Add(Emission, white Transparent) preserves the entire background. Its radiance is evaluated by the additive shader;
+        # alpha is not an opacity approximation and a linked Strength must never fall back to its socket default.
+        value.update(base_color=[0.0] * 4, alpha_blend=True, dust_recipe=dust)
+        diagnostics.Count("preview_additive_emission_materials")
+        link.send_json(protocol.MATERIAL_UPSERT, value)
+        return
     source = _principled_source(surface)
     approximations = {"preview: shader layers, spatial mapping and unsupported channels are approximate"}
+    if active and active[0].type == "ADD_SHADER":
+        closures = [_shader_source(socket, active[1]) for socket in active[0].inputs]
+        if {entry[0].type for entry in closures if entry} == {"EMISSION", "BSDF_TRANSPARENT"}:
+            raise RuntimeError("Unsupported transparent emission expression; preview will not replace it with opaque default strength.")
+    uv_info = material_bake.EvaluatedMeshInfo(obj) if obj is not None else None
     if source:
         node, groups = source
         def get_value(name, default):
             socket = node.inputs.get(name)
             constant = _constant_input(socket, groups)
             return constant if constant is not None else getattr(socket, "default_value", default)
-        def image_path(socket, normal=False):
-            image = _image_source(socket, normal_map=normal, groups=groups, approximations=approximations)
-            if image and image[1] not in {None, 0}:
-                approximations.add("image channel: original RGB/red used without conversion")
-            return _PreviewImagePath(image[0]) if image else ""
+        def bind(socket, prefix, normal=False):
+            value.update(_PreviewTextureBinding(socket, prefix, groups, uv_info, link, approximations, normal))
         is_emission = node.type == "EMISSION"
         value["base_color"] = list(get_value("Base Color", get_value("Color", material.diffuse_color)))
         value["roughness"] = float(get_value("Roughness", material.roughness))
@@ -1098,17 +1170,12 @@ def _ExportPreviewMaterial(material, link, obj):
         value["emission"] = list((get_value("Color", (0.0, 0.0, 0.0, 1.0)) if is_emission else
                                   get_value("Emission Color", get_value("Emission", (0.0, 0.0, 0.0, 1.0)))))[:3]
         value["emission_strength"] = float(get_value("Strength", 1.0) if is_emission else get_value("Emission Strength", 0.0))
-        value["base_color_path"] = "" if is_emission else image_path(node.inputs.get("Base Color", node.inputs.get("Color")))
-        value["normal_path"] = image_path(node.inputs.get("Normal"), True)
-        value["emission_path"] = image_path(node.inputs.get("Color") if is_emission else node.inputs.get("Emission Color", node.inputs.get("Emission")))
+        if not is_emission:
+            bind(node.inputs.get("Base Color", node.inputs.get("Color")), "base_color")
+        bind(node.inputs.get("Normal"), "normal", True)
+        bind(node.inputs.get("Color") if is_emission else node.inputs.get("Emission Color", node.inputs.get("Emission")), "emission")
         for channel in ("roughness", "metallic"):
-            value[channel + "_path"] = image_path(node.inputs.get(channel.title()))
-            if value[channel + "_path"]:
-                value[channel] = 1.0
-        if value["base_color_path"]:
-            value["base_color"] = [1.0] * 4
-        if value["emission_path"]:
-            value["emission"] = [1.0] * 3
+            bind(node.inputs.get(channel.title()), channel)
         if is_emission:
             value["base_color"] = [0.0, 0.0, 0.0, 1.0]
         alpha = node.inputs.get("Alpha")

@@ -36,6 +36,8 @@ PerMaterialCBufferBegin
     uint _TextureViewMipBiasMask;
     uint _UseSourceDielectric;
     uint _TextureUVTransformMask; // Fill existing padding before the original float4; keep old field offsets unchanged.
+    uint _RoughnessChannel; // RGBA = 0..3, RGB luminance = 4; default zero preserves legacy Red sampling. Reuse CB padding.
+    uint _MetallicChannel;
     float4 _NormalHeightParameters; // strength, distance, BOX blend, mode (0=tangent, 1=height, 2=height+RGB)
     float4 _AlbedoTexUV; // Full per-slot authoring scale/offset
     float4 _NormalTexUV;
@@ -49,6 +51,11 @@ PerMaterialCBufferEnd
 float MaterialViewMipBias(uint slot)
 {
     return ResolveMaterialMipBias(_TextureViewMipBiasMask, slot, _TextureManualMipBias, _TextureMipBias);
+}
+
+float ScalarTextureChannel(float4 sample_value, uint channel)
+{
+    return channel == 4u ? dot(sample_value.rgb, float3(0.2126, 0.7152, 0.0722)) : sample_value[min(channel, 3u)];
 }
 
 float ResolveDielectricSpecular(SurfaceData surface)
@@ -110,9 +117,11 @@ void InitSurfaceData(StandardPSInput input,out SurfaceData surface)
     surface.roughness = _RoughnessValue;
     surface.metallic = _MetallicValue;
     if (_SamplerMask & 8)
-        surface.roughness *= _RoughnessTex.SampleBias(g_material_samplers[_RoughnessTexSamplerIndex], roughness_uv, MaterialViewMipBias(2u)).r;
+        surface.roughness *= ScalarTextureChannel(_RoughnessTex.SampleBias(g_material_samplers[_RoughnessTexSamplerIndex], roughness_uv,
+            MaterialViewMipBias(2u)), _RoughnessChannel);
     if (_SamplerMask & 64)
-        surface.metallic *= _MetallicTex.SampleBias(g_material_samplers[_MetallicTexSamplerIndex], metallic_uv, MaterialViewMipBias(3u)).r;
+        surface.metallic *= ScalarTextureChannel(_MetallicTex.SampleBias(g_material_samplers[_MetallicTexSamplerIndex], metallic_uv,
+            MaterialViewMipBias(3u)), _MetallicChannel);
 	if (_SamplerMask & 16)
 		surface.specular = _SpecularTex.SampleBias(g_material_samplers[_SpecularTexSamplerIndex], specular_uv, MaterialViewMipBias(4u)).rgb;
 	else

@@ -27,6 +27,116 @@ namespace Ailu::LiveLinkReuse
     inline constexpr std::array<const char *, 5u> kMaterialUVFields{
         "base_color_uv_transform", "normal_uv_transform", "roughness_uv_transform", "metallic_uv_transform", "emission_uv_transform"};
 
+    inline bool ReadScalarTextureChannels(const rapidjson::Value &document, std::array<u32, 2u> &channels)
+    {
+        channels.fill(0u); // Legacy materials and packets sample Red.
+        if (!document.IsObject())
+            return false;
+        constexpr std::array<const char *, 2u> kChannelFields{"roughness_channel", "metallic_channel"};
+        for (size_t index = 0u; index < channels.size(); ++index)
+        {
+            const auto field = document.FindMember(kChannelFields[index]);
+            if (field == document.MemberEnd())
+                continue;
+            if (!field->value.IsUint() || field->value.GetUint() > 4u)
+                return false;
+            channels[index] = field->value.GetUint();
+        }
+        return true;
+    }
+
+    struct PreviewDustRecipe
+    {
+        bool _enabled = false;
+        Vector4f _emission;
+        Vector4f _fresnel_ramp;
+        Vector4f _ramp_spatial;
+        u32 _control_count = 0u;
+        std::array<Vector4f, 6u> _control_rows;
+    };
+
+    inline bool ReadPreviewDustRecipe(const rapidjson::Value &document, PreviewDustRecipe &recipe)
+    {
+        recipe = {};
+        if (!document.IsObject())
+            return false;
+        const auto field = document.FindMember("dust_recipe");
+        if (field == document.MemberEnd())
+            return true;
+        const auto &source = field->value;
+        if (!source.IsObject())
+            return false;
+        // This route is pure additive emission with no PBR texture slots or shadow-producing surface.
+        for (const auto *name : {"base_color_path", "normal_path", "roughness_path", "metallic_path", "emission_path"})
+        {
+            const auto texture = document.FindMember(name);
+            if (texture != document.MemberEnd() && (!texture->value.IsString() || texture->value.GetStringLength() != 0u))
+                return false;
+        }
+        const auto schema = source.FindMember("schema");
+        if (schema == source.MemberEnd() || !schema->value.IsUint() || schema->value.GetUint() != 1u)
+            return false;
+        const auto number = [](const rapidjson::Value &value, f32 &output)
+        {
+            if (!value.IsNumber())
+                return false;
+            const double scalar = value.GetDouble();
+            if (!std::isfinite(scalar) || std::abs(scalar) > std::numeric_limits<f32>::max())
+                return false;
+            output = static_cast<f32>(scalar);
+            return true;
+        };
+        const auto scalar = [&](const char *name, f32 &output)
+        {
+            const auto member = source.FindMember(name);
+            return member != source.MemberEnd() && number(member->value, output);
+        };
+        const auto array = [&](const char *name, f32 *output, rapidjson::SizeType count)
+        {
+            const auto member = source.FindMember(name);
+            if (member == source.MemberEnd() || !member->value.IsArray() || member->value.Size() != count)
+                return false;
+            for (rapidjson::SizeType index = 0u; index < count; ++index)
+            {
+                if (!number(member->value[index], output[index]))
+                    return false;
+            }
+            return true;
+        };
+        if (!array("emission_rgb", recipe._emission.data, 3u) || !scalar("strength_scale", recipe._emission.w) ||
+            !scalar("fresnel_ior", recipe._fresnel_ramp.x) || !scalar("fresnel_scale", recipe._fresnel_ramp.y) ||
+            !array("ramp_positions", &recipe._fresnel_ramp.z, 2u) || !array("ramp_values", recipe._ramp_spatial.data, 2u) ||
+            !scalar("spatial_gain", recipe._ramp_spatial.z) || !scalar("spatial_floor", recipe._ramp_spatial.w))
+            return false;
+        if (recipe._emission.x < 0.f || recipe._emission.y < 0.f || recipe._emission.z < 0.f || recipe._emission.w < 0.f ||
+            recipe._fresnel_ramp.x <= 0.f || recipe._fresnel_ramp.y < 0.f || recipe._fresnel_ramp.z < 0.f ||
+            recipe._fresnel_ramp.w > 1.f || recipe._fresnel_ramp.z >= recipe._fresnel_ramp.w ||
+            recipe._ramp_spatial.x < 0.f || recipe._ramp_spatial.y < 0.f || recipe._ramp_spatial.z < 0.f || recipe._ramp_spatial.w < 0.f)
+            return false;
+        const auto controls = source.FindMember("control_rows");
+        if (controls == source.MemberEnd() || !controls->value.IsArray() || (controls->value.Size() != 0u && controls->value.Size() != 2u))
+            return false;
+        recipe._control_count = controls->value.Size();
+        for (rapidjson::SizeType control = 0u; control < recipe._control_count; ++control)
+        {
+            const auto &rows = controls->value[control];
+            if (!rows.IsArray() || rows.Size() != 3u)
+                return false;
+            for (rapidjson::SizeType row = 0u; row < 3u; ++row)
+            {
+                if (!rows[row].IsArray() || rows[row].Size() != 4u)
+                    return false;
+                for (rapidjson::SizeType column = 0u; column < 4u; ++column)
+                {
+                    if (!number(rows[row][column], recipe._control_rows[control * 3u + row].data[column]))
+                        return false;
+                }
+            }
+        }
+        recipe._enabled = true;
+        return true;
+    }
+
     inline bool ReadMaterialUVTransforms(const rapidjson::Value &document, std::array<Vector4f, 5u> &transforms)
     {
         if (!document.IsObject())
@@ -204,14 +314,13 @@ namespace Ailu::LiveLinkReuse
         return "v1_" + hash.Finish().substr(0u, 32u);
     }
 
-    // A command-local read lease proves that hashing, decoding and immutable copying see the same source bytes.
-    // It never survives Apply/Begin and does not retain a user image handle while the session is idle.
+    // Strict leases are command-local. The first cold preview keeps unhashed leases until preview readiness/reset,
+    // blocking source writes/deletes during that batch; no file handle survives into an idle completed session.
     class SourceLease final
     {
     public:
-        explicit SourceLease(const Path &path, const char **failure_stage = nullptr)
+        explicit SourceLease(const Path &path, const char **failure_stage = nullptr, bool hash_content = true)
         {
-            CpuDiagnosticScope diagnostic_scope("live_link.reuse_source_hash");
             try
             {
                 if (failure_stage)
@@ -221,11 +330,19 @@ namespace Ailu::LiveLinkReuse
                 BY_HANDLE_FILE_INFORMATION information{};
                 if (_file == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(_file, &information)
                     || (information.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0u)
-                    throw std::runtime_error("Live Link source cannot acquire a stable SHA-256 read lease");
+                    throw std::runtime_error("Live Link source cannot acquire a stable read lease");
+                _size = (static_cast<u64>(information.nFileSizeHigh) << 32u) | information.nFileSizeLow;
+                if (!hash_content)
+                {
+                    CpuDiagnosticCollector::Count("live_link.source_read_leases_without_hash");
+                    return;
+                }
+                CpuDiagnosticScope diagnostic_scope("live_link.reuse_source_hash");
                 if (failure_stage)
                     *failure_stage = "source_hash";
                 DigestBuilder hash;
                 std::array<BYTE, 64u * 1024u> buffer{};
+                u64 read_bytes = 0u;
                 for (;;)
                 {
                     DWORD count = 0u;
@@ -234,9 +351,9 @@ namespace Ailu::LiveLinkReuse
                     if (count == 0u)
                         break;
                     hash.Add(buffer.data(), count);
-                    _size += count;
+                    read_bytes += count;
                 }
-                if (_size != ((static_cast<u64>(information.nFileSizeHigh) << 32u) | information.nFileSizeLow))
+                if (_size != read_bytes)
                     throw std::runtime_error("Live Link source SHA-256 result is incomplete");
                 _digest = hash.Finish();
                 CpuDiagnosticCollector::Count("live_link.reuse_source_hash_files");

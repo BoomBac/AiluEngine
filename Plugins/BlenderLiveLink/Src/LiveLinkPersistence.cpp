@@ -57,6 +57,7 @@ namespace Ailu
             request._source_reference = texture._source_reference;
             request._external_source_path = texture._external_source_path;
             request._expected_source_hash = texture._source_hash;
+            request._allow_unverified_external_source = UseColdSources() && texture._source_hash.empty() && !texture._external_source_path.empty();
             request._import_setting = &texture._settings;
             if (!RegisterDeferred(request, {}, texture._source_hash))
                 return false;
@@ -162,6 +163,10 @@ namespace Ailu
         rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
         writer.StartObject();
         writer.Key("pending_assets"); writer.Uint64(count);
+        writer.Key("mesh_data_validation"); writer.Bool(_validate_mesh_data);
+        writer.Key("first_sync_hashless"); writer.Bool(_last_sync_hashless);
+        writer.Key("hashless_sources_active"); writer.Bool(_cold_source_active);
+        writer.Key("residency_batch_active"); writer.Bool(_residency_batch != 0u);
         writer.Key("saving"); writer.Bool(_saving_assets);
         writer.Key("can_save_assets"); writer.Bool(count != 0u && !_full_sync_active && !_saving_assets
             && !HasUnfinishedRefinement()
@@ -185,6 +190,25 @@ namespace Ailu
         writer.Key("texture_prepare_reserved_bytes"); writer.Uint64(preparation._reserved_bytes);
         writer.Key("texture_prepare_peak_running"); writer.Uint(preparation._peak_running);
         writer.Key("texture_prepare_peak_reserved_bytes"); writer.Uint64(preparation._peak_reserved_bytes);
+        writer.Key("texture_prepare_completed_workers"); writer.Uint64(preparation._completed_workers);
+        // Cumulative worker/queue wall sums overlap; these are not an additive preview-ready partition.
+        writer.Key("texture_prepare_timings_us"); writer.StartObject();
+        const auto &timings = preparation._timings;
+        writer.Key("request_setup"); writer.Uint64(timings._request_setup_us);
+        writer.Key("admission_wait"); writer.Uint64(timings._admission_wait_us);
+        writer.Key("pool_wait"); writer.Uint64(timings._pool_wait_us);
+        writer.Key("worker"); writer.Uint64(timings._worker_us);
+        writer.Key("hash_before"); writer.Uint64(timings._hash_before_us);
+        writer.Key("hash_after"); writer.Uint64(timings._hash_after_us);
+        writer.Key("header_estimate"); writer.Uint64(timings._header_estimate_us);
+        writer.Key("source_decode"); writer.Uint64(timings._source_decode_us);
+        writer.Key("decompress"); writer.Uint64(timings._decompress_us);
+        writer.Key("resize"); writer.Uint64(timings._resize_us);
+        writer.Key("mips"); writer.Uint64(timings._mips_us);
+        writer.Key("pack"); writer.Uint64(timings._pack_us);
+        writer.Key("completion_wait"); writer.Uint64(timings._completion_wait_us);
+        writer.Key("total"); writer.Uint64(timings._total_us);
+        writer.EndObject();
         writer.Key("save_completed_assets"); writer.Uint64(_save_cursor);
         writer.Key("save_total_assets"); writer.Uint64(_save_total);
         writer.Key("save_error"); writer.String(_save_error.data(), static_cast<rapidjson::SizeType>(_save_error.size()));

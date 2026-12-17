@@ -180,6 +180,31 @@ static void CheckGpuSampling(SmokeApplication &app, const std::filesystem::path 
     const auto *uv_mask = uv_layout == nullptr ? nullptr : uv_layout->Find(ShaderPropertyRegistry::Get().Intern("_TextureUVTransformMask"));
     Require(uv_mask != nullptr && *reinterpret_cast<const u32 *>(uv_block._data + uv_mask->_buffer_offset) == 0x3fu,
         "baked Standard Lit constants must derive every UV slot's zero-safe enable bit");
+    const auto *roughness_channel = uv_layout->Find(ShaderPropertyRegistry::Get().Intern("_RoughnessChannel"));
+    const auto *metallic_channel = uv_layout->Find(ShaderPropertyRegistry::Get().Intern("_MetallicChannel"));
+    const auto *normal_parameters = uv_layout->Find(ShaderPropertyRegistry::Get().Intern("_NormalHeightParameters"));
+    const auto *albedo_uv = uv_layout->Find(ShaderPropertyRegistry::Get().Intern("_AlbedoTexUV"));
+    Require(roughness_channel && metallic_channel && roughness_channel->_buffer_offset == 136u && metallic_channel->_buffer_offset == 140u &&
+        normal_parameters && normal_parameters->_buffer_offset == 144u && albedo_uv && albedo_uv->_buffer_offset == 160u,
+        "scalar channel constants reuse two padding uints without moving existing normal or UV constants");
+    Require(*reinterpret_cast<const u32 *>(uv_block._data + roughness_channel->_buffer_offset) == 0u &&
+        *reinterpret_cast<const u32 *>(uv_block._data + metallic_channel->_buffer_offset) == 0u,
+        "legacy standard material with no authored scalar channel fields defaults to Red");
+    material->SetInt("_RoughnessChannel", 1);
+    material->SetInt("_MetallicChannel", 2);
+    const auto channel_block = material->GetPropertyBlockForFrame(0u, 0u, 2u, uv_allocator, false);
+    Require(channel_block._size == 256u && *reinterpret_cast<const u32 *>(channel_block._data + roughness_channel->_buffer_offset) == 1u &&
+        *reinterpret_cast<const u32 *>(channel_block._data + metallic_channel->_buffer_offset) == 2u,
+        "scalar channel updates reach independent Green/Blue constants within the unchanged 256-byte block");
+    const auto authored_uints = material->GetAllUintValue();
+    const auto has_channel = [&](const String &name, u32 value)
+    {
+        return std::any_of(authored_uints.begin(), authored_uints.end(), [&](const auto &row)
+        {
+            return std::get<0>(row) == name && std::get<1>(row) == value;
+        });
+    };
+    Require(has_channel("_RoughnessChannel", 1u) && has_channel("_MetallicChannel", 2u), "scalar channel authoring survives save enumeration");
     const auto authored_vectors = material->GetAllVectorValue();
     for (size_t slot = 0u; slot < uv_usages.size(); ++slot)
     {

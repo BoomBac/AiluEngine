@@ -13,6 +13,7 @@
 #include "Render/Camera.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Material.h"
+#include "Render/Shader.h"
 #include "Render/Texture.h"
 #include "Render/ShaderNameRegistry.h"
 #include "Render/Mesh.h"
@@ -1239,6 +1240,33 @@ namespace Ailu
                             AutomationValue(base_color.z), AutomationValue(base_color.w)}));
                         slot.emplace("roughness", AutomationValue(material->GetFloat("_RoughnessValue")));
                         slot.emplace("metallic", AutomationValue(material->GetFloat("_MetallicValue")));
+                        auto *shader = material->GetShader();
+                        slot.emplace("shader_name", AutomationValue(shader ? shader->Name() : String{}));
+                        slot.emplace("shader_asset_guid", AutomationValue(shader ? AssetSystem::Get().GetAssetGuid(shader).ToString() : String{}));
+                        const auto surface = material->SurfaceType();
+                        slot.emplace("surface_type", AutomationValue(surface == Render::ESurfaceType::kTransparent ? "transparent"
+                            : surface == Render::ESurfaceType::kAlphaTest ? "alpha_test" : surface == Render::ESurfaceType::kOpaque ? "opaque" : "unknown"));
+                        slot.emplace("render_queue", AutomationValue(static_cast<i64>(material->RenderQueue())));
+                        const auto scalar_channel = [&material, shader](const char *name)
+                        {
+                            const u32 value = shader && material->IsStandardLit() ? material->GetUint(name) : static_cast<u32>(-1);
+                            return value == static_cast<u32>(-1) ? 0u : value;
+                        };
+                        slot.emplace("roughness_texture_channel", AutomationValue(static_cast<i64>(scalar_channel("_RoughnessChannel"))));
+                        slot.emplace("metallic_texture_channel", AutomationValue(static_cast<i64>(scalar_channel("_MetallicChannel"))));
+                        if (shader && shader->Name() == "blender_dust")
+                        {
+                            AutomationObject dust;
+                            for (const char *name : {"_DustEmission", "_DustFresnelRamp", "_DustRampSpatial", "_DustControl0Row0",
+                                     "_DustControl0Row1", "_DustControl0Row2", "_DustControl1Row0", "_DustControl1Row1", "_DustControl1Row2"})
+                            {
+                                const Vector4f value = material->GetVector(name);
+                                dust.emplace(name, AutomationValue(AutomationArray{AutomationValue(value.x), AutomationValue(value.y),
+                                    AutomationValue(value.z), AutomationValue(value.w)}));
+                            }
+                            dust.emplace("_DustControlCount", AutomationValue(static_cast<i64>(material->GetUint("_DustControlCount"))));
+                            slot.emplace("dust_parameters", AutomationValue(std::move(dust)));
+                        }
                         const auto add_uv_transform = [&slot, &material](const char *name, Render::ETextureUsage usage)
                         {
                             const Vector4f value = material->GetTextureUVTransform(usage);

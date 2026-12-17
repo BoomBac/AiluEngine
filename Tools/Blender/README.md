@@ -172,6 +172,17 @@ supported; other linked Light Path outputs and World Volume produce an explicit 
 environment approximation uses 512x256 latlong maps. Source exposure/Gamma stays in the display settings message.
 World textures are persisted beside the imported source assets and remain available after Editor restart.
 
+Simple constant Background and supported scene-linear equirectangular image graphs can directly convert source pixels into these maps,
+avoiding the twelve Cycles face renders. Lighting/camera direction and independent strength still use the existing two-map protocol.
+Unsupported node graphs retain the bake path; this conversion still resamples/writes EXR and is not original-file zero-copy.
+Supported active chains can pass through node-group interfaces with constant strength and Generated coordinates mapped by a pure Z rotation
+(zero translation, unit scale). Unsupported transforms, recursive/animated groups and arbitrary shader expressions retain the bake path.
+
+Mesh wire data uses the existing 76-byte header, four float32 attribute blocks and per-submesh uint32 index blocks.
+The receiver bulk-copies these into final Mesh-owned arrays. Set `AILU_BLENDER_LIVE_LINK_VALIDATE_MESH_DATA=1` before starting Editor
+to enable full finite-value/index scans; they default off. Packet size/count checks and safe index access remain mandatory.
+The loaded setting is reported as `mesh_data_validation` in Blender Link persistence status and in the Plugin startup log.
+
 `Test/BlenderWorldSyncSmoke.py` runs in native background Blender to check World split, cache invalidation and cleanup.
 `Test/RasterAreaLightAcceptance.py --metallic-probe` plus `Test/AnalyzeMetallicAreaLights.py <output>/initial` checks
 metal highlight colors and equal world-area emitters with different authored dimensions and transform scales.

@@ -48,6 +48,8 @@ class LinkConnection:
         self.control_request_id = ""
         self.sync_modes_supported = False
         self.uv_transforms_supported = False
+        self.scalar_channels_supported = False
+        self.preview_emission_supported = False
         self.sync_mode = "full"
 
     @property
@@ -420,6 +422,8 @@ class LinkConnection:
         self.control_request_id = ""
         self.sync_modes_supported = False
         self.uv_transforms_supported = False
+        self.scalar_channels_supported = False
+        self.preview_emission_supported = False
         self.sync_mode = "full"
         self.clear_control_requests()
         self._recent_control_ids.clear()
@@ -481,6 +485,8 @@ class LinkConnection:
                 self.control_supported = protocol.MANUAL_CONTROL_FEATURE in features
                 self.sync_modes_supported = protocol.SYNC_MODES_FEATURE in features
                 self.uv_transforms_supported = "material_uv_transform_v1" in features
+                self.scalar_channels_supported = protocol.MATERIAL_SCALAR_CHANNEL_FEATURE in features
+                self.preview_emission_supported = protocol.PREVIEW_EMISSION_FEATURE in features
                 self._set_status("Connected")
                 self._overflow = False
                 self._retry_delay = 0.25
