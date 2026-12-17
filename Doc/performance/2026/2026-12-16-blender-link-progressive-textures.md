@@ -112,6 +112,19 @@ probe 不测 TaskGroup 排队、owner 消费与 GPU 上传；公共 hash helper 
 两次hash与解码在没有Editor竞争的环境测量，不直接回填本机209s/457s基线。完整raw样本、范围、二进制/源码hash在 `PS16-03/analysis.json`。
 第一小步到此完成，下一步按计划做无录制单变量对照；当前不改变过滤、预算与源质量。
 
+## 无录制与轻量采样对照：预览速度
+
+用户明确跳过重建完整录制组，并将关注点收窄到预览就绪，后台升级不再等待。旧209.068s使用的Engine DLL不同，
+保留为本机历史参考，不将新旧差值全部归因于录制。
+新证据 `PS16-04/comparison.json` 中 `nr/light` 的 Editor、Engine、Plugin、Blender、源、add-on和EngineConfig一致，均无协议录制。
+预览就绪首次观测分别197.968s和198.461s，差+0.493s；两组仅各一次，不足以推导统计稳定性。
+按预览前缀统计，RPC wall中位数从68.738ms到58.660ms，最大值分别3269.198ms、4481.255ms，预览就绪没有随日志成本下降而明显改善。
+Blender generation分别106.862s和83.821s，说明生产者时间变化也不直接映射为整条预览临界路径变化。
+轻量日志保留1条RPC记录、request_id与891条timing样本一致，checkpoint每5秒和结束写入；默认模式保持原累计日志行为。
+两组源与依赖未变、进程exit0、共享配置恢复，D3D error0；84个预览纹理失败仍明确保留，不作完整源质量通过。
+`light` 在preview_ready结束时仍有292个后台升级，正常收尾取消，不等待原图；生产后台机制未改变。
+因此当前优先级应回到预览CPU准备、保留sRGB语义的过滤与有界调度，而非继续优化测试日志或等待后台质量。20s目标仍未达到。
+
 ## 源码索引
 
 - `Engine/Src/Assets/TextureImporter.cpp`：DecodeExternalPreview、EstimateExternalDecodeMemory、InitializeWicFactory。

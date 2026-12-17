@@ -184,7 +184,7 @@ namespace
     u64 CalculateMeshDependencyHash(const Path &source_system_path)
     {
         const String extension = StringUtils::ToLower(PathUtils::ToUtf8(source_system_path.extension()));
-        if (extension != ".gltf")
+        if (extension != ".gltf" && extension != ".glb")
             return 0u;
 
         u64 dependency_hash = 14695981039346656037ull;
@@ -1617,7 +1617,7 @@ namespace
         }
         const String extension = StringUtils::ToLower(PathUtils::ToUtf8(source_path.extension()));
         const auto loader = extension == ".fbx" ? std::optional<EMeshLoader>(EMeshLoader::kFbx) :
-                            (extension == ".gltf" ? std::optional<EMeshLoader>(EMeshLoader::kGltf) : std::nullopt);
+                            ((extension == ".gltf" || extension == ".glb") ? std::optional<EMeshLoader>(EMeshLoader::kGltf) : std::nullopt);
         if (!loader)
         {
             prepared->_error = "Unsupported native mesh format";
@@ -1643,8 +1643,6 @@ namespace
         {
             return mesh && (setting._is_combine_mesh || setting._mesh_name.empty() || mesh->Name() == setting._mesh_name);
         });
-        if (selected != meshes.end())
-            (*selected)->BuildDerivedData();
         if (selected == meshes.end() || !BuildMeshArtifact(**selected, artifact))
         {
             prepared->_error = "Native mesh import produced no requested geometry";

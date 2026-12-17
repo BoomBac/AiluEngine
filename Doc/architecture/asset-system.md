@@ -2,13 +2,45 @@
 
 ## External texture preparation
 
+EXR metadata admission and pixel decode share OpenEXR validation. Single-part flat scanline/tiled images with 1..4 full-resolution channels
+decode directly into linear RGBA32F; multichannel inputs require RGB, optional alpha defaults to 1. Single-channel inputs retain replication into
+RGBA. HALF/FLOAT/UINT are converted numerically to FLOAT; deep/multipart and subsampled channels reject. Each file uses zero internal codec
+worker threads because AssetLoader already owns bounded concurrency. OpenEXR is a private static build dependency; no Blender runtime is required.
+Texture importer version 3 invalidates cached artifacts from the previous TinyEXR decoder.
+
 AssetLoader owns external texture preparation tickets in its existing Impl/TaskGroup. Requests copy native path, import settings,
 expected source SHA-256 and mount epoch; CPU workers acquire stable read leases, check source proof and return immutable TextureArtifact data.
-They never create GPU resources or capture Plugin objects. Admission limits running tasks to four and estimated retained workspace to 256 MiB;
-a known larger request can run alone up to 2 GiB. Ready artifacts retain their reservation until release/cancel. Estimates do not bound codec internals
-or caller-owned copies retained after Release. Unmount/shutdown cancel and drain worker ownership before teardown.
+The default kSha256 policy requires and verifies the caller's exact digest. Explicit kReadLease is preview-only and requires an empty digest:
+it keeps the stable read lease, file identity before/after, header/shape/reservation checks and returns no claimed hash proof.
+The explicit full-resolution kComputeSha256 policy acquires a new snapshot by hashing before/after decode on the worker and returns a verified digest;
+it does not retroactively prove equivalence to an earlier unhashed preview. Status exposes source_hash_verified separately from the digest.
+They never create GPU resources or capture Plugin objects. Admission limits running tasks to four and preview estimated workspace plus retained
+artifacts to 768 MiB. Originals, including batches mixed with charged originals, retain the 256 MiB policy. A known request above its applicable
+budget can run alone up to 2 GiB; its exclusive reservation prevents later small admissions until retired. Ready previews release temporary
+workspace on owner collection and charge pixel/subresource capacities, the artifact object and 64 KiB overhead until release/cancel; original Ready
+artifacts keep their workspace reservation. The immutable estimated peak is separate from the current reservation. Estimates do not bound codec
+internals, allocator-retained free pages, common process initialization or caller-owned copies retained after Release. Unmount/shutdown cancel and
+drain worker ownership before teardown.
+
+A queued preview may be bypassed by at most four newer preview admissions before it becomes a drain barrier for later previews. Ordinary originals
+remain eligible under the existing budget/concurrency rules, including when a caller retains an earlier Ready original. The barrier bounds preview
+bypasses, not wall time or interference from ordinary original traffic; it never revokes Ready reservations. Cancellation/release removes the barrier.
+
+External preparation status also carries completed-ticket steady-clock microsecond observations: owner request setup, admission wait,
+pool wait, worker elapsed and completion-to-owner wait. Admission includes owner tick cadence and workspace/concurrency limits;
+pool wait includes dispatch/enqueue overhead. Each worker installs a private CpuDiagnosticCollector for source decode, both source hashes,
+preview decompression/resize, mip filtering and artifact packing, restoring the previous thread-local collector on exit. Immutable measurements
+cross the completion queue; only the owner updates cumulative loader diagnostics and records `texture.prepare.*` into its active collector.
+Worker subphases nest inside worker elapsed. Cumulative sums include collected failures/cancelled workers, survive ticket Release and overlap
+between tasks; they are not an additive preview-ready wall partition. The Live Link status RPC exposes these cumulative observations.
 
 DecodeExternalPreview creates a separate bounded image before mip generation; Live Link Preview requests a longest edge of 512 pixels.
+Integer-ratio RGBA8 reductions use area averaging: typed sRGB RGB is decoded through an immutable table, accumulated in linear light and encoded once;
+alpha and linear data remain numeric. Other formats/nonintegral ratios retain DirectXTex filtering. The area kernel differs from the old triangle kernel.
+For integer WIC RGBA8 previews, scheduling estimates 16 bytes per source pixel, 64 per output pixel, one source-file-sized allowance and 16 MiB
+fixed headroom. Other filtering/format paths and originals keep the legacy estimate; preview reservations have a 128 KiB minimum.
+Measured 1024/2048/4096 square scanline HALF ZIP/DWAA EXR to 512 previews reserve 20 bytes/source pixel, 64 bytes/output pixel, one source file and
+32 MiB fixed headroom. OpenEXR decodes directly into one RGBA32F image; other EXR codecs/types/shapes/sizes, tiled inputs and originals keep legacy headroom.
 DecodeExternal retains full-source behavior. The Plugin creates/uploads resources on the owner thread, checks readiness and publishes
 revision-checked snapshots under the same GUID for refinement. Material consumers are explicitly replaced after publication.
 Refined Material copies use Engine's CreateInstance so their shared ownership control blocks remain callable after Plugin DLL unload.
@@ -17,6 +49,23 @@ scheduling signal, not proof of SceneView pixel correctness or earliest visible 
 The Plugin retains a weak preview snapshot in pending metadata until all material consumers are replaced. Save guards match actual
 Scene material texture pointers against these snapshots, including snapshots no longer current in Registry after partial publication.
 Commit marking retains records referenced by these old consumers; unused superseded records do not block readiness or saving.
+
+## Full-sync residency observation batches
+
+AssetSystem owns owner-thread BeginResidencyObservationBatch/EndResidencyObservationBatch tokens. Nested tokens coalesce ordinary unbudgeted
+TrimResidency observation; publication, dependency updates and dirty/pin protection remain immediate. Ending the last token requests one normal
+scan at the next stable Tick, never from a notification callback. Force and enabled payload-budget paths keep their existing observation/eviction behavior.
+Grace observations restart across a batch so demand changes cannot reuse an old unused timestamp. Unmount/shutdown clear tokens; token IDs are not
+reused within the owner lifetime and stale/duplicate End calls are no-ops. The batch delays observation, not publication or GPU fence retirement.
+
+Live Link holds a batch from accepted FullSyncBegin until End is applied, preview geometry has presented and pending preview material bindings finish.
+Failure, reset, disconnect and scene/mount invalidation release the scope. Original refinement starts only after this same preview-ready condition.
+The first Begin attempt in a LiveLinkSession consumes the cold opportunity; only Preview mode uses it. Cold source identities are batch ID + normalized
+path + recipe, with batch-owned FILE_SHARE_READ leases, no source/snapshot-reuse SHA and no cross-batch reuse facts. Later synchronization and deltas
+use strict proofs; pending material payloads carry their own policy so a post-End delta cannot be resolved under cold keys.
+Deferred authoring may explicitly register an unverified external source for this transient preview. It cannot be saved until a verified original is
+republished. Material textures and generated World maps acquire full proofs on the worker after preview readiness; World keeps the same asset GUID.
+Ordinary Full Transfer remains strict. No on-disk asset schema or wire protocol is changed by these transient policies.
 
 ## Purpose
 
@@ -337,6 +386,9 @@ does not invalidate it. Pin controls share a standard-heap atomic epoch that rem
 Catalog mutation revisions and authoring dirty-state transactions also invalidate observation. Epochs are captured before scanning so concurrent demand changes
 remain pending for the next tick, and dirty-pin bookkeeping failures keep observation invalid for retry. Configured mutable payload budgets and explicit
 `EvictUnused()` retain the full per-tick pressure/collection path. This optimization changes observation work, not grace origin or eviction eligibility.
+Owner observation and dirty-pin refresh borrow Catalog records only within the immediate callback-free read section; public Find still returns value copies.
+The resident entry supplies the current load state/handle; pin demand is read again after dirty-pin refresh. Full payload pressure accounting runs only
+when a CPU/GPU budget is currently enabled, including a budget changed by an eviction observer before the next candidate. Explicit diagnostics remain available.
 Successful saves/discards release dirty demand; edit sessions have independent pins. Dirty pin bookkeeping is noexcept after commit; allocation failure is counted and Catalog IsDirty independently blocks eviction/reload/normal Unregister, so unsaved data remains protected even when reason-count tracking is incomplete. Reload rejects unsaved edits or an active edit session instead of replacing them.
 
 Registry `EvictGroup` clears owner/children current and current-object index atomically, advances published revisions and publication epoch, and leaves Catalog,

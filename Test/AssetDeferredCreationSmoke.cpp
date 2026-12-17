@@ -169,6 +169,27 @@ namespace
         Require(!editor.Save(source_result._guid) && editor.IsDeferred(source_result._guid), "Changed source cannot be saved");
         std::ofstream(source_path, std::ios::binary | std::ios::trunc) << "abc";
         Require(editor.Save(source_result._guid) && !editor.IsDeferred(source_result._guid), "Save restores source from provenance");
+
+        const auto cold_source_path = root / "cold-external.bin";
+        std::ofstream(cold_source_path, std::ios::binary) << "abc";
+        auto cold_material = MakeRef<Render::Material>(nullptr, "Cold source material");
+        AssetCreateRequest cold_request;
+        cold_request._uri = "project://Materials/ColdSource.alasset";
+        cold_request._object = cold_material;
+        cold_request._source_reference = "project://Materials/ColdSource.bin";
+        cold_request._external_source_path = cold_source_path;
+        Require(!editor.CreateDeferred(cold_request), "Unverified external source requires explicit opt-in");
+        cold_request._allow_unverified_external_source = true;
+        const auto cold_result = editor.CreateDeferred(cold_request);
+        Require(cold_result._success && editor.IsDeferred(cold_result._guid), "Opt-in unverified source can be deferred");
+        Require(!editor.Save(cold_result._guid) && editor.IsDeferred(cold_result._guid)
+            && !fs::exists(config._project_asset_root / "Materials/ColdSource.alasset"), "Unverified source cannot be saved");
+        cold_request._overwrite = true;
+        cold_request._allow_unverified_external_source = false;
+        cold_request._expected_source_hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        const auto verified_result = editor.CreateDeferred(cold_request);
+        Require(verified_result._success && verified_result._guid == cold_result._guid, "Verified deferred source retains identity");
+        Require(editor.Save(cold_result._guid) && !editor.IsDeferred(cold_result._guid), "Verified source can be saved");
     }
 }
 

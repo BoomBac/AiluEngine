@@ -402,6 +402,57 @@ namespace
         budget._grace_seconds = 10.0;
         resources.SetResidencyBudget(budget);
     }
+    void CheckObservationBatch(AssetSystem &resources)
+    {
+        AssetResidencyBudget budget;
+        budget._grace_seconds = 3600.0;
+        resources.SetResidencyBudget(budget);
+        const auto clean_guid = Register(resources, "project://batch-clean.alasset", GraphAsset::StaticType());
+        const auto dirty_guid = Register(resources, "project://batch-dirty.alasset", GraphAsset::StaticType());
+        auto clean = resources.Load<GraphAsset>(clean_guid);
+        auto dirty = resources.Load<GraphAsset>(dirty_guid);
+        const auto clean_handle = clean.Handle();
+        const auto dirty_handle = dirty.Handle();
+        Require(clean.Get() && dirty.Get(), "batch fixture has two resident assets");
+        resources.Authoring().MarkModified(dirty_guid);
+        dirty.Reset();
+        resources.Tick(0.0f);
+        const auto scans = resources.ResidencyDiagnostics()._trim_scan_count;
+        const auto outer = resources.BeginResidencyObservationBatch();
+        const auto inner = resources.BeginResidencyObservationBatch();
+        Require(outer != 0u && inner != 0u && outer != inner, "batch tokens are distinct");
+        for (u32 index = 0u; index < 8u; ++index)
+        {
+            resources.Tick(0.0f);
+        }
+        Require(resources.ResidencyDiagnostics()._trim_scan_count == scans, "automatic scans are deferred inside a batch");
+        resources.EndResidencyObservationBatch(inner);
+        resources.EndResidencyObservationBatch(inner);
+        resources.EndResidencyObservationBatch(UINT64_MAX);
+        resources.Tick(0.0f);
+        Require(resources.ResidencyDiagnostics()._trim_scan_count == scans, "nested and stale tokens cannot end the outer batch");
+        resources.EvictUnused();
+        Require(resources.ResidencyDiagnostics()._trim_scan_count > scans && clean_handle.Resolve() && dirty_handle.Resolve(),
+                "forced trim remains active and protects pinned and dirty assets");
+        budget._cpu_payload_budget_bytes = 1u;
+        resources.SetResidencyBudget(budget);
+        const auto before_budget = resources.ResidencyDiagnostics()._trim_scan_count;
+        resources.Tick(0.0f);
+        Require(resources.ResidencyDiagnostics()._trim_scan_count > before_budget && clean_handle.Resolve() && dirty_handle.Resolve(),
+                "enabled budget continues observing during a batch and preserves protected assets");
+        budget._cpu_payload_budget_bytes = 0u;
+        resources.SetResidencyBudget(budget);
+        resources.EndResidencyObservationBatch(outer);
+        const auto before_end = resources.ResidencyDiagnostics()._trim_scan_count;
+        resources.Tick(0.0f);
+        const auto after_end = resources.ResidencyDiagnostics()._trim_scan_count;
+        Require(after_end == before_end + 1u, "last token schedules exactly one scan at the next stable tick");
+        resources.Tick(0.0f);
+        Require(resources.ResidencyDiagnostics()._trim_scan_count == after_end, "completed batch does not scan again without changes");
+        clean.Reset();
+        Require(resources.Authoring().Save(dirty_guid), "batch dirty fixture saves normally");
+        resources.EvictUnused();
+    }
     void CheckGraceReacquireFromEvictionCallback(AssetSystem &resources)
     {
         const auto left = Register(resources, "project://callback-grace-left.alasset", GraphAsset::StaticType());
@@ -569,6 +620,8 @@ namespace
         last_known_good.reset();
         auto pin = resources.Load<GraphAsset>(guid);
         Require(resources.Authoring().SaveDatabase(EAssetDomain::kProject), "remount identity is persisted before explicit project unload");
+        const auto old_batch = resources.BeginResidencyObservationBatch();
+        Require(old_batch != 0u, "pre-unmount batch is active");
         resources.UnmountProject();
         Require(!handle.IsValid() && !pin.Get(), "explicit project unmount invalidates escaped old project identity");
         AssetSystemProjectMountConfig mount;
@@ -580,6 +633,13 @@ namespace
         Require(resources.MountProject(mount) == 0 && resources.Authoring().RegisterDocument("project://inflight.alasset")._success,
                 "remount restores same persistent GUID through metadata registration");
         auto current = resources.Load<GraphAsset>(guid);
+        const auto new_batch = resources.BeginResidencyObservationBatch();
+        Require(new_batch != 0u && new_batch != old_batch, "remount uses a fresh batch token");
+        const auto before_stale_end = resources.ResidencyDiagnostics()._trim_scan_count;
+        resources.EndResidencyObservationBatch(old_batch);
+        resources.Tick(0.0f);
+        Require(resources.ResidencyDiagnostics()._trim_scan_count == before_stale_end, "unmounted token cannot end a new batch");
+        resources.EndResidencyObservationBatch(new_batch);
         pin.Reset();
         const auto new_handle = current.Handle();
         Require(current.Get() && resources.GetAssetRegistry().QueryResidency(new_handle)._pin_count == 1u,
@@ -639,6 +699,7 @@ int main(int argc, char **argv)
         CheckGroupAndSnapshots(resources);
         CheckGraceBudgetAndCycles(resources);
         CheckStableTickObservations(resources);
+        CheckObservationBatch(resources);
         CheckGraceReacquireFromEvictionCallback(resources);
         CheckVersionDependencyLifetime(resources);
         CheckEditing(resources);

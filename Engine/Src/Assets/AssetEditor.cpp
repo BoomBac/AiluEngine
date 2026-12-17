@@ -102,7 +102,7 @@ namespace Ailu
 			const String ext = StringUtils::ToLower(PathUtils::ToUtf8(path.extension()));
 			if (ext == ".fbx")
 				return EMeshLoader::kFbx;
-			if (ext == ".gltf")
+			if (ext == ".gltf" || ext == ".glb")
 				return EMeshLoader::kGltf;
 			return std::nullopt;
 		}
@@ -1513,7 +1513,7 @@ namespace Ailu
     AssetOperationResult AssetEditor::CreateDeferred(const AssetCreateRequest &request, std::span<const AssetDependency> dependencies)
     {
         _system.RequireOwner();
-        if (!request._external_source_path.empty() && request._expected_source_hash.empty())
+        if (!request._external_source_path.empty() && request._expected_source_hash.empty() && !request._allow_unverified_external_source)
             return AuthoringFailure("asset_source_unproven", "Deferred external sources require an expected SHA-256");
         if (request._external_source_path.empty() && !request._expected_source_hash.empty())
             return AuthoringFailure("asset_source_unproven", "Expected source hash requires an external source");
@@ -1631,6 +1631,8 @@ namespace Ailu
         if (request._external_source_path.empty() && !request._expected_source_hash.empty())
             throw std::runtime_error("Expected source hash requires an external source");
         const auto deferred = _deferred_sources.find(record._guid);
+        if (deferred != _deferred_sources.end() && deferred->second._expected_hash.empty())
+            throw std::runtime_error("Deferred external source is unverified; publish a verified original before saving");
         if (deferred != _deferred_sources.end() && request._external_source_path != deferred->second._external_path)
             throw std::runtime_error("Deferred external source differs from the registered source");
         String error;
@@ -3307,7 +3309,8 @@ namespace Ailu
 		if (resolved_setting->_is_copy)
 		{
 			FileManager::CopyFile(sys_path, res_copy_path);
-			if (StringUtils::ToLower(ext) == ".gltf")
+			const String lower_ext = StringUtils::ToLower(ext);
+			if (lower_ext == ".gltf" || lower_ext == ".glb")
 				CopyGltfDependencies(sys_path, res_copy_path);
 		}
 		String external_asset_path = _system.GetAssetUri(res_copy_path);

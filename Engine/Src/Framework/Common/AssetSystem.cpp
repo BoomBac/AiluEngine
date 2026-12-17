@@ -141,7 +141,7 @@ namespace Ailu
 			const String ext = StringUtils::ToLower(PathUtils::ToUtf8(path.extension()));
 			if (ext == ".fbx")
 				return EMeshLoader::kFbx;
-			if (ext == ".gltf")
+			if (ext == ".gltf" || ext == ".glb")
 				return EMeshLoader::kGltf;
 			return std::nullopt;
 		}
@@ -207,7 +207,7 @@ namespace Ailu
 
     const std::set<String> AssetSystem::kLDRImageExt = {".png", ".PNG", ".tga", ".TGA", ".jpg", ".JPG", ".JPEG"};
     const std::set<String> AssetSystem::kHDRImageExt = {".exr", ".EXR", ".hdr", ".HDR"};
-    const std::set<String> AssetSystem::kMeshExt = {".obj", ".OBJ", ".fbx", ".FBX", ".gltf", ".GLTF"};
+    const std::set<String> AssetSystem::kMeshExt = {".obj", ".OBJ", ".fbx", ".FBX", ".gltf", ".GLTF", ".glb", ".GLB"};
     const std::set<String> AssetSystem::kAudioExt = {".wav", ".WAV", ".mp3", ".MP3", ".flac", ".FLAC", ".ogg", ".OGG"};
     const Array<String, 3> AssetSystem::kPathScheme = {"engine://", "editor://", "project://"};
 
@@ -607,6 +607,8 @@ namespace Ailu
             return;
         }
         _impl->_unmounting_project = true;
+        _impl->_residency_batch_tokens.clear();
+        _impl->_residency_batch_scan_pending = false;
         struct UnmountScope { bool &_active; ~UnmountScope() { _active = false; } } unmount_scope{_impl->_unmounting_project};
         _impl->_loader->UnmountProject();
         s_p_file_watch_service = nullptr;
@@ -653,6 +655,8 @@ namespace Ailu
     {
         RequireOwner();
         _impl->_is_shutting_down = true;
+        _impl->_residency_batch_tokens.clear();
+        _impl->_residency_batch_scan_pending = false;
         _impl->_asset_registry.BeginResidencyShutdown();
         _impl->_loader->BeginShutdown();
         _impl->_pending_reload_requests.clear();
@@ -1159,10 +1163,11 @@ namespace Ailu
         return texture;
     }
     ExternalTexturePrepareTicket AssetSystem::RequestExternalTexturePrepare(const Path &path, const TextureImportSetting &setting,
-                                                                            String expected_source_hash, u32 max_dimension)
+                                                                            String expected_source_hash, u32 max_dimension,
+                                                                            EExternalTextureSourceValidation validation)
     {
         RequireOwner();
-        return _impl->_loader->RequestExternalTexturePrepare(path, setting, std::move(expected_source_hash), max_dimension);
+        return _impl->_loader->RequestExternalTexturePrepare(path, setting, std::move(expected_source_hash), max_dimension, validation);
     }
     ExternalTexturePrepareStatus AssetSystem::QueryExternalTexturePrepare(ExternalTexturePrepareTicket ticket) const
     {
@@ -2725,7 +2730,7 @@ namespace Ailu
         _impl->_observed_catalog_revision = UINT64_MAX;
         try
         {
-            const auto record = _impl->_database.Find(guid);
+            const auto *record = _impl->_database.FindRecord(guid);
             if (!record)
                 return;
             const Guid owner = record->_sub_asset ? record->_sub_asset->_owner_guid : record->_guid;
@@ -3062,6 +3067,37 @@ namespace Ailu
         return snapshot;
     }
 
+    u64 AssetSystem::BeginResidencyObservationBatch()
+    {
+        RequireOwner();
+        if (_impl->_is_shutting_down || _impl->_unmounting_project || _impl->_next_residency_batch_token == UINT64_MAX)
+            return 0u;
+        const u64 token = ++_impl->_next_residency_batch_token;
+        _impl->_residency_batch_tokens.insert(token);
+        // Demand can change while observation is deferred. Start new grace intervals at the next observation.
+        if (_impl->_residency_batch_tokens.size() == 1u)
+        {
+            _impl->_unused_since.clear();
+            _impl->_earliest_unused_observation = std::chrono::steady_clock::time_point::max();
+        }
+        return token;
+    }
+
+    void AssetSystem::EndResidencyObservationBatch(u64 token)
+    {
+        RequireOwner();
+        if (token == 0u || _impl->_residency_batch_tokens.erase(token) == 0u)
+            return;
+        if (_impl->_residency_batch_tokens.empty())
+        {
+            // A forced or budget scan may have started grace timers during the batch. Demand could have changed since then.
+            _impl->_unused_since.clear();
+            _impl->_earliest_unused_observation = std::chrono::steady_clock::time_point::max();
+            _impl->_residency_batch_scan_pending = true;
+        }
+        // The next Tick performs observation outside publication and notification callbacks.
+    }
+
     u64 AssetSystem::EvictUnused() { return TrimResidency(true); }
 
     u64 AssetSystem::TrimResidency(bool force)
@@ -3079,38 +3115,47 @@ namespace Ailu
         const u64 residency_epoch = _impl->_asset_registry.ResidencyEpoch();
         const u64 catalog_revision = _impl->_database.Revision();
         const bool budget_enabled = _impl->_residency_budget._cpu_payload_budget_bytes != 0u || _impl->_residency_budget._gpu_payload_budget_bytes != 0u;
+        if (!force && !budget_enabled && !_impl->_residency_batch_tokens.empty())
+        {
+            _impl->_residency_batch_scan_pending = true;
+            CpuDiagnosticCollector::Count("asset.trim_observation_deferred");
+            return 0u;
+        }
         const bool deadline_due = _impl->_earliest_unused_observation != std::chrono::steady_clock::time_point::max() &&
             std::chrono::duration<f64>(now - _impl->_earliest_unused_observation).count() >= _impl->_residency_budget._grace_seconds;
         // With mutable payload budgets enabled retain the existing per-tick pressure measurement/eviction behavior.
-        if (!force && !budget_enabled && residency_epoch == _impl->_observed_residency_epoch && catalog_revision == _impl->_observed_catalog_revision && !deadline_due)
+        if (!force && !budget_enabled && !_impl->_residency_batch_scan_pending && residency_epoch == _impl->_observed_residency_epoch && catalog_revision == _impl->_observed_catalog_revision && !deadline_due)
         {
             std::erase_if(_impl->_retired_versions, [](const auto &weak) { return weak.expired(); });
             return 0u;
         }
         ++_impl->_trim_scan_count;
+        _impl->_residency_batch_scan_pending = false;
         CpuDiagnosticCollector::Count("asset.trim_scans");
         const u64 dirty_pin_failures_before = _impl->_dirty_pin_failures;
         struct Candidate { Guid _owner; std::chrono::steady_clock::time_point _unused; };
         Vector<Candidate> candidates;
-        for (const auto &entry : _impl->_asset_registry.QueryResident())
         {
-            CpuDiagnosticCollector::Count("asset.trim_records_scanned");
-            const auto record = _impl->_database.Find(entry._guid);
-            if (!record || record->_sub_asset)
-                continue;
-            RefreshDirtyResidency(record->_guid);
-            const auto handle = _impl->_asset_registry.FindHandle(record->_guid);
-            if (handle.ReadState()._state != EAssetLoadState::kReady ||
-                _impl->_asset_registry.QueryResidency(handle)._pin_count || _impl->_editor.EditState(record->_guid).IsDirty())
+            CpuDiagnosticScope observation_scope("asset.trim_observe");
+            for (const auto &entry : _impl->_asset_registry.QueryResident())
             {
-                _impl->_unused_since.erase(record->_guid);
-                continue;
+                CpuDiagnosticCollector::Count("asset.trim_records_scanned");
+                const auto *record = _impl->_database.FindRecord(entry._guid);
+                if (!record || record->_sub_asset)
+                    continue;
+                RefreshDirtyResidency(record->_guid);
+                if (entry._state != EAssetLoadState::kReady ||
+                    _impl->_asset_registry.QueryResidency(entry._handle)._pin_count || _impl->_editor.EditState(record->_guid).IsDirty())
+                {
+                    _impl->_unused_since.erase(record->_guid);
+                    continue;
+                }
+                const auto [unused, inserted] = _impl->_unused_since.try_emplace(record->_guid, now);
+                candidates.push_back({record->_guid, unused->second});
             }
-            const auto [unused, inserted] = _impl->_unused_since.try_emplace(record->_guid, now);
-            candidates.push_back({record->_guid, unused->second});
+            std::sort(candidates.begin(), candidates.end(), [](const Candidate &a, const Candidate &b)
+            { return a._unused != b._unused ? a._unused < b._unused : a._owner < b._owner; });
         }
-        std::sort(candidates.begin(), candidates.end(), [](const Candidate &a, const Candidate &b)
-        { return a._unused != b._unused ? a._unused < b._unused : a._owner < b._owner; });
         // Store the epochs from before observation: pin changes during the scan must remain visible on the next tick.
         _impl->_observed_residency_epoch = residency_epoch;
         _impl->_observed_catalog_revision = _impl->_dirty_pin_failures == dirty_pin_failures_before ? catalog_revision : UINT64_MAX;
@@ -3122,7 +3167,17 @@ namespace Ailu
             std::erase_if(_impl->_retired_versions, [](const auto &weak) { return weak.expired(); });
             return 0u;
         }
-        auto totals = ResidencyDiagnostics();
+        AssetResidencyDiagnostics totals;
+        const auto measure_pressure = [&]()
+        {
+            if (_impl->_residency_budget._cpu_payload_budget_bytes || _impl->_residency_budget._gpu_payload_budget_bytes)
+            {
+                CpuDiagnosticScope pressure_scope("asset.trim_measure_pressure");
+                CpuDiagnosticCollector::Count("asset.trim_pressure_measurements");
+                totals = ResidencyDiagnostics();
+            }
+        };
+        measure_pressure();
         const auto pressure = [&]()
         {
             return (_impl->_residency_budget._cpu_payload_budget_bytes && totals._cpu_payload_bytes > _impl->_residency_budget._cpu_payload_budget_bytes) ||
@@ -3164,7 +3219,7 @@ namespace Ailu
             ++evicted;
             NotifyPublishedGroup(result._events);
             result._retired.clear(); // Never destroy Objects under Registry gate; cascading dependencies wait for next owner tick.
-            totals = ResidencyDiagnostics();
+            measure_pressure();
         }
         std::erase_if(_impl->_retired_versions, [](const auto &weak) { return weak.expired(); });
         return evicted;

@@ -5,12 +5,21 @@
 #include "Assets/TextureImporter.h"
 #include "pch.h"
 #include <DirectXTex.h>
+#include <algorithm>
+#include <array>
 #include "Render/LegacyFormat.h"
-#define TINYEXR_IMPLEMENTATION
-#include "Ext/tinyexr.h"
+#include <ImfChannelList.h>
+#include <ImfCompression.h>
+#include <ImfFrameBuffer.h>
+#include <ImfHeader.h>
+#include <ImfInputFile.h>
+#include <ImfStdIO.h>
+#include <ImfVersion.h>
 #include <cstdlib>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <mutex>
 #include <stdexcept>
@@ -22,6 +31,67 @@ namespace Ailu
 {
     namespace
     {
+        HRESULT ResizeIntegerRgba8(const DirectX::Image &source, size_t width, size_t height, DirectX::ScratchImage &resized)
+        {
+            const HRESULT result = resized.Initialize2D(source.format, width, height, 1u, 1u);
+            if (FAILED(result))
+                return result;
+            const bool is_srgb = DirectX::IsSRGB(source.format);
+            const double *linear_values = nullptr;
+            if (is_srgb)
+            {
+                static const auto s_srgb_to_linear = []
+                {
+                    std::array<double, 256u> values{};
+                    for (size_t index = 0u; index < values.size(); ++index)
+                    {
+                        const double encoded = static_cast<double>(index) / 255.0;
+                        values[index] = encoded <= 0.04045 ? encoded / 12.92 : std::pow((encoded + 0.055) / 1.055, 2.4);
+                    }
+                    return values;
+                }();
+                linear_values = s_srgb_to_linear.data();
+            }
+            const size_t block_width = source.width / width, block_height = source.height / height;
+            const u64 sample_count = static_cast<u64>(block_width) * block_height;
+            const double inverse_count = 1.0 / static_cast<double>(sample_count);
+            const auto *destination = resized.GetImage(0u, 0u, 0u);
+            const auto encode = [is_srgb, inverse_count](double sum)
+            {
+                double value = sum * inverse_count;
+                if (is_srgb)
+                    value = 255.0 * (value <= 0.0031308 ? 12.92 * value : 1.055 * std::pow(value, 1.0 / 2.4) - 0.055);
+                return static_cast<u8>(std::clamp(std::lround(value), 0l, 255l));
+            };
+            // Each input pixel is visited once. Double sums keep full-image reductions stable;
+            // alpha is always numeric and RGB is quantized only after the complete linear-light average.
+            for (size_t y = 0u; y < height; ++y)
+            {
+                auto *output = destination->pixels + y * destination->rowPitch;
+                for (size_t x = 0u; x < width; ++x)
+                {
+                    double red = 0.0, green = 0.0, blue = 0.0;
+                    u64 alpha = 0u;
+                    for (size_t row = 0u; row < block_height; ++row)
+                    {
+                        const auto *pixel = source.pixels + (y * block_height + row) * source.rowPitch + x * block_width * 4u;
+                        for (size_t column = 0u; column < block_width; ++column, pixel += 4u)
+                        {
+                            red += is_srgb ? linear_values[pixel[0]] : pixel[0];
+                            green += is_srgb ? linear_values[pixel[1]] : pixel[1];
+                            blue += is_srgb ? linear_values[pixel[2]] : pixel[2];
+                            alpha += pixel[3];
+                        }
+                    }
+                    output[x * 4u] = encode(red);
+                    output[x * 4u + 1u] = encode(green);
+                    output[x * 4u + 2u] = encode(blue);
+                    output[x * 4u + 3u] = static_cast<u8>((alpha + sample_count / 2u) / sample_count);
+                }
+            }
+            return S_OK;
+        }
+
         void InitializeWicFactory()
         {
             // Call only after COM initialization. Every DirectXTex WIC user shares the publication gate.
@@ -34,30 +104,98 @@ namespace Ailu
             });
         }
 
+        bool ReadExrHeader(Imf::IStream &stream, Imf::Header &header, size_t &width, size_t &height)
+        {
+            char prefix[8]{};
+            stream.read(prefix, sizeof(prefix));
+            const auto *bytes = reinterpret_cast<const u8 *>(prefix);
+            int version = static_cast<int>(static_cast<u32>(bytes[4]) | (static_cast<u32>(bytes[5]) << 8u) |
+                (static_cast<u32>(bytes[6]) << 16u) | (static_cast<u32>(bytes[7]) << 24u));
+            if (!Imf::isImfMagic(prefix) || Imf::getVersion(version) != 2 || !Imf::supportsFlags(Imf::getFlags(version)) ||
+                Imf::isMultiPart(version) || Imf::isNonImage(version))
+                return false;
+            // Header-only admission must not construct InputFile: it also allocates the chunk offset table.
+            header.readFrom(stream, version);
+            header.sanityCheck(Imf::isTiled(version), false);
+            const auto &window = header.dataWindow();
+            const i64 source_width = static_cast<i64>(window.max.x) - window.min.x + 1;
+            const i64 source_height = static_cast<i64>(window.max.y) - window.min.y + 1;
+            if (source_width <= 0 || source_height <= 0 || source_width > 16384 || source_height > 16384)
+                return false;
+            const auto &channels = header.channels();
+            size_t count = 0u;
+            for (auto channel = channels.begin(); channel != channels.end(); ++channel)
+            {
+                ++count;
+                if (channel.channel().xSampling != 1 || channel.channel().ySampling != 1)
+                    return false;
+            }
+            if (count == 0u || count > 4u || (count != 1u &&
+                (!channels.findChannel("R") || !channels.findChannel("G") || !channels.findChannel("B"))))
+                return false;
+            width = static_cast<size_t>(source_width);
+            height = static_cast<size_t>(source_height);
+            return true;
+        }
+
         HRESULT LoadExr(const WString &source_path, DirectX::ScratchImage &decoded)
         {
-            float *pixels = nullptr;
-            int width = 0, height = 0;
-            const char *error = nullptr;
-            const auto path = ToChar(source_path);
-            if (LoadEXR(&pixels, &width, &height, path.c_str(), &error) != TINYEXR_SUCCESS)
+            try
             {
-                LOG_ERROR("EXR decode failed: {}", error != nullptr ? error : "unknown error");
-                if (error != nullptr)
-                    FreeEXRErrorMessage(error);
-                std::free(pixels);
+                std::ifstream source(std::filesystem::path(source_path), std::ios::binary);
+                Imf::StdIFStream stream(source, "external EXR");
+                // AssetLoader already bounds worker concurrency. Do not spawn a second codec thread pool.
+                size_t width = 0u, height = 0u;
+                Imf::Header header;
+                if (!ReadExrHeader(stream, header, width, height))
+                    return E_INVALIDARG;
+                stream.seekg(0u);
+                Imf::InputFile file(stream, 0);
+                // Public import callers need not own a read lease. Never size from one header and write using a changed window/channel layout.
+                if (Imf::isMultiPart(file.version()) || Imf::isNonImage(file.version()) ||
+                    file.header().dataWindow() != header.dataWindow() || file.header().channels() != header.channels())
+                    return E_FAIL;
+                const HRESULT result = decoded.Initialize2D(DXGI_FORMAT_R32G32B32A32_FLOAT, width, height, 1u, 1u);
+                if (FAILED(result))
+                    return result;
+                const auto *image = decoded.GetImage(0u, 0u, 0u);
+                const auto &window = file.header().dataWindow();
+                const auto &channels = file.header().channels();
+                auto channel = channels.begin();
+                const bool single_channel = ++channel == channels.end();
+                const char *names[] = {"R", "G", "B", "A"};
+                Imf::FrameBuffer frame_buffer;
+                // Decode directly into the final float image; no intermediate full-size RGBA allocation or HALF quantization.
+                for (size_t index = 0u; index < 4u; ++index)
+                {
+                    if (single_channel && index != 0u)
+                        break;
+                    frame_buffer.insert(single_channel ? channels.begin().name() : names[index],
+                        Imf::Slice::Make(Imf::FLOAT, image->pixels + index * sizeof(float), window,
+                            4u * sizeof(float), image->rowPitch, 1, 1, index == 3u ? 1.0 : 0.0));
+                }
+                file.setFrameBuffer(frame_buffer);
+                file.readPixels(window.min.y, window.max.y);
+                if (single_channel)
+                {
+                    // Preserve the existing single-channel contract, including alpha=value.
+                    for (size_t y = 0u; y < height; ++y)
+                    {
+                        auto *row = reinterpret_cast<float *>(image->pixels + y * image->rowPitch);
+                        for (size_t x = 0u; x < width; ++x)
+                        {
+                            row[x * 4u + 1u] = row[x * 4u + 2u] = row[x * 4u + 3u] = row[x * 4u];
+                        }
+                    }
+                }
+                return S_OK;
+            }
+            catch (const std::exception &error)
+            {
+                decoded.Release();
+                LOG_ERROR("EXR decode failed: {}", error.what());
                 return E_FAIL;
             }
-            const HRESULT result = decoded.Initialize2D(DXGI_FORMAT_R32G32B32A32_FLOAT, width, height, 1, 1);
-            if (SUCCEEDED(result))
-            {
-                const auto *image = decoded.GetImage(0, 0, 0);
-                const size_t row_size = static_cast<size_t>(width) * sizeof(float) * 4;
-                for (int row = 0; row < height; ++row)
-                    std::memcpy(image->pixels + row * image->rowPitch, pixels + row * width * 4, row_size);
-            }
-            std::free(pixels);
-            return result;
         }
         HRESULT LoadSourceImage(const WString &source_path, const String &extension, DirectX::ScratchImage &decoded, bool raw_ldr = false)
         {
@@ -282,6 +420,7 @@ namespace Ailu
             const bool is_compressed = DirectX::IsCompressed(format);
             if (is_compressed)
             {
+                CpuDiagnosticScope decompress_scope("texture.decompress");
                 if (FAILED(DirectX::Decompress(decoded.GetImages(), decoded.GetImageCount(), decoded.GetMetadata(), DXGI_FORMAT_UNKNOWN, decompressed)))
                     return false;
                 working = &decompressed;
@@ -340,6 +479,7 @@ namespace Ailu
         DirectX::ScratchImage decompressed;
         if (DirectX::IsCompressed(format))
         {
+            CpuDiagnosticScope decompress_scope("texture.decompress");
             // Decompress only mip zero. Resize/GenerateMipMaps cannot filter BC blocks, and previews do not pay for BC recompression.
             if (FAILED(DirectX::Decompress(*base, DXGI_FORMAT_UNKNOWN, decompressed)))
                 return false;
@@ -356,8 +496,13 @@ namespace Ailu
         const auto resize_filter = static_cast<DirectX::TEX_FILTER_FLAGS>(((width * 2u == base->width && height * 2u == base->height)
             ? DirectX::TEX_FILTER_BOX : DirectX::TEX_FILTER_TRIANGLE) | DirectX::TEX_FILTER_FORCE_NON_WIC);
         CpuDiagnosticScope resize_scope("texture.preview_resize");
+        // Integer RGBA8 footprints use an exact area kernel with a single final quantization.
+        // Nonintegral reductions and other formats retain the existing DirectXTex filter.
+        const bool integer_rgba8 = (base->format == DXGI_FORMAT_R8G8B8A8_UNORM || base->format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)
+            && base->width % width == 0u && base->height % height == 0u;
         const HRESULT resized_result = width == base->width && height == base->height
-            ? resized.InitializeFromImage(*base) : DirectX::Resize(*base, width, height, resize_filter, resized);
+            ? resized.InitializeFromImage(*base) : integer_rgba8 ? ResizeIntegerRgba8(*base, width, height, resized)
+                                                               : DirectX::Resize(*base, width, height, resize_filter, resized);
         resize_scope.Finish();
         if (FAILED(resized_result))
         {
@@ -409,6 +554,7 @@ namespace Ailu
             return false;
         const String extension = StringUtils::ToLowerAscii(ToChar(std::filesystem::path(source_path).extension().wstring()));
         DirectX::TexMetadata metadata{};
+        bool measured_exr_preview = false;
         HRESULT result = E_FAIL;
         if (extension == ".dds")
             result = DirectX::GetMetadataFromDDSFile(source_path.c_str(), DirectX::DDS_FLAGS_NONE, metadata);
@@ -418,25 +564,28 @@ namespace Ailu
             result = DirectX::GetMetadataFromTGAFile(source_path.c_str(), metadata);
         else if (extension == ".exr")
         {
-            const auto path = ToChar(source_path);
-            EXRVersion version{};
-            if (ParseEXRVersionFromFile(&version, path.c_str()) != TINYEXR_SUCCESS || version.multipart || version.non_image)
+            try
+            {
+                std::ifstream source(std::filesystem::path(source_path), std::ios::binary);
+                Imf::StdIFStream stream(source, "external EXR metadata");
+                Imf::Header header;
+                if (!ReadExrHeader(stream, header, metadata.width, metadata.height))
+                    return false;
+                bool half_channels = true;
+                for (auto channel = header.channels().begin(); channel != header.channels().end(); ++channel)
+                {
+                    half_channels = half_channels && channel.channel().type == Imf::HALF;
+                }
+                // Only the measured scanline HALF ZIP/DWAA 1K/2K/4K -> 512 path uses the tighter workspace model.
+                // Tiled, FLOAT/UINT, other codecs/shapes, other preview sizes and originals retain legacy headroom.
+                measured_exr_preview = max_dimension == 512u && !header.hasTileDescription() && half_channels &&
+                    (header.compression() == Imf::ZIP_COMPRESSION || header.compression() == Imf::DWAA_COMPRESSION) &&
+                    metadata.width == metadata.height && (metadata.width == 1024u || metadata.width == 2048u || metadata.width == 4096u);
+            }
+            catch (const std::exception &)
+            {
                 return false;
-            EXRHeader header;
-            InitEXRHeader(&header);
-            const char *error = nullptr;
-            const int parsed = ParseEXRHeaderFromFile(&header, &version, path.c_str(), &error);
-            const i64 width = static_cast<i64>(header.data_window.max_x) - header.data_window.min_x + 1;
-            const i64 height = static_cast<i64>(header.data_window.max_y) - header.data_window.min_y + 1;
-            const bool valid = parsed == TINYEXR_SUCCESS && header.num_channels > 0 && header.num_channels <= 4 &&
-                               width > 0 && height > 0 && width <= 16384 && height <= 16384;
-            FreeEXRHeader(&header);
-            if (error != nullptr)
-                FreeEXRErrorMessage(error);
-            if (!valid)
-                return false;
-            metadata.width = static_cast<size_t>(width);
-            metadata.height = static_cast<size_t>(height);
+            }
             metadata.depth = metadata.arraySize = metadata.mipLevels = 1u;
             metadata.dimension = DirectX::TEX_DIMENSION_TEXTURE2D;
             metadata.format = DXGI_FORMAT_R32G32B32A32_FLOAT;
@@ -472,14 +621,39 @@ namespace Ailu
         const u64 longest = std::max(metadata.width, metadata.height);
         const u64 width = max_dimension == 0u || longest <= max_dimension ? metadata.width : std::max(u64{1u}, metadata.width * max_dimension / longest);
         const u64 height = max_dimension == 0u || longest <= max_dimension ? metadata.height : std::max(u64{1u}, metadata.height * max_dimension / longest);
-        // Known-pipeline estimate including mip/artifact copies: byte images 32 B/source pixel, float/EXR/DDS 64 B/source pixel.
-        // DDS budgets float decompression conservatively. Preview output gets extra bounded filter/mip/copy headroom;
-        // full output is already included in the source weight. Codec internals are not a hard process-commit bound.
+        if (measured_exr_preview)
+        {
+            // OpenEXR writes one RGBA32F source directly; filtering uses scanlines/small output buffers, not another full-source image.
+            // 20 B/source pixel covers that 16 B image with 25% headroom. Output copies, codec/file allowance and first-use margin are separate.
+            // Fresh-process 4K private high-water increments were 275-314 MiB; this reserves 372-377 MiB, not a hard process commit bound.
+            const u64 pixel_budget = metadata.width * metadata.height * 20u + width * height * 64u + 32u * 1024u * 1024u;
+            if (file_bytes > std::numeric_limits<u64>::max() - pixel_budget)
+                return false;
+            out_peak_bytes = pixel_budget + file_bytes;
+            return true;
+        }
+        // Integer RGBA8 previews do not create the old full-source float filter image. Explicit source copies peak at 8 B/pixel;
+        // allow 16 B/pixel, one file-sized codec allowance, 16 MiB fixed overhead and 64 B/output pixel for WIC/mips/packing.
+        // Shed independent-process peaks inform the margin; WIC internals remain outside any proven hard commit bound.
+        // Nonintegral filtering, non-WIC formats and originals retain the conservative legacy estimate.
+        const bool integer_wic_preview = max_dimension != 0u && (extension == ".png" || extension == ".jpg" || extension == ".jpeg") &&
+            metadata.width % width == 0u && metadata.height % height == 0u;
+        if (integer_wic_preview)
+        {
+            const u64 pixel_budget = metadata.width * metadata.height * 16u + width * height * 64u + 16u * 1024u * 1024u;
+            if (file_bytes > std::numeric_limits<u64>::max() - pixel_budget)
+                return false;
+            out_peak_bytes = pixel_budget + file_bytes;
+            return true;
+        }
+        // DDS budgets float decompression conservatively. Full output is already included in the source weight.
         const u64 source_weight = extension == ".exr" || extension == ".hdr" || extension == ".dds" ? 64u : 32u;
         const u64 pixel_budget = metadata.width * metadata.height * source_weight + (max_dimension == 0u ? 0u : width * height * 64u);
         if (file_bytes > (std::numeric_limits<u64>::max() - pixel_budget) / 2u)
             return false;
         out_peak_bytes = pixel_budget + file_bytes * 2u;
+        if (max_dimension != 0u)
+            out_peak_bytes = std::max(out_peak_bytes, u64{128u * 1024u});
         return true;
     }
 

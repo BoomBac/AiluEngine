@@ -48,6 +48,8 @@ namespace Ailu
     private:
         friend class AssetSystem;
         friend class AssetEditor;
+        // Owner-only borrow for immediate internal observation; never retain across Catalog mutations or callbacks.
+        [[nodiscard]] const AssetRecord *FindRecord(const Guid &guid) const;
         void CheckOwner() const;
         Guid ResolveAlias(const Guid &guid) const;
         AssetDatabaseResult Validate(AssetRecord &record, bool updating) const;

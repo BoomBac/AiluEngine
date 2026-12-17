@@ -561,7 +561,8 @@ namespace Ailu::Build
 
         u64 CalculateDependencyHash(const WString &source_path)
         {
-            if (StringUtils::ToLower(fs::path(ToChar(source_path)).extension().string()) != ".gltf")
+            const String extension = StringUtils::ToLower(fs::path(ToChar(source_path)).extension().string());
+            if (extension != ".gltf" && extension != ".glb")
                 return 0u;
             u64 dependency_hash = kFnvOffset;
             const fs::path source(source_path);

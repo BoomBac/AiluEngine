@@ -244,12 +244,15 @@ namespace Ailu
                 out_artifact._submeshes[index]._bounds = mesh.GetBoundBox(index + 1u);
         }
         out_artifact._bounds.assign(mesh.BoundBox().begin(), mesh.BoundBox().end());
-        out_artifact._triangle_bounds.assign(mesh.GetTriangleBounds().begin(), mesh.GetTriangleBounds().end());
-        out_artifact._triangle_data.assign(mesh.GetTriangleData().begin(), mesh.GetTriangleData().end());
-        out_artifact._bvh_nodes.assign(mesh.GetBVHNodes().begin(), mesh.GetBVHNodes().end());
-        out_artifact._submesh_bvh_ranges.resize(mesh.SubmeshCount());
-        for (u16 index = 0u; index < mesh.SubmeshCount(); ++index)
-            out_artifact._submesh_bvh_ranges[index] = Vector2UInt{mesh.GetBVHNodeStart(index), mesh.GetBVHNodeCount(index)};
+        if (mesh.HasDerivedData())
+        {
+            out_artifact._triangle_bounds.assign(mesh.GetTriangleBounds().begin(), mesh.GetTriangleBounds().end());
+            out_artifact._triangle_data.assign(mesh.GetTriangleData().begin(), mesh.GetTriangleData().end());
+            out_artifact._bvh_nodes.assign(mesh.GetBVHNodes().begin(), mesh.GetBVHNodes().end());
+            out_artifact._submesh_bvh_ranges.resize(mesh.SubmeshCount());
+            for (u16 index = 0u; index < mesh.SubmeshCount(); ++index)
+                out_artifact._submesh_bvh_ranges[index] = Vector2UInt{mesh.GetBVHNodeStart(index), mesh.GetBVHNodeCount(index)};
+        }
         out_artifact._vertex_count = mesh.GetVertexCount();
         out_artifact._triangle_count = mesh.GetTriangleCount();
         out_artifact._materials.assign(mesh.GetCacheMaterials().begin(), mesh.GetCacheMaterials().end());
@@ -476,11 +479,14 @@ namespace Ailu
             mesh->AddCacheMaterial(material);
         mesh->SetBounds(artifact._bounds);
         mesh->SetVerticesCount(artifact._vertex_count);
-        mesh->SetDerivedData(HeapVector<AABB, EMemoryTag::kResource>(artifact._triangle_bounds.begin(), artifact._triangle_bounds.end()),
-                             HeapVector<TriangleData, EMemoryTag::kResource>(artifact._triangle_data.begin(), artifact._triangle_data.end()),
-                             HeapVector<BVHNode, EMemoryTag::kResource>(artifact._bvh_nodes.begin(), artifact._bvh_nodes.end()),
-                             HeapVector<Vector2UInt, EMemoryTag::kResource>(artifact._submesh_bvh_ranges.begin(), artifact._submesh_bvh_ranges.end()),
-                             artifact._triangle_count);
+        if (!artifact._bvh_nodes.empty() || !artifact._triangle_bounds.empty() || !artifact._triangle_data.empty())
+        {
+            mesh->SetDerivedData(HeapVector<AABB, EMemoryTag::kResource>(artifact._triangle_bounds.begin(), artifact._triangle_bounds.end()),
+                                 HeapVector<TriangleData, EMemoryTag::kResource>(artifact._triangle_data.begin(), artifact._triangle_data.end()),
+                                 HeapVector<BVHNode, EMemoryTag::kResource>(artifact._bvh_nodes.begin(), artifact._bvh_nodes.end()),
+                                 HeapVector<Vector2UInt, EMemoryTag::kResource>(artifact._submesh_bvh_ranges.begin(), artifact._submesh_bvh_ranges.end()),
+                                 artifact._triangle_count);
+        }
         if (auto *skeleton_mesh = dynamic_cast<SkeletonMesh *>(mesh.get()))
         {
             skeleton_mesh->SetBoneIndices(std::span<const Vector4D<u32>>(artifact._bone_indices.data(), artifact._bone_indices.size()));

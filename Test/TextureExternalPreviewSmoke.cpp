@@ -31,8 +31,71 @@ namespace
                                                DirectX::DDS_FLAGS_NONE, path.c_str())), "write DDS fixture");
     }
 
+    void CheckAreaFiltering(const fs::path &root)
+    {
+        DirectX::ScratchImage source;
+        Require(SUCCEEDED(source.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, 64u, 32u, 1u, 1u)), "allocate area oracle");
+        auto *image = source.GetImage(0u, 0u, 0u);
+        for (size_t y = 0u; y < image->height; ++y)
+        {
+            for (size_t x = 0u; x < image->width; ++x)
+            {
+                const std::array<u8, 4u> pixel{static_cast<u8>((x * 13u + y * 7u) & 255u),
+                    static_cast<u8>((x * 3u + y * 29u) & 255u), static_cast<u8>(x == 0u && y == 0u ? 255u : 0u),
+                    static_cast<u8>((x * 7u + y * 19u) & 255u)};
+                std::memcpy(image->pixels + y * image->rowPitch + x * 4u, pixel.data(), 4u);
+            }
+        }
+        const auto path = root / "area-oracle.dds";
+        SaveDds(source, path);
+        TextureImportSetting settings;
+        settings._generate_mipmap = false;
+        for (const bool srgb : {true, false})
+        {
+            settings._is_srgb = srgb;
+            TextureArtifact output;
+            Require(TextureImporter::DecodeExternalPreview(path.wstring(), settings, 8u, output), "decode integer area oracle");
+            Require(output._desc._width == 8u && output._desc._height == 4u && output._desc._is_linear != srgb, "area oracle layout/type");
+            for (size_t y = 0u; y < 4u; ++y)
+            {
+                for (size_t x = 0u; x < 8u; ++x)
+                {
+                    std::array<double, 4u> expected{};
+                    for (size_t sy = y * 8u; sy < (y + 1u) * 8u; ++sy)
+                    {
+                        for (size_t sx = x * 8u; sx < (x + 1u) * 8u; ++sx)
+                        {
+                            const auto *pixel = image->pixels + sy * image->rowPitch + sx * 4u;
+                            for (size_t channel = 0u; channel < 4u; ++channel)
+                            {
+                                double value = pixel[channel] / 255.0;
+                                if (srgb && channel != 3u)
+                                    value = value <= 0.04045 ? value / 12.92 : std::pow((value + .055) / 1.055, 2.4);
+                                expected[channel] += value / 64.0;
+                            }
+                        }
+                    }
+                    for (size_t channel = 0u; channel < 4u; ++channel)
+                    {
+                        double value = expected[channel];
+                        if (srgb && channel != 3u)
+                            value = value <= .0031308 ? value * 12.92 : 1.055 * std::pow(value, 1.0 / 2.4) - .055;
+                        const int byte = static_cast<int>(std::lround(value * 255.0));
+                        Require(std::abs(static_cast<int>(output._pixel_data[(y * 8u + x) * 4u + channel]) - byte) <= 1,
+                                "gradient/impulse/alpha matches independent linear-light area integral");
+                    }
+                }
+            }
+        }
+        TextureArtifact impulse;
+        settings._is_srgb = true;
+        Require(TextureImporter::DecodeExternalPreview(path.wstring(), settings, 8u, impulse) &&
+                    impulse._pixel_data[2] >= 33u && impulse._pixel_data[2] <= 34u, "one white impulse in 64 samples retains linear-light energy");
+    }
+
     void Run(const fs::path &root)
     {
+        CheckAreaFiltering(root);
         TextureImportSetting setting;
         setting._is_readable = true;
         DirectX::ScratchImage checker;
@@ -131,7 +194,32 @@ namespace
         Require(full_budget >= source_pixels * 64u && preview_budget >= source_pixels * 64u &&
                 preview_budget - full_budget == 512u * 256u * 64u, "preview budget includes full-source scratch plus bounded output headroom");
         Require(TextureImporter::EstimateExternalDecodeMemory(png_path.wstring(), setting, 512u, preview_budget) &&
-                preview_budget >= 1024u * 256u * 32u, "WIC header budget keeps full-source scratch");
+                preview_budget == 1024ull * 256u * 16u + 512ull * 128u * 64u + 16ull * 1024u * 1024u + fs::file_size(png_path),
+                "Integer WIC preview uses measured workspace estimate");
+        const auto jpeg_path = root / "checker.jpg";
+        Require(SUCCEEDED(DirectX::SaveToWICFile(*base, DirectX::WIC_FLAGS_NONE, DirectX::GetWICCodec(DirectX::WIC_CODEC_JPEG),
+                                               jpeg_path.c_str())), "write JPEG estimate fixture");
+        Require(TextureImporter::EstimateExternalDecodeMemory(jpeg_path.wstring(), setting, 512u, preview_budget) &&
+                preview_budget == 1024ull * 256u * 16u + 512ull * 128u * 64u + 16ull * 1024u * 1024u + fs::file_size(jpeg_path),
+                "Integer JPEG preview uses measured workspace estimate");
+        const auto non_power_png = root / "non-power.png";
+        Require(SUCCEEDED(DirectX::SaveToWICFile(*non_power.GetImage(0u, 0u, 0u), DirectX::WIC_FLAGS_NONE,
+                                               DirectX::GetWICCodec(DirectX::WIC_CODEC_PNG), non_power_png.c_str())),
+                "write noninteger WIC estimate fixture");
+        Require(TextureImporter::EstimateExternalDecodeMemory(non_power_png.wstring(), setting, 512u, preview_budget) &&
+                preview_budget == 1001ull * 333u * 32u + 512ull * 170u * 64u + fs::file_size(non_power_png) * 2u,
+                "Noninteger WIC preview retains conservative fallback");
+        Require(TextureImporter::EstimateExternalDecodeMemory(png_path.wstring(), setting, 0u, full_budget) &&
+                full_budget == 1024ull * 256u * 32u + fs::file_size(png_path) * 2u,
+                "Full-resolution WIC estimate remains unchanged");
+        DirectX::ScratchImage tiny;
+        Require(SUCCEEDED(tiny.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, 1u, 1u, 1u, 1u)), "allocate tiny estimate fixture");
+        std::memset(tiny.GetPixels(), 0, tiny.GetPixelsSize());
+        const auto tiny_path = root / "tiny.png";
+        Require(SUCCEEDED(DirectX::SaveToWICFile(*tiny.GetImage(0u, 0u, 0u), DirectX::WIC_FLAGS_NONE,
+                                               DirectX::GetWICCodec(DirectX::WIC_CODEC_PNG), tiny_path.c_str())), "write tiny PNG");
+        Require(TextureImporter::EstimateExternalDecodeMemory(tiny_path.wstring(), setting, 512u, preview_budget) &&
+                preview_budget >= 128ull * 1024u, "Tiny preview retains minimum workspace charge");
         std::array<std::future<bool>, 2u> workers;
         for (auto &worker : workers)
         {

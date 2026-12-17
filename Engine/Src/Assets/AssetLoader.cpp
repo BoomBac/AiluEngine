@@ -9,6 +9,8 @@
 #include "Assets/TextureImporter.h"
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
+#include "Framework/Common/Profiler.h"
+#include "Framework/Common/StringConversion.h"
 #include "AssetSystemImpl.h"
 #include "AssetBatchPersistence.h"
 #include "Framework/Common/TaskGroup.h"
@@ -40,9 +42,46 @@ namespace Ailu
     namespace
     {
         constexpr u32 kExternalPrepareConcurrency = 4u;
+        constexpr u32 kExternalPreviewMaxAdmissionBypasses = kExternalPrepareConcurrency;
         constexpr size_t kExternalPrepareTickets = 128u;
         constexpr u64 kExternalPrepareBudget = 256u * 1024u * 1024u;
+        constexpr u64 kExternalPreviewPrepareBudget = 768u * 1024u * 1024u;
+        constexpr u64 kExternalRetainedOverhead = 64u * 1024u;
         constexpr u64 kExternalPrepareExclusiveLimit = 2ull * 1024u * 1024u * 1024u;
+
+        using PrepareClock = std::chrono::steady_clock;
+        u64 ElapsedUs(PrepareClock::time_point start, PrepareClock::time_point end)
+        {
+            return static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(end - start).count());
+        }
+
+        constexpr std::pair<const char *, u64 ExternalTexturePrepareTimings::*> kPreparePhases[] = {
+            {"texture.prepare.request_setup", &ExternalTexturePrepareTimings::_request_setup_us},
+            {"texture.prepare.admission_wait", &ExternalTexturePrepareTimings::_admission_wait_us},
+            {"texture.prepare.pool_wait", &ExternalTexturePrepareTimings::_pool_wait_us},
+            {"texture.prepare.worker", &ExternalTexturePrepareTimings::_worker_us},
+            {"texture.prepare.hash_before", &ExternalTexturePrepareTimings::_hash_before_us},
+            {"texture.prepare.hash_after", &ExternalTexturePrepareTimings::_hash_after_us},
+            {"texture.prepare.header_estimate", &ExternalTexturePrepareTimings::_header_estimate_us},
+            {"texture.prepare.source_decode", &ExternalTexturePrepareTimings::_source_decode_us},
+            {"texture.prepare.decompress", &ExternalTexturePrepareTimings::_decompress_us},
+            {"texture.prepare.resize", &ExternalTexturePrepareTimings::_resize_us},
+            {"texture.prepare.mips", &ExternalTexturePrepareTimings::_mips_us},
+            {"texture.prepare.pack", &ExternalTexturePrepareTimings::_pack_us},
+            {"texture.prepare.completion_wait", &ExternalTexturePrepareTimings::_completion_wait_us},
+            {"texture.prepare.total", &ExternalTexturePrepareTimings::_total_us}};
+
+        struct WorkerDiagnostics
+        {
+            CpuDiagnosticCollector _collector;
+            CpuDiagnosticCollector *_previous = CpuDiagnosticCollector::Activate(&_collector);
+            ~WorkerDiagnostics() { CpuDiagnosticCollector::Activate(_previous); }
+            u64 Duration(const char *phase) const
+            {
+                const auto found = _collector.Phases().find(phase);
+                return found == _collector.Phases().end() ? 0u : found->second._total_us;
+            }
+        };
 
         struct ExternalSourceLease
         {
@@ -128,17 +167,22 @@ namespace Ailu
             Path _path;
             TextureImportSetting _settings;
             String _expected_hash;
+            EExternalTextureSourceValidation _validation = EExternalTextureSourceValidation::kSha256;
             u64 _epoch = 0u;
             u32 _max_dimension = 0u;
             u64 _estimate = 0u;
-            bool _running = false, _released = false;
+            u32 _admission_bypasses = 0u;
+            bool _running = false, _released = false, _exclusive = false;
             ExternalTexturePrepareStatus _status;
+            PrepareClock::time_point _accepted_at, _setup_finished_at;
         };
         struct ExternalCompleted
         {
             u64 _id = 0u, _epoch = 0u;
             Ref<const TextureArtifact> _artifact;
             String _hash, _error;
+            ExternalTexturePrepareTimings _timings;
+            PrepareClock::time_point _worker_finished_at;
         };
         AssetSystem &_system;
         TaskGroup _tasks;
@@ -161,10 +205,17 @@ namespace Ailu
         {
             _external_diagnostics._reserved_bytes -= request._status._reserved_bytes;
             request._status._reserved_bytes = 0u;
+            request._exclusive = false;
             request._status._artifact.reset();
         }
         void CancelExternal(ExternalPrepare &request)
         {
+            if (request._status._state == EAssetRequestState::kQueued)
+            {
+                const auto cancelled_at = PrepareClock::now();
+                request._status._timings._admission_wait_us = ElapsedUs(request._setup_finished_at, cancelled_at);
+                request._status._timings._total_us = ElapsedUs(request._accepted_at, cancelled_at);
+            }
             request._status._state = EAssetRequestState::kCancelled;
             request._status._error = "External texture preparation cancelled";
             if (!request._running)
@@ -192,6 +243,28 @@ namespace Ailu
                     continue;
                 }
                 auto &request = found->second;
+                const auto collected_at = PrepareClock::now();
+                result._timings._request_setup_us = request._status._timings._request_setup_us;
+                result._timings._completion_wait_us = ElapsedUs(result._worker_finished_at, collected_at);
+                result._timings._total_us = ElapsedUs(request._accepted_at, collected_at);
+                request._status._timings = result._timings;
+                ++_external_diagnostics._completed_workers;
+                // Transfer immutable worker measurements on the owner; never share the owner's collector across threads.
+                for (const auto &[phase, member] : kPreparePhases)
+                    _external_diagnostics._timings.*member += result._timings.*member;
+                if (auto *collector = CpuDiagnosticCollector::Current())
+                {
+                    try
+                    {
+                        CpuDiagnosticResourceScope resource_scope(ToChar(request._path.wstring()));
+                        for (const auto &[phase, member] : kPreparePhases)
+                        {
+                            if (const auto duration = result._timings.*member; duration != 0u)
+                                collector->Record(phase, duration);
+                        }
+                    }
+                    catch (...) {} // Optional resource labeling must not invalidate a prepared artifact.
+                }
                 request._running = false;
                 if (request._released || request._status._state == EAssetRequestState::kCancelled || result._epoch != request._epoch ||
                     request._epoch != _system._impl->_storage.MountEpoch() || _stopping)
@@ -209,9 +282,28 @@ namespace Ailu
                 }
                 else
                 {
+                    if (request._max_dimension != 0u)
+                    {
+                        const auto &artifact = *result._artifact;
+                        const u64 retained_bytes = artifact._pixel_data.capacity() +
+                            artifact._subresources.capacity() * sizeof(TextureArtifactSubresource) + sizeof(TextureArtifact) + kExternalRetainedOverhead;
+                        if (retained_bytes > request._status._reserved_bytes)
+                        {
+                            ReleaseExternalReservation(request);
+                            request._status._state = EAssetRequestState::kFailed;
+                            request._status._error = "External preview artifact exceeds its preparation reservation";
+                            continue;
+                        }
+                        // Decode scratch is gone before completion publication. Keep charging the immutable retained payload until Release.
+                        _external_diagnostics._reserved_bytes -= request._status._reserved_bytes - retained_bytes;
+                        request._status._reserved_bytes = retained_bytes;
+                        request._exclusive = false;
+                    }
                     request._status._state = EAssetRequestState::kReady;
                     request._status._artifact = std::move(result._artifact);
                     request._status._source_hash = std::move(result._hash);
+                    request._status._source_hash_verified = request._validation != EExternalTextureSourceValidation::kReadLease;
+                    CpuDiagnosticCollector::Count(request._status._source_hash_verified ? "texture.prepare.sha256_verified" : "texture.prepare.read_lease_ready");
                 }
             }
             for (auto &[id, request] : _external_prepares)
@@ -222,28 +314,61 @@ namespace Ailu
         {
             if (_stopping)
                 return;
+            u64 active_budget = kExternalPreviewPrepareBudget;
+            u64 preview_barrier = 0u;
+            for (const auto &[id, request] : _external_prepares)
+            {
+                if (preview_barrier == 0u && request._status._state == EAssetRequestState::kQueued && request._max_dimension != 0u &&
+                    request._admission_bypasses >= kExternalPreviewMaxAdmissionBypasses)
+                    preview_barrier = id;
+                if (request._status._reserved_bytes == 0u)
+                    continue;
+                if (request._exclusive)
+                    return;
+                if (request._max_dimension == 0u)
+                    active_budget = kExternalPrepareBudget;
+            }
+            Vector<std::pair<u64, ExternalPrepare *>> blocked_previews;
             for (auto &[id, request] : _external_prepares)
             {
                 if (_external_diagnostics._running >= kExternalPrepareConcurrency)
                     break;
+                // A preview may be bypassed by at most one concurrency window of newer preview admissions. Originals
+                // retain their legacy order/admission: callers may need one to complete before releasing an older Ready owner.
+                // Ready reservations still require caller consumption/release; this is an admission bound, not a wall-time promise.
+                if (preview_barrier != 0u && id > preview_barrier && request._max_dimension != 0u)
+                    continue;
                 if (request._status._state != EAssetRequestState::kQueued)
                     continue;
                 const u64 reserved = _external_diagnostics._reserved_bytes;
-                // A large, known image may run alone. Its reservation survives Ready until Release/Cancel.
-                if (request._estimate > kExternalPrepareBudget ? reserved != 0u :
-                    reserved > kExternalPrepareBudget || request._estimate > kExternalPrepareBudget - reserved)
+                const u64 budget = std::min(active_budget, request._max_dimension == 0u ? kExternalPrepareBudget : kExternalPreviewPrepareBudget);
+                // Originals keep their legacy budget. Any estimate above the applicable budget requires an otherwise empty reservation set.
+                if (request._estimate > budget ? reserved != 0u : reserved > budget || request._estimate > budget - reserved)
+                {
+                    if (request._max_dimension != 0u)
+                        blocked_previews.emplace_back(id, &request);
                     continue;
+                }
                 const auto path = request._path;
                 const auto settings = request._settings;
                 const auto expected = request._expected_hash;
                 const auto epoch = request._epoch;
                 const auto estimate = request._estimate;
                 const auto max_dimension = request._max_dimension;
-                const bool submitted = _tasks.Dispatch([this, id, path, settings, expected, epoch, estimate, max_dimension]
+                const auto validation = request._validation;
+                const auto dispatched_at = PrepareClock::now();
+                const auto admission_wait_us = ElapsedUs(request._setup_finished_at, dispatched_at);
+                const bool submitted = _tasks.Dispatch([this, id, path, settings, expected, epoch, estimate, max_dimension, validation,
+                                                        dispatched_at, admission_wait_us]
                 {
+                    const auto worker_started_at = PrepareClock::now();
                     ExternalCompleted result;
                     result._id = id;
                     result._epoch = epoch;
+                    result._timings._worker_started = true;
+                    result._timings._admission_wait_us = admission_wait_us;
+                    result._timings._pool_wait_us = ElapsedUs(dispatched_at, worker_started_at);
+                    WorkerDiagnostics diagnostics;
                     const char *stage = "COM initialization";
                     try
                     {
@@ -265,16 +390,26 @@ namespace Ailu
                         ExternalSourceLease source(path);
                         AssetBatchInternal::FileStamp before{}, after{};
                         String after_hash;
-                        if (!AssetBatchInternal::FileStamp::Read(source._file, before))
+                        BY_HANDLE_FILE_INFORMATION information{};
+                        if (!GetFileInformationByHandle(source._file, &information) ||
+                            (information.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0u ||
+                            !AssetBatchInternal::FileStamp::Read(source._file, before))
                             throw std::runtime_error("External texture source cannot acquire a stable file identity");
                         stage = "initial source SHA-256";
-                        if (!source.Hash(result._hash) || result._hash != expected)
-                            throw std::runtime_error("External texture source SHA-256 differs from the requested snapshot");
+                        if (validation != EExternalTextureSourceValidation::kReadLease)
+                        {
+                            CpuDiagnosticScope hash_scope("texture.prepare.hash_before");
+                            if (!source.Hash(result._hash) || (validation == EExternalTextureSourceValidation::kSha256 && result._hash != expected))
+                                throw std::runtime_error("External texture source SHA-256 differs from the requested snapshot");
+                        }
                         stage = "decode memory estimate";
                         u64 current_estimate = 0u;
-                        if (!TextureImporter::EstimateExternalDecodeMemory(path.wstring(), settings, max_dimension, current_estimate) ||
-                            current_estimate > estimate)
-                            throw std::runtime_error("External texture source shape changed or exceeds its preparation reservation");
+                        {
+                            CpuDiagnosticScope estimate_scope("texture.prepare.header_estimate");
+                            if (!TextureImporter::EstimateExternalDecodeMemory(path.wstring(), settings, max_dimension, current_estimate) ||
+                                current_estimate > estimate)
+                                throw std::runtime_error("External texture source shape changed or exceeds its preparation reservation");
+                        }
                         auto artifact = MakeRef<TextureArtifact>();
                         stage = max_dimension == 0u ? "original CPU decode/mips" : "preview CPU decode/resize/mips";
                         const bool decoded = max_dimension == 0u ? TextureImporter::DecodeExternal(path.wstring(), settings, *artifact) :
@@ -282,8 +417,14 @@ namespace Ailu
                         if (!decoded)
                             throw std::runtime_error("External texture CPU decode failed");
                         stage = "final source SHA-256/file identity";
-                        if (!AssetBatchInternal::FileStamp::Read(source._file, after) || before != after || !source.Hash(after_hash) || after_hash != expected)
-                            throw std::runtime_error("External texture source changed during CPU preparation");
+                        if (!AssetBatchInternal::FileStamp::Read(source._file, after) || before != after)
+                            throw std::runtime_error("External texture source identity changed during CPU preparation");
+                        if (validation != EExternalTextureSourceValidation::kReadLease)
+                        {
+                            CpuDiagnosticScope hash_scope("texture.prepare.hash_after");
+                            if (!source.Hash(after_hash) || after_hash != result._hash)
+                                throw std::runtime_error("External texture source changed during CPU preparation");
+                        }
                         result._artifact = std::move(artifact);
                     }
                     catch (const std::exception &error)
@@ -294,6 +435,17 @@ namespace Ailu
                     {
                         result._error = String(stage) + ": unknown external texture preparation exception";
                     }
+                    result._timings._hash_before_us = diagnostics.Duration("texture.prepare.hash_before");
+                    result._timings._hash_after_us = diagnostics.Duration("texture.prepare.hash_after");
+                    result._timings._header_estimate_us = diagnostics.Duration("texture.prepare.header_estimate");
+                    result._timings._source_decode_us = diagnostics.Duration("texture.source_decode");
+                    result._timings._decompress_us = diagnostics.Duration("texture.decompress");
+                    result._timings._resize_us = diagnostics.Duration("texture.preview_resize");
+                    result._timings._mips_us = diagnostics.Duration("texture.filter_mips");
+                    result._timings._pack_us = diagnostics.Duration("texture.pack_artifact");
+                    result._timings._worker_finished = true;
+                    result._worker_finished_at = PrepareClock::now();
+                    result._timings._worker_us = ElapsedUs(worker_started_at, result._worker_finished_at);
                     {
                         std::lock_guard lock(_completion_mutex);
                         _external_completed.push_back(std::move(result));
@@ -302,6 +454,8 @@ namespace Ailu
                 });
                 if (!submitted)
                 {
+                    request._status._timings._admission_wait_us = admission_wait_us;
+                    request._status._timings._total_us = ElapsedUs(request._accepted_at, PrepareClock::now());
                     request._status._state = EAssetRequestState::kFailed;
                     request._status._error = "Background external texture dispatch failed";
                     ++_external_diagnostics._rejected;
@@ -310,10 +464,25 @@ namespace Ailu
                 request._running = true;
                 request._status._state = EAssetRequestState::kLoading;
                 request._status._reserved_bytes = estimate;
+                request._exclusive = estimate > budget;
+                active_budget = budget;
                 _external_diagnostics._reserved_bytes += estimate;
                 _external_diagnostics._peak_reserved_bytes = std::max(_external_diagnostics._peak_reserved_bytes, _external_diagnostics._reserved_bytes);
                 ++_external_diagnostics._running;
                 _external_diagnostics._peak_running = std::max(_external_diagnostics._peak_running, _external_diagnostics._running);
+                if (request._max_dimension != 0u)
+                {
+                    for (auto &[blocked_id, blocked] : blocked_previews)
+                    {
+                        if (blocked->_admission_bypasses < kExternalPreviewMaxAdmissionBypasses)
+                            ++blocked->_admission_bypasses;
+                        if (blocked->_admission_bypasses >= kExternalPreviewMaxAdmissionBypasses &&
+                            (preview_barrier == 0u || blocked_id < preview_barrier))
+                            preview_barrier = blocked_id;
+                    }
+                }
+                if (request._exclusive)
+                    break;
             }
         }
 
@@ -1166,7 +1335,8 @@ namespace Ailu
         Drain();
     }
     ExternalTexturePrepareTicket AssetLoader::RequestExternalTexturePrepare(const Path &path, const TextureImportSetting &setting,
-                                                                             String expected_source_hash, u32 max_dimension)
+                                                                             String expected_source_hash, u32 max_dimension,
+                                                                             EExternalTextureSourceValidation validation)
     {
         auto &state = *_impl;
         state._system.RequireOwner();
@@ -1177,9 +1347,11 @@ namespace Ailu
         }
         const auto id = ++state._next_external_id;
         auto &request = state._external_prepares[id];
+        request._accepted_at = PrepareClock::now();
         request._epoch = state._system._impl->_storage.MountEpoch();
         request._settings = setting;
         request._max_dimension = max_dimension;
+        request._validation = validation;
         for (auto &character : expected_source_hash)
             if (character >= 'A' && character <= 'F')
                 character = static_cast<char>(character + ('a' - 'A'));
@@ -1190,13 +1362,22 @@ namespace Ailu
                 throw std::runtime_error("Asset loader is stopping");
             if (path.empty() || path.native().find(L'\0') != WString::npos || max_dimension > 16384u)
                 throw std::runtime_error("Invalid external texture path or preview dimension");
-            if (request._expected_hash.size() != 64u || !std::all_of(request._expected_hash.begin(), request._expected_hash.end(),
-                [](char value) { return (value >= '0' && value <= '9') || (value >= 'a' && value <= 'f'); }))
+            if (validation != EExternalTextureSourceValidation::kSha256 && validation != EExternalTextureSourceValidation::kReadLease &&
+                validation != EExternalTextureSourceValidation::kComputeSha256)
+                throw std::runtime_error("Invalid external source validation policy");
+            if (validation == EExternalTextureSourceValidation::kReadLease && (max_dimension == 0u || !request._expected_hash.empty()))
+                throw std::runtime_error("Read-lease-only preparation requires a preview without a claimed SHA-256");
+            if (validation == EExternalTextureSourceValidation::kComputeSha256 && (max_dimension != 0u || !request._expected_hash.empty()))
+                throw std::runtime_error("Worker-acquired SHA-256 requires an original without a claimed source digest");
+            if (validation == EExternalTextureSourceValidation::kSha256 && (request._expected_hash.size() != 64u ||
+                !std::all_of(request._expected_hash.begin(), request._expected_hash.end(),
+                [](char value) { return (value >= '0' && value <= '9') || (value >= 'a' && value <= 'f'); })))
                 throw std::runtime_error("External texture preparation requires an exact SHA-256 source snapshot");
             request._path = std::filesystem::absolute(path).lexically_normal();
             if (!TextureImporter::EstimateExternalDecodeMemory(request._path.wstring(), setting, max_dimension, request._estimate) ||
                 request._estimate == 0u || request._estimate > kExternalPrepareExclusiveLimit)
                 throw std::runtime_error("External texture header is unsupported or its estimated CPU workspace exceeds the 2 GiB single-image limit");
+            request._status._estimated_peak_bytes = request._estimate;
         }
         catch (const std::exception &error)
         {
@@ -1204,6 +1385,10 @@ namespace Ailu
             request._status._error = error.what();
             ++state._external_diagnostics._rejected;
         }
+        request._setup_finished_at = PrepareClock::now();
+        request._status._timings._request_setup_us = ElapsedUs(request._accepted_at, request._setup_finished_at);
+        if (request._status.IsTerminal())
+            request._status._timings._total_us = request._status._timings._request_setup_us;
         return {id};
     }
     ExternalTexturePrepareStatus AssetLoader::QueryExternalTexturePrepare(ExternalTexturePrepareTicket ticket) const

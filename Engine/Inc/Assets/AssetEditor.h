@@ -42,6 +42,8 @@ namespace Ailu
         std::optional<u64> _expected_snapshot_revision;
         // Optional SHA-256 of the external source, verified when it is copied on save.
         String _expected_source_hash;
+        // Only transient CreateDeferred may omit a source digest. Save requires subsequent verified-source republication.
+        bool _allow_unverified_external_source = false;
     };
 
     struct AssetBatchSaveOptions

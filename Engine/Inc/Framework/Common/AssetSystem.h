@@ -204,6 +204,10 @@ namespace Ailu
         void SetResidencyBudget(AssetResidencyBudget budget);
         AssetResidencyDiagnostics ResidencyDiagnostics() const;
         u64 EvictUnused();
+        // Owner-thread scopes defer automatic observation until the next stable Tick after the last token ends.
+        // Forced eviction and enabled payload budgets remain active. Tokens are invalidated by unmount/shutdown.
+        u64 BeginResidencyObservationBatch();
+        void EndResidencyObservationBatch(u64 token);
         u64 AddAssetReloadedListener(AssetReloadedCallback callback);
         void RemoveAssetReloadedListener(u64 id);
         void SubmitTaskSync(ResourceTask task);
@@ -215,7 +219,8 @@ namespace Ailu
                                          Ref<SkeletonAsset> *skeleton = nullptr);
         Ref<Texture2D> LoadExternalTexture(const Path &path, const ImportSetting &setting);
         ExternalTexturePrepareTicket RequestExternalTexturePrepare(const Path &path, const TextureImportSetting &setting,
-                                                                    String expected_source_hash, u32 max_dimension = 0u);
+                                                                    String expected_source_hash, u32 max_dimension = 0u,
+                                                                    EExternalTextureSourceValidation validation = EExternalTextureSourceValidation::kSha256);
         ExternalTexturePrepareStatus QueryExternalTexturePrepare(ExternalTexturePrepareTicket ticket) const;
         void CancelExternalTexturePrepare(ExternalTexturePrepareTicket ticket);
         void ReleaseExternalTexturePrepare(ExternalTexturePrepareTicket ticket);

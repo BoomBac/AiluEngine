@@ -119,9 +119,15 @@ namespace Ailu
 
     std::optional<AssetRecord> AssetDatabase::Find(const Guid &guid) const
     {
+        const auto *record = FindRecord(guid);
+        return record ? std::optional(*record) : std::nullopt;
+    }
+
+    const AssetRecord *AssetDatabase::FindRecord(const Guid &guid) const
+    {
         CheckOwner();
         const auto record = _records.find(ResolveAlias(guid));
-        return record != _records.end() ? std::optional(record->second) : std::nullopt;
+        return record != _records.end() ? &record->second : nullptr;
     }
 
     std::optional<AssetRecord> AssetDatabase::Find(StringView uri) const

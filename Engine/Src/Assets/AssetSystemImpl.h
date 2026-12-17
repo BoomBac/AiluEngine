@@ -9,6 +9,7 @@
 #include "Framework/Core/Containers/Map.h"
 #include "Framework/Core/Containers/Queue.h"
 #include <chrono>
+#include <set>
 
 namespace Ailu
 {
@@ -41,6 +42,9 @@ namespace Ailu
         u64 _observed_catalog_revision = UINT64_MAX;
         std::chrono::steady_clock::time_point _earliest_unused_observation = std::chrono::steady_clock::time_point::max();
         u64 _trim_scan_count = 0u;
+        u64 _next_residency_batch_token = 0u;
+        std::set<u64> _residency_batch_tokens;
+        bool _residency_batch_scan_pending = false;
         Vector<Weak<Object>> _retired_versions;
         u64 _evicted_groups = 0u;
         u64 _retirement_tracking_failures = 0u;

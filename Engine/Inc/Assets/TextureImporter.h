@@ -17,6 +17,8 @@ namespace Ailu
         static bool DecodeExternalPreview(const WString &source_path, const TextureImportSetting &setting, u32 max_dimension, TextureArtifact &out_artifact);
         // Header-only admission estimate for CPU decode scratch + artifact copies (0 = full quality); unknown/oversized inputs reject.
         // Conservative scheduling weight, not a hard bound on codec internals/OS commit. Revalidate source identity before decoding.
+        // Integer WIC previews account for RGBA8 workspace; nonintegral/other-format filtering and originals keep legacy headroom.
+        // Measured 1K/2K/4K square scanline HALF ZIP/DWAA EXR -> 512 previews account for direct RGBA32F decode; other EXR paths keep legacy headroom.
         static bool EstimateExternalDecodeMemory(const WString &source_path, const TextureImportSetting &setting, u32 max_dimension, u64 &out_peak_bytes);
         // Decode raw RGBA8 pixels without color-space conversion, resizing, compression or GPU allocation.
         static bool DecodeRgba8(const WString &source_path, TextureArtifact &out_artifact);

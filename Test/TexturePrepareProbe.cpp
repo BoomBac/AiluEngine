@@ -1,4 +1,5 @@
 #include "Assets/TextureImporter.h"
+#include <DirectXTex.h>
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/Profiler.h"
@@ -42,7 +43,7 @@ namespace
     struct CollectorScope
     {
         CpuDiagnosticCollector *_previous;
-        explicit CollectorScope(CpuDiagnosticCollector &collector) : _previous(CpuDiagnosticCollector::Activate(&collector)) {}
+        explicit CollectorScope(CpuDiagnosticCollector *collector) : _previous(CpuDiagnosticCollector::Activate(collector)) {}
         ~CollectorScope() { CpuDiagnosticCollector::Activate(_previous); }
     };
 
@@ -95,7 +96,7 @@ namespace
                 for (const u32 max_dimension : {512u, 0u})
                 {
                     CpuDiagnosticCollector collector;
-                    CollectorScope activation(collector);
+                    CollectorScope activation(&collector);
                     TextureArtifact artifact;
                     ReadLease lease(path);
                     Require(lease._file != INVALID_HANDLE_VALUE, "Cannot acquire source lease");
@@ -124,6 +125,37 @@ namespace
                         Require(artifact._desc._width == expected_width && artifact._desc._height == expected_height, "Unexpected output dimensions");
                         Require(artifact._desc._mip_count > 1u && !artifact._pixel_data.empty(), "Missing CPU mip artifact");
                     }
+                    i64 reference_resize_us = 0;
+                    bool has_reference = false;
+                    if (decoded && max_dimension != 0u && (artifact._desc._format == EALGFormat::kALGFormatR8G8B8A8_UNORM
+                        || artifact._desc._format == EALGFormat::kALGFormatR8G8B8A8_UNORM_SRGB))
+                    {
+                        CollectorScope reference_diagnostics(nullptr);
+                        // Reconstruct the old filter using the same decoded bytes, within this worker/process.
+                        // Reference source decode is deliberately outside both measured kernel intervals.
+                        TextureArtifact reference_source;
+                        auto reference_settings = settings;
+                        reference_settings._generate_mipmap = false;
+                        Require(TextureImporter::DecodeExternal(path.wstring(), reference_settings, reference_source), "Reference source decode failed");
+                        if (reference_source._desc._format == EALGFormat::kALGFormatR8G8B8A8_UNORM
+                            || reference_source._desc._format == EALGFormat::kALGFormatR8G8B8A8_UNORM_SRGB)
+                        {
+                            const size_t width = reference_source._desc._width, height = reference_source._desc._height;
+                            Require(reference_source._pixel_data.size() == width * height * 4u, "Reference source must be packed RGBA8");
+                            const auto format = reference_source._desc._is_linear ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+                            const DirectX::Image image{width, height, format, width * 4u, width * height * 4u, reference_source._pixel_data.data()};
+                            const auto filter = static_cast<DirectX::TEX_FILTER_FLAGS>(((artifact._desc._width * 2u == width
+                                && artifact._desc._height * 2u == height) ? DirectX::TEX_FILTER_BOX : DirectX::TEX_FILTER_TRIANGLE)
+                                | DirectX::TEX_FILTER_FORCE_NON_WIC);
+                            DirectX::ScratchImage reference;
+                            const auto reference_start = std::chrono::steady_clock::now();
+                            const auto result = DirectX::Resize(image, artifact._desc._width, artifact._desc._height, filter, reference);
+                            reference_resize_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                                std::chrono::steady_clock::now() - reference_start).count();
+                            Require(SUCCEEDED(result), "Reference resize failed");
+                            has_reference = true;
+                        }
+                    }
                     writer.StartObject();
                     writer.Key("case"); writer.String(item["name"].GetString());
                     writer.Key("path"); writer.String(item["path"].GetString());
@@ -136,6 +168,8 @@ namespace
                     writer.Key("estimate_bytes"); writer.Uint64(estimate);
                     writer.Key("decoded"); writer.Bool(decoded);
                     writer.Key("wall_us"); writer.Int64(wall_us);
+                    writer.Key("has_reference_resize"); writer.Bool(has_reference);
+                    writer.Key("reference_resize_us"); writer.Int64(reference_resize_us);
                     writer.Key("width"); writer.Uint(artifact._desc._width);
                     writer.Key("height"); writer.Uint(artifact._desc._height);
                     writer.Key("mips"); writer.Uint(artifact._desc._mip_count);

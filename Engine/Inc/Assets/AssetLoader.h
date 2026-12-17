@@ -30,11 +30,13 @@ namespace Ailu
         void Drain();
         void SetBudget(AssetLoadBudget budget);
         AssetLoadDiagnostics Diagnostics() const;
-        // Known-header CPU decode only: 4 running, 128 tickets, 256 MiB estimated workspace; larger requests run alone up to 2 GiB.
-        // Ready retains its workspace reservation until Cancel/Release. Lifecycle Drain cancels external preparation tickets.
+        // Known-header CPU decode only: 4 running, 128 tickets; previews use 768 MiB, originals/mixed originals retain 256 MiB.
+        // Larger requests run alone up to 2 GiB. Ready previews charge artifact capacities + overhead until Cancel/Release;
+        // original Ready results keep their full workspace reservation. Lifecycle Drain cancels external preparation tickets.
         // Estimates cover known importer pixel buffers; codec-internal allocations and retained caller copies are not hard bounded here.
         ExternalTexturePrepareTicket RequestExternalTexturePrepare(const Path &path, const TextureImportSetting &setting,
-                                                                    String expected_source_hash, u32 max_dimension = 0u);
+                                                                    String expected_source_hash, u32 max_dimension = 0u,
+                                                                    EExternalTextureSourceValidation validation = EExternalTextureSourceValidation::kSha256);
         ExternalTexturePrepareStatus QueryExternalTexturePrepare(ExternalTexturePrepareTicket ticket) const;
         void CancelExternalTexturePrepare(ExternalTexturePrepareTicket ticket);
         void ReleaseExternalTexturePrepare(ExternalTexturePrepareTicket ticket);

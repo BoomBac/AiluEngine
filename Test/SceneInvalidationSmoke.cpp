@@ -9,6 +9,7 @@
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Log.h"
+#include "Framework/Common/JobSystem.h"
 #include "Framework/Common/Profiler.h"
 #include "Framework/Common/ThreadPool.h"
 #include "Framework/Common/TimeMgr.h"
@@ -150,6 +151,68 @@ namespace
         mesh->BuildDerivedData();
         Require(mesh->HasDerivedData() && mesh->GetTriangleData().size() == 1u && Near(mesh->GetTriangleData()[0].v1.x, 2.0f),
                 "same Mesh object refills after Clear without stale triangle data");
+    }
+
+    void CheckLazySoftwareRayTracingBuild()
+    {
+        auto lazy_mesh = MakeMesh();
+        Require(!lazy_mesh->HasDerivedData() && lazy_mesh->GetBVHNodes().empty() && lazy_mesh->GetTriangleCount() == 1u,
+                "newly constructed static mesh tracks triangle count without eager BVH");
+
+        SkeletonMesh sk_mesh("CPU skeleton mesh");
+        const std::array<Vector3f, 3> vertices{Vector3f{0, 0, 0}, Vector3f{1, 0, 0}, Vector3f{0, 1, 0}};
+        const std::array<u32, 3> indices{0u, 1u, 2u};
+        sk_mesh.SetVertices(std::span<const Vector3f>(vertices));
+        sk_mesh.AddSubmesh(std::span<const u32>(indices));
+        SetBounds(sk_mesh, 1.0f);
+        sk_mesh.BuildDerivedData();
+        Require(!sk_mesh.HasDerivedData() && sk_mesh.GetBVHNodes().empty() && sk_mesh.GetTriangleCount() == 1u,
+                "SkeletonMesh skips CPU BVH construction while retaining triangle count");
+
+        Diagnostics diagnostics;
+        Scene scene("Lazy BVH CPU scene", false);
+        auto material = MakeRef<Material>();
+        const auto actor = scene.AddObject(lazy_mesh, material);
+        Prepare(scene, diagnostics);
+        Require(!lazy_mesh->HasDerivedData() && lazy_mesh->GetBVHNodes().empty() && scene.TriangleCount() == 0u,
+                "normal scene prepare does not eagerly build mesh BVH");
+
+        const auto disabled_actor = scene.AddObject(MakeMesh(), material);
+        scene.SetEntityEnabled(disabled_actor, false);
+        auto &disabled_mesh = scene.GetRegister().GetComponent<StaticMeshComponent>(disabled_actor)->_p_mesh;
+        scene.EnsureSoftwareRayTracingData();
+        Require(lazy_mesh->HasDerivedData() && !lazy_mesh->GetBVHNodes().empty() && scene.TriangleCount() == 1u,
+                "EnsureSoftwareRayTracingData lazily builds BVH for enabled static meshes");
+        Require(!disabled_mesh->HasDerivedData() && disabled_mesh->GetBVHNodes().empty(),
+                "EnsureSoftwareRayTracingData skips disabled entities");
+
+        {
+            struct JobScope
+            {
+                JobScope() { JobSystem::Init(2u); }
+                ~JobScope() { JobSystem::Shutdown(); }
+            } jobs;
+            Require(JobSystem::TryGet() && JobSystem::Get().GetWorkerCount() == 2u, "two-worker job service is active");
+            auto first = MakeMesh();
+            auto second = MakeMesh();
+            auto disabled = MakeMesh();
+            Scene parallel_scene("Parallel lazy BVH CPU scene", false);
+            parallel_scene.AddObject(first, material);
+            parallel_scene.AddObject(first, material);
+            parallel_scene.AddObject(second, material);
+            const auto disabled_entity = parallel_scene.AddObject(disabled, material);
+            parallel_scene.SetEntityEnabled(disabled_entity, false);
+            const auto first_revision = first->GeometryRevision();
+            const auto second_revision = second->GeometryRevision();
+            const auto disabled_revision = disabled->GeometryRevision();
+            parallel_scene.EnsureSoftwareRayTracingData();
+            Require(first->HasDerivedData() && second->HasDerivedData() && first->GeometryRevision() == first_revision + 1u
+                    && second->GeometryRevision() == second_revision + 1u, "job-dispatched unique meshes build once each");
+            Require(!disabled->HasDerivedData() && disabled->GeometryRevision() == disabled_revision, "disabled mesh is not dispatched");
+            parallel_scene.EnsureSoftwareRayTracingData();
+            Require(first->GeometryRevision() == first_revision + 1u && second->GeometryRevision() == second_revision + 1u,
+                    "repeated lazy ensure does not rebuild ready meshes");
+        }
     }
 
     void CheckGeometryDispatch()
@@ -409,6 +472,7 @@ int main(int argc, char **argv)
         AssetSystem assets;
         Require(assets.Initialize(config) == 0, "initialize actual CPU-only AssetSystem");
         CheckCpuMeshRevisions();
+        CheckLazySoftwareRayTracingBuild();
         CheckGeometryDispatch();
         CheckEditingAndMutations(assets);
         assets.BeginShutdown();

@@ -3,6 +3,7 @@ cmake_minimum_required(VERSION 4.1)
 project (AiluEngine)
 include("${CMAKE_SOURCE_DIR}/Scripts/cmake/FreeType.cmake")
 include("${CMAKE_SOURCE_DIR}/Scripts/cmake/Jolt.cmake")
+include("${CMAKE_SOURCE_DIR}/Scripts/cmake/OpenEXR.cmake")
 option(AILU_ENABLE_LUA_SCRIPTING "Enable Lua + sol2 scripting support" OFF)
 option(AILU_WITH_STREAMLINE "Enable NVIDIA Streamline support on the DX12 backend" OFF)
 set(AILU_STREAMLINE_SDK_ROOT "${AILU_EXT_PACKAGES_DIR}/streamline-sdk-2.14.1" CACHE PATH "Streamline SDK root directory (v2.14.1 or newer)")
@@ -299,7 +300,7 @@ d2d1.lib;dwrite.lib;d3d11.lib;
 imm32.lib;dwmapi.lib;
         ${AILU_EXT_PACKAGES_DIR}/dxc/lib/x64/dxcompiler.lib;d3dcompiler.lib;dxguid.lib;
         ${AILU_FBXSDK_LINK_LIB}) # ;msvcrtd.lib
-target_link_libraries(Engine PRIVATE box2d::box2d DirectXTex freetype Jolt)
+target_link_libraries(Engine PRIVATE box2d::box2d DirectXTex freetype Jolt OpenEXR::OpenEXR)
 # Engine is statically linked with FreeType; carry its notice alongside each staged application.
 set(AILU_FONT_LICENSE_DESTINATIONS
     "${AiluBuildPath}/out/editor/bin/x64/$<LOWER_CASE:$<CONFIG>>/Licenses/FreeType"
