@@ -9,6 +9,7 @@
 #include "Framework/Core/Delegate.h"
 #include "Framework/Events/Event.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/MeshComponents.h"
 
 #include <memory>
 #include <optional>
@@ -163,6 +164,7 @@ namespace Ailu
             AutomationValue _new_value;
             bool _has_old_value = false;
             bool _last_was_undo = false;
+            std::optional<ECS::StaticMeshComponent> _static_mesh_before;
             std::optional<std::pair<Ref<Render::SkeletonMesh>, Guid>> _mesh_before;
             std::optional<std::pair<Vector<Ref<Render::Material>>, Vector<Guid>>> _materials_before;
             std::weak_ptr<SceneManagement::SceneLifetimeReference> _mesh_scene_lifetime;

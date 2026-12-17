@@ -48,6 +48,14 @@ namespace Ailu
     struct PhysicsContact2D;
     class AILU_API Physics2DWorld;
 
+    // Main-thread snapshot. A ready prototype can still have instances awaiting their first update.
+    struct ScriptReloadStatus
+    {
+        bool _available = false;
+        String _source_hash, _active_hash, _status = "unavailable", _message;
+        u32 _generation = 0u, _instance_count = 0u, _adopted_count = 0u, _failed_count = 0u, _line = 0u, _observed_count = 0u;
+    };
+
     class AILU_API ScriptSystem final
     {
 #if AILU_ENABLE_LUA_SCRIPTING
@@ -92,6 +100,8 @@ namespace Ailu
         // Compiles a Lua chunk without executing it. Authoring tools use this to
         // report syntax errors before a script asset is written to disk.
         bool ValidateScriptSource(const String &source, const String &chunk_name, String &error);
+        [[nodiscard]] ScriptReloadStatus GetScriptReloadStatus(const Guid &script_asset) const;
+        [[nodiscard]] Vector<std::filesystem::path> GetTrackedSourceFiles() const;
         i32 GetGlobalInt(const String &name, i32 fallback = 0) const;
         f64 GetGlobalNumber(const String &name, f64 fallback = 0.0) const;
         bool GetGlobalBool(const String &name, bool fallback = false) const;

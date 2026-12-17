@@ -21,6 +21,8 @@ namespace Ailu
         private:
             static AutomationResult HandleAssetCreate(EditorAutomationContext &context, const AutomationObject &arguments);
             static AutomationResult HandleWriteScript(EditorAutomationContext &context, const AutomationObject &arguments);
+            static AutomationResult HandleValidateScript(EditorAutomationContext &context, const AutomationObject &arguments);
+            static AutomationResult HandleScriptStatus(EditorAutomationContext &context, const AutomationObject &arguments);
             static AutomationResult HandleRecipePreview(EditorAutomationContext &context, const AutomationObject &arguments);
             static AutomationResult HandleRecipeApply(EditorAutomationContext &context, const AutomationObject &arguments);
         };

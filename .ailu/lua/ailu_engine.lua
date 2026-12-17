@@ -48,6 +48,16 @@ require("scriptanimator")
 require("scriptaudiosource")
 require("scriptaudio")
 
+---@class GameplayTelemetry
+gameplay = gameplay or {}
+
+---@return boolean
+function gameplay.has_event_sink() end
+
+---@param event_type string
+---@param payload? string
+function gameplay.emit_event(event_type, payload) end
+
 ---@class Physics3DBody
 local Physics3DBody = {}
 ---@return boolean

@@ -598,6 +598,11 @@ namespace Ailu
                 desc._input_schema.AddParam("camera_guid", "Camera entity GUID for view_kind=camera.", EAutomationValueType::kGuid);
                 desc._input_schema.AddParam("width", "Output width (8 to 4095); 0 uses current size.", EAutomationValueType::kInteger);
                 desc._input_schema.AddParam("height", "Output height (8 to 4095); 0 uses current size.", EAutomationValueType::kInteger);
+                AutomationParamDesc &widgets = desc._input_schema.AddParam("widget_handles",
+                    "Optional 1..128 live widget handles; game view only. Captures the actual composite and layout metadata.",
+                    EAutomationValueType::kObject, false, true);
+                widgets.AddField("index", "Widget slot index u32.", EAutomationValueType::kInteger, true);
+                widgets.AddField("generation", "Live widget generation u32.", EAutomationValueType::kInteger, true);
                 registry.Register("gameplay.capture", std::move(desc), [this](EditorAutomationContext &context,
                                                                                const AutomationObject &arguments)
                 {
@@ -841,6 +846,7 @@ namespace Ailu
             String error;
             if (!ParseHarnessActions(arguments, error))
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument, std::move(error));
+            RemoveHarnessInput();
             if (!InstallHarnessInput(error))
                 return AutomationResult::Fail(AutomationErrors::kEditorNotReady, std::move(error));
             if (!_session.Start(config, error))
@@ -1818,6 +1824,58 @@ namespace Ailu
                                                   std::format("{} must be 0 to 4095", key));
                 (String(key) == "width" ? options._width : options._height) = static_cast<u32>(it->second.AsInt());
             }
+            if (arguments.contains("widget_handles") && !GameplayFields(arguments, {"view_kind", "camera_guid", "width", "height", "widget_handles"}))
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "unknown gameplay capture field");
+            if (const auto widgets = arguments.find("widget_handles"); widgets != arguments.end())
+            {
+                if (options._view_kind != ViewCaptureService::EViewKind::kGame || !widgets->second.IsArray() ||
+                    widgets->second.AsArray().empty() || widgets->second.AsArray().size() > 128u)
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                  "widget_handles requires game view and 1..128 full widget handles");
+                if (_session.IsStepInProgress() || GameplayRuntimeScene(_session) == nullptr)
+                    return AutomationResult::Fail("not_ready", "UI capture requires the completed step of the active runtime Scene");
+                auto *ui = UI::GameUIService::Get();
+                if (ui == nullptr)
+                    return AutomationResult::Fail(AutomationErrors::kCaptureNotReady, "Game UI service is unavailable");
+                std::set<std::pair<u32, u32>> unique;
+                for (const AutomationValue &value: widgets->second.AsArray())
+                {
+                    if (!value.IsObject() || value.AsObject().size() != 2u || !value.AsObject().contains("index") ||
+                        !value.AsObject().contains("generation"))
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "each widget handle requires index and generation");
+                    const auto &object = value.AsObject();
+                    if (!GameplayUnsigned(object.at("index"), 0u, UI::GameUIHandle::kInvalidIndex - 1u) ||
+                        !GameplayUnsigned(object.at("generation"), 1u, UINT32_MAX))
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "widget handle values must be valid u32 integers");
+                    const UI::GameUIHandle handle{static_cast<u32>(object.at("index").AsUInt()),
+                                                  static_cast<u32>(object.at("generation").AsUInt())};
+                    if (!unique.emplace(handle._index, handle._generation).second)
+                        return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "duplicate widget handle");
+                    if (ui->GetWidget(handle) == nullptr)
+                    {
+                        auto result = AutomationResult::Fail(AutomationErrors::kCaptureNotReady, "widget handle is stale");
+                        result._error._details.emplace("index", AutomationValue(handle._index));
+                        result._error._details.emplace("generation", AutomationValue(handle._generation));
+                        return result;
+                    }
+                    options._widget_handles.push_back(handle);
+                }
+                options._include_ui_metadata = true;
+                const std::weak_ptr<void> run_lifetime = _session.RunLifetime();
+                const auto *session = &_session;
+                const String run_id = session->Status()._run_id;
+                const String run_instance = session->Status()._run_instance;
+                const u64 step = session->CurrentStep();
+                // The run token expires on stop and before session destruction. The callback runs on Main only.
+                options._ui_source_valid = [run_lifetime, session, run_id, run_instance, step]()
+                {
+                    if (run_lifetime.expired())
+                        return false;
+                    return session->HasActiveRun() && !session->IsStepInProgress() && session->Status()._run_id == run_id &&
+                           session->Status()._run_instance == run_instance && session->CurrentStep() == step &&
+                           GameplayRuntimeScene(*session) != nullptr;
+                };
+            }
             options._run_id = _session.Status()._run_id;
             options._run_instance = _session.Status()._run_instance;
             options._gameplay_step = _session.CurrentStep();
@@ -1839,7 +1897,10 @@ namespace Ailu
             _last_gameplay_capture_id = 0u;
             String error;
             if (!_session.Stop(cancel, error))
+            {
+                RemoveHarnessInput();
                 return AutomationResult::Fail(AutomationErrors::kGameplayNotRunning, std::move(error));
+            }
             RemoveHarnessInput();
             return AutomationResult::Ok(BuildStatus());
         }

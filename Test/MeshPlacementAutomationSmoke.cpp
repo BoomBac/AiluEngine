@@ -5,10 +5,13 @@
 #include "Framework/Math/Guid.h"
 #include "Assets/AssetStorage.h"
 #include "Assets/AssetEditor.h"
+#include "Assets/AssetRegistry.h"
+#include "Framework/Interface/ImportSettings.h"
 #include "Assets/AssetDatabase.h"
 #include "Automation/AutomationCommand.h"
 #include "Automation/AutomationJson.h"
 #include "Automation/AutomationService.h"
+#include "Automation/AutomationSceneService.h"
 #include "Automation/AutomationWriteService.h"
 #include "Common/Selection.h"
 #include "Common/Undo.h"
@@ -118,15 +121,151 @@ namespace
         return mesh;
     }
 
+    void CheckHierarchyRestore(Scene &scene)
+    {
+        auto &registry = scene.GetRegister();
+        const auto old_parent = scene.AddObject("RestoreOldParent");
+        const auto previous = scene.AddObject("RestorePrevious");
+        const auto child = scene.AddObject("RestoreChild");
+        const auto next = scene.AddObject("RestoreNext");
+        const auto new_parent = scene.AddObject("RestoreNewParent");
+        Require(scene.Reparent(previous, old_parent, false) && scene.Reparent(child, old_parent, false) &&
+                        scene.Reparent(next, old_parent, false), "construct original sibling order");
+        auto *transform = registry.GetComponent<ECS::TransformComponent>(child);
+        Transform local = transform->_local_transform;
+        local._position = Vector3f(3, 4, 5);
+        transform->SetLocalTransform(local);
+        const auto before = *registry.GetComponent<ECS::CHierarchy>(child);
+        Require(before._prev_sibling == previous && before._next_sibling == next, "capture middle sibling insertion point");
+        Require(scene.Reparent(child, new_parent, false) && scene.Reparent(next, new_parent, false), "move child and next temporarily");
+        const auto pending = scene.AddObject("RestorePending");
+        Require(scene.Reparent(pending, old_parent, false) && scene.Reparent(next, old_parent, false), "insert pending sibling between live anchors");
+        scene.RemoveObject(pending);
+        Require(scene.IsEntityPendingDelete(pending) && registry.IsAlive(pending), "pending sibling remains linked until the safe point");
+        Transform changed = local;
+        changed._position = Vector3f(9, 8, 7);
+        registry.GetComponent<ECS::TransformComponent>(child)->SetLocalTransform(changed);
+        Require(scene.RestoreHierarchy(child, before, &local), "restore ignores pending sibling when checking live anchors");
+        const auto *links = registry.GetComponent<ECS::CHierarchy>(child);
+        const auto *pending_links = registry.GetComponent<ECS::CHierarchy>(pending);
+        Require(links->_parent == old_parent && links->_prev_sibling == previous && links->_next_sibling == pending &&
+                        pending_links->_next_sibling == next && registry.IsAlive(pending) && scene.IsEntityPendingDelete(pending) &&
+                        registry.GetComponent<ECS::TransformComponent>(child)->_local_transform._position == local._position,
+                "restore preserves pending links, live order and local transform");
+        Require(scene.Reparent(child, new_parent, false) && scene.Reparent(next, new_parent, false), "move the original live anchor");
+        const auto current = *registry.GetComponent<ECS::CHierarchy>(child);
+        const auto revision = scene.EditRevision();
+        const auto structure_revision = scene.StructureRevision();
+        Require(!scene.RestoreHierarchy(child, before, &local) && scene.EditRevision() == revision &&
+                        scene.StructureRevision() == structure_revision, "moved live anchor rejects restore without changing revisions");
+        links = registry.GetComponent<ECS::CHierarchy>(child);
+        Require(links->_parent == current._parent && links->_prev_sibling == current._prev_sibling && links->_next_sibling == current._next_sibling,
+                "failed restore leaves child links unchanged");
+        scene.RemoveObject(old_parent);
+        scene.RemoveObject(new_parent);
+        scene.FixedUpdate(0.0f);
+    }
+
+    void CheckGroundRaycast(EditorAutomationService &automation, Scene &scene, const Ref<Render::Mesh> &mesh)
+    {
+        auto &registry = scene.GetRegister();
+        const auto ground = scene.AddObject("RaycastGround");
+        registry.AddComponent<ECS::StaticMeshComponent>(ground)._p_mesh = mesh;
+        auto *transform = registry.GetComponent<ECS::TransformComponent>(ground);
+        Transform local = transform->_local_transform;
+        local._position = Vector3f(1, 2, 4);
+        local._scale = Vector3f(2, 1, 3);
+        transform->SetLocalTransform(local);
+        const auto revision = scene.EditRevision();
+        AutomationObject args{{"scene_guid", AutomationValue(scene.AssetGuid().ToString())},
+            {"expected_scene_revision", AutomationValue(revision)}, {"ground_entity_guid", AutomationValue(scene.GetEntityGuid(ground).ToString())},
+            {"origin", Numbers({1, 2, 7})}, {"direction", Numbers({0, 0, -1})}, {"max_distance", AutomationValue(10.0)}};
+        const auto result = Invoke(automation, "scene.raycast", args, false);
+        Require(result._success && result._data.IsObject() && result._data.AsObject().at("hit").AsBool() &&
+                result._data.AsObject().at("precision").AsString() == "triangle" &&
+                std::abs(result._data.AsObject().at("distance").AsFloat() - 3.0) < 0.001,
+                "ground raycast intersects transformed CPU triangles");
+        args.insert_or_assign("expected_scene_revision", AutomationValue(revision + 1u));
+        const auto stale = Invoke(automation, "scene.raycast", args, false);
+        Require(!stale._success && stale._error._code == AutomationErrors::kSceneRevisionConflict && scene.EditRevision() == revision,
+                "ground raycast rejects stale Scene revision without mutation");
+        scene.RemoveObject(ground);
+        scene.FixedUpdate(0.0f);
+    }
+
+    void WriteImportFixture(const fs::path &path, const String &bytes)
+    {
+        std::ofstream output(path, std::ios::binary | std::ios::trunc);
+        output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        Require(output.good(), "write glTF import fixture");
+    }
+
+    bool HasMeshMaterialDependency(const Guid &owner, const Guid &target)
+    {
+        auto &resources = AssetSystem::Get();
+        const auto dependencies = resources.GetAssetRegistry().GetDependencies(resources.GetHandle<Object>(owner));
+        return std::any_of(dependencies.begin(), dependencies.end(), [&](const AssetDependency &dependency)
+        {
+            return dependency._guid == target && dependency._type == EAssetDependencyType::kRuntime;
+        });
+    }
+
+    void CheckGltfMaterialImport()
+    {
+        auto &resources = AssetSystem::Get();
+        const fs::path source_root = fs::current_path() / "ImportSources";
+        fs::create_directories(source_root);
+        // Import a real glTF whose Mesh refers to a Material created by this same import.
+        const fs::path mesh_import_root = fs::current_path() / "project/Assets/ImportedMesh";
+        fs::create_directories(mesh_import_root);
+        const fs::path mesh_source = source_root / "Triangle.gltf";
+        const f32 positions[] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+        const u16 indices[] = {0, 1, 2};
+        String geometry(reinterpret_cast<const char *>(positions), sizeof(positions));
+        geometry.append(reinterpret_cast<const char *>(indices), sizeof(indices));
+        WriteImportFixture(source_root / "Triangle.bin", geometry);
+        WriteImportFixture(mesh_source, R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+            "meshes":[{"name":"Triangle","primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}],
+            "materials":[{"name":"Wood","pbrMetallicRoughness":{"baseColorFactor":[0.5,0.3,0.1,1]}}],
+            "buffers":[{"uri":"Triangle.bin","byteLength":42}],
+            "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":6}],
+            "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+                         {"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}]})");
+        MeshImportSetting mesh_setting;
+        mesh_setting._is_copy = true;
+        mesh_setting._is_combine_mesh = true;
+        mesh_setting._import_flag = MeshImportSetting::kImportFlagMesh | MeshImportSetting::kImportFlagMaterial;
+        const auto imported_mesh = resources.Authoring().Import(mesh_source, mesh_import_root, mesh_setting);
+        Require(imported_mesh != nullptr, "glTF import publishes its new Material before the dependent Mesh");
+        const auto imported_outputs = resources.Database().QueryDirectoryAssets(EAssetDomain::kProject, "project://ImportedMesh", true);
+        std::optional<AssetRecord> mesh_record, material_record;
+        for (const auto &record : imported_outputs)
+        {
+            if (record._type == Render::Mesh::StaticType())
+                mesh_record = record;
+            if (record._type == Render::Material::StaticType())
+                material_record = record;
+        }
+        Require(mesh_record && material_record && HasMeshMaterialDependency(mesh_record->_guid, material_record->_guid),
+                "Imported Mesh persists the actual newly registered Material GUID dependency");
+        const auto mesh_snapshot = resources.GetHandle<Render::Mesh>(mesh_record->_guid).ResolveMutableSnapshot();
+        Require(mesh_snapshot && !mesh_snapshot->GetCacheMaterials().empty() &&
+                    mesh_snapshot->GetCacheMaterials().front()._asset_guid == material_record->_guid,
+                "Published Mesh retains the imported Material slot identity");
+
+    }
+
     void Run()
     {
         auto &resources = AssetSystem::Get();
         auto &scenes = SceneMgr::Get();
         auto &commands = EditorCommandManager::Get();
         Require(!resources.IsCpuOnly(), "real Application owns graphics-capable authored Scene loading; no CPU guard bypass");
+        CheckGltfMaterialImport();
         EditorAutomationService automation;
         automation.Initialize();
         AutomationWriteService::Register(automation.Registry());
+        AutomationSceneService::RegisterGeometry(automation.Registry());
         const auto *method = automation.Registry().Find("scene.place_mesh");
         Require(method != nullptr && method->_permission == EAutomationPermission::kSafeWrite && method->_run_mode == EAutomationRunMode::kEdit,
                 "public registry describes safe-write Edit-only mesh placement");
@@ -143,6 +282,7 @@ namespace
         Require(first && second && first->AssetGuid() == first_created._guid && second->AssetGuid() == second_created._guid,
                 "Scene fixtures use real normal document save and instance open handlers");
         Require(scenes.OpenScene(first_path).get() == first.get(), "normal SceneMgr OpenScene activates its owned authored instance");
+        CheckHierarchyRestore(*first);
 
         auto material = MakeRef<Render::Material>(nullptr, "PlacementFallback");
         const auto material_created = resources.Authoring().Create("project://Materials/PlacementFallback.alasset", material);
@@ -169,6 +309,7 @@ namespace
         const auto empty_asset = resources.Database().Find(empty_created._guid);
         Require(material_created._success && mesh_created._success && empty_created._success && material_asset && mesh_asset && empty_asset,
                 "normal registration supplies real Mesh/Material metadata");
+        CheckGroundRaycast(automation, *first, mesh);
         const auto old_checker = Render::Material::s_checker;
         struct CheckerGuard
         {
@@ -343,7 +484,11 @@ namespace
         for (int index = 1; index < argc; ++index)
         {
             const StringView argument(argv[index]);
-            if (argument == "--expected-tests" && expected.empty() && index + 1 < argc)
+            if (argument == "--output-root" && requested.empty() && index + 1 < argc)
+            {
+                requested = argv[++index];
+            }
+            else if (argument == "--expected-tests" && expected.empty() && index + 1 < argc)
             {
                 expected = argv[++index];
             }
@@ -353,17 +498,21 @@ namespace
             }
             else
             {
-                throw std::invalid_argument("usage: MeshPlacementAutomationSmoke <fresh-run> --expected-tests <manifest.tests>");
+                throw std::invalid_argument("usage: MeshPlacementAutomationSmoke <fresh-run> or --output-root <fresh-run>, with --expected-tests <manifest.tests>");
             }
         }
-        if (requested.empty() || !expected.is_absolute())
+        if (!requested.is_absolute() || !expected.is_absolute())
         {
             throw std::invalid_argument("explicit run and absolute task manifest.tests are required");
         }
-        const fs::path suite = fs::weakly_canonical("F:/AiluEngine/TestArtifacts/AssetSystemStreaming_MainMerge_20261206_01");
         const fs::path allowed = fs::weakly_canonical(expected);
-        const String task = allowed.lexically_relative(suite).generic_string();
-        if (task.empty() || task.front() < 'a' || task.front() > 'z' || task.size() > 40u || !fs::is_directory(allowed) ||
+        const fs::path legacy_suite = fs::weakly_canonical("F:/AiluEngine/TestArtifacts/AssetSystemStreaming_MainMerge_20261206_01");
+        const fs::path creation_suite = fs::weakly_canonical("F:/AiluEngine/TestArtifacts/game-creation-toolkit/m1");
+        const fs::path semantic_suite = fs::weakly_canonical("F:/AiluEngine/TestArtifacts/game-creation-toolkit/m3");
+        const fs::path suite = allowed.parent_path();
+        const String task = allowed.filename().generic_string();
+        if ((suite != legacy_suite && suite != creation_suite && suite != semantic_suite) || task.empty() || task.front() < 'a' || task.front() > 'z' ||
+            task.size() > 40u || !fs::is_directory(allowed) ||
             !std::all_of(task.begin(), task.end(), [](char value) { return (value >= 'a' && value <= 'z') || (value >= '0' && value <= '9') || value == '-'; }))
         {
             throw std::invalid_argument("expected-tests must be the canonical suite/<single-task> root");

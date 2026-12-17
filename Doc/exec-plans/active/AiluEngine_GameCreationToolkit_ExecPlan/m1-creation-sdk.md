@@ -58,13 +58,19 @@ CLI 示例 `python -m ailu --project <path> inspect`、`... apply <recipe.json> 
 
 ## Validation / Acceptance Criteria
 
-- [ ] SDK/CLI 可安装/直接运行，依赖仅标准库和已有工具；项目身份、信任权限、timeout/reconnect 错误受控，未授权写拒绝。
-- [ ] 冷 Agent 只读短 README、示例、必要 schema 即生成和调整上述真实场景，无手工唯一 GUID 查找、无 Engine C++ 修改用于内容。
-- [ ] preview 不写；apply 后保存、真实截图、重开新 Editor 进程内容/GUID/引用正确；Undo/Redo 仅验证已有 owner 支持的范围。
-- [ ] 错误（非法组件/prop、错误 typed ref、坏父链、跨项目、旧 revision、超限）明确拒绝或有精确部分提交说明，原内容不被静默覆盖；截断/超时不递交未知重复请求。
-- [ ] 64+ 对象批量用例有实际 RPC trace 与简洁生成脚本；未批量化处有原因。真实运行 capture/rollback 有证据；相关既有 Automation/Recipe 测试通过。
-- [ ] 文档、测试和源码边界审查；progress 记录 PASS、命令、环境、证据与局限。
+- [x] SDK/CLI 可安装/直接运行，依赖仅标准库和已有工具；项目身份、信任权限、timeout/reconnect 错误受控，未授权写拒绝。
+- [x] 冷 Agent 只读短 README、示例、必要 schema 即生成和调整上述真实场景，无手工唯一 GUID 查找、无 Engine C++ 修改用于内容。
+- [x] preview 不写；apply 后保存、真实截图、重开新 Editor 进程内容/GUID/引用正确；Undo/Redo 仅验证已有 owner 支持的范围。
+- [x] 错误（非法组件/prop、错误 typed ref、坏父链、跨项目、旧 revision、超限）明确拒绝或有精确部分提交说明，原内容不被静默覆盖；截断/超时不递交未知重复请求。
+- [x] 64+ 对象批量用例有实际 RPC trace 与简洁生成脚本；未批量化处有原因。真实运行 capture/rollback 有证据；相关既有 Automation/Recipe 测试通过。
+- [x] 文档、测试和源码边界审查；progress 记录 PASS、命令、环境、证据与局限。
 
 ## Known Follow-ups / Outcomes / Resume Protocol
 
 M2 脚本迭代复用连接与 capture；M3 高层语义查询/放置另做，不在 M1 预写 stub。若已有高层客户端实现同能力直接抽取和验收。未通过本阶段只继续修复 M1。具体进展追加 progress，初始 NOT_RUN。
+
+
+## M1 验收结果（2026-12-16）
+
+PASS。分层命令、所有历史失败、最终 main/Prefab run、视觉局限和性能证据见 progress.md 的 M1 final outcome。
+仅 M1 几何与创作链路签收；没有声称成品美术、shader 参数编辑或 Cook/Player 验收通过。

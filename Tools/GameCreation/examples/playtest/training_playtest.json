@@ -1,0 +1,161 @@
+{
+  "version": 1,
+  "id": "m6_training_playtest",
+  "name": "M4 Training character movement, interaction, economy and camera orbit",
+  "scene": "project://Scenes/Main.almap",
+  "seed": 1,
+  "fixed_delta": 0.016666666666666666,
+  "max_steps": 120,
+  "wall_timeout": 90.0,
+  "observe_domains": ["ui"],
+  "activate_game_view": true,
+  "capture_on_failure": true,
+  "actions": [
+    {"name": "Place", "type": "button"},
+    {"name": "Remove", "type": "button"},
+    {"name": "Cancel", "type": "button"},
+    {"name": "Interact", "type": "button"},
+    {"name": "Invalid", "type": "button"},
+    {"name": "Fail", "type": "button"},
+    {"name": "Expensive", "type": "button"},
+    {"name": "NextCell", "type": "button"},
+    {"name": "MoveX", "type": "axis1d"},
+    {"name": "MoveY", "type": "axis1d"},
+    {"name": "OrbitLeft", "type": "button"},
+    {"name": "Zoom", "type": "button"}
+  ],
+  "inputs": [
+    {"step": 3, "name": "MoveX", "value": {"type": "axis1d", "value": 1.0}, "hold_steps": 20},
+    {"step": 24, "name": "Interact", "value": {"type": "button", "value": true}, "hold_steps": 1},
+    {"step": 27, "name": "Expensive", "value": {"type": "button", "value": true}, "hold_steps": 1},
+    {"step": 30, "name": "OrbitLeft", "value": {"type": "button", "value": true}, "hold_steps": 12},
+    {"step": 30, "name": "Zoom", "value": {"type": "button", "value": true}, "hold_steps": 12}
+  ],
+  "checkpoints": [
+    {
+      "id": "initial",
+      "step": 2,
+      "assert": [
+        {
+          "kind": "event_payload",
+          "event": "M4Kit",
+          "where": {"kind": "training", "phase": "ready"},
+          "fields": {"ok": true, "balance": 100, "count": 0}
+        },
+        {
+          "kind": "entity_position",
+          "entity": "Player",
+          "expected": [-2.0, 0.6, 0.0],
+          "tolerance": 0.05
+        },
+        {
+          "kind": "scene_error_count",
+          "max": 0
+        }
+      ],
+      "capture": {"label": "initial", "view": "game", "include_ui": true}
+    },
+    {
+      "id": "moved",
+      "step": 23,
+      "assert": [
+        {
+          "kind": "event_payload",
+          "event": "M4Kit",
+          "where": {"kind": "training", "phase": "move"},
+          "occurrence": "any",
+          "fields": {"ok": true}
+        },
+        {
+          "kind": "entity_moved",
+          "entity": "Player",
+          "from_checkpoint": "initial",
+          "min_delta": 0.5
+        },
+        {
+          "kind": "entity_position",
+          "entity": "Player",
+          "expected": [-1.0, 0.6, 0.0],
+          "tolerance": 0.15
+        },
+        {
+          "kind": "scene_error_count",
+          "max": 0
+        }
+      ],
+      "capture": {"label": "moved", "view": "game", "include_ui": true}
+    },
+    {
+      "id": "purchased",
+      "step": 26,
+      "assert": [
+        {
+          "kind": "event_payload",
+          "event": "M4Kit",
+          "where": {"kind": "training", "phase": "interact"},
+          "occurrence": "last",
+          "fields": {"ok": true, "balance": 90, "count": 1}
+        },
+        {
+          "kind": "ui_text",
+          "widget_asset": "project://UI/KitHud.alasset",
+          "element_name": "BalanceText",
+          "equals": "Balance: 90 | Tokens: 1"
+        },
+        {
+          "kind": "scene_error_count",
+          "max": 0
+        }
+      ]
+    },
+    {
+      "id": "insufficient",
+      "step": 29,
+      "assert": [
+        {
+          "kind": "event_payload",
+          "event": "M4Kit",
+          "where": {"kind": "training", "phase": "interact"},
+          "occurrence": "last",
+          "fields": {"ok": false, "reason": "insufficient_funds", "balance": 90, "count": 1}
+        },
+        {
+          "kind": "scene_error_count",
+          "max": 0
+        }
+      ]
+    },
+    {
+      "id": "camera_orbited",
+      "step": 45,
+      "assert": [
+        {
+          "kind": "event_count",
+          "event": "M4Kit",
+          "where": {"kind": "training", "phase": "camera"},
+          "min": 1
+        },
+        {
+          "kind": "entity_moved",
+          "entity": "KitCamera",
+          "from_checkpoint": "initial",
+          "min_delta": 0.05
+        },
+        {
+          "kind": "event_sequence",
+          "events": [
+            {"event": "M4Kit", "where": {"phase": "ready"}},
+            {"event": "M4Kit", "where": {"phase": "move"}},
+            {"event": "M4Kit", "where": {"phase": "interact"}},
+            {"event": "M4Kit", "where": {"phase": "camera"}}
+          ]
+        },
+        {
+          "kind": "scene_error_count",
+          "max": 0
+        }
+      ],
+      "capture": {"label": "camera_orbited", "view": "game", "include_ui": true}
+    }
+  ]
+}

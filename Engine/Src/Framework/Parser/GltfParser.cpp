@@ -2,6 +2,8 @@
 #include "Framework/Common/StringUtils.h"
 #include "Framework/Common/StringConversion.h"
 #include <set>
+#include <fstream>
+#include <functional>
 #include <numeric>
 #include "Render/Mesh.h"
 #include "Animation/Clip.h"
@@ -939,6 +941,214 @@ namespace Ailu
                 CollectNodeInstancesRecursive(document, child_index, world_matrix, out_instances);
         }
     }// namespace
+
+    bool GltfParser::ValidateImportBudget(const WString &sys_path, String &error)
+    {
+        constexpr size_t kMaxJsonBytes = 16u * 1024u * 1024u;
+        constexpr size_t kMaxNodes = 4096u, kMaxDepth = 64u, kMaxVisits = 4096u;
+        constexpr size_t kMaxMeshes = 4096u, kMaxAccessors = 16384u, kMaxPrimitives = 16384u;
+        constexpr u64 kMaxElements = 1000000u;
+        const auto fail = [&](const char *message)
+        {
+            error = message;
+            return false;
+        };
+        error.clear();
+        std::ifstream file(std::filesystem::path(sys_path), std::ios::binary | std::ios::ate);
+        const auto length = file ? file.tellg() : std::streampos(-1);
+        if (length <= 0 || length > static_cast<std::streamoff>(kMaxJsonBytes))
+            return fail("glTF JSON is missing or exceeds 16 MiB");
+        String json(static_cast<size_t>(length), '\0');
+        file.seekg(0);
+        if (!file.read(json.data(), static_cast<std::streamsize>(json.size())))
+            return fail("glTF JSON could not be read");
+        rapidjson::Document document;
+        document.Parse<rapidjson::kParseValidateEncodingFlag>(json.data(), json.size());
+        if (document.HasParseError() || !document.IsObject())
+            return fail("Invalid glTF JSON");
+        const auto array = [&](const char *name, size_t limit) -> const rapidjson::Value *
+        {
+            if (!document.HasMember(name) || !document[name].IsArray() || document[name].Size() > limit)
+                return nullptr;
+            return &document[name];
+        };
+        const auto *nodes = array("nodes", kMaxNodes);
+        const auto *meshes = array("meshes", kMaxMeshes);
+        const auto *accessors = array("accessors", kMaxAccessors);
+        if (!nodes || !meshes || !accessors || nodes->Empty() || meshes->Empty())
+            return fail("glTF nodes, meshes or accessors exceed the import budget");
+        const auto index_in = [](const rapidjson::Value &value, size_t count)
+        {
+            return value.IsInt() && value.GetInt() >= 0 && static_cast<size_t>(value.GetInt()) < count;
+        };
+        Vector<u64> counts;
+        for (const auto &accessor : accessors->GetArray())
+        {
+            if (!accessor.IsObject() || !accessor.HasMember("count") || !accessor["count"].IsUint64())
+                return fail("Invalid glTF accessor count");
+            const u64 count = accessor["count"].GetUint64();
+            if (!count || count > kMaxElements)
+                return fail("glTF accessor element budget exceeded");
+            counts.push_back(count);
+        }
+        Vector<u64> mesh_elements;
+        Vector<size_t> mesh_primitives;
+        size_t unique_primitives = 0u;
+        for (const auto &mesh : meshes->GetArray())
+        {
+            if (!mesh.IsObject() || !mesh.HasMember("primitives") || !mesh["primitives"].IsArray())
+                return fail("Invalid glTF mesh primitives");
+            const auto &primitives = mesh["primitives"];
+            if (primitives.Size() > kMaxPrimitives - unique_primitives)
+                return fail("glTF primitive budget exceeded");
+            unique_primitives += primitives.Size();
+            u64 elements = 0u;
+            for (const auto &primitive : primitives.GetArray())
+            {
+                if (!primitive.IsObject() || !primitive.HasMember("attributes") || !primitive["attributes"].IsObject() ||
+                    !primitive["attributes"].HasMember("POSITION"))
+                    return fail("Invalid glTF primitive attributes");
+                const auto add = [&](const rapidjson::Value &index)
+                {
+                    if (!index_in(index, counts.size()))
+                        return false;
+                    const u64 count = counts[static_cast<size_t>(index.GetInt())];
+                    if (count > kMaxElements - elements)
+                        return false;
+                    elements += count;
+                    return true;
+                };
+                const auto &attributes = primitive["attributes"];
+                for (const char *attribute : {"POSITION", "NORMAL", "TEXCOORD_0"})
+                    if (attributes.HasMember(attribute) && !add(attributes[attribute]))
+                        return fail("glTF vertex accessor index or budget is invalid");
+                if (primitive.HasMember("indices") && !add(primitive["indices"]))
+                    return fail("glTF index accessor index or budget is invalid");
+            }
+            mesh_elements.push_back(elements);
+            mesh_primitives.push_back(primitives.Size());
+        }
+        struct Node
+        {
+            i32 _mesh = -1;
+            Vector<i32> _children;
+        };
+        Vector<Node> graph(nodes->Size());
+        Vector<bool> is_child(nodes->Size(), false);
+        size_t edges = 0u;
+        for (size_t index = 0u; index < nodes->Size(); ++index)
+        {
+            const auto &node = (*nodes)[static_cast<rapidjson::SizeType>(index)];
+            if (!node.IsObject())
+                return fail("Invalid glTF node");
+            if (node.HasMember("mesh"))
+            {
+                if (!index_in(node["mesh"], meshes->Size()))
+                    return fail("Invalid glTF node mesh index");
+                graph[index]._mesh = node["mesh"].GetInt();
+            }
+            if (node.HasMember("children"))
+            {
+                if (!node["children"].IsArray() || node["children"].Size() > kMaxPrimitives - edges)
+                    return fail("glTF node edge budget exceeded");
+                edges += node["children"].Size();
+                for (const auto &child : node["children"].GetArray())
+                {
+                    if (!index_in(child, nodes->Size()))
+                        return fail("Invalid glTF child index");
+                    graph[index]._children.push_back(child.GetInt());
+                    is_child[static_cast<size_t>(child.GetInt())] = true;
+                }
+            }
+        }
+        // Reject cycles even in unused nodes. Expansion below separately bounds repeated shared nodes.
+        Vector<u8> color(nodes->Size(), 0u);
+        std::function<bool(size_t, size_t)> acyclic = [&](size_t index, size_t depth)
+        {
+            if (depth > kMaxDepth || color[index] == 1u)
+                return false;
+            if (color[index] == 2u)
+                return true;
+            color[index] = 1u;
+            for (i32 child : graph[index]._children)
+                if (!acyclic(static_cast<size_t>(child), depth + 1u))
+                    return false;
+            color[index] = 2u;
+            return true;
+        };
+        for (size_t index = 0u; index < graph.size(); ++index)
+            if (!acyclic(index, 1u))
+                return fail("glTF node cycle or depth limit exceeded");
+        Vector<i32> roots;
+        if (document.HasMember("scenes"))
+        {
+            if (!document["scenes"].IsArray() || document["scenes"].Size() > kMaxNodes)
+                return fail("Invalid glTF scenes");
+            const auto &scenes = document["scenes"];
+            if (!scenes.Empty())
+            {
+                size_t selected = 0u;
+                if (document.HasMember("scene"))
+                {
+                    if (!index_in(document["scene"], scenes.Size()))
+                        return fail("Invalid glTF default scene");
+                    selected = static_cast<size_t>(document["scene"].GetInt());
+                }
+                for (const auto &scene : scenes.GetArray())
+                {
+                    if (!scene.IsObject() || (scene.HasMember("nodes") &&
+                        (!scene["nodes"].IsArray() || scene["nodes"].Size() > kMaxVisits)))
+                        return fail("Invalid or excessive glTF scene roots");
+                    if (scene.HasMember("nodes"))
+                        for (const auto &root : scene["nodes"].GetArray())
+                            if (!index_in(root, nodes->Size()))
+                                return fail("Invalid glTF scene root index");
+                }
+                const auto &scene = scenes[static_cast<rapidjson::SizeType>(selected)];
+                if (scene.HasMember("nodes"))
+                    for (const auto &root : scene["nodes"].GetArray())
+                        roots.push_back(root.GetInt());
+            }
+        }
+        if (!document.HasMember("scenes") || document["scenes"].Empty())
+            for (size_t index = 0u; index < graph.size(); ++index)
+                if (!is_child[index])
+                    roots.push_back(static_cast<i32>(index));
+        Vector<std::pair<i32, size_t>> visits;
+        for (i32 root : roots)
+        {
+            if (visits.size() >= kMaxVisits)
+                return fail("glTF node instance budget exceeded");
+            visits.emplace_back(root, 1u);
+        }
+        u64 expanded_elements = 0u;
+        size_t expanded_primitives = 0u;
+        bool has_mesh = false;
+        for (size_t cursor = 0u; cursor < visits.size(); ++cursor)
+        {
+            const auto [index, depth] = visits[cursor];
+            if (depth > kMaxDepth)
+                return fail("glTF node depth budget exceeded");
+            const auto &node = graph[static_cast<size_t>(index)];
+            if (node._mesh >= 0)
+            {
+                const size_t mesh = static_cast<size_t>(node._mesh);
+                if (mesh_elements[mesh] > kMaxElements - expanded_elements ||
+                    mesh_primitives[mesh] > kMaxPrimitives - expanded_primitives)
+                    return fail("glTF expanded primitive or element budget exceeded");
+                expanded_elements += mesh_elements[mesh];
+                expanded_primitives += mesh_primitives[mesh];
+                has_mesh = true;
+            }
+            for (i32 child : node._children)
+            {
+                if (visits.size() >= kMaxVisits)
+                    return fail("glTF node instance budget exceeded");
+                visits.emplace_back(child, depth + 1u);
+            }
+        }
+        return has_mesh || fail("glTF scene has no mesh instances");
+    }
 
     Vector<String> GltfParser::CollectExternalDependencyUris(const WString &sys_path)
     {

@@ -2460,6 +2460,15 @@ namespace Ailu::UI
 
     void GameUIService::UpdateSceneOwnership()
     {
+        if (_is_updating_scene_ownership)
+            return;
+        struct UpdateScope
+        {
+            bool &_flag;
+            ~UpdateScope() { _flag = false; }
+        } update_scope{_is_updating_scene_ownership};
+        _is_updating_scene_ownership = true;
+
         Application *app = Application::Instance();
         const bool is_playing = app != nullptr && app->_is_playing_mode;
         SceneManagement::Scene *active_scene = SceneManagement::SceneMgr::Get().ActiveScene();
@@ -2486,11 +2495,14 @@ namespace Ailu::UI
                 if (instance._alive && instance._ownership == EGameUIOwnership::kScene && instance._scene != active_scene)
                     ReleaseInstance(index);
             }
-            _auto_scene = active_scene;
+            // Keep _auto_scene null while loading the HUD snapshot so synchronous publication
+            // notifications during LoadSnapshot cannot re-enter and create a duplicate HUD.
+            _auto_scene = nullptr;
             _auto_hud = {};
             if (active_scene != nullptr && !active_scene->GameUIAssetGuid().IsEmpty())
             {
                 auto asset = AssetSystem::Get().LoadSnapshot<WidgetAsset>(active_scene->GameUIAssetGuid());
+                _auto_scene = active_scene;
                 if (asset != nullptr)
                 {
                     _auto_hud = CreateWidget(asset, EGameUIOwnership::kScene, EGameUILayer::kHud);
@@ -2500,6 +2512,10 @@ namespace Ailu::UI
                 if (!_auto_hud.IsValid())
                     LOG_ERROR("GameUIService: scene '{}' HUD asset {} failed to load or instantiate", active_scene->Name(),
                               active_scene->GameUIAssetGuid().ToString());
+            }
+            else
+            {
+                _auto_scene = active_scene;
             }
         }
         _active_scene = active_scene;
@@ -3239,6 +3255,8 @@ namespace Ailu::UI
             UIElement *expected_capture = FindElement(result._hit._widget, result._hit._element);
             Window *input_window = _view._window;
             const bool from_editor_host = _view._editor_host_widget != nullptr;
+            // Semantic pointer_click must always emit a single click regardless of wall-clock interval between steps.
+            guard->ResetClickState();
             UIEvent down{};
             down._type = UIEvent::EType::kMouseDown;
             down._mouse_position = result._window_point;

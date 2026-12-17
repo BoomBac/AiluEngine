@@ -542,6 +542,7 @@ namespace Ailu
                 desc._input_schema.AddParam("limit", "Maximum number of items.", EAutomationValueType::kInteger);
                 registry.Register("scene.query_entities", std::move(desc), HandleQueryEntities);
             }
+            RegisterGeometry(registry);
             {
                 AutomationMethodDesc desc;
                 desc._name = "scene.inspect_entity";

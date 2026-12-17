@@ -2,6 +2,7 @@
 
 #include "Automation/AutomationCommand.h"
 #include "Automation/AutomationDestructiveCommands.h"
+#include "Automation/AutomationTransaction.h"
 #include "Scene/Scene.h"
 
 namespace Ailu
@@ -25,6 +26,8 @@ namespace Ailu
                 desc._name = "scene.save";
                 desc._description = "Save the active scene asset to disk.";
                 desc._permission = EAutomationPermission::kDestructiveWrite;
+                desc._input_schema.AddParam("expected_scene_guid", "Optional active Scene identity guard.", EAutomationValueType::kGuid);
+                desc._input_schema.AddParam("expected_scene_revision", "Optional scene edit revision guard.", EAutomationValueType::kInteger);
                 registry.Register("scene.save", std::move(desc), HandleSaveScene);
             }
             {
@@ -54,8 +57,15 @@ namespace Ailu
             return ExecuteManaged(MakeScope<DeleteEntityCommand>(scene_guid, Guid(guid_it->second.AsString())));
         }
 
-        AutomationResult AutomationDestructiveService::HandleSaveScene(EditorAutomationContext &, const AutomationObject &)
+        AutomationResult AutomationDestructiveService::HandleSaveScene(EditorAutomationContext &, const AutomationObject &arguments)
         {
+            AutomationTransaction scene_guard;
+            String error;
+            if (!ParseSceneGuard(arguments, scene_guard, error))
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, std::move(error));
+            const auto guard = CheckSceneGuard(scene_guard, SceneMgr::Get().ActiveScene());
+            if (!guard._success)
+                return CommandResultToAutomation(guard);
             return ExecuteManaged(MakeScope<SaveSceneCommand>());
         }
 

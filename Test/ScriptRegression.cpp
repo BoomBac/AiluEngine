@@ -17,7 +17,9 @@
 #include <Framework/Common/AssetSystem.h>
 #include "AssetSystemTestAccess.h"
 #include <Framework/Common/TimeMgr.h>
+#include <Framework/Common/FileWatcher.h>
 #include <Framework/Script/ScriptSystem.h>
+#include <Framework/Script/ScriptEntity.h>
 #include <Assets/AssetDatabase.h>
 #include <Assets/ScriptAsset.h>
 #include <Scene/Scene.h>
@@ -32,6 +34,8 @@
 #include <Physics/2D/Physics2DSystem.h>
 
 #include <cmath>
+#include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -736,6 +740,180 @@ bool TestHotReloadBaseline()
     return all_ok;
 }
 
+bool TestTrackedFilePolling()
+{
+    const char *root = std::getenv("AILU_SCRIPT_TEST_ROOT");
+    const fs::path directory = (root ? fs::path(root) : fs::path("F:/AiluEngine/TestArtifacts/game-creation-toolkit/m2/script-regression")) /
+                               Guid::Generate().ToString();
+    fs::create_directories(directory);
+    const fs::path watched = directory / "watched.lua", unrelated = directory / "unrelated.lua", added = directory / "added.lua";
+    const auto write = [](const fs::path &path, const char *source)
+    {
+        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        file << source;
+        file.close();
+        return !file.fail();
+    };
+    if (!Check(write(watched, "return 1") && write(unrelated, "return 1"), "Write watcher fixture"))
+        return false;
+    FileWatchService watcher;
+    watcher.AddDirectory(directory);
+    watcher.Snapshot();
+    const auto watched_time = fs::last_write_time(watched), unrelated_time = fs::last_write_time(unrelated);
+    if (!Check(write(watched, "return 2") && write(unrelated, "return 2"), "Modify both watched files"))
+        return false;
+    fs::last_write_time(watched, watched_time + std::chrono::seconds(2));
+    fs::last_write_time(unrelated, unrelated_time + std::chrono::seconds(2));
+    const auto matches = [](const Vector<FileChangeEvent> &events, FileChangeType type, const fs::path &path)
+    {
+        return events.size() == 1u && events.front()._type == type && fs::path(events.front()._path).filename() == path.filename();
+    };
+    const Vector<fs::path> watched_files{watched};
+    bool ok = Check(matches(watcher.PollFiles(watched_files), FileChangeType::kModified, watched), "Poll only the selected file");
+    ok &= Check(matches(watcher.PollChanges(), FileChangeType::kModified, unrelated), "Full poll retains unrelated changes");
+    ok &= Check(watcher.PollFiles(watched_files).empty(), "Unchanged selected file emits no event");
+    if (!Check(write(added, "return 3"), "Create previously unknown file"))
+        return false;
+    const Vector<fs::path> added_files{added};
+    ok &= Check(matches(watcher.PollFiles(added_files), FileChangeType::kAdded, added), "Unknown file emits Added");
+    fs::remove(added);
+    ok &= Check(matches(watcher.PollFiles(added_files), FileChangeType::kRemoved, added), "Deleted file emits Removed");
+    if (!Check(write(added, "return 4"), "Recreate deleted file"))
+        return false;
+    ok &= Check(matches(watcher.PollFiles(added_files), FileChangeType::kAdded, added), "Recreated file emits Added");
+    ok &= Check(watcher.PollFiles(added_files).empty(), "Unchanged recreated file emits no event");
+    return ok;
+}
+
+bool TestScriptRenameDispatch()
+{
+    const char *root = std::getenv("AILU_SCRIPT_TEST_ROOT");
+    const fs::path directory = (root ? fs::path(root) : fs::path("F:/AiluEngine/TestArtifacts/game-creation-toolkit/m2/script-regression")) /
+                               Guid::Generate().ToString();
+    fs::create_directories(directory);
+    const fs::path old_path = directory / "old.lua", new_path = directory / "new.lua";
+    std::ofstream(old_path, std::ios::binary) << "return {}";
+    auto &scripts = ScriptSystem::Get();
+    SceneManagement::Scene scene("RegTest_ScriptRename", false);
+    ScriptSceneGuard guard(scene);
+    const auto entity = scene.AddObject("RenameEntity");
+    if (!Check(entity != ECS::kInvalidEntity, "Create rename fixture entity"))
+        return false;
+    auto &component = AddScript(scene, entity, old_path.string());
+    scripts.UpdateComponent(&scene, entity, component, 0.016f);
+    const Guid script = component._script_asset;
+    if (!Check(scripts.GetScriptReloadStatus(script)._status == "ready", "Load original script before rename"))
+        return false;
+    FileWatchService watcher;
+    watcher.AddDirectory(directory);
+    watcher.Snapshot();
+    fs::rename(old_path, new_path);
+    const auto changes = watcher.PollChanges();
+    if (!Check(changes.size() == 1u && changes[0]._type == FileChangeType::kRenamed &&
+               fs::path(changes[0]._old_path).filename() == old_path.filename(), "Full poll identifies the rename"))
+        return false;
+    ResourceReloadService reload;
+    FileChangeDispatcher dispatcher;
+    dispatcher.SetReloadService(&reload);
+    dispatcher.Dispatch(changes[0]);
+    const auto status = scripts.GetScriptReloadStatus(script);
+    const bool ok = Check(status._status == "failed" && status._message.find("removed") != String::npos,
+                          "Rename dispatch notifies the old loaded script path");
+    scripts.DestroyComponent(&scene, entity, component);
+    return ok;
+}
+
+bool TestFileReloadContract()
+{
+    auto &ss = ScriptSystem::Get();
+    const char *root = std::getenv("AILU_SCRIPT_TEST_ROOT");
+    const fs::path directory = (root ? fs::path(root) : fs::path("F:/AiluEngine/TestArtifacts/game-creation-toolkit/m2/script-regression")) /
+                               Guid::Generate().ToString();
+    fs::create_directories(directory);
+    const fs::path path = directory / "Reload.lua";
+    auto write = [&](const char *source)
+    {
+        std::ofstream file(path, std::ios::binary | std::ios::trunc);
+        file << source;
+        return file.good();
+    };
+    const char *initial = "local S = {}\r\n"
+        "function S:on_create() self.state = { count = 0, wide = 9007199254740993 } end\r\n"
+        "function S:on_update() self.state.count = self.state.count + 1; reg_m2_sum = (reg_m2_sum or 0) + self.state.count end\r\n"
+        "function S:on_reload() reg_m2_reload = (reg_m2_reload or 0) + 1 end\r\n"
+        "return S";
+    if (!Check(write(initial), "Write private initial source"))
+        return false;
+    String error;
+    ss.RunString("reg_m2_sum = 0; reg_m2_reload = 0; reg_m2_compile_effect = false");
+    bool ok = Check(ss.ValidateScriptSource("reg_m2_compile_effect = true; return {}", "compile_only", error), "Compile valid source") &&
+              Check(!ss.GetGlobalBool("reg_m2_compile_effect"), "Validation must not execute source") &&
+              Check(!ss.ValidateScriptSource("local = ", "bad", error), "Reject syntax error");
+    SceneManagement::Scene scene("RegTest_FileReload", false);
+    ScriptSceneGuard guard(scene);
+    const auto a = scene.AddObject("A");
+    const auto b = scene.AddObject("B");
+    if (!Check(a != ECS::kInvalidEntity && b != ECS::kInvalidEntity, "Create reload entities"))
+        return false;
+    const Guid script = AddScript(scene, a, path.string())._script_asset;
+    scene.GetRegister().AddComponent<ECS::ScriptComponent>(b, script);
+    auto update = [&]()
+    {
+        ss.UpdateComponent(&scene, a, *scene.GetRegister().GetComponent<ECS::ScriptComponent>(a), 0.016f);
+        ss.UpdateComponent(&scene, b, *scene.GetRegister().GetComponent<ECS::ScriptComponent>(b), 0.016f);
+    };
+    update();
+    const auto first = ss.GetScriptReloadStatus(script);
+    ok &= Check(first._source_hash == "ab2b6e044b404c59", "Hash raw CRLF bytes without a trailing newline");
+    ok &= Check(first._status == "ready" && first._generation > 0u && first._adopted_count == 2u && first._observed_count == 2u,
+                "Both instances adopt and observe the initial prototype");
+    ok &= Check(write("local = broken"), "Write syntax error");
+    ss.OnScriptFileChanged(path);
+    ss.Tick(0.016f);
+    const auto broken = ss.GetScriptReloadStatus(script);
+    ok &= Check(broken._status == "failed" && broken._active_hash == first._active_hash &&
+                broken._source_hash != broken._active_hash && !broken._message.empty(), "Syntax failure retains active prototype");
+    update();
+    ok &= Check(ss.GetGlobalInt("reg_m2_sum") == 6, "Old instances continue after syntax error");
+    ok &= Check(write(R"lua(
+        local S = {}
+        function S:on_create() self.state = { count = 0 } end
+        function S:on_reload()
+            assert(math.type(self.state.wide) == "integer" and self.state.wide == 9007199254740993)
+            reg_m2_reload = reg_m2_reload + 1
+        end
+        function S:on_update() self.state.count = self.state.count + 10; reg_m2_sum = reg_m2_sum + self.state.count end
+        return S
+    )lua"), "Write repaired source");
+    ss.OnScriptFileChanged(path);
+    ss.Tick(0.016f);
+    update();
+    const auto repaired = ss.GetScriptReloadStatus(script);
+    ok &= Check(repaired._status == "ready" && repaired._generation > first._generation && repaired._observed_count == 2u &&
+                repaired._source_hash == repaired._active_hash && ss.GetGlobalInt("reg_m2_sum") == 30 &&
+                ss.GetGlobalInt("reg_m2_reload") == 2, "Repair preserves independent scalar state");
+    ss.OnScriptFileChanged(path);
+    ss.Tick(0.016f);
+    ok &= Check(ss.GetScriptReloadStatus(script)._generation == repaired._generation && ss.GetGlobalInt("reg_m2_reload") == 2,
+                "Duplicate file notification does not reload");
+    ss.RunString("reg_m2_global_write = false");
+    ok &= Check(write("reg_m2_global_write = true; return {}"), "Write unsafe global candidate");
+    ss.OnScriptFileChanged(path);
+    ss.Tick(0.016f);
+    const auto unsafe = ss.GetScriptReloadStatus(script);
+    ok &= Check(unsafe._status == "restart_required" && unsafe._active_hash == repaired._active_hash &&
+                !ss.GetGlobalBool("reg_m2_global_write"), "Reject direct global writes during reload");
+    ok &= Check(write("local S = {}; function S:on_reload() error('M2_INIT_FAILURE') end; return S"), "Write failing reload");
+    ss.OnScriptFileChanged(path);
+    ss.Tick(0.016f);
+    const auto failed = ss.GetScriptReloadStatus(script);
+    ok &= Check(failed._status == "restart_required" && failed._failed_count == 2u &&
+                failed._message.find("M2_INIT_FAILURE") != String::npos, "Initialization failure stops affected instances");
+    ss.DestroyComponent(&scene, a, *scene.GetRegister().GetComponent<ECS::ScriptComponent>(a));
+    ss.DestroyComponent(&scene, b, *scene.GetRegister().GetComponent<ECS::ScriptComponent>(b));
+    return ok;
+}
+
 // ============================================================================
 // Test 6: ScriptEntity API
 // ============================================================================
@@ -1204,6 +1382,9 @@ int main(int argc, char **argv)
     RunTest(stats, "Generated LuaLS Declarations", TestGeneratedLuaDeclarations);
     RunTest(stats, "Lua Error Handling", TestErrorHandling);
     RunTest(stats, "Hot Reload Baseline", TestHotReloadBaseline);
+    RunTest(stats, "File Reload Contract", TestFileReloadContract);
+    RunTest(stats, "Tracked File Polling", TestTrackedFilePolling);
+    RunTest(stats, "Script Rename Dispatch", TestScriptRenameDispatch);
     RunTest(stats, "Entity API", TestEntityApi);
     RunTest(stats, "Physics Callback Dispatch", TestPhysicsCallbackDispatch);
     RunTest(stats, "Collision Channel Responses", TestCollisionChannelResponses);

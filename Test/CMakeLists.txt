@@ -529,6 +529,7 @@ add_executable(Test
     "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationSession.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationPipeServer.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationCommand.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Terrain/TerrainEditSession.cpp"
 )
 set_target_properties(Test PROPERTIES OUTPUT_NAME "Test")
 ailu_configure_test_target(Test)
@@ -2069,7 +2070,8 @@ add_custom_command(TARGET NativeUIAuthoringSmoke POST_BUILD
 # S3 M2 uses the same production Automation support, without the M1 fixture main or an implicit test invocation.
 get_target_property(game_ui_observation_editor_sources NativeUIAuthoringSmoke SOURCES)
 list(FILTER game_ui_observation_editor_sources EXCLUDE REGEX "(^|/)NativeUIAuthoringSmoke[.]cpp$")
-add_executable(GameUIObservationSmoke EXCLUDE_FROM_ALL GameUIObservationSmoke.cpp ${game_ui_observation_editor_sources})
+add_executable(GameUIObservationSmoke EXCLUDE_FROM_ALL GameUIObservationSmoke.cpp ${game_ui_observation_editor_sources}
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditorHelpers.cpp")
 ailu_configure_test_target(GameUIObservationSmoke)
 add_custom_command(TARGET GameUIObservationSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:GameUIObservationSmoke>"
@@ -2152,6 +2154,7 @@ target_sources(VfxRuntimeAutomationSmoke PRIVATE ${vfx_authoring_sources})
 
 # CPU-only coverage for asset diagnostics queries and caller-owned load request cleanup.
 add_executable(AssetDiagnosticsAutomationSmoke EXCLUDE_FROM_ALL AssetDiagnosticsAutomationSmoke.cpp ${vfx_authoring_sources})
+target_sources(AssetDiagnosticsAutomationSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditorHelpers.cpp")
 ailu_configure_test_target(AssetDiagnosticsAutomationSmoke)
 add_custom_command(TARGET AssetDiagnosticsAutomationSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:AssetDiagnosticsAutomationSmoke>"
@@ -2193,6 +2196,8 @@ add_dependencies(ailu_test_targets TransactionRecoverySmoke)
 
 # Shared authored placement acceptance. Launch separately through the task Gpu wrapper with a fresh artifact directory.
 add_executable(MeshPlacementAutomationSmoke EXCLUDE_FROM_ALL MeshPlacementAutomationSmoke.cpp ${vfx_authoring_sources})
+target_sources(MeshPlacementAutomationSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditorHelpers.cpp")
+target_sources(MeshPlacementAutomationSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationSceneGeometry.cpp")
 ailu_configure_test_target(MeshPlacementAutomationSmoke)
 add_custom_command(TARGET MeshPlacementAutomationSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:MeshPlacementAutomationSmoke>"
@@ -2261,7 +2266,9 @@ add_dependencies(ailu_test_targets Physics3DAuthoringAutomationSmoke)
 # AI Native Physics M2 observation; reuse the exact existing Physics authoring support sources.
 get_target_property(physics_observation_sources Physics3DAuthoringAutomationSmoke SOURCES)
 list(FILTER physics_observation_sources EXCLUDE REGEX "(^|/)Physics3DAuthoringAutomationSmoke[.]cpp$")
-add_executable(PhysicsObservationAutomationSmoke EXCLUDE_FROM_ALL PhysicsObservationAutomationSmoke.cpp ${physics_observation_sources})
+add_executable(PhysicsObservationAutomationSmoke EXCLUDE_FROM_ALL PhysicsObservationAutomationSmoke.cpp ${physics_observation_sources}
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Terrain/TerrainEditSession.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditorHelpers.cpp")
 ailu_configure_test_target(PhysicsObservationAutomationSmoke)
 add_custom_command(TARGET PhysicsObservationAutomationSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:PhysicsObservationAutomationSmoke>"

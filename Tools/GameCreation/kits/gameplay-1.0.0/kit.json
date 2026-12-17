@@ -1,0 +1,63 @@
+{
+  "id": "gameplay",
+  "version": "1.0.0",
+  "license": "MIT",
+  "source_uri": "repo://Tools/GameCreation/kits/gameplay-1.0.0",
+  "modules": {
+    "movement": {
+      "source": "gameplay/movement.lua",
+      "dependencies": [],
+      "api": [
+        "new(options)",
+        ":step(entity,x,y,dt)",
+        ":update(entity,dt)"
+      ],
+      "sha256": "21cc93d4d96b981c82d344a57f4bcdef0a2aaf96cd6eb60ceeb3db6ef43073b3"
+    },
+    "camera": {
+      "source": "gameplay/camera.lua",
+      "dependencies": [],
+      "api": [
+        "new(options,camera_handle)",
+        ":update(target_position,controls)",
+        ":reset_pan()"
+      ],
+      "sha256": "cf93272b4a9f47a160560c7160f92e5315f693327b5b15fb58639cba8b00def5"
+    },
+    "interaction": {
+      "source": "gameplay/interaction.lua",
+      "dependencies": [],
+      "api": [
+        "new(options)",
+        ":perform(actor,candidates,callback)"
+      ],
+      "sha256": "8f7a68b2e2d4a06a64c56c4950b19c7c3359cb959f58e479723d67a5d5cb9632"
+    },
+    "economy": {
+      "source": "gameplay/economy.lua",
+      "dependencies": [],
+      "api": [
+        "new(options)",
+        ":credit(amount)",
+        ":purchase(amount,create)",
+        ":summary()"
+      ],
+      "sha256": "3596c93100c6f829ce6619fb8ad6673b6a7a726311ec66b52a19250900135f43"
+    },
+    "placement": {
+      "source": "gameplay/placement.lua",
+      "dependencies": [
+        "economy"
+      ],
+      "api": [
+        "new(options)",
+        ":preview(x,z)",
+        ":cancel()",
+        ":confirm(x,z,price,spawn)",
+        ":remove(x,z,destroy)",
+        ":clear()"
+      ],
+      "sha256": "11df2b52904260cd1abee42496e53daefe092ecc79cd997e52199e91ca4f4528"
+    }
+  }
+}

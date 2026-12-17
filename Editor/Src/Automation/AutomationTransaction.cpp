@@ -76,6 +76,52 @@ namespace Ailu
             return result;
         }
 
+        bool ParseSceneGuard(const AutomationObject &arguments, AutomationTransaction &out, String &error)
+        {
+            if (const auto guid_it = arguments.find("expected_scene_guid"); guid_it != arguments.end())
+            {
+                if (!guid_it->second.IsString() || !Guid(guid_it->second.AsString()).IsValid())
+                {
+                    error = "expected_scene_guid must be a nonempty string";
+                    return false;
+                }
+                out._has_expected_scene_guid = true;
+                out._expected_scene_guid = Guid(guid_it->second.AsString());
+            }
+            if (const auto revision_it = arguments.find("expected_scene_revision"); revision_it != arguments.end())
+            {
+                if (!revision_it->second.IsInt() || revision_it->second.AsInt() < 0)
+                {
+                    error = "expected_scene_revision must be a nonnegative integer";
+                    return false;
+                }
+                out._has_expected_scene_revision = true;
+                out._expected_scene_revision = revision_it->second.AsUInt();
+            }
+            return true;
+        }
+
+        EditorCommandResult CheckSceneGuard(const AutomationTransaction &transaction, const SceneManagement::Scene *scene)
+        {
+            if (scene == nullptr)
+                return {false, AutomationErrors::kSceneNotOpen, "no scene is open"};
+            if (transaction._has_expected_scene_guid && !(transaction._expected_scene_guid == scene->AssetGuid()))
+            {
+                EditorCommandResult result{false, AutomationErrors::kSceneRevisionConflict, "active scene identity changed since the request was prepared"};
+                result._details.emplace("expected_scene_guid", AutomationValue(transaction._expected_scene_guid.ToString()));
+                result._details.emplace("actual_scene_guid", AutomationValue(scene->AssetGuid().ToString()));
+                return result;
+            }
+            if (transaction._has_expected_scene_revision && transaction._expected_scene_revision != scene->EditRevision())
+            {
+                EditorCommandResult result{false, AutomationErrors::kSceneRevisionConflict, "scene edit revision changed since the request was prepared"};
+                result._details.emplace("expected_scene_revision", AutomationValue(transaction._expected_scene_revision));
+                result._details.emplace("actual_scene_revision", AutomationValue(scene->EditRevision()));
+                return result;
+            }
+            return {true, "", ""};
+        }
+
         bool ParseTransaction(const AutomationObject &arguments, AutomationTransaction &out, String &error)
         {
             const auto operations_it = arguments.find("operations");
@@ -84,11 +130,8 @@ namespace Ailu
                 error = "operations array is required";
                 return false;
             }
-            if (const auto revision_it = arguments.find("expected_scene_revision"); revision_it != arguments.end())
-            {
-                out._has_expected_scene_revision = true;
-                out._expected_scene_revision = revision_it->second.AsUInt();
-            }
+            if (!ParseSceneGuard(arguments, out, error))
+                return false;
             for (const AutomationValue &entry : operations_it->second.AsArray())
             {
                 if (!entry.IsObject())
@@ -253,21 +296,34 @@ namespace Ailu
             return {true, "", ""};
         }
 
+        static EditorCommandResult DescribeOperationFailure(EditorCommandResult result, const AutomationTransactionOperation &operation,
+                                                             size_t index, StringView stage)
+        {
+            result._details.emplace("failed_operation_index", AutomationValue(static_cast<u64>(index)));
+            result._details.emplace("operation", AutomationValue(operation._operation));
+            result._details.emplace("failed_stage", AutomationValue(String(stage)));
+            if (!operation._temporary_id.empty())
+                result._details.emplace("temporary_id", AutomationValue(operation._temporary_id));
+            if (const auto path = operation._arguments.find("property_path"); path != operation._arguments.end() && path->second.IsString())
+                result._details.emplace("property_path", path->second);
+            return result;
+        }
+
         EditorCommandResult TransactionCommand::Validate(EditorCommandContext &context)
         {
             const auto owner = CheckPrefabOwner(context);
             if (!owner._success)
                 return owner;
             SceneManagement::Scene *scene = context._scene != nullptr ? context._scene : SceneManagement::SceneMgr::Get().ActiveScene();
-            if (scene == nullptr)
-                return {false, AutomationErrors::kSceneNotOpen, "no scene is open"};
-            if (_transaction._has_expected_scene_revision && _transaction._expected_scene_revision != scene->EditRevision())
-                return {false, AutomationErrors::kSceneRevisionConflict, "scene edit revision changed since the request was prepared"};
-            for (const AutomationTransactionOperation &operation : _transaction._operations)
+            const auto guard = CheckSceneGuard(_transaction, scene);
+            if (!guard._success)
+                return guard;
+            for (size_t index = 0u; index < _transaction._operations.size(); ++index)
             {
+                const auto &operation = _transaction._operations[index];
                 if (!_builders.contains(operation._operation))
-                    return {false, AutomationErrors::kActionNotFound,
-                            std::format("unknown transaction operation '{}'", operation._operation)};
+                    return DescribeOperationFailure({false, AutomationErrors::kActionNotFound,
+                            std::format("unknown transaction operation '{}'", operation._operation)}, operation, index, "validate");
             }
             return {true, "", ""};
         }
@@ -352,8 +408,9 @@ namespace Ailu
                 const auto *resources = AssetSystem::TryGet();
                 if (!resources || guid == operation._arguments.end() ||
                     resources->GetAssetRegistry().FindHandle(Guid(guid->second.AsString())).GetRevision() != token->second.AsUInt())
-                    return {false, AutomationErrors::kRecipeConflict,
-                        std::format("Prefab source revision conflict before transaction operation {} (scene.instantiate_prefab)", index)};
+                    return DescribeOperationFailure({false, AutomationErrors::kRecipeConflict,
+                        std::format("Prefab source revision conflict before transaction operation {} (scene.instantiate_prefab)", index)},
+                        operation, index, "prefab_preflight");
             }
             if (_scene != nullptr)
             {
@@ -417,17 +474,20 @@ namespace Ailu
             _temp_results.clear();
             _executed.clear();
             _pending_undo.clear();
-            for (const AutomationTransactionOperation &operation : _transaction._operations)
+            for (size_t index = 0u; index < _transaction._operations.size(); ++index)
             {
+                const auto &operation = _transaction._operations[index];
                 const AutomationObject resolved = ResolveTransactionTempRefs(operation._arguments, _temp_results);
                 Scope<IEditorCommand> command = Build(operation, resolved);
                 if (command == nullptr)
-                    return rollback({false, AutomationErrors::kActionNotFound, std::format("unknown transaction operation '{}'", operation._operation)});
+                    return rollback(DescribeOperationFailure({false, AutomationErrors::kActionNotFound,
+                        std::format("unknown transaction operation '{}'", operation._operation)}, operation, index, "build"));
                 EditorCommandResult result = command->Validate(context);
-                if (result._success)
-                    result = command->Execute(context);
                 if (!result._success)
-                    return rollback(std::move(result));
+                    return rollback(DescribeOperationFailure(std::move(result), operation, index, "validate"));
+                result = command->Execute(context);
+                if (!result._success)
+                    return rollback(DescribeOperationFailure(std::move(result), operation, index, "execute"));
                 if (!operation._temporary_id.empty())
                 {
                     AutomationValue temporary;

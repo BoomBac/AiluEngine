@@ -7,6 +7,7 @@
 #include "Framework/Common/TimeMgr.h"
 #include "Framework/Script/ScriptPhysics3D.h"
 #include "Framework/Script/ScriptSystem.h"
+#include "Framework/Script/ScriptEntity.h"
 #include "Assets/ScriptAsset.h"
 #include "Physics/3D/Physics3D.h"
 #include "Scene/Scene.h"

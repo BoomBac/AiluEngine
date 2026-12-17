@@ -1,6 +1,8 @@
 #include "Automation/AutomationReadModel.h"
 
 #include "Assets/ScriptAsset.h"
+#include "Assets/AssetDatabase.h"
+#include "Assets/AssetRegistry.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Physics/2D/Physics2DComponents.h"
 #include "Scene/Components/CoreComponents.h"
@@ -16,6 +18,9 @@
 #include "Scene/Components/SpriteComponents.h"
 #include "Render/2D/Sprite.h"
 #include "Render/Material.h"
+#include "Render/Mesh.h"
+#include "Scene/Components/MeshComponents.h"
+#include <cmath>
 #include "Terrain/TerrainAsset.h"
 
 #include <format>
@@ -565,6 +570,163 @@ namespace Ailu
                                                 c._tag = v.AsString();
                                                 return true;
                                             });
+                registry.Register(std::move(desc));
+            }
+
+
+            {
+                ComponentDescriptor desc;
+                desc._stable_type = ECS::StaticMeshComponent::StaticTypeName();
+                desc._display_name = "Static Mesh";
+                ComponentFieldDesc mesh_field;
+                mesh_field._path = "_mesh_guid";
+                mesh_field._display_name = "Mesh";
+                mesh_field._value_type = EAutomationValueType::kGuid;
+                mesh_field._category = "Rendering";
+                desc._fields.push_back(std::move(mesh_field));
+                desc._readers.emplace("_mesh_guid", [](const void *instance)
+                {
+                    return AutomationValue(static_cast<const ECS::StaticMeshComponent *>(instance)->_mesh_guid.ToString());
+                });
+                desc._writers.emplace("_mesh_guid", [](void *instance, const AutomationValue &value)
+                {
+                    if (!instance || !value.IsString())
+                        return false;
+                    const auto &previous = *static_cast<const ECS::StaticMeshComponent *>(instance);
+                    const bool needs_default_materials = previous._p_mats.empty() && previous._material_guids.empty();
+                    Guid guid = Guid::EmptyGuid();
+                    Ref<Render::Mesh> mesh;
+                    Vector<Ref<Render::Material>> materials;
+                    Vector<Guid> material_guids;
+                    if (!value.AsString().empty())
+                    {
+                        guid = Guid(value.AsString());
+                        if (!guid.IsValid() || guid.IsEmpty() || guid.ToString().size() != 36u)
+                            return false;
+                        auto &resources = AssetSystem::Get();
+                        const auto asset = resources.Database().Find(guid);
+                        if (!asset || asset->_type != Render::Mesh::StaticType())
+                            return false;
+                        const auto handle = resources.GetHandle<Render::Mesh>(guid);
+                        const auto demand = resources.PinAsset(guid);
+                        mesh = handle.ResolveMutableSnapshot();
+                        if (!mesh || resources.GetAssetRegistry().GetState(handle) != EAssetLoadState::kReady)
+                            mesh = resources.LoadSnapshot<Render::Mesh>(guid);
+                        const auto current = resources.Database().Find(guid);
+                        // Loading can create the registry slot, so reacquire the handle after the load.
+                        const auto current_handle = resources.GetHandle<Render::Mesh>(guid);
+                        if (!mesh || !current || current->_type != Render::Mesh::StaticType() ||
+                            current_handle.Resolve().get() != mesh.get() || resources.GetAssetRegistry().GetState(current_handle) != EAssetLoadState::kReady ||
+                            mesh->SubmeshCount() == 0 || mesh->GetVertexCount() == 0 ||
+                            mesh->BoundBox().size() != static_cast<size_t>(mesh->SubmeshCount()) + 1u)
+                            return false;
+                        for (const auto &bounds : mesh->BoundBox())
+                            for (u16 axis = 0; axis < 3; ++axis)
+                                if (!std::isfinite(bounds._min[axis]) || !std::isfinite(bounds._max[axis]) ||
+                                    bounds._min[axis] > bounds._max[axis])
+                                    return false;
+                        for (u16 slot = 0; needs_default_materials && slot < mesh->SubmeshCount(); ++slot)
+                        {
+                            Ref<Render::Material> material;
+                            for (const auto &imported : mesh->GetCacheMaterials())
+                            {
+                                if (imported._slot != slot)
+                                    continue;
+                                if (!imported._asset_guid.IsEmpty())
+                                    material = resources.GetHandle<Render::Material>(imported._asset_guid).ResolveMutableSnapshot();
+                                if (material)
+                                    break;
+                                const String local_id = Render::GetImportedMaterialLocalId(imported);
+                                for (const auto &child_guid : resources.Database().Children(guid))
+                                {
+                                    const auto child = resources.Database().Find(child_guid);
+                                    if (child && child->_sub_asset && child->_type == Render::Material::StaticType() &&
+                                        child->_sub_asset->_local_id == local_id)
+                                    {
+                                        material = resources.GetHandle<Render::Material>(child_guid).ResolveMutableSnapshot();
+                                        break;
+                                    }
+                                }
+                                break;
+                            }
+                            if (!material)
+                                material = Render::Material::s_checker.lock();
+                            if (!material)
+                                material = resources.LoadSnapshot<Render::Material>("engine://Materials/M_Default.alasset");
+                            if (!material)
+                                return false;
+                            material_guids.push_back(resources.GetAssetGuid(material.get()));
+                            materials.push_back(std::move(material));
+                        }
+                    }
+                    Vector<AABB> bounds;
+                    if (mesh)
+                        bounds.resize(mesh->SubmeshCount() + 1u);
+                    auto &component = *static_cast<ECS::StaticMeshComponent *>(instance);
+                    component._mesh_guid = std::move(guid);
+                    component._p_mesh = std::move(mesh);
+                    if (needs_default_materials && component._p_mesh)
+                    {
+                        component._material_guids = std::move(material_guids);
+                        component._p_mats = std::move(materials);
+                    }
+                    component._transformed_aabbs = std::move(bounds);
+                    component._cached_bounds_mesh = nullptr;
+                    return true;
+                });
+                ComponentFieldDesc materials_field;
+                materials_field._path = "_material_guids";
+                materials_field._display_name = "Materials";
+                materials_field._value_type = EAutomationValueType::kArray;
+                materials_field._category = "Rendering";
+                desc._fields.push_back(std::move(materials_field));
+                desc._readers.emplace("_material_guids", [](const void *instance)
+                {
+                    AutomationArray values;
+                    for (const auto &guid : static_cast<const ECS::StaticMeshComponent *>(instance)->_material_guids)
+                        values.emplace_back(AutomationValue(guid.ToString()));
+                    return AutomationValue(std::move(values));
+                });
+                desc._writers.emplace("_material_guids", [](void *instance, const AutomationValue &value)
+                {
+                    if (!instance || !value.IsArray() || value.AsArray().size() > 64u)
+                        return false;
+                    auto &resources = AssetSystem::Get();
+                    Vector<Guid> guids;
+                    Vector<Ref<Render::Material>> materials;
+                    for (const auto &item : value.AsArray())
+                    {
+                        if (!item.IsString())
+                            return false;
+                        Guid guid = Guid::EmptyGuid();
+                        Ref<Render::Material> material;
+                        if (!item.AsString().empty())
+                        {
+                            guid = Guid(item.AsString());
+                            if (!guid.IsValid() || guid.IsEmpty() || guid.ToString().size() != 36u)
+                                return false;
+                            const auto asset = resources.Database().Find(guid);
+                            if (!asset || asset->_type != Render::Material::StaticType())
+                                return false;
+                            const auto handle = resources.GetHandle<Render::Material>(guid);
+                            material = handle.ResolveMutableSnapshot();
+                            if (!material || resources.GetAssetRegistry().GetState(handle) != EAssetLoadState::kReady)
+                                material = resources.LoadSnapshot<Render::Material>(guid);
+                            const auto current = resources.Database().Find(guid);
+                            const auto current_handle = resources.GetHandle<Render::Material>(guid);
+                            if (!material || !current || current->_type != Render::Material::StaticType() ||
+                                current_handle.Resolve().get() != material.get() ||
+                                resources.GetAssetRegistry().GetState(current_handle) != EAssetLoadState::kReady)
+                                return false;
+                        }
+                        guids.push_back(std::move(guid));
+                        materials.push_back(std::move(material));
+                    }
+                    auto &component = *static_cast<ECS::StaticMeshComponent *>(instance);
+                    component._material_guids = std::move(guids);
+                    component._p_mats = std::move(materials);
+                    return true;
+                });
                 registry.Register(std::move(desc));
             }
 

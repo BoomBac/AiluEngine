@@ -41,6 +41,8 @@ namespace Ailu
         AFUNCTION(Script)
         bool PushContext(const String &context_name) const;
         AFUNCTION(Script)
+        bool PopContext(const String &context_name) const;
+        AFUNCTION(Script)
         bool SetRelativeMouseMode(bool enabled) const;
         AFUNCTION(Script)
         bool IsRelativeMouseMode() const;

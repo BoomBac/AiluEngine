@@ -52,6 +52,8 @@ namespace Ailu
     };
 
     AILU_API bool BuildMeshArtifact(const Render::Mesh &mesh, MeshArtifact &out_artifact);
+    AILU_API u64 HashMeshGeometry(const MeshArtifact &artifact);
+    AILU_API u64 HashMeshGeometry(const Render::Mesh &mesh);
     AILU_API bool SerializeMeshArtifact(const MeshArtifact &artifact, const AssetArtifactKey &key, Vector<u8> &out_data);
     AILU_API bool DeserializeMeshArtifact(std::span<const u8> data, const AssetArtifactKey &key,
                                           MeshArtifact &out_artifact);

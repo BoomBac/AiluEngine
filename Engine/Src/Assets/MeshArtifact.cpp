@@ -3,6 +3,7 @@
 #include "Render/ShaderInterop.h"
 
 #include "Framework/Common/Log.h"
+#include "Framework/Core/FnvHash.h"
 #include "pch.h"
 
 #include <cstring>
@@ -185,6 +186,41 @@ namespace Ailu
         {
             writer.AddSection(type, data, count, stride);
         }
+    }
+
+    namespace
+    {
+        template<class Indices>
+        u64 HashGeometry(std::span<const Vector3f> positions, size_t submesh_count, Indices get_indices)
+        {
+            static_assert(sizeof(Vector3f) == sizeof(f32) * 3u);
+            u64 hash = Hash::kFnv1a64OffsetBasis;
+            const auto count = [&hash](u64 value) { hash = Hash::Fnv1a64(&value, sizeof(value), hash); };
+            count(positions.size());
+            hash = Hash::Fnv1a64(positions.data(), positions.size_bytes(), hash);
+            count(submesh_count);
+            for (size_t index = 0u; index < submesh_count; ++index)
+            {
+                const auto indices = get_indices(index);
+                count(indices.size());
+                hash = Hash::Fnv1a64(indices.data(), indices.size_bytes(), hash);
+            }
+            return hash;
+        }
+    }
+
+    u64 HashMeshGeometry(const MeshArtifact &artifact)
+    {
+        return HashGeometry({artifact._positions.data(), artifact._positions.size()}, artifact._submeshes.size(), [&](size_t index)
+        {
+            const auto &indices = artifact._submeshes[index]._indices;
+            return std::span<const u32>(indices.data(), indices.size());
+        });
+    }
+
+    u64 HashMeshGeometry(const Render::Mesh &mesh)
+    {
+        return HashGeometry(mesh.GetVertices(), mesh.SubmeshCount(), [&](size_t index) { return mesh.GetIndices(static_cast<u16>(index)); });
     }
 
     bool BuildMeshArtifact(const Render::Mesh &mesh, MeshArtifact &out_artifact)

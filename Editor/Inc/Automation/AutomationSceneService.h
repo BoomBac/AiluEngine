@@ -19,6 +19,7 @@ namespace Ailu
         {
         public:
             static void Register(EditorAutomationRegistry &registry);
+            static void RegisterGeometry(EditorAutomationRegistry &registry);
 
         private:
             static AutomationResult HandleGetState(EditorAutomationContext &context, const AutomationObject &arguments);
@@ -27,6 +28,7 @@ namespace Ailu
             static AutomationResult HandleSetSceneCamera(EditorAutomationContext &context,
                                                          const AutomationObject &arguments);
             static AutomationResult HandleQueryEntities(EditorAutomationContext &context, const AutomationObject &arguments);
+            static AutomationResult HandleRaycast(EditorAutomationContext &context, const AutomationObject &arguments);
             static AutomationResult HandleInspectEntity(EditorAutomationContext &context, const AutomationObject &arguments);
             static AutomationResult HandleOpenScene(EditorAutomationContext &context, const AutomationObject &arguments);
         };

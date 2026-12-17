@@ -3,6 +3,7 @@
 
 namespace Ailu
 {
+    struct AABB;
     class AILU_API TerrainAssetHandler : public IAssetHandler
     {
         const Type *AssetType() const final;
@@ -75,6 +76,11 @@ namespace Ailu
 
     class AILU_API MeshAssetHandler : public IAssetHandler
     {
+    public:
+        // Explicit bounded CPU preparation for catalog inspection. Does not integrate or publish a Mesh.
+        static bool ReadCatalogBounds(const AssetPrepareContext &context, AABB &bounds, AssetArtifactKey &key, u64 &geometry_hash, String &error);
+
+    private:
         const Type *AssetType() const final;
         Ref<AssetPreparedData> Prepare(const AssetPrepareContext &context) final;
         AssetLoadResult Load(const AssetLoadContext &context) final;

@@ -1336,7 +1336,7 @@ namespace Ailu::SceneManagement
             return false;
         auto *parent = _register.IsAlive(before._parent) ? _register.GetComponent<ECS::CHierarchy>(before._parent) : nullptr;
         auto *previous = _register.IsAlive(before._prev_sibling) ? _register.GetComponent<ECS::CHierarchy>(before._prev_sibling) : nullptr;
-        auto *next = _register.IsAlive(before._next_sibling) ? _register.GetComponent<ECS::CHierarchy>(before._next_sibling) : nullptr;
+        const auto *original_next = _register.IsAlive(before._next_sibling) ? _register.GetComponent<ECS::CHierarchy>(before._next_sibling) : nullptr;
         if (before._parent == ECS::kInvalidEntity)
         {
             if (before._prev_sibling != ECS::kInvalidEntity || before._next_sibling != ECS::kInvalidEntity)
@@ -1344,33 +1344,35 @@ namespace Ailu::SceneManagement
         }
         else
         {
-            if (parent == nullptr || before._parent == child || IsDescendantOf(before._parent, child))
+            if (parent == nullptr || before._parent == child || IsEntityPendingDelete(before._parent) || IsDescendantOf(before._parent, child))
                 return false;
-            // Check the old insertion point before mutating anything. A replaced/moved sibling is a conflict.
-            const auto first = parent->_first_child == child ? hierarchy->_next_sibling : parent->_first_child;
-            const auto last = parent->_last_child == child ? hierarchy->_prev_sibling : parent->_last_child;
-            if (before._prev_sibling == ECS::kInvalidEntity)
-            {
-                if (first != before._next_sibling)
-                    return false;
-            }
-            else if (previous == nullptr || previous->_parent != before._parent ||
-                     (previous->_next_sibling == child ? hierarchy->_next_sibling : previous->_next_sibling) != before._next_sibling)
+            if (before._prev_sibling != ECS::kInvalidEntity &&
+                (previous == nullptr || previous->_parent != before._parent || IsEntityPendingDelete(before._prev_sibling)))
                 return false;
-            if (before._next_sibling == ECS::kInvalidEntity)
+            if (before._next_sibling != ECS::kInvalidEntity &&
+                (original_next == nullptr || original_next->_parent != before._parent || IsEntityPendingDelete(before._next_sibling)))
+                return false;
+            // Pending deletions remain linked until the Scene safe point. Check adjacency among surviving siblings,
+            // then insert into the physical chain without removing or relinking pending entities.
+            ECS::Entity candidate = previous ? previous->_next_sibling : parent->_first_child;
+            size_t visited = 0u;
+            while (candidate != ECS::kInvalidEntity && (candidate == child || IsEntityPendingDelete(candidate)))
             {
-                if (last != before._prev_sibling)
+                const auto *candidate_hierarchy = _register.GetComponent<ECS::CHierarchy>(candidate);
+                if (candidate_hierarchy == nullptr || candidate_hierarchy->_parent != before._parent || ++visited > _register.EntityNum())
                     return false;
+                candidate = candidate_hierarchy->_next_sibling;
             }
-            else if (next == nullptr || next->_parent != before._parent ||
-                     (next->_prev_sibling == child ? hierarchy->_prev_sibling : next->_prev_sibling) != before._prev_sibling)
+            if (candidate != before._next_sibling)
                 return false;
         }
         if (hierarchy->_parent != ECS::kInvalidEntity && !UnlinkFromParent(child))
             return false;
+        const ECS::Entity next_entity = parent ? (previous ? previous->_next_sibling : parent->_first_child) : ECS::kInvalidEntity;
+        auto *next = next_entity != ECS::kInvalidEntity ? _register.GetComponent<ECS::CHierarchy>(next_entity) : nullptr;
         hierarchy->_parent = before._parent;
         hierarchy->_prev_sibling = before._prev_sibling;
-        hierarchy->_next_sibling = before._next_sibling;
+        hierarchy->_next_sibling = next_entity;
         hierarchy->_inv_matrix_attach = before._inv_matrix_attach;
         if (parent != nullptr)
         {

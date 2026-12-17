@@ -28,7 +28,8 @@ explicit and preserves its GUID; it does not copy a GUID to a different asset pa
 - A scene declares its HUD through `SceneAssetDocument._game_ui_asset_guid`; entering play mode instantiates the
   referenced `WidgetAsset` and exposes it as the scene HUD handle (`GetSceneHudHandle`). The non-const accessor synchronizes scene ownership
   on the calling main thread, so Lua `ui.get_scene_hud()` works inside the first `on_create` before UI Tick. The const accessor observes the last
-  synchronized handle. Repeated lookup does not create another instance. Widget instantiation uses
+  synchronized handle. Repeated lookup does not create another instance. `UpdateSceneOwnership` guards against synchronous re-entrancy and keeps
+  `_auto_scene` null until `LoadSnapshot` finishes so an initial publication reload notification cannot instantiate a duplicate HUD. Widget instantiation uses
   `WidgetAsset::CreateInstance`, which clones the element tree and keeps the authored element GUIDs stable per
   instance; instances never share element objects or the source asset.
 - `GameUIService` installs `UITheme::DefaultDark` only when no other theme is set. Packaged games therefore get
@@ -150,7 +151,8 @@ backed handles; it never exposes `UIElement*` or `Widget*` to Lua:
 `on_click` returns a subscription token. Subscriptions are owned by the invoking `ScriptSystem` instance: scene
 unload, component destroy and script reload all clear them before the Lua table is discarded. Callback guards also
 recheck that the instance still exists, is enabled and not faulted. Because `on_reload` replaces `on_create` on a
-reload rebuild, scripts that define `on_reload` initialize their own state there before binding UI elements.
+reload rebuild, scripts that define `on_reload` rebind handles/subscriptions there. Explicit bounded scalar `self.state` is migrated before the hook; other fields are recreated.
+Faulted callbacks retain diagnostics and retire their epoch/owned UI at the next existing prune safe point after the callback unwinds; the trusted run caller explicitly stops its task run. Arbitrary callback side effects are not rolled back.
 
 Use the declared HUD as a borrowed handle and dynamic creation for independent screens. Avoid recreating a declared HUD on every update:
 
@@ -227,3 +229,17 @@ Native Player Tab/Enter events then use the ordinary GameUI navigation/Submit pa
 Native mouse button UI events currently resolve the accurate platform cursor position, while MouseMoved carries message coordinates.
 Posting background button messages alone therefore does not prove a pointer hit at their lParam coordinates. A keyboard acceptance run
 must report keyboard Submit, not a strict pointer receipt; foreground physical-pointer behavior and semantic `ui.interact` are separate evidence.
+For synthetic `pointer_click` actions, `GameUIService::Interact` calls `Widget::ResetClickState()` before dispatching `kMouseDown` so rapid fixed-step
+automation clicks do not accumulate a wall-clock double-click streak and emit `kMouseClick` deterministically.
+
+## Gameplay capture with live UI evidence
+
+`gameplay.capture` optionally accepts 1..128 unique full `widget_handles` for the actual GameView composite. It validates current Widget generation,
+completed gameplay step and active runtime Scene, then delegates to the existing ViewCaptureService metadata/readback path. The capture guard retains
+a weak run lifetime and checks exact run ID/instance/step; stop, step advancement or scene replacement cannot become evidence for the earlier request.
+Metadata includes actual layout revision/frame and output dimensions. Completed PNG transport alone does not prove UI visibility, hit-test correctness
+or visual readability; callers compare live metadata, actual pixels and input-caused state changes separately.
+
+Game UI callbacks run at the UI dispatch boundary. Scene mutations such as spawning a facility should be queued by the controller and consumed in
+its normal `on_update` safe point so transform propagation finishes before scene render preparation. This is ordinary controller sequencing, without
+new scheduling or rollback guarantees. The project-local M5 park example uses one bounded pending request and charges only after successful placement.

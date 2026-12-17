@@ -51,12 +51,30 @@ CLI 索引 rebuild/refresh/status/search，M1 asset.resolve 继续支持准确�
 
 ## Validation / Acceptance Criteria
 
-- [ ] 索引是派生 cache，重建不损权威 Catalog 或人工标签；未知许可/metadata 明示，不伪造尺寸或素材。
-- [ ] 类型/标签/关键词/尺寸过滤、候选排序、错误选择和增量 refresh 测试通过；重复查询无重复导入。
-- [ ] Agent 用高层 query/place 创建实际场景，批量操作可预检、失败诊断有定位、保存重开正确、真实视图/资产缩略图可读。
-- [ ] same seed 布局稳定，ground/pivot 对齐、无明显意外穿插；定量检查地面接触与间距。至少审查真实画面。
-- [ ] 记录普通查找 vs 索引/批量放置的调用/耗时样本（若能测）；相关 asset/Automation/recipe/scene 测试 PASS；更新 progress。
+- [x] 索引是派生 cache，重建不损权威 Catalog 或人工标签；未知许可/metadata 明示，不伪造尺寸或素材。
+- [x] 类型/标签/关键词/尺寸过滤、候选排序、错误选择和增量 refresh 测试通过；重复查询无重复导入。
+- [x] Agent 用高层 query/place 创建实际场景，批量操作可预检、失败诊断有定位、保存重开正确、真实视图/资产缩略图可读。
+- [x] same seed 布局稳定，ground/pivot 对齐、无明显意外穿插；定量检查地面接触与间距。至少审查真实画面。
+- [x] 记录普通查找 vs 索引/批量放置的调用/耗时样本（若能测）；相关 asset/Automation/recipe/scene 测试 PASS；更新 progress。
 
 ## Known Follow-ups / Outcomes / Resume Protocol
 
-不建立网络素材商店、不做复杂布局优化及生成式美术。M4 使用本期稳定 URI/Prefab 入口；M5 复用素材 style 标签。当前 NOT_RUN，未 PASS 不进入 M4。
+不建立网络素材商店、不做复杂布局优化及生成式美术。M4 使用本期稳定 URI/Prefab 入口；M5 复用素材 style 标签。M3 PASS；M4 尚未读取或实施。
+
+
+## Final acceptance — 2026-12-16 PASS
+
+完整证据与失败历史见 [progress.md](progress.md) 的 M3 final acceptance。证据根 `F:/AiluEngine/TestArtifacts/game-creation-toolkit/m3/`。
+
+- `unit-tests-07.txt`：59/59；`build-20261216-08`：默认 Debug 与六个相关 target 编译链接 PASS。
+- Catalog166 / Scene189 / glTF（native02 指定三项）、Persistence118（native03）、Diagnostics48（native04）、Mesh HiddenCompat79（mesh-placement02）PASS。
+- `semantic-run-20261216-11`：30 个真实 CC0 Mesh 跨树/桌/椅，三类查询与 native 缩略图；18 个普通实体、相同 seed、真实 ground ray、revision/stale/Undo、保存重开与引用复用通过。
+- 几何和 snapshot 来源 proof 分层；不把未知元数据/不支持测量的 FBX 或 Prefab 猜成可安全自动布局。
+- 原始 report 保留自动 PASS 待视觉状态；独立 `acceptance-evaluation.json`、`root-visual-review.json` 为功能可读性 PASS。
+  全景 frame2246/rev16 与近景实际审查，非单凭 PNG 文件存在签收。
+- 最大 AABB 底部/triangle hit 计算误差 0.0m、最小计划水平 gap 0.485714m；已有约0.02m bounds padding，路径另由正常 Plan 抬高0.02m。
+  不保证逐顶点接触、斜坡完整 footprint 或全场景物理无碰撞。负 scale/父 transform/无可信 Prefab bounds 自动布局显式拒绝。
+- 后台 SW_HIDE 与窗口抽样证据见 progress；没有前台输入。源包未修改，GLB 派生及 unlit→PBR 差异有 hash/provenance。
+- 时间/调用样本与理论边界见 [性能笔记](../../../performance/2026/2026-12-16-semantic-assets.md)。无网页 A/B 或稳定提速承诺。
+
+Cook/Player 不属于当前 gate，记 NA；所有原失败保留。M3 到此结束，不自动进入 M4。

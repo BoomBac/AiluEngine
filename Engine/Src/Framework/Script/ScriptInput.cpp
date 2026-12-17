@@ -115,6 +115,18 @@ namespace Ailu
         input_system.PushContext(context_name);
         return true;
     }
+    bool ScriptInput::PopContext(const String &context_name) const
+    {
+        auto *application = Application::Instance();
+        if (application == nullptr || application->GetInputSystemPtr() == nullptr)
+            return false;
+        auto &input_system = application->GetInputSystem();
+        const auto *context = input_system.FindContext(context_name);
+        if (context == nullptr || !context->IsActive())
+            return false;
+        input_system.PopContext(context_name);
+        return true;
+    }
     bool ScriptInput::Off(u64 subscription_id) const
     {
 #if AILU_ENABLE_LUA_SCRIPTING

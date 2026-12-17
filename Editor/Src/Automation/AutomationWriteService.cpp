@@ -657,6 +657,7 @@ namespace Ailu
                 desc._name = "editor.preview_transaction";
                 desc._description = "Validate a transaction and return an operation summary without applying it.";
                 desc._permission = EAutomationPermission::kReadOnly;
+                desc._input_schema.AddParam("expected_scene_guid", "Optional active Scene identity guard.", EAutomationValueType::kGuid);
                 desc._input_schema.AddParam("expected_scene_revision", "Optional scene edit revision for conflict detection.", EAutomationValueType::kInteger);
                 AutomationParamDesc &operations = desc._input_schema.AddParam(
                     "operations", "Array of {operation, temporary_id, arguments}.", EAutomationValueType::kObject, true, true);
@@ -670,6 +671,7 @@ namespace Ailu
                 desc._name = "editor.apply_transaction";
                 desc._description = "Apply a transaction as a single undo unit; report incomplete rollback with structured recovery details.";
                 desc._permission = EAutomationPermission::kSafeWrite;
+                desc._input_schema.AddParam("expected_scene_guid", "Optional active Scene identity guard.", EAutomationValueType::kGuid);
                 desc._input_schema.AddParam("expected_scene_revision", "Optional scene edit revision for conflict detection.", EAutomationValueType::kInteger);
                 AutomationParamDesc &operations = desc._input_schema.AddParam(
                     "operations", "Array of {operation, temporary_id, arguments}.", EAutomationValueType::kObject, true, true);
@@ -921,11 +923,9 @@ namespace Ailu
 
             const HashMap<String, TransactionOperationBuilder> builders = BuildDefaultTransactionBuilders();
             Scene *scene = SceneMgr::Get().ActiveScene();
-            if (scene == nullptr)
-                return AutomationResult::Fail(AutomationErrors::kSceneNotOpen, "no scene is open");
-            if (transaction._has_expected_scene_revision && transaction._expected_scene_revision != scene->EditRevision())
-                return AutomationResult::Fail(AutomationErrors::kSceneRevisionConflict,
-                                              "scene edit revision changed since the request was prepared");
+            const auto guard = CheckSceneGuard(transaction, scene);
+            if (!guard._success)
+                return CommandResultToAutomation(guard);
 
             AutomationArray summary;
             HashMap<String, String> declared_temp_ids;

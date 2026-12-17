@@ -140,6 +140,13 @@ namespace Ailu
             [[nodiscard]] UIElement *HitTestWindow(Vector2f window_pos) const;
             [[nodiscard]] bool HasHoverPath() const { return !_prev_hover_path.empty(); }
             void ClearHoverState();
+            AL_FORCE_INLINE void ResetClickState()
+            {
+                _last_click_target = nullptr;
+                _last_click_button = -1;
+                _last_click_pos = {-FLT_MAX, -FLT_MAX};
+                _last_click_time = std::chrono::steady_clock::time_point{};
+            }
 
             bool operator<(const Widget &other) const { return _sort_order < other._sort_order; }
             bool operator>(const Widget &other) const { return _sort_order > other._sort_order; }
@@ -154,13 +161,6 @@ namespace Ailu
         private:
             void EnsureContentScale();
             bool DispatchEvent(UIEvent& e);
-            AL_FORCE_INLINE void ResetClickState()
-            {
-                _last_click_target = nullptr;
-                _last_click_button = -1;
-                _last_click_pos = {-FLT_MAX, -FLT_MAX};
-                _last_click_time = std::chrono::steady_clock::time_point{};
-            }
         private:
             APROPERTY()
             Vector2f _size;

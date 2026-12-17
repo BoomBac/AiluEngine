@@ -229,8 +229,21 @@ Asset 创建不是 Undo 操作。Recipe 在批量创建前先完成完整 planni
 `UnRegisterAsset` 和文件删除回滚，已更新的脚本源文件会恢复原内容。跨文件提交不被声明为完全原子：回滚失败会以
 `rollback_failures` 结构化返回。
 
-`asset.write_script` 支持 `expected_hash` 防止盲覆盖，并在写入前调用 `ScriptSystem::ValidateScriptSource` 做
-compile-only 检查；写入使用临时文件 + rename，成功保存派生资产依赖后通知 `ScriptSystem::OnScriptFileChanged` 触发热重载。
+`asset.write_script` 是 destructive-write、无 Undo 的源文件更新入口。带 `expected_hash` 时强制 compile-only 检查；可同时传
+`expected_asset_guid` 防止 URI 被重建后覆盖另一资产。旧客户端不带 hash 且显式 `validate=false` 的兼容路径仍存在。
+源文件按原始 UTF-8 字节 hash（保留 CRLF/无尾换行）；准备临时文件后重查源 hash、GUID 与资产 revision，再原子替换并正常 SaveAsset 派生依赖。
+保存失败仅在磁盘仍为本次提交 hash 时恢复旧源，避免覆盖后续编辑。Windows ReplaceFileW 不提供对任意非协作 rename 的路径级 CAS，最后检查与替换间仍有窄竞态。
+成功通过原 `ScriptSystem::OnScriptFileChanged` 队列推进，不将写收据当作 runtime ready。
+
+`script.validate` / `script.status` 是 main-thread 只读 Automation 方法；前者只编译、不执行 chunk，后者区分 source/active hash、
+prototype generation、实例/adopted/observed/failed 数量和定位诊断。`pending`、`not_loaded`、`failed`、`restart_required` 均不等于 ready；
+NoLua 返回 unavailable。observed 表示 owner 调用过当前版本，任务仍应使用事件/位置/HUD checkpoint 验证效果。
+
+普通 reload 重建实例并重新注入属性。只有定义 on_reload 时，显式 self.state 的一层 string-key→bool/finite number/string 有界表可迁移，
+不接受 metatable、嵌套对象、closure、userdata 或协程；整数保持 Lua integer。schema/复杂状态不能安全迁移时要求重启。
+直接坏源保留在磁盘、旧有效 prototype 可继续使用，status 明确失败；tool 语法失败不替换旧源。
+项目模块依赖沿实际 stock Lua file searcher 的解析路径跟踪；已知模块修改保守标记消费者 restart_required，最后旧实例销毁后仅失效相关 package.loaded，
+不 reset Lua VM 或主动重建无关脚本。直接全局写可拒绝，嵌套/native 副作用不具事务保证。初始化/回调 fault 在安全点清理，可信 caller 显式停止本 task run 后修复重启。
 
 ## GameRecipe
 
@@ -463,3 +476,69 @@ a private source copy with validated Registry identity, retaining the published 
 before reversing any property or reparent operation, checking full Entity generations, parents, Prefab membership/metadata and foreign descendants. Failure
 leaves Scene content/revisions and Undo/Redo stack membership unchanged; the user can restore/remove their conflicting edits and retry. This guarded path
 uses the existing command stack and owner deletion safe point. It adds no second Undo system and does not claim universal cross-file rollback atomicity.
+
+## Game Creation client (M1)
+
+`Tools/GameCreation/` 提供外部 Python 标准库 SDK / JSON CLI。它复用 `Tools/AiluMcpServer` 的 MCP stdio 和 Editor Automation owner，
+不进入 Engine/Player、不解释服务端 DSL，也不直接改写 Scene/Asset 权威 JSON。旧 Python UI 验收 client 通过 adapter 使用同一 transport。
+
+连接显式指定项目和 runner argv，核对 session descriptor 项目、PID、pipe 和 session id；串行 request id、输入/输出预算、deadline 和异常关闭防止未知结果自动重放。
+默认只读的客户端 opt-in 与 Editor host 的可信权限是独立门禁。会话替换或断连必须新建连接并先检查实际状态。
+
+内存 `Plan` 将创建、属性和层级组合成现有 `editor.preview_transaction` / `editor.apply_transaction`，绑定 Scene GUID 和 edit revision。
+local ID 只在本次 plan 内解析；持久化身份沿现有 command 的 requested GUID。跨块提交不自动执行；Recipe 保留 64 assets / 256 entities 上限。
+缓存仅复用同会话的精确 URI/type 和按需 schema；客户端写操作后清空，外部变更后必须显式 Refresh，因为现有接口没有统一的 registry/schema revision。
+
+`editor.preview_transaction`、`editor.apply_transaction`、`game.recipe.apply` 和 `scene.save` 接受 optional `expected_scene_guid`；保存也接受
+optional `expected_scene_revision`。原调用保持兼容。主线程实际 owner 在任何写入前检查 GUID/revision，避免同 revision 切换到其他 Scene 的请求误作用。
+Recipe guard 在资产创建之前执行，并传入其实体事务；失败保留现有 rollback 详情。preview 只证明 owner 返回的检查范围，不保证所有运行时 setter 成功。
+
+静态网格的公开组件描述器暴露 `_mesh_guid` / `_material_guids`，通过精确注册类型和当前 published snapshot 加载正常 Mesh/Material；
+初次空材料绑定沿现有放置 owner 选择 embedded/checker 默认值，替换网格保留已有槽。资产加载可能同步调用发布 listeners，
+因此 SetPropertyCommand 在 owning 副本中运行 writer，随后重检原 Scene lifetime、GUID、edit/structure revision 和完整 entity/pointer 再提交。
+Undo 保留原资源 Ref，恢复受影响字段；移除组件 Undo 保留完整值，拒绝替换的 Scene/entity。schema 可发现字段不代表资源已具备视觉 readiness。
+
+事务失败 details 保留原 code/message 和恢复信息，另外返回实际 `failed_operation_index`（零起始）、`operation`、`failed_stage`，
+以及可用的 `temporary_id` / `property_path`；索引由 owner 执行/校验循环产生，不由客户端从 rollback 结果猜测。
+
+## Semantic composition conveniences
+
+Toolkit `Game.Assets()` projects stable `asset.query` URI-cursor pages and `asset.catalog_metadata` into a rebuildable JSON index. Search/type/tags/style
+and measured dimensions are external conveniences; AssetSystem remains authoritative. `Measure` explicitly prepares CPU metadata for selected meshes.
+`Scene.Layout` emits ordinary M1 transactions for on-ground/path/seeded scatter. It preserves budgets, explicit preview/apply and GUID/revision checks.
+
+`scene.raycast` is a read-only Edit-mode geometry query bound to one scene GUID/revision and one explicit static ground entity. It uses the existing
+CPU triangle trace and resolved hierarchy transforms, not an AABB-only hit or a new physics implementation. Results state triangle precision;
+unready/unsupported geometry is not a fabricated contact. Layout currently supports root entities and positive scale, transforms all eight bounds
+corners around the authored pivot, and checks spacing only against that layout's planned horizontal footprints. Complex slopes/full-scene collision
+remain outside that guarantee. Re-scatter appends by default; it does not silently replace arbitrary scene entities.
+
+`asset.import_mesh` is safe-write thin orchestration over AssetEditor.Import. It accepts bounded project-contained glTF2 sources/dependencies and an
+explicitly new destination directory, returns the actual registered outputs instead of guessing mesh names, and uses the shared glTF expansion
+preflight before decoding. Unsupported GLB/FBX/extensions are explicit. Failed imports preserve partial evidence and report incomplete restoration.
+`asset.move` is destructive and retains the existing AssetEditor.Move behavior: project/type/old URI/edit and published revision are rechecked,
+and the stable GUID is read back after moving. Failure conservatively reports state_restored=false because the existing bool owner cannot prove rollback.
+Neither wrapper writes the authoritative Catalog directly or bypasses normal persistence/permission checks.
+## Project-local Gameplay Kit
+
+`Tools/GameCreation/ailu/kit.py` is an external installer for fixed-version ordinary Lua modules. It uses `asset.create kind=script` through the authorized SDK connection; AssetSystem remains authoritative. Source bundle hashes, dependencies, license and exposed API are recorded in a derived project-local `.ailu/game-creation/gameplay-kit.json`. Existing GUID/edit revision and source hashes are rechecked before reuse. A modified/untracked source or different version conflicts; the installer does not overwrite it. Installs commit per asset, retain partial receipts and do not claim cross-file rollback. The local manifest lock coordinates this installer only, while native owners retain their existing permission and revision checks.
+
+Installed source resides in `project://Scripts/gameplay/*.lua`, with normal `.alasset` ScriptAsset documents. Root controllers can `require("gameplay.camera")` through the existing script-directory searcher. Cook currently does not infer require names: direct typed `Script("project://Scripts/gameplay/camera.alasset")` declarations or explicit profile roots must preserve actual module dependencies. A successful source install is distinct from Cook/relocated Player verification. Neither Engine nor Player depends on the toolkit/source bundle at runtime.
+
+Modules own ordinary instance-local tables; controllers own wallets, occupancy and borrowed UI/input lifetimes. Interaction candidate queries run at the explicit operation boundary. Runtime prefab creation changes the Play clone, without authoring/saving Edit assets. Loaded module changes retain the existing M2 `restart_required` contract. Sample controllers explicitly require restart for state that cannot migrate through bounded scalar `self.state`.
+
+`input:pop_context(name)` pairs with the existing `push_context`: it delegates to the InputSystem context owner, returns false for missing/inactive contexts, and does not create a second input layer. Authoritative game controllers release their pushed context on destroy and before refusing unsupported stateful reload. This is explicit caller cleanup, not a new automatic ownership guarantee for all scripts.
+
+## Declarative Widget and visual composition
+
+`Game.UI()` is an external typed AST compiler for existing Text/Image/Button/ProgressBar and Canvas/Border/HorizontalBox/VerticalBox controls.
+It discovers the native slot schema, derives stable element GUIDs from the exact asset URI and explicit node ID, validates through `ui.validate`,
+and submits normal `asset.create kind=widget`. Targeted `add_child` and `set_text` use `ui.patch` with an explicit current revision; dirty or stale
+assets conflict. Native WidgetAsset remains authoritative and editable. Node IDs are source identities, never runtime handles. Inherited theme
+styles and supported persistent font overrides do not change the global Editor theme; no runtime AST interpreter or StyleAsset is introduced.
+
+`Game.Visuals()` creates or explicitly adopts one caller-owned zero-intensity directional light. Its three finite recipes compile into existing
+Scene transactions, with a receipt bound to exact Scene GUID/revision and managed property snapshots. Manual changes conflict, repeated application
+is `no_change`, and restore covers captured fields. A created zero-intensity light remains reusable after restore. Sky/IBL, fog/AO, bloom/tone mapping,
+camera exposure and project quality remain unchanged and are explicitly diagnosed. The 2D recipe selects the existing orthographic camera and Sprite
+path; it does not alter renderer algorithms or promise immunity from arbitrary preexisting environment settings.

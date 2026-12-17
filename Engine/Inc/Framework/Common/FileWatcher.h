@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <functional>
 #include <set>
+#include <span>
 
 namespace Ailu
 {
@@ -33,6 +34,8 @@ namespace Ailu
         void Clear();
         void Snapshot();
         Vector<FileChangeEvent> PollChanges();
+        // Poll only the supplied files without disturbing other watched paths or their baselines.
+        Vector<FileChangeEvent> PollFiles(std::span<const std::filesystem::path> files);
         //接受一次由引擎自身写入磁盘产生的修改，作为新的 watcher baseline。
         void AcknowledgeWrite(const std::filesystem::path &path);
 
