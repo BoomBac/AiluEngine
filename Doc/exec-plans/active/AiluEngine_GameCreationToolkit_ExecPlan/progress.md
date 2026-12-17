@@ -2,7 +2,7 @@
 
 ## Current Milestone
 
-**M5 — Declarative Game UI & Visual Presets · PASS（本轮停在 M5）**
+**M6 — Automated Playtest & Red/Green Repair · PASS（本轮停在 M6）**
 M0 由用户明确 USER_SKIPPED；无待执行 M0 文件。M1 从现有工具/真实场景切入，不组织基准研究阶段。
 
 ## Progress
@@ -15,10 +15,10 @@ M0 由用户明确 USER_SKIPPED；无待执行 M0 文件。M1 从现有工具/�
 | M3 | PASS | semantic-run-20261216-11 + 独立实图审查；最终证据见文末 |
 | M4 | PASS | native-run05 + native-visual01 + final snapshot02 |
 | M5 | PASS | ui-run08 + presets-run03 + WidgetEditor02 + 独立实图审查；见文末 |
-| M6 | PENDING | M5 PASS 后 |
+| M6 | PASS | playtest-run-20261217-07 + 独立实图审查 + binary-snapshot-20261217-04；见文末 |
 | M7 | PENDING | M6 PASS 后 |
 
-M1、M2、M3、M4、M5 已签收。历史失败及检查点保留，当前状态以文末为准。本轮停在 M5；M6 未读取或实施。
+M1–M6 已签收。历史失败及检查点保留，当前状态以文末为准。本轮停在 M6；M7 未读取或实施。
 
 ## Decision Log
 
@@ -547,3 +547,40 @@ M4所有必要AC通过，状态PASS；本轮停止，不加载或实施M5。
 - 视觉只证明本Debug/DX12/GTX1050简单场景的基础主体可读；不保证丰富阴影、商业画风或任意场景的雾/曝光。2D使用已有默认atlas作测试图，不是新美术资源。
 - 性能机制、失败尝试和证据等级见 `Doc/performance/2026/2026-12-16-ui-visual-authoring.md`，无耗时加速倍数或网页A/B结论。
 - M5必要AC全部满足；下一步仅diff审查/本分支保存提交。本轮不读取或实施M6。
+
+## 2026-12-17 M6 final acceptance — PASS
+
+本节为 M6 最终状态。同一独立工作树 `C:/Users/liusongchen_e/.codex/worktrees/game-creation-m1/AiluEngine`，分支 `codex/game-creation-m1`（主 `.git` 实际基线提交 `389fc74acefd32cdeb1bc75d2d3e819343d83cf4`，handoff 所述 `d1bf3564` 为早期 M3 提交；OneDrive 剥离了 `.git/worktrees/AiluEngine11` 的无扩展名元数据，通过 `GIT_INDEX_FILE` + `--git-dir` 只读核对 diff，未改主工作区）。本轮停在 M6 PASS，不进入 M7。
+
+### Delivery / architecture
+
+- 版本化 JSON Playtest Spec 与 Python Runner（`Tools/GameCreation/ailu/playtest.py`、`Game.Playtest()`、`ailu playtest`、`ailu playtest-validate`、`Tools/GameCreation/playtest.md`），复用现有 `gameplay.*`、`ui.interact`、`editor.observe` 和 `render.capture_view*`，不增加模拟时钟或引擎内解释器。
+- 两个无需手工逐条 MCP 调用的真实场景：`examples/playtest/park_playtest.json`（146 步，建造/余额/游客/暂停/恢复/7 次 `ui.interact`、4 截图）与 `examples/playtest/training_playtest.json`（45 步，5 次 Harness action 注入、角色移动、代币购买与相机轨道，3 截图）。
+- 红绿修复验证：`park_green_1` PASS（`spec_hash=362c35c980f9...`）→ 注入扣费 bug（`25 → 35`）后 `park_red` 在第 4 步 `build_1` FAIL（预期余额 `75` 实际 `65`，冻结 `spec_hash` 不变，`first_failure_diagnosis_seconds=1.3349s`，含 `failure_build_1.png`）→ M2 `asset.write_script` 修复后 `park_green_2` 同 `spec_hash` PASS → 新 Editor 进程重开 `park_reopen` 同指标与事件序列 PASS。
+- 生产侧边界与生命周期修复：
+  - `Engine/Inc/UI/GameUI.h` / `Engine/Src/UI/GameUI.cpp`：`GameUIService::UpdateSceneOwnership` 增加 `_is_updating_scene_ownership` 防重入守卫并延后 `_auto_scene` 赋值至 `LoadSnapshot` 返回后，消除逐出后重新同步加载 HUD 触发 `OnAssetReloaded` 重入生成双份 HUD 问题（该问题曾在 `playtest-run-20261217-05` 复现）。
+  - `Engine/Inc/UI/Widget.h` / `Engine/Src/UI/GameUI.cpp`：`GameUIService::Interact` 在合成 `pointer_click` 前调用 `Widget::ResetClickState()`，避免定步高频点击误触发 `kMouseDoubleClick`。
+  - `Editor/Src/Automation/AutomationGameplayService.cpp`：`HandleStart` 与 `HandleStop` 失败路径确保调用 `RemoveHarnessInput()` 清理 `"GameplayHarness"` 输入上下文。
+  - `Test/GameUIObservationSmoke.cpp`、`Test/CMakeLists.txt`：补全直接 `#include "Render/Features/RenderFeature.h"` 及缺失测试链接源使完整 Smoke 目标在 `build-debug` 编译通过。
+
+### Validation layers / evidence
+
+以下路径除标注外均相对 `F:/AiluEngine/TestArtifacts/game-creation-toolkit/m6/`：
+
+| 层级 | 最终证据与结果 |
+| --- | --- |
+| Python 单元/CLI 合同 | `python-unit-tests-02.log`，95/95 PASS（4.287s）；覆盖 spec 校验、步进语义、`run_instance` 防劫持、截断拒绝、busy/non-edit 拒绝、超时取消清理与 `playtest-validate` |
+| Debug 构建 | `build-20261217-06/result.json` PASS（117.60s）；命令仅 `cmake --build --preset build-debug`；原 `CMakePresets.json` 已恢复、无临时 `CMakeUserPresets.json` 残留 |
+| 原生 CPU 回归 | `native-regressions-20261217-04/result.json` PASS：`Test --automation-security-tests`、`ScriptRegression`、`Physics3DGameplaySmoke`、`PhysicsObservationAutomationSmoke`（379 checks）全 exit 0；`GameUIObservationSmoke` 与 `GameplayPhysicsObservationSmoke` 仅验证编译链接（有硬编码输出前缀守卫） |
+| 原生 GPU 回归 | `gpu-regressions-20261217-04/result.json` PASS：`GameUIRuntimeSmoke` exit 0（隐藏窗口 + Desktop 锁） |
+| 完整 Playtest 验收 | `playtest-run-20261217-07/report.json`（`AUTOMATED_PASS_VISUAL_REVIEW_REQUIRED`）：`park_green_1` PASS（146 步/4.46s/32.74 sps/102 RPC）、`park_red` 预期 FAIL（第 4 步/1.80s/39 RPC/1.33s 首错定位）、`park_green_2` PASS（146 步/3.94s/37.04 sps/102 RPC）、`fail_cleanup` & `post_fail_verify` 零残留且 `scene_revision` 9→9、`park_reopen` PASS（146 步/4.37s/33.42 sps/102 RPC）、`training_green` PASS（45 步/2.74s/16.40 sps/59 RPC）；`FileAppender_log.txt` 重复 HUD 警告为 0；7/7 隐藏窗口桌面审计全 `visible=false` |
+| 实际 PNG 视觉审查 | `visual-review-01.json` PASS：直接读取并核对 7 张关键 PNG（`park_green_1` built/paused、`park_red/failure_build_1`、`park_green_2/built`、`park_reopen/built`、`training_green` moved/camera_orbited），HUD 数字/状态/布局、红灯 `Balance: 65` 与相机旋转均与断言一致 |
+| 汇总报告 | `acceptance-summary-final.json` |
+
+最终不可变二进制快照 `binary-snapshot-20261217-04`：`Editor.exe` SHA256 `9B730B4FBBF481C42D8C37415D90B88523114E14E27A3C98A22DAA3CD5ADAE01`；`Engine_d.dll` SHA256 `5666A589F958DB0589E896A777B166381DDEFD89560B76179D2BE76164B8D80D`；`AiluMcpServer.dll` SHA256 `3125DDD2DEE1E1873963705DBEB327295A5ECD5AD5C7EC8A2B24D278714F7E9C`。
+
+### Limits / retained failures / next step
+
+- 历史失败均按原样保留，未改写或追记 PASS：`build-20261217-01..03`（测试编译缺口）、`playtest-run-20261217-01..03`（`ResetClickState` 与 spec 诊断迭代）、`playtest-run-20261217-05`（暴露出 `GameUIService::UpdateSceneOwnership` 同步重载重入双 HUD 缺陷）、`gpu-regressions-20261217-03`（误传 `run.txt` 文件路径给 `GameUIRuntimeSmoke.exe`）、`playtest-run-20261217-06`（误传 `AiluMcpServer.exe` 给 `dotnet`）。
+- 测量采自 Debug/DX12 隐藏窗口运行，未测 Release 吞吐或逐帧无批处理 A/B 基准；`GameUIObservationSmoke` 与 `GameplayPhysicsObservationSmoke` 仅验证编译链接。
+- 性能工程笔记见 `Doc/performance/2026/2026-12-17-playtest.md`。M6 所有必要 AC 已满足；下一步由用户决定是否继续进入 M7，本轮停止。

@@ -28,7 +28,8 @@ explicit and preserves its GUID; it does not copy a GUID to a different asset pa
 - A scene declares its HUD through `SceneAssetDocument._game_ui_asset_guid`; entering play mode instantiates the
   referenced `WidgetAsset` and exposes it as the scene HUD handle (`GetSceneHudHandle`). The non-const accessor synchronizes scene ownership
   on the calling main thread, so Lua `ui.get_scene_hud()` works inside the first `on_create` before UI Tick. The const accessor observes the last
-  synchronized handle. Repeated lookup does not create another instance. Widget instantiation uses
+  synchronized handle. Repeated lookup does not create another instance. `UpdateSceneOwnership` guards against synchronous re-entrancy and keeps
+  `_auto_scene` null until `LoadSnapshot` finishes so an initial publication reload notification cannot instantiate a duplicate HUD. Widget instantiation uses
   `WidgetAsset::CreateInstance`, which clones the element tree and keeps the authored element GUIDs stable per
   instance; instances never share element objects or the source asset.
 - `GameUIService` installs `UITheme::DefaultDark` only when no other theme is set. Packaged games therefore get
@@ -228,6 +229,8 @@ Native Player Tab/Enter events then use the ordinary GameUI navigation/Submit pa
 Native mouse button UI events currently resolve the accurate platform cursor position, while MouseMoved carries message coordinates.
 Posting background button messages alone therefore does not prove a pointer hit at their lParam coordinates. A keyboard acceptance run
 must report keyboard Submit, not a strict pointer receipt; foreground physical-pointer behavior and semantic `ui.interact` are separate evidence.
+For synthetic `pointer_click` actions, `GameUIService::Interact` calls `Widget::ResetClickState()` before dispatching `kMouseDown` so rapid fixed-step
+automation clicks do not accumulate a wall-clock double-click streak and emit `kMouseClick` deterministically.
 
 ## Gameplay capture with live UI evidence
 

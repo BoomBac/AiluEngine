@@ -2070,7 +2070,8 @@ add_custom_command(TARGET NativeUIAuthoringSmoke POST_BUILD
 # S3 M2 uses the same production Automation support, without the M1 fixture main or an implicit test invocation.
 get_target_property(game_ui_observation_editor_sources NativeUIAuthoringSmoke SOURCES)
 list(FILTER game_ui_observation_editor_sources EXCLUDE REGEX "(^|/)NativeUIAuthoringSmoke[.]cpp$")
-add_executable(GameUIObservationSmoke EXCLUDE_FROM_ALL GameUIObservationSmoke.cpp ${game_ui_observation_editor_sources})
+add_executable(GameUIObservationSmoke EXCLUDE_FROM_ALL GameUIObservationSmoke.cpp ${game_ui_observation_editor_sources}
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditorHelpers.cpp")
 ailu_configure_test_target(GameUIObservationSmoke)
 add_custom_command(TARGET GameUIObservationSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:GameUIObservationSmoke>"
@@ -2265,7 +2266,9 @@ add_dependencies(ailu_test_targets Physics3DAuthoringAutomationSmoke)
 # AI Native Physics M2 observation; reuse the exact existing Physics authoring support sources.
 get_target_property(physics_observation_sources Physics3DAuthoringAutomationSmoke SOURCES)
 list(FILTER physics_observation_sources EXCLUDE REGEX "(^|/)Physics3DAuthoringAutomationSmoke[.]cpp$")
-add_executable(PhysicsObservationAutomationSmoke EXCLUDE_FROM_ALL PhysicsObservationAutomationSmoke.cpp ${physics_observation_sources})
+add_executable(PhysicsObservationAutomationSmoke EXCLUDE_FROM_ALL PhysicsObservationAutomationSmoke.cpp ${physics_observation_sources}
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Terrain/TerrainEditSession.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditorHelpers.cpp")
 ailu_configure_test_target(PhysicsObservationAutomationSmoke)
 add_custom_command(TARGET PhysicsObservationAutomationSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:PhysicsObservationAutomationSmoke>"

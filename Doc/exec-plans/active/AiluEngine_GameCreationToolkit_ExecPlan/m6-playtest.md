@@ -1,6 +1,6 @@
 # M6 — Automated Playtest & Red/Green Repair
 
-> 前置 M5 PASS。目标：降低 Agent 用现有 Gameplay Harness 做真实玩法验证的调用和观察成本，不是重新实现模拟系统。
+> M6 PASS · 2026-12-17。本轮停在 M6。前置 M5 PASS。目标：降低 Agent 用现有 Gameplay Harness 做真实玩法验证的调用和观察成本，不是重新实现模拟系统。
 
 ## Purpose / Scope / Non-goals
 
@@ -49,12 +49,17 @@ M4/5 park：按顺序建造设施、余额扣除、重复/无效放置失败、�
 
 ## Validation / Acceptance Criteria
 
-- [ ] 两个原生 scenario 可从 SDK/CLI 无手工逐条 MCP 调用运行；step 语义、输入、owner、timeout、cancel、错误和有界输出测试通过。
-- [ ] red-green 故障实测：原 fixture PASS、故障真实 FAIL、修复后相同 oracle/hash PASS；保存重开复测，无伪造事件或降低标准。
-- [ ] 报告记录期望/实际、指标与 first failure、真实截图及 step/revision、日志/错误状态；自动解析的断言与视觉检查结论分开。
-- [ ] 执行失败后无残留 active run、输入 override/自动 update flags/订阅/资源占用；源 Edit revision 不因 runtime 操作改变（除明确修复）。
-- [ ] 相关原 M6 GameplayHarness/E2E smoke、UI/Physics 对应受影响回归通过。记录测量与局限；更新 progress PASS。
+- [x] 两个原生 scenario 可从 SDK/CLI 无手工逐条 MCP 调用运行；step 语义、输入、owner、timeout、cancel、错误和有界输出测试通过。
+- [x] red-green 故障实测：原 fixture PASS、故障真实 FAIL、修复后相同 oracle/hash PASS；保存重开复测，无伪造事件或降低标准。
+- [x] 报告记录期望/实际、指标与 first failure、真实截图及 step/revision、日志/错误状态；自动解析的断言与视觉检查结论分开。
+- [x] 执行失败后无残留 active run、输入 override/自动 update flags/订阅/资源占用；源 Edit revision 不因 runtime 操作改变（除明确修复）。
+- [x] 相关原 M6 GameplayHarness/E2E smoke、UI/Physics 对应受影响回归通过。记录测量与局限；更新 progress PASS。
 
 ## Known Follow-ups / Outcomes / Resume Protocol
 
-不把本次场景固定策略推广为通用自动玩家；更多测试可由未来 Agent 生成并独立审核。M7 用此 runner 做完整游戏的 workload/回归。初始 NOT_RUN。
+不把本次场景固定策略推广为通用自动玩家；更多测试可由未来 Agent 生成并独立审核。M7 用此 runner 做完整游戏的 workload/回归。初始 NOT_RUN；最终验收 PASS，证据与历史失败见 progress.md 的 M6 final acceptance。
+
+## Outcomes — 2026-12-17
+
+已交付版本化 playtest spec (`Tools/GameCreation/ailu/playtest.py`、`Tools/GameCreation/playtest.md`、`examples/playtest/{park_playtest,training_playtest}.json`) 与 `Game.Playtest()` / `ailu playtest` / `ailu playtest-validate` 入口。
+最终 `playtest-run-20261217-07`、Debug 构建 (`build-20261217-06`)、95 个 Python 单测、相关原生 CPU/GPU 回归及 7 张关键 PNG 独立实审全部 PASS；保留先前失败记录与边界说明于 `progress.md`，不继续进入 M7。

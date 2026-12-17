@@ -1,0 +1,331 @@
+{
+  "version": 1,
+  "id": "m6_park_playtest",
+  "name": "M5 Park dashboard build, visitors, insufficient funds, pause and resume",
+  "scene": "project://Scenes/Main.almap",
+  "seed": 1,
+  "fixed_delta": 0.016666666666666666,
+  "max_steps": 300,
+  "wall_timeout": 90.0,
+  "observe_domains": ["ui"],
+  "activate_game_view": true,
+  "capture_on_failure": true,
+  "actions": [],
+  "inputs": [],
+  "checkpoints": [
+    {
+      "id": "initial",
+      "step": 2,
+      "ui_interactions": [
+        {
+          "widget_asset": "project://UI/ParkDashboard.alasset",
+          "element_name": "BuildButton",
+          "action": "pointer_click"
+        }
+      ],
+      "assert": [
+        {
+          "kind": "event_payload",
+          "event": "M5Kit",
+          "where": {"phase": "ready"},
+          "fields": {"ok": true, "balance": 100, "count": 0, "capacity": 0, "paused": false}
+        },
+        {
+          "kind": "ui_visible",
+          "widget_asset": "project://UI/ParkDashboard.alasset",
+          "expected": true
+        },
+        {
+          "kind": "ui_visible",
+          "widget_asset": "project://UI/ParkPause.alasset",
+          "expected": false
+        },
+        {
+          "kind": "ui_text",
+          "widget_asset": "project://UI/ParkDashboard.alasset",
+          "element_name": "BalanceText",
+          "equals": "Balance: 100"
+        },
+        {
+          "kind": "scene_error_count",
+          "max": 0
+        }
+      ],
+      "capture": {"label": "initial", "view": "game", "include_ui": true}
+    },
+    {
+      "id": "build_1",
+      "step": 4,
+      "ui_interactions": [
+        {
+          "widget_asset": "project://UI/ParkDashboard.alasset",
+          "element_name": "BuildButton",
+          "action": "pointer_click"
+        }
+      ],
+      "assert": [
+        {
+          "kind": "event_payload",
+          "event": "M5Kit",
+          "where": {"phase": "build"},
+          "occurrence": "last",
+          "fields": {"ok": true, "balance": 75, "count": 1, "capacity": 8}
+        },
+        {
+          "kind": "ui_text",
+          "widget_asset": "project://UI/ParkDashboard.alasset",
+          "element_name": "BalanceText",
+          "equals": "Balance: 75"
+        },
+        {
+          "kind": "ui_text",
+          "widget_asset": "project://UI/ParkDashboard.alasset",
+          "element_name": "VisitorsText",
+          "equals": "Visitors: 0 / 8"
+        },
+        {
+          "kind": "scene_error_count",
+          "max": 0
+        }
+      ]
+    },
+    {
+      "id": "build_2",
+      "step": 6,
+      "ui_interactions": [
+        {
+          "widget_asset": "project://UI/ParkDashboard.alasset",
+          "element_name": "BuildButton",
+          "action": "pointer_click"
+        }
+      ],
+      "assert": [
+        {
+          "kind": "event_payload",
+          "event": "M5Kit",
+          "where": {"phase": "build"},
+          "occurrence": "last",
+          "fields": {"ok": true, "balance": 50, "count": 2, "capacity": 16}
+        },
+        {
+          "kind": "scene_error_count",
+          "max": 0
+        }
+      ]
+    },
+    {
+      "id": "build_3",
+      "step": 8,
+      "ui_interactions": [
+        {
+          "widget_asset": "project://UI/ParkDashboard.alasset",
+          "element_name": "BuildButton",
+          "action": "pointer_click"
+        }
+      ],
+      "assert": [
+        {
+          "kind": "event_payload",
+          "event": "M5Kit",
+          "where": {"phase": "build"},
+          "occurrence": "last",
+          "fields": {"ok": true, "balance": 25, "count": 3, "capacity": 24}
+        },
+        {
+          "kind": "scene_error_count",
+          "max": 0
+        }
+      ]
+    },
+    {
+      "id": "built_and_visitors",
+      "step": 42,
+      "ui_interactions": [
+        {
+          "widget_asset": "project://UI/ParkDashboard.alasset",
+          "element_name": "BuildButton",
+          "action": "pointer_click"
+        }
+      ],
+      "assert": [
+        {
+          "kind": "event_count",
+          "event": "M5Kit",
+          "where": {"phase": "build"},
+          "equals": 4
+        },
+        {
+          "kind": "event_payload",
+          "event": "M5Kit",
+          "where": {"phase": "visitors"},
+          "occurrence": "last",
+          "fields": {"ok": true, "balance": 0, "count": 4, "capacity": 32, "visitors": {"min": 1}, "progress": {"min": 0.01}}
+        },
+        {
+          "kind": "ui_text",
+          "widget_asset": "project://UI/ParkDashboard.alasset",
+          "element_name": "BalanceText",
+          "equals": "Balance: 0"
+        },
+        {
+          "kind": "ui_value",
+          "widget_asset": "project://UI/ParkDashboard.alasset",
+          "element_name": "CapacityBar",
+          "min": 0.01
+        },
+        {
+          "kind": "scene_error_count",
+          "max": 0
+        }
+      ],
+      "capture": {"label": "built", "view": "game", "include_ui": true}
+    },
+    {
+      "id": "build_insufficient",
+      "step": 44,
+      "assert": [
+        {
+          "kind": "event_payload",
+          "event": "M5Kit",
+          "where": {"phase": "build"},
+          "occurrence": "last",
+          "fields": {"ok": false, "reason": "insufficient_funds", "balance": 0, "count": 4, "capacity": 32}
+        },
+        {
+          "kind": "ui_text",
+          "widget_asset": "project://UI/ParkDashboard.alasset",
+          "element_name": "BalanceText",
+          "equals": "Balance: 0"
+        },
+        {
+          "kind": "ui_text",
+          "widget_asset": "project://UI/ParkDashboard.alasset",
+          "element_name": "ResultText",
+          "equals": "insufficient_funds"
+        },
+        {
+          "kind": "scene_error_count",
+          "max": 0
+        }
+      ]
+    },
+    {
+      "id": "paused",
+      "step": 45,
+      "ui_interactions": [
+        {
+          "widget_asset": "project://UI/ParkDashboard.alasset",
+          "element_name": "PauseButton",
+          "action": "pointer_click"
+        }
+      ],
+      "assert": [
+        {
+          "kind": "event_payload",
+          "event": "M5Kit",
+          "where": {"phase": "pause"},
+          "occurrence": "last",
+          "fields": {"ok": true, "paused": true, "balance": 0, "count": 4}
+        },
+        {
+          "kind": "ui_visible",
+          "widget_asset": "project://UI/ParkPause.alasset",
+          "expected": true
+        },
+        {
+          "kind": "ui_element_reachable",
+          "widget_asset": "project://UI/ParkPause.alasset",
+          "element_name": "ResumeButton",
+          "expected": true
+        },
+        {
+          "kind": "scene_error_count",
+          "max": 0
+        }
+      ],
+      "capture": {"label": "paused", "view": "game", "include_ui": true}
+    },
+    {
+      "id": "pause_frozen",
+      "step": 105,
+      "assert": [
+        {
+          "kind": "telemetry_unchanged_since",
+          "checkpoint": "paused"
+        },
+        {
+          "kind": "ui_visible",
+          "widget_asset": "project://UI/ParkPause.alasset",
+          "expected": true
+        },
+        {
+          "kind": "scene_error_count",
+          "max": 0
+        }
+      ]
+    },
+    {
+      "id": "resume_trigger",
+      "step": 106,
+      "ui_interactions": [
+        {
+          "widget_asset": "project://UI/ParkPause.alasset",
+          "element_name": "ResumeButton",
+          "action": "pointer_click"
+        }
+      ],
+      "assert": [
+        {
+          "kind": "event_count",
+          "event": "M5Kit",
+          "where": {"phase": "resume"},
+          "equals": 1
+        },
+        {
+          "kind": "ui_visible",
+          "widget_asset": "project://UI/ParkPause.alasset",
+          "expected": false
+        },
+        {
+          "kind": "scene_error_count",
+          "max": 0
+        }
+      ]
+    },
+    {
+      "id": "resumed",
+      "step": 146,
+      "assert": [
+        {
+          "kind": "event_payload",
+          "event": "M5Kit",
+          "where": {"phase": "visitors"},
+          "occurrence": "last",
+          "fields": {"ok": true, "paused": false, "balance": 0, "count": 4, "visitors": {"min": 2}}
+        },
+        {
+          "kind": "ui_visible",
+          "widget_asset": "project://UI/ParkPause.alasset",
+          "expected": false
+        },
+        {
+          "kind": "ui_text",
+          "widget_asset": "project://UI/ParkDashboard.alasset",
+          "element_name": "BalanceText",
+          "equals": "Balance: 0"
+        },
+        {
+          "kind": "ui_value",
+          "widget_asset": "project://UI/ParkDashboard.alasset",
+          "element_name": "CapacityBar",
+          "min": 0.05
+        },
+        {
+          "kind": "scene_error_count",
+          "max": 0
+        }
+      ],
+      "capture": {"label": "resumed", "view": "game", "include_ui": true}
+    }
+  ]
+}

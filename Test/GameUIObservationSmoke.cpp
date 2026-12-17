@@ -24,6 +24,7 @@
 #include "Input/Devices/GamepadDevice.h"
 #include "Render/RenderPipeline.h"
 #include "Render/Renderer.h"
+#include "Render/Features/RenderFeature.h"
 #include "Scene/Scene.h"
 #include "Scene/EntitySerializer.h"
 #include "Scene/Components/ScriptComponents.h"

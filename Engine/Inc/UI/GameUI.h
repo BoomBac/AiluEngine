@@ -426,6 +426,7 @@ namespace Ailu
             u64 _next_list_generation = 1u;
             u64 _asset_reload_listener_id = 0u;
             bool _was_playing = false;
+            bool _is_updating_scene_ownership = false;
             bool _is_shutting_down = false;
         };
     }// namespace UI

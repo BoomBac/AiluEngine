@@ -846,6 +846,7 @@ namespace Ailu
             String error;
             if (!ParseHarnessActions(arguments, error))
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument, std::move(error));
+            RemoveHarnessInput();
             if (!InstallHarnessInput(error))
                 return AutomationResult::Fail(AutomationErrors::kEditorNotReady, std::move(error));
             if (!_session.Start(config, error))
@@ -1896,7 +1897,10 @@ namespace Ailu
             _last_gameplay_capture_id = 0u;
             String error;
             if (!_session.Stop(cancel, error))
+            {
+                RemoveHarnessInput();
                 return AutomationResult::Fail(AutomationErrors::kGameplayNotRunning, std::move(error));
+            }
             RemoveHarnessInput();
             return AutomationResult::Ok(BuildStatus());
         }

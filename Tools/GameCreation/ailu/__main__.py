@@ -4,14 +4,15 @@ import json
 from pathlib import Path
 import sys
 
+from .playtest import LoadPlaytestSpec, PlaytestValidationError, SpecHash
 from .sdk import connect
 from .transport import McpError
 
 
 def Main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--project", required=True)
-    parser.add_argument("--runner", required=True, help='JSON argv, e.g. ["dotnet", "F:/tools/AiluMcpServer.dll"]')
+    parser.add_argument("--project")
+    parser.add_argument("--runner", help='JSON argv, e.g. ["dotnet", "F:/tools/AiluMcpServer.dll"]')
     parser.add_argument("--allow-write", action="store_true", help="Local opt-in; Editor host must separately grant permission")
     parser.add_argument("--timeout", type=float, default=60)
     parser.add_argument("--trace", type=Path, help="JSONL request/response evidence path")
@@ -52,8 +53,20 @@ def Main(argv=None):
     asset_previews.add_argument("--project-guid", required=True)
     asset_previews.add_argument("--output", type=Path, required=True, help="New project/.ailu/game-creation/previews/<run> directory")
     asset_previews.add_argument("--resolution", type=int, default=256, choices=(128, 256))
+    pt_validate = commands.add_parser("playtest-validate")
+    pt_validate.add_argument("spec", type=Path, help="Playtest JSON spec file")
+    pt_run = commands.add_parser("playtest")
+    pt_run.add_argument("spec", type=Path, help="Playtest JSON spec file")
+    pt_run.add_argument("--output", type=Path, required=True, help="Fresh playtest artifacts directory")
     args = parser.parse_args(argv)
     try:
+        if args.command == "playtest-validate":
+            spec = LoadPlaytestSpec(args.spec)
+            print(json.dumps({"ok": True, "result": {"valid": True, "spec_hash": SpecHash(spec), "spec": spec}},
+                             ensure_ascii=False, allow_nan=False))
+            return 0
+        if not args.project or not args.runner:
+            raise ValueError("--project and --runner are required")
         runner = json.loads(args.runner)
         if not isinstance(runner, list) or not runner or not all(isinstance(item, str) and item for item in runner):
             raise ValueError("--runner must be a nonempty JSON argv array")
@@ -99,9 +112,13 @@ def Main(argv=None):
                     result = game.ScriptValidate(args.uri, source)
                 else:
                     result = game.ScriptUpdate(args.uri, source, args.expected_hash, expected_asset_guid=args.expected_guid)
+            elif args.command == "playtest":
+                result = game.Playtest().Run(args.spec, args.output)
             else:
                 result = game.Capture(view=args.view, output=args.output)
         ok = not (args.command == "script-validate" and isinstance(result, dict) and result.get("valid") is False)
+        if args.command == "playtest" and isinstance(result, dict) and result.get("passed") is False:
+            ok = False
         print(json.dumps({"ok": ok, "result": result}, ensure_ascii=False, allow_nan=False))
         return 0 if ok else 1
     except McpError as error:
@@ -111,7 +128,7 @@ def Main(argv=None):
     except PermissionError as error:
         print(json.dumps({"ok": False, "error": {"code": "permission_denied", "message": str(error)}}, ensure_ascii=False))
         return 1
-    except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, PlaytestValidationError) as error:
         print(json.dumps({"ok": False, "error": {"code": "invalid_input", "message": str(error)}}, ensure_ascii=False))
         return 2
 

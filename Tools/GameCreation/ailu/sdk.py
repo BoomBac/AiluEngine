@@ -62,6 +62,7 @@ class Game:
         self._assets = {}
         self._schemas = {}
         self._entered = False
+        self._rpc_count = 0
 
     def __enter__(self):
         self._transport.__enter__()
@@ -93,6 +94,7 @@ class Game:
         if is_write and self._write_blocked:
             raise PermissionError("A previous write may be incomplete; inspect and recover the Editor state before reconnecting")
         arguments = _JsonValue(arguments or {})
+        self._rpc_count += 1
         try:
             return self._transport.Call(method, arguments)
         except McpError as error:
@@ -170,6 +172,11 @@ class Game:
         from .visuals import Visuals
         return Visuals(self)
 
+    def Playtest(self):
+        """Run deterministic fixed-step playtest specifications over Editor Automation."""
+        from .playtest import PlaytestRunner
+        return PlaytestRunner(self)
+
     def ImportMesh(self, source_uri, destination_uri):
         """Import project-local glTF through AssetEditor into an explicitly new directory."""
         return self.Call("asset.import_mesh", {"source_path": _Uri(source_uri, writable=True),
@@ -245,6 +252,7 @@ class Game:
                 pass
             raise
         # MCP moves image_base64 into an image content block.
+        self._rpc_count += 1
         result = self._transport.CallRaw("render.capture_view_read", {"capture_id": capture_id, "max_bytes": 8388608})
         if result.get("isError"):
             structured = result.get("structuredContent") or {}
@@ -267,6 +275,7 @@ class Game:
     assets = Assets
     ui = UI
     visuals = Visuals
+    playtest = Playtest
     asset_previews = AssetPreviews
     import_mesh = ImportMesh
     capabilities = Capabilities
