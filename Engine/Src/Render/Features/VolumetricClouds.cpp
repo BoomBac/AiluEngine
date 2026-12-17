@@ -265,9 +265,13 @@ namespace Ailu::Render
             cloud_gen_snapshot->SetTexture(_cloud_main_kernel, "_CloudTex", cur_rt);
             {
                 const auto cloud_gen_snapshot = _cloud_gen.Get();
+                // Ceil the 4x4 tile grid before the kernel's thread-group ceil division.
+                // A floor shift drops the final tile for dimensions 32n+1..3.
+                const bool use_tiles = tile_render && can_reproject;
+                const u32 dispatch_width = use_tiles ? (rt_desc._width + 3u) / 4u : rt_desc._width;
+                const u32 dispatch_height = use_tiles ? (rt_desc._height + 3u) / 4u : rt_desc._height;
                 auto [x, y, z] = cloud_gen_snapshot->CalculateDispatchNum(
-                    _cloud_main_kernel, rt_desc._width >> (tile_render && can_reproject ? 2 : 0),
-                    rt_desc._height >> (tile_render && can_reproject ? 2 : 0), 1);
+                    _cloud_main_kernel, dispatch_width, dispatch_height, 1);
                 cmd->Dispatch(cloud_gen_snapshot.get(), _cloud_main_kernel, x, y, 1);
             }
             _history_write_executed = true;

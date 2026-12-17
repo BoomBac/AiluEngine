@@ -57,8 +57,12 @@ RWTEXTURE2D(_CloudTex,float4)
 #define SUN_LIGHT_POWER 300
 #define MAX_CLOUD_DIST 20000
 
-#define MAIN_RAY_THINKNESS 0.07
-#define LIGHT_RAY_THINKNESS 0.07
+// UI coefficients remain unchanged. Convert the old optical length (0.07 per step)
+// at the default 6000 m / 128-step reference to inverse metres. Both scattering
+// and extinction use this scale so albedo is preserved; quality only changes sampling.
+static const float kCloudCoefficientToPerMeter = 0.07 / (6000.0 / 128.0);
+static const float kCloudMinTransmittance = 1.0e-3;
+static const float3 kCloudLuminanceWeights = float3(0.2126, 0.7152, 0.0722);
 
 /* Ref
 https://www.shadertoy.com/view/ttcSD8
@@ -96,16 +100,99 @@ float GetDensityHeightGradientForPoint(float height_frac,float3 weather)
     return final_density;
 }
 
-float GetHeightFrac(float3 p,float2 cloud_zone)
+// Cloud geometry uses world metres with the planet centre at (0, -R, 0).
+// Expand |p - centre|^2 - (R + altitude)^2 without subtracting two ~R^2 values.
+// In particular, a centimetre-scale camera height is not rounded away by p.y += R.
+float CloudSphereDistanceSquared(float3 p, float altitude)
 {
-    return (p.y - EARTH_RADIUS - cloud_zone.x) / (cloud_zone.y - cloud_zone.x);
+    return dot(p.xz, p.xz) + (p.y - altitude) * (p.y + altitude + 2.0 * EARTH_RADIUS);
 }
 
-float EvalDensity(float3 pos,float mip_map,bool is_detail)
+bool CloudSphereInterval(float3 origin, float3 direction, float altitude, out float2 interval)
+{
+    interval = 0.0.xx;
+    float a = dot(direction, direction);
+    float b = dot(origin, direction) + EARTH_RADIUS * direction.y;
+    float c = CloudSphereDistanceSquared(origin, altitude);
+    float discriminant = b * b - a * c;
+    if (a <= 0.0 || discriminant < 0.0)
+        return false;
+
+    // Stable quadratic roots: c/q avoids cancellation for the nearby intersection.
+    float root = sqrt(discriminant);
+    float q = -b - (b >= 0.0 ? root : -root);
+    if (q == 0.0)
+        interval = (-b / a).xx;
+    else
+    {
+        float t0 = q / a;
+        float t1 = c / q;
+        interval = float2(min(t0, t1), max(t0, t1));
+    }
+    return true;
+}
+
+bool CloudPlanetHit(float3 origin, float3 direction, out float distance_to_planet)
+{
+    distance_to_planet = 0.0;
+    if (CloudSphereDistanceSquared(origin, 0.0) < 0.0)
+        return true;
+    float2 interval;
+    if (CloudSphereInterval(origin, direction, 0.0, interval) && interval.y > max(interval.x, 0.0))
+    {
+        distance_to_planet = max(interval.x, 0.0);
+        return true;
+    }
+    return false;
+}
+
+bool CloudShellInterval(float3 origin, float3 direction, out float2 interval)
+{
+    interval = 0.0.xx;
+    if (_height < 0.0 || _thickness <= 0.0)
+        return false;
+    float2 outer;
+    // The outer altitude is height + thickness, not 2 * height + thickness.
+    if (!CloudSphereInterval(origin, direction, _height + _thickness, outer))
+        return false;
+    float first = max(outer.x, 0.0);
+    float last = outer.y;
+    float planet_distance;
+    if (CloudPlanetHit(origin, direction, planet_distance))
+        last = min(last, planet_distance);
+    if (last <= first)
+        return false;
+
+    float2 inner;
+    if (CloudSphereInterval(origin, direction, _height, inner) && inner.y > first && inner.x < last)
+    {
+        // Subtract the inner sphere and keep only the nearest forward shell segment.
+        // This handles below/inside/above views, including exact shell boundaries.
+        if (inner.x > first)
+            last = min(last, inner.x);
+        else
+            first = max(first, inner.y);
+    }
+    interval = float2(first, last);
+    return last > first;
+}
+
+float GetHeightFrac(float3 p, float2 cloud_zone)
+{
+    float radius = length(p + float3(0.0, EARTH_RADIUS, 0.0));
+    // Rationalized radial height uses the same spheres as CloudShellInterval.
+    float height_above_base = CloudSphereDistanceSquared(p, cloud_zone.x) / (radius + EARTH_RADIUS + cloud_zone.x);
+    return height_above_base / max(cloud_zone.y - cloud_zone.x, 1.0e-6);
+}
+
+float EvalDensity(float3 pos, float height_frac, float mip_map, bool is_detail)
 {
     float3 wind_dir = float3(1.0,0.0,0.0);
     float cloud_top_offset = 1300.0;
-    float height_frac = GetHeightFrac(pos,_CloudZone);
+    if (height_frac <= 0.0 || height_frac >= 1.0 || _thickness <= 0.0 || _Threshold >= 1.0)
+        return 0.0;
+    // Preserve the existing noise phase; only intersection/height math is surface-relative.
+    pos.y += EARTH_RADIUS;
     float3 weather_data = SAMPLE_TEXTURE2D_LOD(_WeatherMap,g_LinearWrapSampler,pos.xz* CLOUD_BASE_FREQ,mip_map).rgb;
     float density_height_gradient = GetDensityHeightGradientForPoint(height_frac,weather_data);
     pos += height_frac * wind_dir * cloud_top_offset;
@@ -130,9 +217,9 @@ float EvalDensity(float3 pos,float mip_map,bool is_detail)
         float high_freq_noise_modifier = lerp(high_freq_fbm,1.0 - high_freq_fbm,saturate(height_frac * 10.0));
         final_cloud = Remap(base_cloud_coverage,high_freq_noise_modifier*0.2,1.0,0.0,1.0);
     }
-    return Remap(final_cloud,_Threshold,1,0,_DensityMultply);
+    return max(0.0, Remap(final_cloud,_Threshold,1,0,max(_DensityMultply, 0.0)));
 }
-float BeerLambert(float3 sigma_a,float d)
+float3 BeerLambert(float3 sigma_a,float d)
 {
     return exp(-sigma_a * d);
 }
@@ -146,7 +233,7 @@ float Phase(float g,float vl)
 }
 
 // https://twitter.com/FewesW/status/1364629939568451587/photo/1
-float3 MultipleOctaves(float extinction, float mu, float stepL,float3 sigma_t)
+float3 MultipleOctaves(float density_integral, float mu, float3 sigma_t)
 {
     float3 luminance = float3(0,0,0);
     const float octaves = 4.0;
@@ -163,7 +250,7 @@ float3 MultipleOctaves(float extinction, float mu, float stepL,float3 sigma_t)
     {
         // Two-lobed HG
         phase = lerp(Phase(-0.1 * c, mu), Phase(0.3 * c, mu), 0.7);
-        luminance += b * phase * BeerLambert(extinction * sigma_t * a,stepL);// exp(-stepL * extinction * sigma_t * a);
+        luminance += b * phase * BeerLambert(sigma_t * a, density_integral);
         // Lower is brighter
         a *= 0.2;
         // Higher is brighter
@@ -179,27 +266,42 @@ float3 AdjustSaturation(float3 color, float saturation)
     return lerp(float3(gray, gray, gray), color, saturation);
 }
 
-float3 LightMarch(float3 p,float cos_theta,float3 light_dir,float dist,float3 sigma_t)
+float3 LightMarch(float3 p, float mu, float3 toward_sun, float3 sigma_t)
 {
-    float3 in_scattering = float3(0,0,0);
-    float light_step_div = 1.0f / (float)MAX_STEPS_LIGHTS;
-    float total_length = LIGHT_RAY_STEP_SIZE * MAX_STEPS_LIGHTS;
-    float density = 0.0f;
-    float total_dis = 0.0f;
+    float planet_distance;
+    if (CloudPlanetHit(p, toward_sun, planet_distance))
+        return 0.0.xxx;
+    float2 interval;
+    if (!CloudShellInterval(p, toward_sun, interval))
+        return MultipleOctaves(0.0, mu, sigma_t);
+
+    // Retain the existing 1600 m shadow budget, but clip it to this cloud segment.
+    // Accumulate density * metres, not average density. The same per-metre medium
+    // is used by view and light rays; this deliberately strengthens old self-shadowing.
+    float ray_length = min(interval.y - interval.x, LIGHT_RAY_STEP_SIZE * MAX_STEPS_LIGHTS);
+    float segment_length = ray_length / MAX_STEPS_LIGHTS;
+    float density_integral = 0.0;
     [loop]
     for (uint light_step = 0; light_step < MAX_STEPS_LIGHTS; light_step++)
     {
-        float3 sample_light_pos = p + light_dir * (light_step + 0.5f) * LIGHT_RAY_STEP_SIZE;
-        float cur_density = EvalDensity(sample_light_pos,light_step * 0.5f,false);
-        if (cur_density > DENSITY_THRESHOLD)
-            density += cur_density * light_step_div;
+        float3 sample_light_pos = p + toward_sun * (interval.x + (light_step + 0.5) * segment_length);
+        density_integral += EvalDensity(sample_light_pos, GetHeightFrac(sample_light_pos, _CloudZone), light_step * 0.5, false) * segment_length;
     }
-    float3 transmittance = MultipleOctaves(density, cos_theta, LIGHT_RAY_THINKNESS, sigma_t);
-    // Return product of Beer'is law and powder effect depending on the 
-    // view direction angle with the light direction.
-	return lerp(transmittance * 2.0 * (1.0 - (BeerLambert(density * 2.0 * sigma_t,LIGHT_RAY_THINKNESS))), 
-               transmittance, 
-               0.5 + 0.5 * cos_theta);
+    float3 transmittance = MultipleOctaves(density_integral, mu, sigma_t);
+    // Empirical powder/multi-scattering model retained. HG uses raw cosine; only
+    // this interpolation weight maps [-1, 1] to [0, 1].
+    float powder_weight = saturate(0.5 + 0.5 * mu);
+    return lerp(transmittance * 2.0 * (1.0 - BeerLambert(2.0 * sigma_t, density_integral)),
+                transmittance, powder_weight);
+}
+
+float3 CloudOneMinusTransmittance(float3 optical_depth, float3 transmittance)
+{
+    // Avoid cancellation in 1-exp(-tau) for optically thin segments.
+    float3 thin = optical_depth * (1.0 - 0.5 * optical_depth + optical_depth * optical_depth / 6.0);
+    return float3(optical_depth.x < 1.0e-3 ? thin.x : 1.0 - transmittance.x,
+                  optical_depth.y < 1.0e-3 ? thin.y : 1.0 - transmittance.y,
+                  optical_depth.z < 1.0e-3 ? thin.z : 1.0 - transmittance.z);
 }
 
 [shader("compute")]
@@ -225,125 +327,84 @@ void CloudMain(CSInput input)
     cam_dir = lerp(cam_dir,lerp(_LB,_RB,uv.x),uv.y);
     cam_dir = normalize(cam_dir - _CameraPos.xyz);
     float3 cam_pos = _CameraPos.xyz;
-    cam_pos.y += EARTH_RADIUS;
-    Ray ray;
-    ray.o = cam_pos;
-    ray.d = cam_dir;
-    float3 p;
-    Sphere is;
-    is.c = 0.0.xxx;
-    is.r = EARTH_RADIUS + _CloudZone.x;
-    Sphere os;
-    os.c = 0.0.xxx;
-    os.r = EARTH_RADIUS + _CloudZone.x + _CloudZone.y;
-    float step_div = 1.0f / (float)MAX_STEP_COUNT;
+    float2 cloud_interval;
+    if (!CloudShellInterval(cam_pos, cam_dir, cloud_interval))
+    {
+        _CloudTex[pixel_index] = float4(0,0,0,1);
+        return;
+    }
+    // Preserve the old below-cloud 4*thickness budget for all viewpoints. Jitter
+    // changes the sample within each segment, never its optical length or coverage.
+    float ray_length = min(cloud_interval.y - cloud_interval.x, 4.0 * _thickness);
+    float segment_length = ray_length / MAX_STEP_COUNT;
     float3 total_transmittance = float3(1,1,1);
-    float3 accumulated_color = float3(0, 0, 0);
-    //t same as e
-    float sigma_t = max(_Absorption + _Scattering, 1e-6);
-    float3 light_dir = _MainlightWorldPosition.xyz;
+    float3 accumulated_color = float3(0,0,0);
+    float3 sigma_s = max(_Scattering, 0.0) * kCloudCoefficientToPerMeter;
+    float3 sigma_t = max(_Absorption, 0.0) * kCloudCoefficientToPerMeter + sigma_s;
+    float3 single_scattering_albedo = sigma_s / max(sigma_t, 1.0e-20);
+    float light_length_squared = dot(_MainlightWorldPosition.xyz, _MainlightWorldPosition.xyz);
+    bool has_directional_light = light_length_squared > 1.0e-12;
+    float3 light_dir = has_directional_light ? _MainlightWorldPosition.xyz * rsqrt(max(light_length_squared, 1.0e-12)) : float3(0,-1,0);
+    float3 toward_sun = -light_dir;
     float sun_atten = dot(float3(0,1,0),-light_dir) * 0.5 + 0.5;
     //sun_atten = smoothstep(-1,1.0,sun_atten);
     float3 light_color = _DirectionalLights[0]._LightColor * SUN_LIGHT_POWER;
     float noise = SAMPLE_TEXTURE2D_LOD(_NoiseTex,g_LinearWrapSampler,uv,0).r;
     uint uFrame = uint(_Time.w);
     float offset = frac(noise + float(uFrame % 1023) / GOLDEN_RATIO);
-    float cos_theta = dot(cam_dir, light_dir) * 0.5 + 0.5;
-    float phase = lerp(Phase(G, cos_theta),Phase(-G, cos_theta),0.7);
-    float ambient_intensity = 0.25;
-    float step_size = 75;
-    bool is_in_cloud = false;
-    if (cam_pos.y < EARTH_RADIUS + _CloudZone.x) //云层下方观察
-    {
-        float3 out_p,in_p;
-        RaySphereIntersection(ray,os,out_p);
-        RaySphereIntersection(ray,is,in_p);
-        float dis = distance(in_p,out_p);
-        step_size = min(dis,4 * _thickness) / MAX_STEP_COUNT;
-        ray.o = in_p + ray.d * offset * step_size;
-        if (dot(in_p - ray.o,float3(0,1,0)) > 0)
-        {
-            _CloudTex[pixel_index] = float4(0,0,0,1);
-            return;
-        }
-    }
-    else //云中
-    {
-        is_in_cloud = true;
-        float3 in_p;
-        RaySphereIntersection(ray,is,in_p);
-        //step_size = max(step_size,distance(in_p,ray.o) / MAX_STEP_COUNT);
-        ray.o = cam_pos + ray.d * offset * step_size;
-    }
-    float cloud_test = 0.0;
-    int zero_density_sample_count = 0;
+    float mu = clamp(dot(cam_dir, toward_sun), -1.0, 1.0);
+    float phase = lerp(Phase(G, mu),Phase(-G, mu),0.7);
+    // SkyView stores radiance divided by PI (see sky_atmosphere.hlsl).
+    // Two upper-hemisphere taps approximate diffuse sky in-scattering outside the march.
+    // The half-sphere solid-angle fraction supplies the 0.5 factor.
+    float3 sky_lookup_sun = abs(toward_sun.y) > 0.9999 ?
+        normalize(float3(0.02, toward_sun.y, 0.0)) : toward_sun;
+    float3 sky_a = getValFromSkyLUT(float3(0.6, 0.8, 0.0), sky_lookup_sun);
+    float3 sky_b = getValFromSkyLUT(float3(-0.6, 0.8, 0.0), sky_lookup_sun);
+    float3 sky_ambient = max(0.5 * (sky_a + sky_b), 0.0) * (0.5 * PI * max(g_EnvironmentIntensity, 0.0));
     float mip_map = 0.0;
     [loop]
     for (uint step = 0; step < MAX_STEP_COUNT; step++)
     {
-        float3 sample_pos = ray.o + ray.d * step * step_size;
-        if (is_in_cloud)
-            step_size = step_size * exp(0.0006 * step);
-        if (sample_pos.y > os.r)
-            break;
-        //float density = 0.0;
-        // if (cloud_test > 0.0)
-        // {
-        //     density = EvalDensity(sample_pos,mip_map,true);
-        //     if (density < 0.0)
-        //     {
-        //         zero_density_sample_count++;
-        //     }
-        //     if (zero_density_sample_count == 6)
-        //     {
-        //         cloud_test = 0.0;
-        //         zero_density_sample_count = 0;
-        //     }
-        // }
-        // else
-        // {
-        //     density = EvalDensity(sample_pos,mip_map,false);
-        //     cloud_test = density;
-        // }
-        float density = EvalDensity(sample_pos,mip_map,true);
-        float3 sample_sigma_t = density * sigma_t;
-        float3 sample_sigma_s = density * _Scattering;
+        float sample_distance = cloud_interval.x + (step + offset) * segment_length;
+        float3 sample_pos = cam_pos + cam_dir * sample_distance;
+        float height_frac = GetHeightFrac(sample_pos, _CloudZone);
+        float density = EvalDensity(sample_pos, height_frac, mip_map, true);
         if (density > DENSITY_THRESHOLD)
         {
-            float3 ambient = 0.0.xxx;
-            //In-Scattering
-            float3 in_scattering = float3(0,0,0);
-            Ray light_ray;
-            light_ray.o = sample_pos;
-            light_ray.d = light_dir;
-            float t2,t3;
-            float3 p2;
-            if (RaySphereIntersection(light_ray,os,p2))
+            // Cheap height-based visibility for diffuse skylight: less sky is
+            // visible from the cloud base than the exposed top. Not multiple-scattering transport.
+            float sky_visibility = lerp(0.45, 1.0, saturate(height_frac));
+            float3 incident_radiance = sky_ambient * sky_visibility;
+            if (has_directional_light)
             {
-                float dist = length(p2 - light_ray.o);
-                float3 end_p = normalize(light_ray.o + light_dir * 600000);
+                // Keep the existing SkyView lookup and artistic lighting scale in this fix.
+                float3 planet_pos = sample_pos + float3(0.0, EARTH_RADIUS, 0.0);
+                float3 end_p = normalize(planet_pos + light_dir * 600000);
                 end_p.y = max(0,end_p.y);
                 end_p.y = lerp(0,0.005,end_p.y);
                 light_color = getValFromSkyLUT(normalize(end_p),light_dir) * SUN_LIGHT_POWER * _DirectionalLights[0]._LightColor * sun_atten;
                 light_color = AdjustSaturation(light_color,1-sun_atten);
-                in_scattering = LightMarch(sample_pos,cos_theta,-light_dir,dist,sigma_t);
-                float3 luminance = ambient_intensity * ambient + light_color * phase * in_scattering;
-                luminance *= sample_sigma_s;
-                float3 cur_transmittance = BeerLambert(sample_sigma_t,MAIN_RAY_THINKNESS);
-                // Better energy conserving integration
-                // "From Physically based sky, atmosphere and cloud rendering in Frostbite" 5.6
-                // by Sebastian Hillaire.
-                accumulated_color += total_transmittance * (luminance - luminance * cur_transmittance) / sample_sigma_t;
-                total_transmittance *= cur_transmittance;
-                if (length(total_transmittance) < 0.1)
-                {
-                    total_transmittance = float3(0, 0, 0);
-                    break;
-                }
+                float3 in_scattering = LightMarch(sample_pos,mu,toward_sun,sigma_t);
+                incident_radiance += light_color * phase * in_scattering;
             }
+            float3 sample_sigma_t = density * sigma_t;
+            float3 optical_depth = sample_sigma_t * segment_length;
+            float3 cur_transmittance = BeerLambert(sample_sigma_t,segment_length);
+            // Analytic constant-segment integration: T * Li * (sigma_s/sigma_t) * (1-exp(-tau)).
+            // The albedo form is defined for vacuum channels and avoids 0/0 at zero density.
+            accumulated_color += total_transmittance * incident_radiance * single_scattering_albedo *
+                                 CloudOneMinusTransmittance(optical_depth, cur_transmittance);
+            total_transmittance *= cur_transmittance;
+            if (max(total_transmittance.x, max(total_transmittance.y, total_transmittance.z)) < kCloudMinTransmittance)
+                break; // Retain residual T instead of forcing an opaque discontinuity.
         }
     }
-    float alpha = saturate(length(total_transmittance));
+    // CloudBlit uses L_cloud + alpha * L_scene, not opacity. This is exact for
+    // neutral extinction (T.r == T.g == T.b). Existing coloured coefficients keep
+    // RGB transport internally, but one alpha can only approximate their background
+    // attenuation; luminance(T) is explicit until a separate RGB-T format is designed.
+    float alpha = saturate(dot(total_transmittance, kCloudLuminanceWeights));
     //accumulated_color.r = Remap(accumulated_color.r,0,1,0,_Exposure);
     //accumulated_color.g = Remap(accumulated_color.g,0,1,0,_Exposure);
     //accumulated_color.b = Remap(accumulated_color.b,0,1,0,_Exposure);
