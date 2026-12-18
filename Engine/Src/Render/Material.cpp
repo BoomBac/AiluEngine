@@ -159,6 +159,7 @@ namespace Ailu::Render
         _material_id_offset = other._material_id_offset;
         _sampler_mask = other._sampler_mask;
         _is_standard_lit = other._is_standard_lit;
+        _has_standard_texture_bindings = other._has_standard_texture_bindings;
         _property_data_version = other._property_data_version;
         _resource_binding_version = other._resource_binding_version;
         _draw_state_version = other._draw_state_version;
@@ -208,6 +209,7 @@ namespace Ailu::Render
         _material_id_offset = other._material_id_offset;
         _sampler_mask = other._sampler_mask;
         _is_standard_lit = other._is_standard_lit;
+        _has_standard_texture_bindings = other._has_standard_texture_bindings;
         _texture_sampling = other._texture_sampling;
         _bind_textures_by_id = other._bind_textures_by_id;
         _bind_buffers_by_id = other._bind_buffers_by_id;
@@ -266,6 +268,7 @@ namespace Ailu::Render
         _material_id_offset = other._material_id_offset;
         _sampler_mask = other._sampler_mask;
         _is_standard_lit = other._is_standard_lit;
+        _has_standard_texture_bindings = other._has_standard_texture_bindings;
         _property_data_version = other._property_data_version;
         _resource_binding_version = other._resource_binding_version;
         _draw_state_version = other._draw_state_version;
@@ -988,9 +991,12 @@ namespace Ailu::Render
     }
     void Material::SetCullMode(ECullMode mode)
     {
+        const ECullMode previous = _cull_mode;
         _common_uint_property[kCullModeKey] = (u32) mode;
         _common_uint_cache_dirty = true;
         _cull_mode = mode;
+        if (previous != mode)
+            MarkResourceBindingsDirty();
     }
     ECullMode Material::GetCullMode() const
     {
@@ -1141,7 +1147,7 @@ namespace Ailu::Render
                 _properties[name]._value_ptr = reinterpret_cast<void *>(texture);
         }
         _texture_guids[name] = AssetSystem::Get().GetAssetGuid(texture);
-        if (_is_standard_lit)
+        if (_has_standard_texture_bindings)
         {
             if (name == StandardMaterialProperty::kAlbedo._tex_name)
                 MarkTextureUsed({ETextureUsage::kAlbedo}, texture != nullptr);
@@ -1545,7 +1551,7 @@ namespace Ailu::Render
                     if (auto cached = cached_values.find(prop_info._property_id); cached != cached_values.end())
                         memcpy(dst, cached->second._data.data(), std::min<u32>(value_size, cached->second._data.size()));
                     else if (prop_info._type == EShaderPropertyType::kFloat || prop_info._type == EShaderPropertyType::kRange)
-                        memcpy(dst, &prop_info._default_value.x, std::min<u32>(value_size, sizeof(f32)));
+                        memcpy(dst, &prop_info._default_value.z, std::min<u32>(value_size, sizeof(f32)));
                     else if (prop_info._type == EShaderPropertyType::kColor || prop_info._type == EShaderPropertyType::kVector)
                         memcpy(dst, &prop_info._default_value, value_size);
                     cur_prop._value_ptr = dst;
@@ -1556,7 +1562,7 @@ namespace Ailu::Render
                     if (auto cached = cached_values.find(prop_info._property_id); cached != cached_values.end())
                         memcpy(&value, cached->second._data.data(), sizeof(value));
                     else
-                        value = prop_info._default_value.x;
+                        value = prop_info._default_value.z;
                     cur_prop._value_ptr = &value;
                 }
                 else if (prop_info._type == EShaderPropertyType::kColor || prop_info._type == EShaderPropertyType::kVector)
@@ -1574,7 +1580,7 @@ namespace Ailu::Render
                     if (auto cached = cached_values.find(prop_info._property_id); cached != cached_values.end())
                         memcpy(&value, cached->second._data.data(), sizeof(value));
                     else
-                        value = static_cast<u32>(prop_info._default_value.x);
+                        value = static_cast<u32>(prop_info._default_value.z);
                     cur_prop._value_ptr = &value;
                 }
                 _properties.insert(std::make_pair(prop_info._value_name, cur_prop));
@@ -1802,13 +1808,16 @@ namespace Ailu::Render
             }
             for (const auto &entry : _common_uint_cache)
                 copy_value(entry._property_id, &entry._value, sizeof(entry._value));
-            if (_is_standard_lit)
+            if (_has_standard_texture_bindings)
             {
-                // Standard Lit derives these GPU values; serialized authoring values must not overwrite them.
-                const u32 material_id = _material_id == EMaterialID::kChecker ? static_cast<u32>(_material_id) : 0u;
-                static const ShaderPropertyId s_material_id_prop = ShaderPropertyRegistry::Get().Intern("_MaterialID");
+                if (_is_standard_lit)
+                {
+                    // Standard Lit derives these GPU values; serialized authoring values must not overwrite them.
+                    const u32 material_id = _material_id == EMaterialID::kChecker ? static_cast<u32>(_material_id) : 0u;
+                    static const ShaderPropertyId s_material_id_prop = ShaderPropertyRegistry::Get().Intern("_MaterialID");
+                    copy_value(s_material_id_prop, &material_id, sizeof(material_id));
+                }
                 static const ShaderPropertyId s_sampler_mask_prop = ShaderPropertyRegistry::Get().Intern("_SamplerMask");
-                copy_value(s_material_id_prop, &material_id, sizeof(material_id));
                 copy_value(s_sampler_mask_prop, &_sampler_mask, sizeof(_sampler_mask));
                 struct SamplerPropertyIds { ShaderPropertyId _texture; ShaderPropertyId _index; };
                 static const SamplerPropertyIds s_sampler_properties[]{
@@ -1944,8 +1953,11 @@ namespace Ailu::Render
             || (_p_shader != nullptr && _p_shader->Name() == "defered_standard_lit");
         const bool is_forward_standard_lit = _p_active_shader != nullptr
             && _p_active_shader->Name() == "forward_standard_lit";
+        const bool is_foliage_lit = _p_active_shader != nullptr
+            && _p_active_shader->Name() == "foliage_lit";
         _is_standard_lit = is_deferred_standard_lit || is_forward_standard_lit;
-        if (!_is_standard_lit)
+        _has_standard_texture_bindings = _is_standard_lit || is_foliage_lit;
+        if (!_has_standard_texture_bindings)
             return;
         //只有首个支持默认着色的pass承载 _SamplerMask / _MaterialID
         for (i16 i = 0; i < _p_active_shader->PassCount(); i++)
@@ -1957,10 +1969,13 @@ namespace Ailu::Render
                 _sampler_mask_offset = ShaderBindResourceInfo::GetVariableOffset(it->second);
                 _standard_pass_index = i;
             }
-            it = cur_variant_bind_infos.find("_MaterialID");
-            if (it != cur_variant_bind_infos.end())
+            if (_is_standard_lit)
             {
-                _material_id_offset = ShaderBindResourceInfo::GetVariableOffset(it->second);
+                it = cur_variant_bind_infos.find("_MaterialID");
+                if (it != cur_variant_bind_infos.end())
+                {
+                    _material_id_offset = ShaderBindResourceInfo::GetVariableOffset(it->second);
+                }
             }
             if (_standard_pass_index != static_cast<u16>(-1))
                 break;
@@ -1973,14 +1988,17 @@ namespace Ailu::Render
         {
             auto *property_block = _property_blocks[_standard_pass_index]._data;
             memcpy(property_block + _sampler_mask_offset, &_sampler_mask, sizeof(_sampler_mask));
-            u32 material_id = _material_id == EMaterialID::kChecker ? static_cast<u32>(_material_id) : 0u;
-            memcpy(property_block + _material_id_offset, &material_id, sizeof(material_id));
+            if (_is_standard_lit)
+            {
+                u32 material_id = _material_id == EMaterialID::kChecker ? static_cast<u32>(_material_id) : 0u;
+                memcpy(property_block + _material_id_offset, &material_id, sizeof(material_id));
+            }
         }
     }
     void Material::MarkTextureUsed(std::initializer_list<ETextureUsage> usages, bool b_use)
     {
         // 根据shader中MaterialBuf计算offset，可能会有变动
-        if (!_is_standard_lit || _standard_pass_index == static_cast<u16>(-1))
+        if (!_has_standard_texture_bindings || _standard_pass_index == static_cast<u16>(-1))
             return;
         const u32 old_sampler_mask = _sampler_mask;
         //*sampler_mask = 0;
@@ -1997,7 +2015,7 @@ namespace Ailu::Render
 
     bool Material::IsTextureUsed(ETextureUsage use_info) const
     {
-        if (!_is_standard_lit || _standard_pass_index == static_cast<u16>(-1))
+        if (!_has_standard_texture_bindings || _standard_pass_index == static_cast<u16>(-1))
             return false;
         u32 sampler_mask = _sampler_mask;
         switch (use_info)

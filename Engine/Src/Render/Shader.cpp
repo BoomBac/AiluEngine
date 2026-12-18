@@ -836,9 +836,13 @@ namespace Ailu::Render
         line = line.substr(0, cur_edge - 1);
         su::RemoveSpaces(defalut_value);
         line = line.substr(1, line.find_last_of(")") - 1);
-        cur_edge = line.find_first_of(",");
-        String prop_name = line.substr(1, cur_edge - 2);
-        String prop_type = line.substr(cur_edge + 1);
+        const size_t first_quote = line.find_first_of('"');
+        const size_t closing_quote = first_quote != String::npos ? line.find_first_of('"', first_quote + 1) : String::npos;
+        cur_edge = closing_quote != String::npos ? line.find_first_of(",", closing_quote + 1) : line.find_first_of(",");
+        String prop_name = first_quote != String::npos && closing_quote != String::npos
+            ? su::SubStrRange(line, first_quote + 1, closing_quote - 1)
+            : line.substr(1, cur_edge - 2);
+        String prop_type = cur_edge != String::npos ? su::Trim(line.substr(cur_edge + 1)) : String{};
         EShaderPropertyType seri_type;
         Vector4f prop_default_value{}, prop_params{};
         if (prop_type == "Texture2D") seri_type = EShaderPropertyType::kTexture2D;

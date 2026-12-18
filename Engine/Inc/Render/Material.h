@@ -489,6 +489,7 @@ namespace Ailu::Render
         u16 _material_id_offset = 0u;
         u32 _sampler_mask = 0u;
         bool _is_standard_lit = false;
+        bool _has_standard_texture_bindings = false;
         // 资产发布版本：AssetRegistry 监听线程写，draw/录制线程只读。
         std::atomic<u32> _asset_reference_version{0u};
         // 已经解析进 _shader_handle / _bind_textures_by_id 的资产版本。
