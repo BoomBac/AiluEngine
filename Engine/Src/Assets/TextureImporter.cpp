@@ -206,7 +206,12 @@ namespace Ailu
             if (extension == ".dds") return DirectX::LoadFromDDSFile(source_path.c_str(), DirectX::DDS_FLAGS_NONE, nullptr, decoded);
             if (extension == ".tga") return DirectX::LoadFromTGAFile(source_path.c_str(), nullptr, decoded);
             if (extension == ".hdr") return DirectX::LoadFromHDRFile(source_path.c_str(), nullptr, decoded);
-            if (!raw_ldr) return DirectX::LoadFromWICFile(source_path.c_str(), DirectX::WIC_FLAGS_FORCE_RGB, nullptr, decoded);
+            if (!raw_ldr)
+            {
+                // Color space is governed explicitly by TextureImportSetting::_is_srgb during artifact compression/format resolution,
+                // never by embedded EXIF/PNG color-space chunks (which would cause DirectX::Convert to linearize data/sRGB textures prematurely).
+                return DirectX::LoadFromWICFile(source_path.c_str(), DirectX::WIC_FLAGS_FORCE_RGB | DirectX::WIC_FLAGS_IGNORE_SRGB, nullptr, decoded);
+            }
             TextureArtifact rgba;
             if (!TextureImporter::DecodeRgba8(source_path, rgba)) return E_FAIL;
             const HRESULT result = decoded.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, rgba._desc._width, rgba._desc._height, 1u, 1u);

@@ -14,7 +14,7 @@ namespace Ailu
 
     inline constexpr u32 kAssetArtifactMagic = 0x41494C55u;
     inline constexpr u16 kAssetArtifactContainerVersion = 1u;
-    inline constexpr u32 kTextureImporterVersion = 3u;
+    inline constexpr u32 kTextureImporterVersion = 4u;
     // Keep existing animation cache keys stable while decoupling future texture importer changes.
     inline constexpr u32 kAnimationClipImporterVersion = 2u;
     inline constexpr u32 kTextureArtifactVersion = 3u;
