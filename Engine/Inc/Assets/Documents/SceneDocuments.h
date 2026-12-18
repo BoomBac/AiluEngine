@@ -616,6 +616,109 @@ namespace Ailu
     };
 
     ASTRUCT()
+    struct AILU_API SceneFoliageLayerDocument
+    {
+        GENERATED_BODY()
+        APROPERTY()
+        String _mesh_guid;
+        APROPERTY()
+        String _material_guid;
+        APROPERTY()
+        u16 _submesh_index = 0u;
+        APROPERTY()
+        f32 _cull_distance = 100.0f;
+        APROPERTY()
+        f32 _fade_range = 15.0f;
+        APROPERTY()
+        f32 _shadow_cull_distance = 35.0f;
+        APROPERTY()
+        bool _cast_shadow = false;
+    };
+
+    ASTRUCT()
+    struct AILU_API SceneFoliageBakedRecipeDocument
+    {
+        GENERATED_BODY()
+        APROPERTY()
+        String _recipe_id;
+        APROPERTY()
+        u64 _config_hash = 0u;
+        APROPERTY()
+        u64 _placement_hash = 0u;
+        APROPERTY()
+        u32 _layer_offset = 0u;
+        APROPERTY()
+        u32 _layer_count = 0u;
+        APROPERTY()
+        u32 _instance_count = 0u;
+    };
+
+    ASTRUCT()
+    struct AILU_API SceneFoliageChunkDocument
+    {
+        GENERATED_BODY()
+        APROPERTY()
+        Vector3f _bounds_min = Vector3f::kZero;
+        APROPERTY()
+        Vector3f _bounds_max = Vector3f::kZero;
+        APROPERTY()
+        u32 _layer_index = 0u;
+        APROPERTY()
+        u32 _instance_offset = 0u;
+        APROPERTY()
+        u32 _instance_count = 0u;
+        APROPERTY()
+        i32 _cell_x = 0;
+        APROPERTY()
+        i32 _cell_z = 0;
+    };
+
+    ASTRUCT()
+    struct AILU_API SceneFoliageInstanceDocument
+    {
+        GENERATED_BODY()
+        APROPERTY()
+        Vector3f _position = Vector3f::kZero;
+        APROPERTY()
+        u32 _packed_rot_seed = 0u;
+        APROPERTY()
+        Vector3f _scale = Vector3f::kOne;
+        APROPERTY()
+        u32 _packed_tint = 0xffffffffu;
+    };
+
+    ASTRUCT()
+    struct AILU_API SceneFoliageComponentDocument
+    {
+        GENERATED_BODY()
+        APROPERTY()
+        Vector<SceneFoliageLayerDocument> _layers;
+        APROPERTY()
+        Vector<SceneFoliageChunkDocument> _chunks;
+        APROPERTY()
+        Vector<SceneFoliageInstanceDocument> _instances;
+        APROPERTY()
+        Vector<SceneFoliageBakedRecipeDocument> _baked_recipes;
+        APROPERTY()
+        f32 _chunk_size = 32.0f;
+        // Optional content-addressed .ailufoliage sidecar; when present chunks/instances live in that file.
+        APROPERTY()
+        String _payload_uri;
+        APROPERTY()
+        u64 _payload_hash = 0u;
+        APROPERTY()
+        u64 _payload_bytes = 0u;
+        APROPERTY()
+        bool _visible = true;
+        APROPERTY()
+        bool _cast_shadow = true;
+        APROPERTY()
+        f32 _density_scale = 1.0f;
+        APROPERTY()
+        f32 _wind_strength = 1.0f;
+    };
+
+    ASTRUCT()
     struct AILU_API SceneEntityDocument
     {
         GENERATED_BODY()
@@ -645,6 +748,8 @@ namespace Ailu
         inline static const String kSurfelGIComponent = "_surfel_gi_component";
         inline static const String kHasEnvironmentComponent = "_has_environment_component";
         inline static const String kEnvironmentComponent = "_environment_component";
+        inline static const String kHasWindGlobalComponent = "_has_wind_global_component";
+        inline static const String kWindGlobalComponent = "_wind_global_component";
         inline static const String kHasCharacterController3DComponent = "_has_character_controller_3d_component";
         inline static const String kCharacterController3DComponent = "_character_controller_3d_component";
         inline static const String kHasRigidbodyComponent = "_has_rigidbody_component";
@@ -665,6 +770,8 @@ namespace Ailu
         inline static const String kVfxComponent = "_vfx_component";
         inline static const String kHasTerrainComponent = "_has_terrain_component";
         inline static const String kTerrainComponent = "_terrain_component";
+        inline static const String kHasFoliageComponent = "_has_foliage_component";
+        inline static const String kFoliageComponent = "_foliage_component";
         inline static const String kHasVxgiComponent = "_has_vxgi_component";
         inline static const String kVxgiComponent = "_vxgi_component";
         inline static const String kLocalFogVolumeComponent = "_local_fog_volume_component";
@@ -733,6 +840,10 @@ namespace Ailu
         APROPERTY()
         SceneEnvironmentComponentDocument _environment_component;
         APROPERTY()
+        bool _has_wind_global_component = false;
+        APROPERTY()
+        ECS::WindGlobalComponent _wind_global_component;
+        APROPERTY()
         bool _has_character_controller_3d_component = false;
         APROPERTY()
         SceneCharacterController3DComponentDocument _character_controller_3d_component;
@@ -784,6 +895,10 @@ namespace Ailu
         bool _has_terrain_component = false;
         APROPERTY()
         SceneTerrainComponentDocument _terrain_component;
+        APROPERTY()
+        bool _has_foliage_component = false;
+        APROPERTY()
+        SceneFoliageComponentDocument _foliage_component;
     };
 
     ASTRUCT()

@@ -103,6 +103,7 @@ namespace Ailu::SceneManagement
             if (component_name == ECS::DDGIVolumeComponent::StaticTypeName()) return entity_doc._has_ddgi_volume_component;
             if (component_name == ECS::SurfelGIComponent::StaticTypeName()) return entity_doc._has_surfel_gi_component;
             if (component_name == ECS::EnvironmentComponent::StaticTypeName()) return entity_doc._has_environment_component;
+            if (component_name == ECS::WindGlobalComponent::StaticTypeName()) return entity_doc._has_wind_global_component;
             if (component_name == ECS::CCharacterController3D::StaticTypeName())
             {
                 return entity_doc._has_character_controller_3d_component;
@@ -635,6 +636,53 @@ namespace Ailu::SceneManagement
                 reverted = true;
             }
         }
+        else if (component == ECS::WindGlobalComponent::StaticTypeName() && entity_doc._has_wind_global_component)
+        {
+            auto *wind = scene.GetRegister().GetComponent<ECS::WindGlobalComponent>(entity);
+            if (wind == nullptr)
+                return false;
+            const auto &source = entity_doc._wind_global_component;
+            if (property == "_enabled")
+            {
+                wind->_enabled = source._enabled;
+                reverted = true;
+            }
+            if (property == "_direction")
+            {
+                wind->_direction = source._direction;
+                reverted = true;
+            }
+            if (property == "_speed")
+            {
+                wind->_speed = source._speed;
+                reverted = true;
+            }
+            if (property == "_gust_strength")
+            {
+                wind->_gust_strength = source._gust_strength;
+                reverted = true;
+            }
+            if (property == "_gust_frequency")
+            {
+                wind->_gust_frequency = source._gust_frequency;
+                reverted = true;
+            }
+            if (property == "_gust_spatial_frequency")
+            {
+                wind->_gust_spatial_frequency = source._gust_spatial_frequency;
+                reverted = true;
+            }
+            if (property == "_turbulence")
+            {
+                wind->_turbulence = source._turbulence;
+                reverted = true;
+            }
+            if (property == "_cloud_speed_scale")
+            {
+                wind->_cloud_speed_scale = source._cloud_speed_scale;
+                reverted = true;
+            }
+        }
         else if (component == ECS::LightComponent::StaticTypeName() && entity_doc._has_light_component)
         {
             auto *light = scene.GetRegister().GetComponent<ECS::LightComponent>(entity);
@@ -976,6 +1024,14 @@ namespace Ailu::SceneManagement
                     entity, !IsComponentDisabled(entity_doc, "LocalFogVolumeComponent"));
                 refreshed = true;
             }
+            if (entity_doc._has_wind_global_component &&
+                registry.GetComponent<ECS::WindGlobalComponent>(entity) == nullptr)
+            {
+                registry.AddComponent<ECS::WindGlobalComponent>(entity) = entity_doc._wind_global_component;
+                registry.SetComponentEnabled<ECS::WindGlobalComponent>(
+                    entity, !IsComponentDisabled(entity_doc, "WindGlobalComponent"));
+                refreshed = true;
+            }
             if (entity_doc._has_ddgi_volume_component &&
                 registry.GetComponent<ECS::DDGIVolumeComponent>(entity) == nullptr)
             {
@@ -1230,6 +1286,31 @@ namespace Ailu::SceneManagement
                         volume->_scattering_albedo = entity_doc._local_fog_volume_component._scattering_albedo;
                     if (!has_override(ECS::LocalFogVolumeComponent::StaticTypeName(), "_edge_fade"))
                         volume->_edge_fade = entity_doc._local_fog_volume_component._edge_fade;
+                    refreshed = true;
+                }
+            }
+            if (entity_doc._has_wind_global_component)
+            {
+                if (auto *wind = registry.GetComponent<ECS::WindGlobalComponent>(entity))
+                {
+                    const auto type = ECS::WindGlobalComponent::StaticTypeName();
+                    const auto &source = entity_doc._wind_global_component;
+                    if (!has_override(type, "_enabled"))
+                        wind->_enabled = source._enabled;
+                    if (!has_override(type, "_direction"))
+                        wind->_direction = source._direction;
+                    if (!has_override(type, "_speed"))
+                        wind->_speed = source._speed;
+                    if (!has_override(type, "_gust_strength"))
+                        wind->_gust_strength = source._gust_strength;
+                    if (!has_override(type, "_gust_frequency"))
+                        wind->_gust_frequency = source._gust_frequency;
+                    if (!has_override(type, "_gust_spatial_frequency"))
+                        wind->_gust_spatial_frequency = source._gust_spatial_frequency;
+                    if (!has_override(type, "_turbulence"))
+                        wind->_turbulence = source._turbulence;
+                    if (!has_override(type, "_cloud_speed_scale"))
+                        wind->_cloud_speed_scale = source._cloud_speed_scale;
                     refreshed = true;
                 }
             }

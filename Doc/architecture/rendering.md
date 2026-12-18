@@ -9,7 +9,7 @@ without a shader-only ID counter or packed ShaderHash. Camera RuntimeId, shader 
 
 Environment cubemap generation initializes its six camera constant buffers with no exposure-history texture and scalar
 pre-exposure 1: generated radiance is independent of the active view exposure. SSAO bilateral blur kernels each bind/read
-the normal GBuffer explicitly; the Gizmo billboard pass declares and binds fog accumulation when available. These reads
+the normal GBuffer and camera depth texture explicitly; the Gizmo billboard pass declares and binds fog accumulation when available. These reads
 must remain in RenderGraph so resource lifetime and transitions cover the actual shader accesses.
 The cubemap generation pass owns a validated builtin cube mesh Ref throughout recording/execution; callbacks do not
 depend on locking a mutable global weak mesh snapshot at draw time.
@@ -321,6 +321,10 @@ Renderer 按 Scene identity 持有 `SceneRenderPreparation`。该组件负责场
 向当前 `FrameResource` 上传数据。它提供 `SceneRenderData` 供裁剪任务和渲染路径消费，GPU 缓冲仍由帧资源持有。
 同一 Scene/frame 只准备一次；跨帧重新提取，闲置 Scene owner 超过 120 帧后淘汰。视图裁剪等待结束及可见蒙皮准备后刷新 Primitive 和裁剪结果的顶点缓冲。
 每视图的灯光阴影绑定在 ShadowSet 准备之后写入独立 View 缓冲，不修改基础 Scene 常量。
+
+`SceneRenderPreparation::Prepare` copies the scene's `WindFieldSnapshot` by value into `SceneRenderData::_wind_field`. `PrepareScene` writes it into the existing `CBufferPerSceneData` (`b2`) `_WindDirectionAndSpeed`, `_WindGustAndTurbulence`, `_WindAdvectionCur` and `_WindAdvectionPrev` float4 slots; inactive wind leaves all four slots zero. The existing global per-scene constant-buffer binding makes these fields available to graphics and compute shaders without adding a wind RenderFeature, pass, texture or extra binding.
+
+Foliage is the first GPU consumer of this global wind contract. `foliage_common.hlsli` evaluates bend/gust/flutter from the global scene slots and the integrated current/previous advection and gust phase, so speed changes do not rewind phase and the MotionVector pass compares the same current/previous snapshot values. `FoliageRenderer` owns no time-based wind state; `FoliageComponent::_wind_strength` maps to the per-object local strength multiplier (`_FoliageWindOverride.x`). Foliage materials expose `_HeightScale`, `_WindStrength`, `_WindFlutter` and `_WindSpatialFrequency`; `_WindParams`, `_WindDirection` and the retired component direction/speed fields were removed and the project vegetation assets were migrated to the new schema.
 
 主要步骤：
 

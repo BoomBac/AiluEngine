@@ -72,6 +72,8 @@ Cook/staging; no new artifact format or RHI API is introduced.
 
 ## Extension and removal boundaries
 
+The CPU global wind query (`Scene::GetWindFieldSnapshot` / `EvaluateGlobalWind`) is available to CPU particle consumers, but VFX's `update.wind` module remains unsupported in this phase and is not automatically injected into the CPU simulator.
+
 There is no IVfxSimulator hierarchy, GPU placeholder class, GPU particle pool, new global manager or per-particle scripting. A future backend must
 preserve asset/step/output semantics without requiring CPU particle layout or synchronous readback. GPU selection currently returns unsupported_backend.
 The feature is registered through existing asset/Automation facilities; removing it requires removing those registrations and deciding how to handle

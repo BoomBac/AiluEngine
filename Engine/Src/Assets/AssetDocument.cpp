@@ -506,6 +506,8 @@ namespace Ailu
                 &_surfel_gi_component, ar, &kSurfelGIComponent);
         if (_has_environment_component)
             SerializerWrapper<SceneEnvironmentComponentDocument>::Serialize(&_environment_component, ar, &kEnvironmentComponent);
+        if (_has_wind_global_component)
+            SerializerWrapper<ECS::WindGlobalComponent>::Serialize(&_wind_global_component, ar, &kWindGlobalComponent);
         if (_has_character_controller_3d_component)
         {
             SerializerWrapper<SceneCharacterController3DComponentDocument>::Serialize(
@@ -539,6 +541,8 @@ namespace Ailu
             SerializerWrapper<SceneVfxComponentDocument>::Serialize(&_vfx_component, ar, &kVfxComponent);
         if (_has_terrain_component)
             SerializerWrapper<SceneTerrainComponentDocument>::Serialize(&_terrain_component, ar, &kTerrainComponent);
+        if (_has_foliage_component)
+            SerializerWrapper<SceneFoliageComponentDocument>::Serialize(&_foliage_component, ar, &kFoliageComponent);
     }
 
     void SceneEntityDocument::Deserialize(FArchive &ar)
@@ -550,10 +554,11 @@ namespace Ailu
             static const Vector<String> s_known_component_fields = {
                 "_tag_component", "_transform_component", "_script_component", "_static_mesh_component", "_light_component",
                 "_hierarchy_component", "_camera_component", "_lightprobe_component", "_light_probe_group_component",
-                "_ddgi_volume_component", "_surfel_gi_component", "_environment_component", "_character_controller_3d_component",
-                "_rigidbody_component", "_collider_component", "_rigidbody_2d_component", "_collider_2d_component",
-                "_skeleton_mesh_component", "_animator_component", "_vxgi_component", "_local_fog_volume_component",
-                "_postprocess_volume_component", "_sprite_renderer_component", "_vfx_component", "_terrain_component"};
+                "_ddgi_volume_component", "_surfel_gi_component", "_environment_component", "_wind_global_component",
+                "_character_controller_3d_component", "_rigidbody_component", "_collider_component",
+                "_rigidbody_2d_component", "_collider_2d_component", "_skeleton_mesh_component", "_animator_component",
+                "_vxgi_component", "_local_fog_volume_component", "_postprocess_volume_component",
+                "_sprite_renderer_component", "_vfx_component", "_terrain_component", "_foliage_component"};
             for (const String &key : json_ar->GetCurrentObjectKeys())
             {
                 const bool component_payload = key.size() > 10u && key.ends_with("_component") && !key.starts_with("_has_");
@@ -615,6 +620,8 @@ namespace Ailu
         deserialize_component(_has_surfel_gi_component, _surfel_gi_component,
                               kHasSurfelGIComponent, kSurfelGIComponent);
         deserialize_component(_has_environment_component, _environment_component, kHasEnvironmentComponent, kEnvironmentComponent);
+        deserialize_component(_has_wind_global_component, _wind_global_component,
+                              kHasWindGlobalComponent, kWindGlobalComponent);
         deserialize_component(_has_character_controller_3d_component, _character_controller_3d_component,
                               kHasCharacterController3DComponent, kCharacterController3DComponent);
         deserialize_component(_has_rigidbody_component, _rigidbody_component, kHasRigidbodyComponent, kRigidbodyComponent);
@@ -628,6 +635,7 @@ namespace Ailu
         deserialize_component(_has_sprite_renderer_component, _sprite_renderer_component, kHasSpriteRendererComponent, kSpriteRendererComponent);
         deserialize_component(_has_vfx_component, _vfx_component, kHasVfxComponent, kVfxComponent);
         deserialize_component(_has_terrain_component, _terrain_component, kHasTerrainComponent, kTerrainComponent);
+        deserialize_component(_has_foliage_component, _foliage_component, kHasFoliageComponent, kFoliageComponent);
         deserialize_component(_has_vxgi_component, _vxgi_component, kHasVxgiComponent, kVxgiComponent);
         deserialize_component(_has_local_fog_volume_component, _local_fog_volume_component,
                               kHasLocalFogVolumeComponent, kLocalFogVolumeComponent);

@@ -236,7 +236,13 @@ namespace Ailu::Render
         float4 _MotionVectorParam;
         uint _ObjectID;
         uint _SubmeshID;
-        float _cbo_paddings[10];// Padding so the constant buffer is 256-byte aligned.
+        // HLSL cbuffer 将数组/float4 对齐到 16-byte 向量边界：用两个标量填充显式占满 216..223，
+        // 使 _FoliageWindOverride 在 C++ 与 HLSL 中都位于 offset 224，并与尾部 [4] 填充共同复用原 10 个填充 float。
+        float _cbo_padding_prefix0;
+        float _cbo_padding_prefix1;
+        // x = local strength scale, y/z unused, w = override_active (>0.5). Global wind owns direction/speed/gust.
+        float4 _FoliageWindOverride;
+        float _cbo_paddings[4];// Padding so the constant buffer is 256-byte aligned.
     } AL_SHADER_INTEROP_CBUFFER_END
 #endif
 
@@ -266,7 +272,11 @@ namespace Ailu::Render
         float g_EnvironmentIntensity;
         float g_EnvironmentRotation;
         float _environment_padding;
-        float _cbs_paddings[24];// Preserve 256-byte alignment with 32 point lights.
+        float4 _WindDirectionAndSpeed;  // xyz: normalized direction, w: base speed (m/s)
+        float4 _WindGustAndTurbulence;  // x: gust_strength, y: gust_spatial_freq, z: turbulence, w: cloud_speed_scale
+        float4 _WindAdvectionCur;       // xyz: current integrated advection offset, w: current gust phase
+        float4 _WindAdvectionPrev;      // xyz: previous integrated advection offset, w: previous gust phase
+        float _cbs_paddings[8];// Preserve 256-byte alignment with 32 point lights.
         //float4x4 _JointMatrix[80];
     } AL_SHADER_INTEROP_CBUFFER_END
 
@@ -336,10 +346,14 @@ namespace Ailu::Render
     //	};
     static_assert(sizeof(CBufferPrimitiveDrawData) == 16, "Primitive draw root constants must be 16 bytes");
 #if !defined(AL_SCENE_PRIMITIVE)
-    static_assert((sizeof(CBufferPerObjectData) % 256) == 0, "Constant Buffer size must be 256-byte aligned");
+    static_assert(sizeof(CBufferPerObjectData) == 256u, "CBufferPerObjectData must keep its 256-byte layout");
+    static_assert(offsetof(CBufferPerObjectData, _FoliageWindOverride) == 224u, "CBufferPerObjectData::_FoliageWindOverride must match HLSL cbuffer alignment");
 #endif
     static_assert(sizeof(CBufferPerSceneData) <= 65536, "Scene constant buffer exceeds the DX12 CBV limit");
     static_assert((sizeof(CBufferPerSceneData) % 256) == 0, "Constant Buffer size must be 256-byte aligned");
+    static_assert((offsetof(CBufferPerSceneData, _WindDirectionAndSpeed) % 16) == 0, "Wind scene constants must be 16-byte aligned");
+    static_assert((offsetof(CBufferPerSceneData, _WindAdvectionPrev) - offsetof(CBufferPerSceneData, _WindDirectionAndSpeed)) == 48,
+                  "Wind scene constants must stay contiguous");
     //static_assert((sizeof(ScenePerMaterialData) % 256) == 0, "Constant Buffer size must be 256-byte aligned");
     static_assert((sizeof(CBufferPerCameraData) % 256) == 0, "Constant Buffer size must be 256-byte aligned");
 #else

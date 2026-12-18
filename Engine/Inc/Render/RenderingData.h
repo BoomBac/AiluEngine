@@ -13,6 +13,7 @@
 #include "Render/CullingTypes.h"
 #include "Render/RenderFrameContext.h"
 #include "Render/TextureTypes.h"
+#include "Scene/WindField.h"
 #include "PostprocessSettings.h"
 #include "SphericalHarmonics.h"
 #include "RenderGraph/RenderGraphFwd.h"
@@ -41,6 +42,7 @@ namespace Ailu::Render
     class ConstantBuffer;
     class GPUBuffer;
     class TerrainRenderer;
+    class FoliageRenderer;
     class Material;
     struct PrimitiveData;
     struct MaterialData;
@@ -366,6 +368,47 @@ struct ResolvedRenderViewConfig
         String _error;
     };
 
+    struct FoliageRenderLayer
+    {
+        Ref<Mesh> _mesh;
+        Ref<Material> _material;
+        u16 _submesh_index = 0u;
+        f32 _cull_distance = 100.0f;
+        f32 _fade_range = 15.0f;
+        f32 _shadow_cull_distance = 35.0f;
+        bool _cast_shadow = false;
+    };
+
+    struct FoliageChunkData
+    {
+        AABB _local_bounds{};
+        u32 _layer_index = 0u;
+        u32 _instance_offset = 0u;
+        u32 _instance_count = 0u;
+    };
+
+    struct FoliageRenderPayload
+    {
+        u64 _revision = 0u;
+        Vector<FoliageChunkData> _chunks;
+        Vector<struct FoliageInstanceData> _instances;
+    };
+
+    struct FoliageRenderInstance
+    {
+        u64 _entity_identity = 0u;
+        ObjectId _scene_identity = kInvalidObjectId;
+        Matrix4x4f _world_matrix = Matrix4x4f::Identity();
+        Matrix4x4f _prev_world_matrix = Matrix4x4f::Identity();
+        u32 _layer_mask = 1u;
+        bool _cast_shadow = true;
+        bool _visible = true;
+        f32 _density_scale = 1.0f;
+        f32 _wind_strength = 1.0f;
+        Vector<FoliageRenderLayer> _layers;
+        Ref<const FoliageRenderPayload> _payload;
+    };
+
     struct SceneRenderData
     {
         GPUBuffer *_scene_primitive_buffer = nullptr;
@@ -374,12 +417,14 @@ struct ResolvedRenderViewConfig
         const Vector<ScenePrimitive> *_scene_primitives = nullptr;
         const SceneManagement::Scene *_scene = nullptr;
         const EnvironmentRuntimeData *_environment = nullptr;
+        WindFieldSnapshot _wind_field{};
         bool _is_debug_voxel = false;
         u16 _vxgi_debug_mipmap = 0u;
         Vector4f _mainlight_world_position{};
         ConstantBuffer *_base_scene_cbuf = nullptr;
         const Vector<ScenePrimitive> *_primitives = nullptr;
         const Vector<TerrainRenderInstance> *_terrains = nullptr;
+        const Vector<FoliageRenderInstance> *_foliages = nullptr;
         const Vector<MaterialData> *_material_data = nullptr;
         u64 _frame_index = 0u;
     };
@@ -389,6 +434,7 @@ struct ResolvedRenderViewConfig
     {
         u64 _view_id = 0u;
         TerrainRenderer *_terrain_renderer = nullptr;
+        FoliageRenderer *_foliage_renderer = nullptr;
         u64 _source_camera_id = 0u;
         u64 _request_sequence = 0u;
         ObjectId _scene_identity = kInvalidObjectId;

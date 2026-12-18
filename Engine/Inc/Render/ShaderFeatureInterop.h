@@ -87,6 +87,14 @@ namespace Ailu::Render
         uint _sample_count;
     };
 
+    struct FoliageInstanceData
+    {
+        float3 _position;
+        uint _packed_rot_seed; // [0..15]: yaw UNorm16 [0, 2pi), [16..23]: tilt UNorm8 [-0.5, 0.5] rad, [24..31]: seed UNorm8
+        float3 _scale;
+        uint _packed_tint;     // RGBA8: RGB tint multiplier, A = blend/random weight
+    };
+
 #ifdef __cplusplus
     static_assert(sizeof(PrimitiveGIData) == 144u);
     static_assert(offsetof(PrimitiveGIData, _sh) == 0u);
@@ -116,6 +124,11 @@ namespace Ailu::Render
     static_assert(offsetof(Surfel, _surface_id) == 28u);
     static_assert(offsetof(Surfel, _irradiance) == 32u);
     static_assert(offsetof(Surfel, _sample_count) == 44u);
+    static_assert(sizeof(FoliageInstanceData) == 32u);
+    static_assert(offsetof(FoliageInstanceData, _position) == 0u);
+    static_assert(offsetof(FoliageInstanceData, _packed_rot_seed) == 12u);
+    static_assert(offsetof(FoliageInstanceData, _scale) == 16u);
+    static_assert(offsetof(FoliageInstanceData, _packed_tint) == 28u);
 }
 #endif
 

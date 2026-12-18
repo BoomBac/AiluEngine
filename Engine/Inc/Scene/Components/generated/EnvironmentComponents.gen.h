@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __ENVIRONMENTCOMPONENTS_GEN_H__
 //Struct ProceduralSkySettings begin...........................
-#define ENVIRONMENTCOMPONENTS_GEN_H_31_GENERATED_BODY \
+#define ENVIRONMENTCOMPONENTS_GEN_H_32_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_ProceduralSkySettings_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -21,7 +21,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ECS::ProceduralS
 //Struct ProceduralSkySettings end...........................
 
 //Struct EnvironmentComponent begin...........................
-#define ENVIRONMENTCOMPONENTS_GEN_H_43_GENERATED_BODY \
+#define ENVIRONMENTCOMPONENTS_GEN_H_44_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_EnvironmentComponent_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -36,8 +36,24 @@ template<>
 AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ECS::EnvironmentComponent>();
 //Struct EnvironmentComponent end...........................
 
+//Struct WindGlobalComponent begin...........................
+#define ENVIRONMENTCOMPONENTS_GEN_H_81_GENERATED_BODY \
+                            private: \
+                                friend const Type* Z_Construct_WindGlobalComponent_Type();\
+                                static const Type* GetPrivateStaticClass();\
+                            public:\
+                                static const Type *StaticType() {return GetPrivateStaticClass();};\
+                                const Type  *GetType();
+                            namespace Ailu {class Type;}
+namespace Ailu::ECS{
+struct WindGlobalComponent ;
+}
+template<>
+AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ECS::WindGlobalComponent>();
+//Struct WindGlobalComponent end...........................
+
 //Struct LocalFogVolumeComponent begin...........................
-#define ENVIRONMENTCOMPONENTS_GEN_H_87_GENERATED_BODY \
+#define ENVIRONMENTCOMPONENTS_GEN_H_112_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_LocalFogVolumeComponent_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -53,7 +69,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ECS::LocalFogVol
 //Struct LocalFogVolumeComponent end...........................
 
 //Struct PostprocessVolumeComponent begin...........................
-#define ENVIRONMENTCOMPONENTS_GEN_H_107_GENERATED_BODY \
+#define ENVIRONMENTCOMPONENTS_GEN_H_132_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_PostprocessVolumeComponent_Type();\
                                 static const Type* GetPrivateStaticClass();\

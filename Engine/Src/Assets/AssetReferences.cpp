@@ -100,6 +100,15 @@ namespace Ailu
                 references.push_back({Guid(entity._terrain_component._asset_guid), Guid::EmptyGuid(), EAssetReferenceKind::kRuntimeRequired,
                                       prefix + ".Terrain.Asset", EAssetDependencyType::kRuntime, {}, "TerrainAsset"});
             }
+            if (entity._has_foliage_component)
+            {
+                for (u32 index = 0u; index < entity._foliage_component._layers.size(); ++index)
+                {
+                    const auto &layer = entity._foliage_component._layers[index];
+                    AddReference(references, layer._mesh_guid, std::format("{}.Foliage.Layers[{}].Mesh", prefix, index));
+                    AddReference(references, layer._material_guid, std::format("{}.Foliage.Layers[{}].Material", prefix, index));
+                }
+            }
             if (entity._has_sprite_renderer_component)
             {
                 AddReference(references, entity._sprite_renderer_component._sprite_guid, prefix + ".Sprite.Sprite");
@@ -254,6 +263,24 @@ namespace Ailu
             }
             collect(component("_vfx_component", "_has_vfx_component"), "_asset_guid", ".Vfx.Asset", "VfxAsset");
             collect(component("_terrain_component", "_has_terrain_component"), "_asset_guid", ".Terrain.Asset", "TerrainAsset");
+            if (const auto *foliage = component("_foliage_component", "_has_foliage_component"))
+            {
+                if (const auto *layers = ReferenceField(*foliage, "_layers"); layers != nullptr && layers->IsArray())
+                {
+                    for (rapidjson::SizeType index = 0u; index < layers->Size(); ++index)
+                    {
+                        const auto &layer = (*layers)[index];
+                        if (!layer.IsObject())
+                            continue;
+                        AddJsonReference(result, ReferenceField(layer, "_mesh_guid"),
+                                         std::format("{}.Foliage.Layers[{}].Mesh", prefix, index),
+                                         EAssetReferenceKind::kRuntimeRequired, "Mesh");
+                        AddJsonReference(result, ReferenceField(layer, "_material_guid"),
+                                         std::format("{}.Foliage.Layers[{}].Material", prefix, index),
+                                         EAssetReferenceKind::kRuntimeRequired, "Material");
+                    }
+                }
+            }
             if (const auto *sprite = component("_sprite_renderer_component", "_has_sprite_renderer_component"))
             {
                 collect(sprite, "_sprite_guid", ".Sprite.Sprite", "Sprite");

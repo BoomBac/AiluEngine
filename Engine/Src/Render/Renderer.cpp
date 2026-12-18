@@ -8,6 +8,7 @@
 #include "Render/Renderer.h"
 #include "Render/Features/CommonPasses.h"
 #include "Render/Terrain/TerrainRenderer.h"
+#include "Render/Foliage/FoliageRenderer.h"
 #include "Scene/Scene.h"
 #include "SceneRenderPreparation.h"
 #include "RenderGraph/RenderGraphTextureDebugger.h"
@@ -147,6 +148,7 @@ namespace Ailu::Render
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, SpriteRenderFeature));
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, VfxRenderFeature));
         _terrain_renderer = register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, TerrainRenderer));
+        _foliage_renderer = register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, FoliageRenderer));
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, StreamlineSrFeature));
     }
 
@@ -498,6 +500,7 @@ namespace Ailu::Render
         rendering_data._view._config = _last_resolved_view_config;
         const auto &view_config = rendering_data._view._config;
         _terrain_renderer->PrepareView(rendering_data);
+        _foliage_renderer->PrepareView(rendering_data);
         if (view_config._purpose != ERenderPurpose::kCamera)
             BuildProbePasses(cam, view_config, rendering_data);
         else if (view_config._path == ERenderPath::kPathTracing)
@@ -633,6 +636,7 @@ namespace Ailu::Render
                 const_cast<Scene &>(s).EnsureSoftwareRayTracingData();
             entry._preparation->Prepare(s, *_cur_fs, _environment_system.Runtime(), entry._last_used_frame);
             _terrain_renderer->PrepareResources(entry._preparation->Data(), frame_index);
+            _foliage_renderer->PrepareResources(entry._preparation->Data(), frame_index);
         }
         if (_frame_scene_preparation_stats_enabled)
         {

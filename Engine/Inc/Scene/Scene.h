@@ -19,6 +19,7 @@
 #include "Scene/SceneLifetimeReference.h"
 #include "Physics/3D/Physics3DCharacterTypes.h"
 #include "Scene/SceneStreamingTypes.h"
+#include "Scene/WindField.h"
 #include "generated/Scene.gen.h"
 
 
@@ -151,6 +152,7 @@ namespace Ailu
             // the active runtime scene, and releases it with the scene.
             const Guid &GameUIAssetGuid() const { return _game_ui_asset_guid; }
             void SetGameUIAssetGuid(const Guid &guid) { _game_ui_asset_guid = guid; }
+            const WindFieldSnapshot &GetWindFieldSnapshot() const { return _wind_field_snapshot; }
             bool StreamingEnabled() const { return _streaming_enabled; }
             bool IsStreamingRuntime() const { return _streaming_runtime; }
             bool IsEditorStreaming() const { return _streaming_editor; }
@@ -231,6 +233,7 @@ namespace Ailu
             void UpdateCameras();
             void UpdateAccelerationStructures();
             void UpdateGpuSceneIfNeeded();
+            void RefreshWindField(bool advance, f32 delta_time);
             void EndUpdate();
             void DeletePendingEntities();
             void Clear();
@@ -336,6 +339,8 @@ namespace Ailu
             u64 _streaming_authoring_revision = 0u;
             std::unordered_set<Guid, GuidHasher> _streaming_entities;
             Physics3DCollisionConfig _physics3d_collision_config;
+            WindFieldSnapshot _wind_field_snapshot;
+            bool _wind_updated_in_update = false;
             Vector<PrefabInstance> _prefab_instances;
         };
 

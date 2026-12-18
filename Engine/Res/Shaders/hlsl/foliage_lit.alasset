@@ -1,0 +1,12 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "a4f9d7c2-6e11-4b88-9c35-8f2a1c40b712",
+        "_asset_type": "Ailu::Render::Shader",
+        "_asset_name": "foliage_lit",
+        "_dependencies": []
+    },
+    "_file": "foliage_lit.hlsl",
+    "_vs_entry": "FoliageGBufferVSMain",
+    "_ps_entry": "FoliageGBufferPSMain"
+}

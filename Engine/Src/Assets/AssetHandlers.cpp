@@ -22,6 +22,7 @@
 #include "Assets/DerivedDataCache.h"
 #include "Assets/AnimationClipArtifact.h"
 #include "Assets/MeshArtifact.h"
+#include "Assets/FoliagePayload.h"
 #include "Assets/EmbeddedMaterialIdentity.h"
 #include "Assets/PrefabAsset.h"
 #include "Assets/ScriptAsset.h"
@@ -2235,6 +2236,56 @@ AssetLoadResult SceneAssetHandler::Load(const AssetLoadContext &context)
         return result;
     }
     String error;
+    if (context._record != nullptr && context._storage != nullptr)
+    {
+        for (auto &entity_doc : document->_entities)
+        {
+            if (!entity_doc._has_foliage_component)
+                continue;
+            auto &foliage = entity_doc._foliage_component;
+            if (foliage._payload_uri.empty())
+                continue;
+            const String resolved_uri = ResolveExternalAssetPath(context._record->_uri, foliage._payload_uri);
+            const Path payload_path = context._storage->ResolvePath(resolved_uri);
+            Vector<u8> bytes;
+            if (payload_path.empty() || !ReadBinaryFile(payload_path, bytes))
+                return {._error = "Foliage payload sidecar could not be read: " + resolved_uri};
+            if (foliage._payload_bytes != 0u && bytes.size() != foliage._payload_bytes)
+                return {._error = "Foliage payload sidecar length mismatch: " + resolved_uri};
+            // Payload body checksum is verified inside ReadFoliagePayloadRuntimeData before use.
+            Vector<ECS::FoliageChunkDesc> chunks;
+            Vector<Render::FoliageInstanceData> instances;
+            f32 chunk_size = foliage._chunk_size;
+            if (!ReadFoliagePayloadRuntimeData(bytes, static_cast<u32>(foliage._layers.size()), chunks, instances, chunk_size, &error))
+                return {._error = error.empty() ? "Foliage payload sidecar decode failed" : error};
+            foliage._chunk_size = chunk_size;
+            foliage._chunks.clear();
+            foliage._chunks.reserve(chunks.size());
+            for (const auto &chunk : chunks)
+            {
+                SceneFoliageChunkDocument chunk_doc{};
+                chunk_doc._bounds_min = {chunk._bounds_min.x, chunk._bounds_min.y, chunk._bounds_min.z};
+                chunk_doc._bounds_max = {chunk._bounds_max.x, chunk._bounds_max.y, chunk._bounds_max.z};
+                chunk_doc._layer_index = chunk._layer_index;
+                chunk_doc._instance_offset = chunk._instance_offset;
+                chunk_doc._instance_count = chunk._instance_count;
+                chunk_doc._cell_x = chunk._cell_x;
+                chunk_doc._cell_z = chunk._cell_z;
+                foliage._chunks.push_back(chunk_doc);
+            }
+            foliage._instances.clear();
+            foliage._instances.reserve(instances.size());
+            for (const auto &instance : instances)
+            {
+                SceneFoliageInstanceDocument inst_doc{};
+                inst_doc._position = {instance._position.x, instance._position.y, instance._position.z};
+                inst_doc._packed_rot_seed = instance._packed_rot_seed;
+                inst_doc._scale = {instance._scale.x, instance._scale.y, instance._scale.z};
+                inst_doc._packed_tint = instance._packed_tint;
+                foliage._instances.push_back(inst_doc);
+            }
+        }
+    }
     if (!EntitySerializer::ValidateDocuments(document->_entities, document->_scene_format_version, true, &error))
     {
         return {._error = error};
@@ -2282,7 +2333,89 @@ AssetSaveResult SceneAssetHandler::Save(const AssetSaveContext &context)
     {
         document._header._asset_type = snapshot->_header._asset_type;
     }
-    return FinishAssetSave(context, document);
+    Vector<AssetSaveSidecar> sidecars;
+    if (!context._metadata_only && context._record != nullptr)
+    {
+        for (auto &entity_doc : document._entities)
+        {
+            if (!entity_doc._has_foliage_component)
+                continue;
+            auto &foliage = entity_doc._foliage_component;
+            if (foliage._instances.size() < kFoliageInlineInstanceLimit && foliage._payload_uri.empty())
+                continue;
+            if (foliage._instances.size() < kFoliageInlineInstanceLimit)
+            {
+                // A raw document deserialized without sidecar expansion keeps its valid external reference.
+                if (foliage._instances.empty() && foliage._chunks.empty())
+                    continue;
+                foliage._payload_uri.clear();
+                foliage._payload_hash = 0u;
+                foliage._payload_bytes = 0u;
+                continue;
+            }
+            ECS::FoliageComponent payload_component{};
+            payload_component._chunk_size = foliage._chunk_size;
+            for (const auto &layer_doc : foliage._layers)
+            {
+                ECS::FoliageLayerDesc layer{};
+                if (!layer_doc._mesh_guid.empty() && Guid(layer_doc._mesh_guid).IsValid())
+                    layer._mesh.SetGuid(Guid(layer_doc._mesh_guid));
+                if (!layer_doc._material_guid.empty() && Guid(layer_doc._material_guid).IsValid())
+                    layer._material.SetGuid(Guid(layer_doc._material_guid));
+                layer._submesh_index = layer_doc._submesh_index;
+                layer._cull_distance = layer_doc._cull_distance;
+                layer._fade_range = layer_doc._fade_range;
+                layer._shadow_cull_distance = layer_doc._shadow_cull_distance;
+                layer._cast_shadow = layer_doc._cast_shadow;
+                payload_component._layers.push_back(std::move(layer));
+            }
+            for (const auto &chunk_doc : foliage._chunks)
+            {
+                ECS::FoliageChunkDesc chunk{};
+                chunk._bounds_min = {chunk_doc._bounds_min.x, chunk_doc._bounds_min.y, chunk_doc._bounds_min.z};
+                chunk._bounds_max = {chunk_doc._bounds_max.x, chunk_doc._bounds_max.y, chunk_doc._bounds_max.z};
+                chunk._layer_index = chunk_doc._layer_index;
+                chunk._instance_offset = chunk_doc._instance_offset;
+                chunk._instance_count = chunk_doc._instance_count;
+                chunk._cell_x = chunk_doc._cell_x;
+                chunk._cell_z = chunk_doc._cell_z;
+                payload_component._chunks.push_back(chunk);
+            }
+            payload_component._instances.reserve(foliage._instances.size());
+            for (const auto &inst_doc : foliage._instances)
+            {
+                Render::FoliageInstanceData instance{};
+                instance._position = {inst_doc._position.x, inst_doc._position.y, inst_doc._position.z};
+                instance._packed_rot_seed = inst_doc._packed_rot_seed;
+                instance._scale = {inst_doc._scale.x, inst_doc._scale.y, inst_doc._scale.z};
+                instance._packed_tint = inst_doc._packed_tint;
+                payload_component._instances.push_back(instance);
+            }
+            Vector<u8> payload_bytes;
+            u64 payload_hash = 0u;
+            if (!SerializeFoliagePayload(payload_component, payload_bytes, &payload_hash, &error))
+                return {._error = error.empty() ? "Foliage payload sidecar serialization failed" : error};
+            String short_guid = entity_doc._entity_guid.ToString();
+            short_guid.erase(std::remove(short_guid.begin(), short_guid.end(), '-'), short_guid.end());
+            if (short_guid.size() > 8u)
+                short_guid.resize(8u);
+            if (short_guid.empty())
+                short_guid = "entity";
+            const String payload_uri = context._record->_uri + "." + short_guid + "." + std::format("{:016x}", payload_hash) +
+                ".ailufoliage";
+            foliage._payload_uri = MakeStoredExternalAssetPath(payload_uri, context._record->_uri);
+            foliage._payload_hash = payload_hash;
+            foliage._payload_bytes = payload_bytes.size();
+            foliage._chunks.clear();
+            foliage._instances.clear();
+            sidecars.push_back({payload_uri, std::move(payload_bytes)});
+        }
+    }
+    auto result = FinishAssetSave(context, document);
+    if (!result)
+        return result;
+    result._native_sidecars = std::move(sidecars);
+    return result;
 }
 
 // ============================================================

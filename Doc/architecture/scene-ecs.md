@@ -201,6 +201,16 @@ initial capacity, before extraction publishes bindings/recording begins. Growth 
 resizing an older native version; existing recorded/native ownership retains earlier versions through their normal completion.
 The frontend upload byte limit is checked before allocation/casting, and `GPUBuffer::SetData` continues rejecting out-of-range writes.
 
+## Global wind contract
+
+`ECS::WindGlobalComponent` (Environment component family, `Ailu.ECS.WindGlobalComponent`) persists the scene-level wind configuration and round-trips through `SceneEntityDocument` (`_has_wind_global_component` / `_wind_global_component`), prefab refresh/revert, cloning and streaming rejection. `Scene` owns the lightweight runtime `WindFieldSnapshot` and exposes it through `Scene::GetWindFieldSnapshot()`.
+
+The owner-thread scene update lifecycle keeps wind state without a separate manager: `Scene::Update` advances integrated advection (`cur_advection += normalized_direction * speed * dt`) and integrated gust phase (`cur_gust_phase += gust_frequency * dt`) once; `LateUpdate` refreshes component parameters without advancing twice when `Update` already ran, and `PrepareForRender` performs a zero-delta refresh. Non-positive or non-finite `dt` keeps current values while making previous/current deltas zero. With no active `WindGlobalComponent` (missing, component/entity disabled or `_enabled == false`), the snapshot clears to `_has_global_wind = false` and zero speed/deltas.
+
+`EvaluateGlobalWind(const WindFieldSnapshot &, const Vector3f &world_pos)` is a platform-independent pure-math CPU query returning instantaneous wind velocity (base wind plus gust and light spatial perturbation) and turbulence scalar for CPU particle consumers. It uses only snapshot values and never reconstructs wind by `time * speed`.
+
+`FoliageComponent::_wind_strength` is the only local wind field and scales the amplitude response to the scene-global wind. Foliage materials use `_HeightScale`, `_WindStrength`, `_WindFlutter` and `_WindSpatialFrequency`; the retired material/component direction and speed properties are not serialized.
+
 ## SceneMgr
 
 `SceneMgr` 管理：

@@ -22,11 +22,13 @@
 #include "Render/ShadowSystem.h"
 #include "Scene/LightUnits.h"
 #include "Scene/Scene.h"
+#include "Scene/WindField.h"
 #include "Scene/Components/CoreComponents.h"
 #include "Scene/Components/MeshComponents.h"
 #include "Scene/Components/LightComponents.h"
 #include "Scene/Components/GIComponents.h"
 #include "Scene/Components/TerrainComponents.h"
+#include "Scene/Components/FoliageComponents.h"
 #include "Terrain/TerrainAuthoring.h"
 #include "Terrain/TerrainInstanceQuery.h"
 
@@ -86,11 +88,18 @@ namespace Ailu::Render
             _terrain_scene_identity = s.ID();
         }
         _scene_render_data = {};
+        _scene_render_data._wind_field = s.GetWindFieldSnapshot();
         _environment = environment;
         _scene_render_data._environment = &_environment;
         PrepareMaterial(s, frame_resource);
         BuildScenePrimitives(s, frame_resource);
+        if (_foliage_scene_identity != s.ID())
+        {
+            _foliage_cache.clear();
+            _foliage_scene_identity = s.ID();
+        }
         PrepareTerrains(s, frame_resource, frame_index);
+        PrepareFoliages(s, frame_resource, frame_index);
         PrepareScene(s, frame_resource, frame_index);
         PrepareLight(s, frame_resource);
         _scene_render_data._scene = &s;
@@ -245,6 +254,81 @@ namespace Ailu::Render
         }
         std::erase_if(_terrain_bounds, [](const auto &entry) { return entry.second._asset.expired(); });
         _scene_render_data._terrains = &_terrains;
+    }
+
+    void SceneRenderPreparation::PrepareFoliages(const Scene &scene, FrameResource &frame_resource, u64 frame_index)
+    {
+        _foliages.clear();
+        std::erase_if(_foliage_cache, [&scene](const auto &entry) { return !scene.IsValidEntity(entry.first); });
+        const auto &registry = scene.GetRegister();
+        const auto &components = registry.View<ECS::FoliageComponent>();
+        _foliages.reserve(components.size());
+        for (u64 index = 0u; index < components.size(); ++index)
+        {
+            const auto &component = components[index];
+            const auto entity = registry.GetEntity<ECS::FoliageComponent>(index);
+            if (scene.IsEntityPendingDelete(entity) || !scene.IsEntityEnabled(entity) ||
+                !registry.IsComponentEnabled<ECS::FoliageComponent>(entity) || !component._visible ||
+                component._layers.empty() || component._chunks.empty() || component._instances.empty())
+                continue;
+
+            FoliageRenderInstance instance{};
+            instance._entity_identity = entity;
+            instance._scene_identity = scene.ID();
+            instance._cast_shadow = component._cast_shadow;
+            instance._visible = component._visible;
+            instance._density_scale = std::clamp(component._density_scale, 0.0f, 1.0f);
+            instance._wind_strength = component._wind_strength;
+            if (const auto *tag = registry.GetComponent<ECS::TagComponent>(entity))
+                instance._layer_mask = tag->_layer_mask;
+            if (const auto *transform = registry.GetComponent<ECS::TransformComponent>(entity))
+            {
+                instance._world_matrix = transform->GetRenderWorldMatrix();
+                instance._prev_world_matrix = transform->_prev_render_world_matrix;
+            }
+
+            instance._layers.reserve(component._layers.size());
+            for (const auto &layer_desc : component._layers)
+            {
+                FoliageRenderLayer layer{};
+                layer._mesh = layer_desc._mesh.ResolveMutableSnapshot();
+                layer._material = layer_desc._material.ResolveMutableSnapshot();
+                if (layer._mesh)
+                    frame_resource.RetainAssetSnapshot(layer._mesh);
+                if (layer._material)
+                    frame_resource.RetainAssetSnapshot(layer._material);
+                layer._submesh_index = layer_desc._submesh_index;
+                layer._cull_distance = layer_desc._cull_distance;
+                layer._fade_range = layer_desc._fade_range;
+                layer._shadow_cull_distance = layer_desc._shadow_cull_distance;
+                layer._cast_shadow = layer_desc._cast_shadow;
+                instance._layers.push_back(std::move(layer));
+            }
+
+            auto &cache = _foliage_cache[entity];
+            if (!cache._payload || cache._revision != component._revision)
+            {
+                auto payload = MakeRef<FoliageRenderPayload>();
+                payload->_revision = component._revision;
+                payload->_chunks.reserve(component._chunks.size());
+                for (const auto &chunk_desc : component._chunks)
+                {
+                    FoliageChunkData chunk{};
+                    chunk._local_bounds = AABB(chunk_desc._bounds_min, chunk_desc._bounds_max);
+                    chunk._layer_index = chunk_desc._layer_index;
+                    chunk._instance_offset = chunk_desc._instance_offset;
+                    chunk._instance_count = chunk_desc._instance_count;
+                    payload->_chunks.push_back(chunk);
+                }
+                payload->_instances = component._instances;
+                cache._payload = std::move(payload);
+                cache._revision = component._revision;
+            }
+            cache._last_frame = frame_index;
+            instance._payload = cache._payload;
+            _foliages.emplace_back(std::move(instance));
+        }
+        _scene_render_data._foliages = &_foliages;
     }
 
     void SceneRenderPreparation::BuildScenePrimitives(const Scene &s, FrameResource &frame_resource)
@@ -586,6 +670,17 @@ namespace Ailu::Render
             ? _scene_render_data._environment->_intensity : 0.0f;
         scene_data->g_EnvironmentRotation = _scene_render_data._environment != nullptr ? _scene_render_data._environment->_rotation : 0.0f;
         scene_data->_environment_padding = 0.0f;
+        const WindFieldSnapshot &wind = _scene_render_data._wind_field;
+        if (wind._has_global_wind)
+        {
+            scene_data->_WindDirectionAndSpeed = Vector4f(wind._direction.x, wind._direction.y, wind._direction.z, wind._speed);
+            scene_data->_WindGustAndTurbulence = Vector4f(
+                wind._gust_strength, wind._gust_spatial_frequency, wind._turbulence, wind._cloud_speed_scale);
+            scene_data->_WindAdvectionCur = Vector4f(
+                wind._cur_advection.x, wind._cur_advection.y, wind._cur_advection.z, wind._cur_gust_phase);
+            scene_data->_WindAdvectionPrev = Vector4f(
+                wind._prev_advection.x, wind._prev_advection.y, wind._prev_advection.z, wind._prev_gust_phase);
+        }
         f32 t = TimeMgr::Get().TickTimeSinceLoad, dt = TimeMgr::Get().s_delta_time, sdt = TimeMgr::Get().s_smooth_delta_time;
         scene_data->_Time = Vector4f(t / 20, t, t * 2, (f32) frame_index);
         scene_data->_SinTime = Vector4f(sin(t / 8), sin(t / 4), sin(t / 2), sin(t));

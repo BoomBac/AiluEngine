@@ -11,6 +11,11 @@
       "type": "Ailu::Render::Shader"
     },
     {
+      "guid": "a4f9d7c2-6e11-4b88-9c35-8f2a1c40b712",
+      "path": "engine://Shaders/hlsl/foliage_lit.alasset",
+      "type": "Ailu::Render::Shader"
+    },
+    {
       "guid": "012efc02-825c-42e9-b512-35c19e7eb1db",
       "path": "engine://Icons/light_probe.alasset",
       "type": "Ailu::Render::Texture2D"

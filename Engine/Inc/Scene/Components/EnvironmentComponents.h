@@ -8,6 +8,7 @@
 #include "Framework/Math/Vector.hpp"
 #include "Render/PostprocessSettings.h"
 #include "Framework/Core/ReflectionMacros.h"
+#include "Scene/WindField.h"
 
 #include "generated/EnvironmentComponents.gen.h"
 
@@ -72,6 +73,30 @@ namespace Ailu
             //编辑器选中环境实体时的预览设置，不参与运行时环境配置。
             i32 _src_type = 0;
             f32 _mipmap = 0.0f;
+        };
+
+        ASTRUCT()
+        struct AILU_API WindGlobalComponent
+        {
+            GENERATED_BODY()
+            DECLARE_COMPONENT(WindGlobalComponent, "Ailu.ECS.WindGlobalComponent")
+
+            APROPERTY()
+            bool _enabled = true;
+            APROPERTY()
+            Vector3f _direction = {1.0f, 0.0f, 0.35f};
+            APROPERTY()
+            f32 _speed = 2.0f;
+            APROPERTY()
+            f32 _gust_strength = 0.5f;
+            APROPERTY()
+            f32 _gust_frequency = 0.6f;
+            APROPERTY()
+            f32 _gust_spatial_frequency = 0.15f;
+            APROPERTY()
+            f32 _turbulence = 0.25f;
+            APROPERTY()
+            f32 _cloud_speed_scale = 1.0f;
         };
 
         AENUM()

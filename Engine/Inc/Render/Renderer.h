@@ -49,6 +49,7 @@ namespace Ailu
         class GraphicsContext;
         class RenderTexture;
         class TerrainRenderer;
+        class FoliageRenderer;
         class RenderPass;
         class RenderFeature;
         class ShadowCastPass;
@@ -122,6 +123,7 @@ namespace Ailu
             const ResolvedRenderViewConfig &LastResolvedViewConfig() const { return _last_resolved_view_config; }
             const Vector<ViewRenderData> &FrameViews() const { return _view_data; }
             Vector<TerrainRenderStatus> GetTerrainRuntimeStatuses() const;
+            FoliageRenderer *GetFoliageRenderer() const { return _foliage_renderer; }
         struct FrameScenePreparationStats
         {
             u64 _frame_index = 0u;
@@ -231,6 +233,7 @@ namespace Ailu
             RTXDI *_rtxdi = nullptr;
             DDGIFeature *_ddgi = nullptr;
             TerrainRenderer *_terrain_renderer = nullptr;
+            FoliageRenderer *_foliage_renderer = nullptr;
 
             ResolvedRenderViewConfig _last_resolved_view_config{};
 

@@ -15,6 +15,7 @@
 #include "Scene/Components/ScriptComponents.h"
 #include "Scene/Components/AudioComponents.h"
 #include "Scene/Components/TerrainComponents.h"
+#include "Scene/Components/FoliageComponents.h"
 #include "Scene/Components/VfxComponents.h"
 #include "Scene/Components/SpriteComponents.h"
 

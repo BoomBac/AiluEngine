@@ -425,10 +425,11 @@ namespace Ailu::Build
             const std::unordered_set<String> known_components{
                 "_tag_component", "_transform_component", "_script_component", "_static_mesh_component", "_light_component",
                 "_hierarchy_component", "_camera_component", "_lightprobe_component", "_light_probe_group_component",
-                "_ddgi_volume_component", "_surfel_gi_component", "_environment_component", "_character_controller_3d_component",
-                "_rigidbody_component", "_collider_component", "_rigidbody_2d_component", "_collider_2d_component",
-                "_skeleton_mesh_component", "_animator_component", "_vxgi_component", "_local_fog_volume_component",
-                "_postprocess_volume_component", "_sprite_renderer_component", "_vfx_component"};
+                "_ddgi_volume_component", "_surfel_gi_component", "_environment_component", "_wind_global_component",
+                "_character_controller_3d_component", "_rigidbody_component", "_collider_component",
+                "_rigidbody_2d_component", "_collider_2d_component", "_skeleton_mesh_component", "_animator_component",
+                "_vxgi_component", "_local_fog_volume_component", "_postprocess_volume_component",
+                "_sprite_renderer_component", "_vfx_component"};
             Vector<bool> streaming_entity(scene._entities.size(), false);
             for (const auto &group : groups)
             {
@@ -616,6 +617,26 @@ namespace Ailu::Build
                     }
                 }
                 node._references = ExtractSceneAssetReferences(document);
+                for (const auto &entity : document._entities)
+                {
+                    if (!entity._has_foliage_component || entity._foliage_component._payload_uri.empty())
+                        continue;
+                    String payload = entity._foliage_component._payload_uri;
+                    const String owner_uri = ToChar(node._logical_path);
+                    if (payload.find("://") != String::npos)
+                    {
+                        String canonical;
+                        if (!AssetStorage::NormalizeUri(payload, canonical) ||
+                            AssetStorage::GetDomain(canonical) != AssetStorage::GetDomain(owner_uri))
+                            return false;
+                        const fs::path owner_path = ToWChar(owner_uri.substr(owner_uri.find("://") + 3u));
+                        const fs::path payload_path = ToWChar(canonical.substr(canonical.find("://") + 3u));
+                        payload = payload_path.lexically_relative(owner_path.parent_path()).generic_string();
+                    }
+                    if (!payload.ends_with(".ailufoliage") || !IsSafeRelativePath(payload))
+                        return false;
+                    node._build_inputs.emplace_back(ToWChar(payload));
+                }
             }
             else if (HasSuffix(node._type, "::PrefabAsset") || HasSuffix(node._type, "::PrefabAssetDocument"))
             {

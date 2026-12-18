@@ -22,6 +22,8 @@
 #include "Scene/Components/ScriptComponents.h"
 #include "Scene/Components/AudioComponents.h"
 #include "Scene/Components/TerrainComponents.h"
+#include "Scene/Components/FoliageComponents.h"
+#include "Scene/FoliageAuthoring.h"
 #include "Scene/Components/VfxComponents.h"
 #include "Scene/Components/SpriteComponents.h"
 #include "Scene/Scene.h"
@@ -234,6 +236,13 @@ namespace Ailu::SceneManagement
                 component._render_sky = document._render_sky;
                 component._enable_ibl = document._enable_ibl;
             }
+            if (entity_doc._has_wind_global_component)
+            {
+                auto &component = reg.AddComponent<ECS::WindGlobalComponent>(entity);
+                component = entity_doc._wind_global_component;
+                reg.SetComponentEnabled<ECS::WindGlobalComponent>(entity,
+                                                                  !is_component_disabled(entity_doc, "WindGlobalComponent"));
+            }
             if (entity_doc._has_character_controller_3d_component)
             {
                 auto &component = reg.AddComponent<ECS::CCharacterController3D>(entity);
@@ -344,6 +353,85 @@ namespace Ailu::SceneManagement
                 component._visible = document._visible;
                 reg.SetComponentEnabled<ECS::TerrainComponent>(entity, !is_component_disabled(entity_doc, "TerrainComponent"));
             }
+            if (entity_doc._has_foliage_component)
+            {
+                auto &component = reg.AddComponent<ECS::FoliageComponent>(entity);
+                const auto &document = entity_doc._foliage_component;
+                component._layers.reserve(document._layers.size());
+                for (const auto &layer_doc : document._layers)
+                {
+                    ECS::FoliageLayerDesc layer{};
+                    if (!layer_doc._mesh_guid.empty())
+                    {
+                        const Guid mesh_guid(layer_doc._mesh_guid);
+                        layer._mesh = assets.Reference<Mesh>(mesh_guid);
+                    }
+                    if (!layer_doc._material_guid.empty())
+                    {
+                        const Guid mat_guid(layer_doc._material_guid);
+                        layer._material = assets.Reference<Material>(mat_guid);
+                    }
+                    layer._submesh_index = layer_doc._submesh_index;
+                    layer._cull_distance = layer_doc._cull_distance;
+                    layer._fade_range = layer_doc._fade_range;
+                    layer._shadow_cull_distance = layer_doc._shadow_cull_distance;
+                    layer._cast_shadow = layer_doc._cast_shadow;
+                    component._layers.push_back(std::move(layer));
+                }
+                component._chunk_size = std::isfinite(document._chunk_size) && document._chunk_size > 0.0f ? document._chunk_size : 32.0f;
+                component._chunks.reserve(document._chunks.size());
+                for (const auto &chunk_doc : document._chunks)
+                {
+                    ECS::FoliageChunkDesc chunk{};
+                    chunk._bounds_min = chunk_doc._bounds_min;
+                    chunk._bounds_max = chunk_doc._bounds_max;
+                    chunk._layer_index = chunk_doc._layer_index;
+                    chunk._instance_offset = chunk_doc._instance_offset;
+                    chunk._instance_count = chunk_doc._instance_count;
+                    chunk._cell_x = chunk_doc._cell_x;
+                    chunk._cell_z = chunk_doc._cell_z;
+                    component._chunks.push_back(chunk);
+                }
+                component._instances.reserve(document._instances.size());
+                for (const auto &inst_doc : document._instances)
+                {
+                    Render::FoliageInstanceData inst{};
+                    inst._position = {inst_doc._position.x, inst_doc._position.y, inst_doc._position.z};
+                    inst._packed_rot_seed = inst_doc._packed_rot_seed;
+                    inst._scale = {inst_doc._scale.x, inst_doc._scale.y, inst_doc._scale.z};
+                    inst._packed_tint = inst_doc._packed_tint;
+                    component._instances.push_back(inst);
+                }
+                // Legacy documents omitted chunk grid coordinates; derive them from the first instance so incremental
+                // authoring on reopened old scenes still addresses the correct cells.
+                for (auto &chunk : component._chunks)
+                {
+                    if (chunk._instance_count == 0u ||
+                        static_cast<u64>(chunk._instance_offset) + chunk._instance_count > component._instances.size())
+                        continue;
+                    const auto &first = component._instances[chunk._instance_offset];
+                    chunk._cell_x = FoliageChunkCoord(first._position.x, component._chunk_size);
+                    chunk._cell_z = FoliageChunkCoord(first._position.z, component._chunk_size);
+                }
+                component._baked_recipes.reserve(document._baked_recipes.size());
+                for (const auto &recipe_doc : document._baked_recipes)
+                {
+                    FoliageBakedRecipeDesc recipe{};
+                    recipe._recipe_id = recipe_doc._recipe_id;
+                    recipe._config_hash = recipe_doc._config_hash;
+                    recipe._placement_hash = recipe_doc._placement_hash;
+                    recipe._layer_offset = recipe_doc._layer_offset;
+                    recipe._layer_count = recipe_doc._layer_count;
+                    recipe._instance_count = recipe_doc._instance_count;
+                    component._baked_recipes.push_back(std::move(recipe));
+                }
+                component._visible = document._visible;
+                component._cast_shadow = document._cast_shadow;
+                component._density_scale = document._density_scale;
+                component._wind_strength = document._wind_strength;
+                component.MarkDirty();
+                reg.SetComponentEnabled<ECS::FoliageComponent>(entity, !is_component_disabled(entity_doc, "FoliageComponent"));
+            }
             if (entity_doc._has_sprite_renderer_component)
             {
                 auto &component = reg.AddComponent<ECS::SpriteRendererComponent>(entity);
@@ -420,6 +508,58 @@ namespace Ailu::SceneManagement
                 if (!std::isfinite(terrain._lod_error) || terrain._lod_error <= 0.0f ||
                     (!terrain._asset_guid.empty() && Guid(terrain._asset_guid).IsEmpty()))
                     return SetEntityLoadError(error, "Invalid Terrain component asset identity or LOD error");
+            }
+            if (document._has_foliage_component)
+            {
+                const auto &foliage = document._foliage_component;
+                const auto finite3 = [](const Vector3f &v)
+                {
+                    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+                };
+                if (!std::isfinite(foliage._density_scale) || foliage._density_scale < 0.0f ||
+                    !std::isfinite(foliage._wind_strength) ||
+                    !std::isfinite(foliage._chunk_size) || foliage._chunk_size <= 0.0f)
+                    return SetEntityLoadError(error, "Invalid Foliage component scalar parameters");
+                for (const auto &layer : foliage._layers)
+                {
+                    if ((!layer._mesh_guid.empty() && Guid(layer._mesh_guid).IsEmpty()) ||
+                        (!layer._material_guid.empty() && Guid(layer._material_guid).IsEmpty()) ||
+                        !std::isfinite(layer._cull_distance) || layer._cull_distance <= 0.0f ||
+                        !std::isfinite(layer._fade_range) || layer._fade_range < 0.0f ||
+                        !std::isfinite(layer._shadow_cull_distance) || layer._shadow_cull_distance < 0.0f)
+                        return SetEntityLoadError(error, "Invalid Foliage layer metadata");
+                }
+                for (const auto &chunk : foliage._chunks)
+                {
+                    if (chunk._layer_index >= foliage._layers.size() || !finite3(chunk._bounds_min) || !finite3(chunk._bounds_max) ||
+                        static_cast<u64>(chunk._instance_offset) + chunk._instance_count > foliage._instances.size())
+                        return SetEntityLoadError(error, "Invalid Foliage chunk range or bounds");
+                }
+                for (const auto &inst : foliage._instances)
+                {
+                    if (!finite3(inst._position) || !finite3(inst._scale))
+                        return SetEntityLoadError(error, "Invalid Foliage instance transform");
+                }
+                for (const auto &recipe : foliage._baked_recipes)
+                {
+                    if (recipe._recipe_id.empty() || recipe._recipe_id.size() > 96u ||
+                        static_cast<u64>(recipe._layer_offset) + recipe._layer_count > foliage._layers.size())
+                        return SetEntityLoadError(error, "Invalid Foliage baked recipe metadata");
+                }
+                if (!foliage._payload_uri.empty() && foliage._payload_uri.find("..") != String::npos)
+                    return SetEntityLoadError(error, "Invalid Foliage payload sidecar reference");
+            }
+            if (document._has_wind_global_component)
+            {
+                const auto &wind = document._wind_global_component;
+                const auto finite3 = [](const Vector3f &value)
+                {
+                    return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+                };
+                if (!finite3(wind._direction) || !std::isfinite(wind._speed) || !std::isfinite(wind._gust_strength) ||
+                    !std::isfinite(wind._gust_frequency) || !std::isfinite(wind._gust_spatial_frequency) ||
+                    !std::isfinite(wind._turbulence) || !std::isfinite(wind._cloud_speed_scale))
+                    return SetEntityLoadError(error, "Invalid Wind component parameters");
             }
             if (document._has_script_component)
             {
@@ -707,6 +847,19 @@ namespace Ailu::SceneManagement
                 if (!terrain.IsEmpty() && (!correct_type.template operator()<TerrainAsset>(terrain) ||
                     !assets.Resolve<TerrainAsset>(terrain) || !assets.Reference<TerrainAsset>(terrain).Resolve()))
                     return SetEntityLoadError(error, "Terrain component requires a prepared registered TerrainAsset binding");
+            }
+            if (document._has_foliage_component)
+            {
+                for (const auto &layer : document._foliage_component._layers)
+                {
+                    const Guid mesh_guid(layer._mesh_guid);
+                    const Guid mat_guid(layer._material_guid);
+                    if ((!mesh_guid.IsEmpty() && (!correct_type.template operator()<Mesh>(mesh_guid) ||
+                         (assets.Resolve<Mesh>(mesh_guid) && !assets.Reference<Mesh>(mesh_guid).IsAssigned()))) ||
+                        (!mat_guid.IsEmpty() && (!correct_type.template operator()<Material>(mat_guid) ||
+                         (assets.Resolve<Material>(mat_guid) && !assets.Reference<Material>(mat_guid).IsAssigned()))))
+                        return SetEntityLoadError(error, "Foliage component requires prepared Mesh and Material bindings");
+                }
             }
         }
         SceneAssetDocument dependency_document;
@@ -1087,6 +1240,12 @@ namespace Ailu::SceneManagement
             document._enable_ibl = environment->_enable_ibl;
             mark_disabled.template operator()<ECS::EnvironmentComponent>("EnvironmentComponent");
         }
+        if (const auto *wind = registry.GetComponent<ECS::WindGlobalComponent>(entity); wind != nullptr)
+        {
+            entity_doc._has_wind_global_component = true;
+            entity_doc._wind_global_component = *wind;
+            mark_disabled.template operator()<ECS::WindGlobalComponent>("WindGlobalComponent");
+        }
         if (const auto *character = registry.GetComponent<ECS::CCharacterController3D>(entity); character != nullptr)
         {
             entity_doc._has_character_controller_3d_component = true;
@@ -1183,6 +1342,65 @@ namespace Ailu::SceneManagement
             document._visible = terrain->_visible;
             mark_disabled.template operator()<ECS::TerrainComponent>("TerrainComponent");
         }
+        if (const auto *foliage = registry.GetComponent<ECS::FoliageComponent>(entity); foliage != nullptr)
+        {
+            entity_doc._has_foliage_component = true;
+            auto &document = entity_doc._foliage_component;
+            document._layers.reserve(foliage->_layers.size());
+            for (const auto &layer : foliage->_layers)
+            {
+                SceneFoliageLayerDocument layer_doc{};
+                layer_doc._mesh_guid = layer._mesh.GetGuid().IsEmpty() ? String{} : layer._mesh.GetGuid().ToString();
+                layer_doc._material_guid = layer._material.GetGuid().IsEmpty() ? String{} : layer._material.GetGuid().ToString();
+                layer_doc._submesh_index = layer._submesh_index;
+                layer_doc._cull_distance = layer._cull_distance;
+                layer_doc._fade_range = layer._fade_range;
+                layer_doc._shadow_cull_distance = layer._shadow_cull_distance;
+                layer_doc._cast_shadow = layer._cast_shadow;
+                document._layers.push_back(std::move(layer_doc));
+            }
+            document._chunks.reserve(foliage->_chunks.size());
+            for (const auto &chunk : foliage->_chunks)
+            {
+                SceneFoliageChunkDocument chunk_doc{};
+                chunk_doc._bounds_min = chunk._bounds_min;
+                chunk_doc._bounds_max = chunk._bounds_max;
+                chunk_doc._layer_index = chunk._layer_index;
+                chunk_doc._instance_offset = chunk._instance_offset;
+                chunk_doc._instance_count = chunk._instance_count;
+                chunk_doc._cell_x = chunk._cell_x;
+                chunk_doc._cell_z = chunk._cell_z;
+                document._chunks.push_back(chunk_doc);
+            }
+            document._instances.reserve(foliage->_instances.size());
+            for (const auto &inst : foliage->_instances)
+            {
+                SceneFoliageInstanceDocument inst_doc{};
+                inst_doc._position = {inst._position.x, inst._position.y, inst._position.z};
+                inst_doc._packed_rot_seed = inst._packed_rot_seed;
+                inst_doc._scale = {inst._scale.x, inst._scale.y, inst._scale.z};
+                inst_doc._packed_tint = inst._packed_tint;
+                document._instances.push_back(inst_doc);
+            }
+            document._chunk_size = foliage->_chunk_size;
+            document._baked_recipes.reserve(foliage->_baked_recipes.size());
+            for (const auto &recipe : foliage->_baked_recipes)
+            {
+                SceneFoliageBakedRecipeDocument recipe_doc{};
+                recipe_doc._recipe_id = recipe._recipe_id;
+                recipe_doc._config_hash = recipe._config_hash;
+                recipe_doc._placement_hash = recipe._placement_hash;
+                recipe_doc._layer_offset = recipe._layer_offset;
+                recipe_doc._layer_count = recipe._layer_count;
+                recipe_doc._instance_count = recipe._instance_count;
+                document._baked_recipes.push_back(std::move(recipe_doc));
+            }
+            document._visible = foliage->_visible;
+            document._cast_shadow = foliage->_cast_shadow;
+            document._density_scale = foliage->_density_scale;
+            document._wind_strength = foliage->_wind_strength;
+            mark_disabled.template operator()<ECS::FoliageComponent>("FoliageComponent");
+        }
         if (const auto *vfx = registry.GetComponent<ECS::VfxComponent>(entity); vfx != nullptr)
         {
             entity_doc._has_vfx_component = true;
@@ -1212,6 +1430,7 @@ namespace Ailu::SceneManagement
             ECS::DDGIVolumeComponent::StaticComponentTypeId(),
             ECS::SurfelGIComponent::StaticComponentTypeId(),
             ECS::EnvironmentComponent::StaticComponentTypeId(),
+            ECS::WindGlobalComponent::StaticComponentTypeId(),
             ECS::CCharacterController3D::StaticComponentTypeId(),
             ECS::CRigidBody::StaticComponentTypeId(),
             ECS::CCollider::StaticComponentTypeId(),
@@ -1222,7 +1441,8 @@ namespace Ailu::SceneManagement
             ECS::CVXGI::StaticComponentTypeId(),
             ECS::SpriteRendererComponent::StaticComponentTypeId(),
             ECS::VfxComponent::StaticComponentTypeId(),
-            ECS::TerrainComponent::StaticComponentTypeId()};
+            ECS::TerrainComponent::StaticComponentTypeId(),
+            ECS::FoliageComponent::StaticComponentTypeId()};
         for (const ECS::ComponentTypeId component_type : registry.GetEntityComponentTypes(entity))
         {
             if (std::find(handled_component_types.begin(), handled_component_types.end(), component_type) !=
@@ -1469,6 +1689,23 @@ namespace Ailu::SceneManagement
                 if (std::none_of(doc._header._dependencies.begin(), doc._header._dependencies.end(),
                                  [&guid](const AssetDependency &dependency) { return dependency._guid == guid; }))
                     doc._header._dependencies.emplace_back(guid, EAssetDependencyType::kRuntime);
+            }
+            for (const auto &entity : doc._entities)
+            {
+                if (!entity._has_foliage_component)
+                    continue;
+                for (const auto &layer : entity._foliage_component._layers)
+                {
+                    for (const auto &guid_str : {layer._mesh_guid, layer._material_guid})
+                    {
+                        if (guid_str.empty())
+                            continue;
+                        const Guid guid(guid_str);
+                        if (!guid.IsEmpty() && std::none_of(doc._header._dependencies.begin(), doc._header._dependencies.end(),
+                                                            [&guid](const AssetDependency &dependency) { return dependency._guid == guid; }))
+                            doc._header._dependencies.emplace_back(guid, EAssetDependencyType::kRuntime);
+                    }
+                }
             }
             if (!scene.GameUIAssetGuid().IsEmpty() &&
                 std::none_of(doc._header._dependencies.begin(), doc._header._dependencies.end(),

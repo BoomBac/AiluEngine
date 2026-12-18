@@ -14,6 +14,7 @@
 #include "Scene/Components/ScriptComponents.h"
 #include "Scene/Components/AudioComponents.h"
 #include "Scene/Components/TerrainComponents.h"
+#include "Scene/Components/FoliageComponents.h"
 #include "Scene/Components/VfxComponents.h"
 #include "Scene/Components/SpriteComponents.h"
 #include "Assets/Documents/SceneDocuments.h"
@@ -210,6 +211,7 @@ namespace Ailu::SceneManagement
         _register.RegisterComponent<ECS::LightComponent>();
         _register.RegisterComponent<ECS::CCamera>();
         _register.RegisterComponent<ECS::EnvironmentComponent>();
+        _register.RegisterComponent<ECS::WindGlobalComponent>();
         _register.RegisterComponent<ECS::PostprocessVolumeComponent>();
         _register.RegisterComponent<ECS::LocalFogVolumeComponent>();
         _register.RegisterComponent<ECS::CHierarchy>();
@@ -228,6 +230,7 @@ namespace Ailu::SceneManagement
         _register.RegisterComponent<ECS::SpriteRendererComponent>();
         _register.RegisterComponent<ECS::VfxComponent>();
         _register.RegisterComponent<ECS::TerrainComponent>();
+        _register.RegisterComponent<ECS::FoliageComponent>();
         _register.RegisterComponent<ECS::AudioSourceComponent>();
         _register.RegisterComponent<ECS::AudioListenerComponent>();
         _scene_root = _register.Create();
@@ -337,6 +340,8 @@ namespace Ailu::SceneManagement
         _blas_node_count = 0u;
         _prefab_instances.clear();
         _prepared_assets.clear();
+        _wind_field_snapshot = {};
+        _wind_updated_in_update = false;
         _total_renderable_count = 0u;
         _dirty = false;
     }
@@ -1718,6 +1723,8 @@ namespace Ailu::SceneManagement
         std::erase_if(_prepared_assets, [this](const PreparedAssetOwner &entry)
                       { return entry._entity != ECS::kInvalidEntity && !_register.IsAlive(entry._entity); });
         _pending_delete_entities.clear();
+        _wind_field_snapshot = {};
+        _wind_updated_in_update = false;
         if (had_streaming_authoring)
             ++_streaming_authoring_revision;
         _pending_structure_delta._requires_full_refresh = true;
@@ -2141,6 +2148,58 @@ namespace Ailu::SceneManagement
         UpdateGpuSceneIfNeeded();
     }
 
+    void Scene::RefreshWindField(bool advance, f32 delta_time)
+    {
+        const ECS::WindGlobalComponent *active_component = nullptr;
+        ECS::Entity active_entity = ECS::kInvalidEntity;
+        for (ECS::Entity entity : _register.EntityView<ECS::WindGlobalComponent>())
+        {
+            if (IsEntityPendingDelete(entity) || !IsEntityEnabled(entity) ||
+                !_register.IsComponentEnabled<ECS::WindGlobalComponent>(entity))
+                continue;
+            const ECS::WindGlobalComponent *component = _register.GetComponent<ECS::WindGlobalComponent>(entity);
+            if (component == nullptr || !component->_enabled)
+                continue;
+            if (active_component == nullptr || entity < active_entity)
+            {
+                active_component = component;
+                active_entity = entity;
+            }
+        }
+        if (active_component == nullptr)
+        {
+            _wind_field_snapshot = {};
+            return;
+        }
+        const auto non_negative = [](f32 value)
+        {
+            return std::isfinite(value) && value > 0.0f ? value : 0.0f;
+        };
+        const Vector3f direction = NormalizeWindDirection(active_component->_direction);
+        const f32 speed = non_negative(active_component->_speed);
+        const f32 gust_frequency = non_negative(active_component->_gust_frequency);
+        if (!_wind_field_snapshot._has_global_wind)
+            _wind_field_snapshot = {};
+        _wind_field_snapshot._has_global_wind = true;
+        _wind_field_snapshot._direction = direction;
+        _wind_field_snapshot._speed = speed;
+        _wind_field_snapshot._gust_strength = non_negative(active_component->_gust_strength);
+        _wind_field_snapshot._gust_frequency = gust_frequency;
+        _wind_field_snapshot._gust_spatial_frequency = non_negative(active_component->_gust_spatial_frequency);
+        _wind_field_snapshot._turbulence = non_negative(active_component->_turbulence);
+        _wind_field_snapshot._cloud_speed_scale = non_negative(active_component->_cloud_speed_scale);
+        if (advance)
+        {
+            _wind_field_snapshot._prev_advection = _wind_field_snapshot._cur_advection;
+            _wind_field_snapshot._prev_gust_phase = _wind_field_snapshot._cur_gust_phase;
+            if (std::isfinite(delta_time) && delta_time > 0.0f)
+            {
+                _wind_field_snapshot._cur_advection += direction * (speed * delta_time);
+                _wind_field_snapshot._cur_gust_phase += gust_frequency * delta_time;
+            }
+        }
+    }
+
     void Scene::EndUpdate()
     {
         _register.WaitForSystems();
@@ -2151,6 +2210,8 @@ namespace Ailu::SceneManagement
     void Scene::Update(f32 dt)
     {
         BeginUpdate();
+        RefreshWindField(true, dt);
+        _wind_updated_in_update = true;
 
         if (auto *physics_2d_system = _register.GetSystem<ECS::Physics2DSystem>())
             physics_2d_system->Synchronize(_register);
@@ -2165,6 +2226,8 @@ namespace Ailu::SceneManagement
     void Scene::PrepareForRender()
     {
         AL_ASSERT(Application::Instance() == nullptr || Application::IsMainThread());
+        RefreshWindField(false, 0.0f);
+        _wind_updated_in_update = false;
         _register.ExecutePhase(ECS::ESystemPhase::kTransform, 0.0f);
         _register.ExecutePhase(ECS::ESystemPhase::kPostAnimation, 0.0f);
         UpdateRenderTransforms(0.0f);
@@ -2178,6 +2241,15 @@ namespace Ailu::SceneManagement
     void Scene::LateUpdate(f32 delta_time, f32 render_alpha)
     {
         BeginLateUpdate();
+        if (_wind_updated_in_update)
+        {
+            RefreshWindField(false, 0.0f);
+            _wind_updated_in_update = false;
+        }
+        else
+        {
+            RefreshWindField(true, delta_time);
+        }
         UpdateLateScripts(delta_time, render_alpha);
         _register.ExecutePhase(ECS::ESystemPhase::kTransform, delta_time);
         _register.ExecutePhase(ECS::ESystemPhase::kPostAnimation, delta_time);
@@ -3459,6 +3531,8 @@ namespace Ailu::SceneManagement
         runtime_scene->_has_document_edits = false;
         runtime_scene->_pending_scene_commands.clear();
         runtime_scene->_lifetime_reference.reset();
+        runtime_scene->_wind_field_snapshot = {};
+        runtime_scene->_wind_updated_in_update = false;
         runtime_scene->Name(_p_current->Name() + "_copy");
         EntitySerializer::ResetRuntimeState(*runtime_scene);
         runtime_scene->_dirty = true;

@@ -1063,6 +1063,8 @@ namespace Ailu::SceneManagement
                 component_name = "SurfelGIComponent";
             else if (entity._has_environment_component)
                 component_name = "EnvironmentComponent";
+            else if (entity._has_wind_global_component)
+                component_name = "WindGlobalComponent";
             else if (entity._has_character_controller_3d_component)
                 component_name = "CharacterController3DComponent";
             else if (entity._has_rigidbody_component)
