@@ -39,6 +39,7 @@ namespace Ailu
             void Update(f32 dt) override;
 
         protected:
+            bool UseInPlaceEditing() const override { return true; }
             bool OnOpen() override;
             void OnClose() override;
             void OnBeforeSave() override;
@@ -78,6 +79,7 @@ namespace Ailu
             UI::Button *_btn_plane = nullptr;
             String _preview_mesh_name = "Sphere";
             bool _show_grid = true;
+            u32 _observed_draw_state_version = 0u;
         };
     }
 }

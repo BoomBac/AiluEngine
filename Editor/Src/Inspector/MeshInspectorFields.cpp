@@ -38,18 +38,17 @@ namespace Ailu::Editor
                 write(*snapshot);
                 return snapshot;
             }
-            auto session = AssetSystem::Get().Authoring().BeginEdit(guid);
-            auto working = session ? std::dynamic_pointer_cast<Render::Material>(session->_working) : nullptr;
-            if (!working)
-                return nullptr;
-            write(*working);
-            String error;
-            if (!AssetSystem::Get().Authoring().PublishEdit(*session, error))
+            const auto current = AssetSystem::Get().GetHandle<Render::Material>(guid).ResolveMutableSnapshot();
+            if (SceneManagement::SceneMgr::Get().IsPlaying() && current && snapshot != current)
             {
-                LOG_ERROR("Inspector material publication failed: {}", error);
-                return nullptr;
+                write(*snapshot);
+                return snapshot;
             }
-            return AssetSystem::Get().GetHandle<Render::Material>(guid).ResolveMutableSnapshot();
+            if (!current || !AssetSystem::Get().Authoring().CanEdit(guid))
+                return nullptr;
+            write(*current);
+            AssetSystem::Get().Authoring().MarkModified(guid);
+            return current;
         }
 
         template<typename TComponent>
@@ -67,7 +66,11 @@ namespace Ailu::Editor
             if (!component || slot >= component->_p_mats.size())
                 return nullptr;
             if (slot < component->_material_guids.size() && !component->_material_guids[slot].IsEmpty())
-                component->_p_mats[slot] = AssetSystem::Get().GetHandle<Render::Material>(component->_material_guids[slot]).ResolveMutableSnapshot();
+            {
+                const auto current = AssetSystem::Get().GetHandle<Render::Material>(component->_material_guids[slot]).ResolveMutableSnapshot();
+                if (!SceneManagement::SceneMgr::Get().IsPlaying() && current)
+                    component->_p_mats[slot] = current;
+            }
             return component->_p_mats[slot];
         }
 

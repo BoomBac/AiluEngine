@@ -101,6 +101,7 @@ namespace Ailu
         bool SaveAllUnsaved();
         void SaveAllDirty();
 
+        [[nodiscard]] bool CanEdit(const Guid &guid) const;
         Ref<AssetEditSession> BeginEdit(const Guid &guid);
         bool PublishEdit(AssetEditSession &session, String &error);
         bool PublishEditedAsset(const Guid &guid, Ref<Object> candidate, u64 expected_revision, u64 expected_snapshot_revision, String &error,

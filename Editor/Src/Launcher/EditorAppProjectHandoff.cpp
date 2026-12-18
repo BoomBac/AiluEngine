@@ -64,7 +64,9 @@
 #include "Render/RenderPipeline.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Texture.h"
+#include "Render/Material.h"
 #include "Scene/Scene.h"
+#include "Scene/Components/MeshComponents.h"
 
 #include "Common/CameraControllers.h"
 #include "UI/Container.h"
@@ -858,6 +860,39 @@ namespace Ailu
             });
             _gameplay_service = MakeScope<AutomationGameplayService>(*_gameplay_session, _view_capture_service.get());
             _gameplay_service->Register(_automation_service->Registry());
+
+            if (_material_publish_listener_id == 0u)
+            {
+                _material_publish_listener_id = AssetSystem::Get().AddPublishedListener(
+                    [](const AssetPublishedEvent &event)
+                    {
+                        if (event._state != EAssetLoadState::kReady)
+                            return;
+                        auto &scene_mgr = SceneManagement::SceneMgr::Get();
+                        if (scene_mgr.IsPlaying())
+                            return;
+                        SceneManagement::Scene *scene = scene_mgr.ActiveScene();
+                        if (scene == nullptr)
+                            return;
+                        const auto published_material = std::dynamic_pointer_cast<Render::Material>(event._asset.ResolveMutableSnapshot());
+                        if (!published_material)
+                            return;
+                        const auto sync_mesh_materials = [&event, &published_material](auto &components)
+                        {
+                            for (auto &comp : components)
+                            {
+                                const size_t count = std::min(comp._p_mats.size(), comp._material_guids.size());
+                                for (size_t slot = 0u; slot < count; ++slot)
+                                {
+                                    if (comp._material_guids[slot] == event._guid && comp._p_mats[slot] != published_material)
+                                        comp._p_mats[slot] = published_material;
+                                }
+                            }
+                        };
+                        sync_mesh_materials(scene->GetRegister().View<ECS::StaticMeshComponent>());
+                        sync_mesh_materials(scene->GetRegister().View<ECS::CSkeletonMesh>());
+                    });
+            }
             {
                 AutomationSceneService::Register(_automation_service->Registry());
                 AutomationSceneStreamingService::Register(_automation_service->Registry());
@@ -998,6 +1033,12 @@ namespace Ailu
             _gameplay_tick_handle = Delegate<>::kInvalidHandle;
             _before_update.Unsubscribe(_agent_dock_tick_handle);
             _agent_dock_tick_handle = Delegate<>::kInvalidHandle;
+            if (_material_publish_listener_id != 0u)
+            {
+                if (auto *assets = AssetSystem::TryGet())
+                    assets->RemovePublishedListener(_material_publish_listener_id);
+                _material_publish_listener_id = 0u;
+            }
 
             // Batch mode has no EditorLayer, but ImGui, previews and the pipeline can still own in-flight GPU resources.
             SetMultiThreadRendering(false);

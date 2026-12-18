@@ -215,7 +215,7 @@ namespace Ailu
             }
 
             void BuildMaterialSettings(UIElement *root, const Ref<Render::Material> &material,
-                                       Vector<MaterialPropertyBinding> &bindings, const std::function<void()> &on_changed)
+                                       Vector<MaterialPropertyBinding> &bindings, const std::function<void(bool)> &on_changed)
             {
                 if (root == nullptr || material == nullptr)
                     return;
@@ -226,7 +226,7 @@ namespace Ailu
                 surface_dropdown->_on_selected_changed += [material, on_changed](i32 idx)
                 {
                     material->SurfaceType(static_cast<Render::ESurfaceType>(idx));
-                    on_changed();
+                    on_changed(true);
                 };
                 auto &surface_binding = bindings.emplace_back();
                 surface_binding._material = material.get();
@@ -246,10 +246,11 @@ namespace Ailu
                 cull_dropdown->_on_selected_changed += [material, on_changed](i32 idx)
                 {
                     material->SetCullMode(static_cast<Render::ECullMode>(idx));
-                    on_changed();
+                    on_changed(false);
                 };
+                const auto on_prop_changed = [on_changed]() { on_changed(false); };
                 for (auto &prop : material->GetShaderProperty())
-                    CreateMaterialPropWidget(root, *prop, material.get(), bindings, on_changed);
+                    CreateMaterialPropWidget(root, *prop, material.get(), bindings, on_prop_changed);
             }
         }// namespace
 
@@ -363,24 +364,21 @@ namespace Ailu
                         editor_context.MarkSceneDirty();
                         editor_context.RequestRebuild();
                     };
-                    const auto edit_session = selected_guid.IsEmpty() ? nullptr : AssetSystem::Get().Authoring().BeginEdit(selected_guid);
-                    auto editable = edit_session ? std::dynamic_pointer_cast<Render::Material>(edit_session->_working) : material;
-                    const auto on_changed = [edit_session, editor_context, slot_index]()
+                    const auto asset_snapshot = selected_guid.IsEmpty()
+                        ? nullptr
+                        : AssetSystem::Get().GetHandle<Render::Material>(selected_guid).ResolveMutableSnapshot();
+                    const bool is_runtime_instance = selected_guid.IsEmpty()
+                        || (SceneMgr::Get().IsPlaying() && material != nullptr && asset_snapshot != nullptr && material != asset_snapshot);
+                    auto editable = (!is_runtime_instance && asset_snapshot != nullptr) ? asset_snapshot : material;
+                    if (!is_runtime_instance && asset_snapshot != nullptr && material != asset_snapshot)
+                        comp->_p_mats[slot_index] = asset_snapshot;
+                    const bool can_mark_dirty = !is_runtime_instance && editable != nullptr && AssetSystem::Get().Authoring().CanEdit(selected_guid);
+                    const auto on_changed = [selected_guid, can_mark_dirty, editor_context](bool request_rebuild)
                     {
-                        if (!edit_session)
-                            return;
-                        String error;
-                        if (!AssetSystem::Get().Authoring().PublishEdit(*edit_session, error))
-                        {
-                            LOG_ERROR("Inspector material publication failed: {}", error);
-                            return;
-                        }
-                        if (auto *mesh_comp = editor_context.ResolveComponent<TComponent>();
-                            mesh_comp != nullptr && slot_index < mesh_comp->_p_mats.size())
-                        {
-                            mesh_comp->_p_mats[slot_index] = AssetSystem::Get().GetHandle<Render::Material>(edit_session->_guid).ResolveMutableSnapshot();
-                        }
-                        editor_context.RequestRebuild();
+                        if (can_mark_dirty)
+                            AssetSystem::Get().Authoring().MarkModified(selected_guid);
+                        if (request_rebuild)
+                            editor_context.RequestRebuild();
                     };
                     BuildMaterialSettings(materials_content, editable, bindings, on_changed);
                 }
@@ -412,7 +410,7 @@ namespace Ailu
                 BuildMeshComponentEditor<ECS::StaticMeshComponent, Render::Mesh>(context, _material_bindings);
 
             _cached_material = GetSelectedMaterial(context);
-            _cached_shader = _cached_material != nullptr ? _cached_material->GetShader() : nullptr;
+            _cached_shader = _cached_material != nullptr ? _cached_material->GetActiveShader() : nullptr;
         }
 
         void StaticMeshComponentEditor::Refresh(ComponentEditorContext &context)
@@ -422,7 +420,7 @@ namespace Ailu
         bool StaticMeshComponentEditor::NeedsRebuild(const ComponentEditorContext &context) const
         {
             Render::Material *material = GetSelectedMaterial(context);
-            Render::Shader *shader = material != nullptr ? material->GetShader() : nullptr;
+            Render::Shader *shader = material != nullptr ? material->GetActiveShader() : nullptr;
             return material != _cached_material || shader != _cached_shader;
         }
     }// namespace Editor

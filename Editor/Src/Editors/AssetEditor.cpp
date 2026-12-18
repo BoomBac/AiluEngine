@@ -59,6 +59,8 @@ namespace Ailu
                 return true;
             Close();
             _session = AssetSystem::Get().Authoring().BeginEdit(guid);
+            if (_session && UseInPlaceEditing())
+                _session->_working.reset();
             if (!_session || !OnOpen())
             {
                 _session.reset();
@@ -143,7 +145,7 @@ namespace Ailu
             {
                 PublishChanges();
             }
-            else if (!IsDirty())
+            else
             {
                 _session->_edit_revision = AssetSystem::Get().Authoring().MarkModified(_session->_guid);
             }
@@ -326,6 +328,8 @@ namespace Ailu
             {
                 return;
             }
+            if (UseInPlaceEditing())
+                replacement->_working.reset();
             _session = std::move(replacement);
             OnAssetReloaded();
             RefreshTitle();

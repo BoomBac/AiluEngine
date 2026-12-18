@@ -223,6 +223,11 @@ namespace Ailu::Editor
     void MaterialAssetEditor::Update(f32 dt)
     {
         AssetEditor::Update(dt);
+        if (_material != nullptr && _observed_draw_state_version != _material->DrawStateVersion())
+        {
+            _observed_draw_state_version = _material->DrawStateVersion();
+            RefreshPreview();
+        }
         if (_preview_image == nullptr || _preview_mesh == nullptr)
             return;
         const Vector4f rect = _preview_image->GetArrangeRect();
@@ -243,6 +248,7 @@ namespace Ailu::Editor
         _preview.SetMesh(_preview_mesh);
         _preview.SetMaterial(_material);
         _preview.SetShowGrid(_show_grid);
+        _observed_draw_state_version = _material->DrawStateVersion();
         RefreshAllUI();
         _preview.Render();
         return true;
@@ -251,6 +257,7 @@ namespace Ailu::Editor
     void MaterialAssetEditor::OnClose()
     {
         _material = nullptr;
+        _observed_draw_state_version = 0u;
         _preview_mesh_ref.reset();
         _preview_mesh = nullptr;
         _preview.SetMesh(nullptr);
@@ -331,6 +338,8 @@ namespace Ailu::Editor
 
     void MaterialAssetEditor::MarkDirty()
     {
+        if (_material != nullptr)
+            _observed_draw_state_version = _material->DrawStateVersion();
         if (HasAsset())
             MarkAssetDirty();
     }

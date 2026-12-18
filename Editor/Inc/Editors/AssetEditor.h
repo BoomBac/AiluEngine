@@ -51,6 +51,7 @@ namespace Ailu
             }
 
         protected:
+            virtual bool UseInPlaceEditing() const { return false; }
             virtual bool OnOpen() { return true; }
             virtual void OnClose() {}
             virtual void OnUpdate(f32) {}

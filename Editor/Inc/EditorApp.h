@@ -319,6 +319,7 @@ namespace Ailu
             Delegate<>::Handle _automation_after_render_handle = Delegate<>::kInvalidHandle;
             Delegate<>::Handle _gameplay_tick_handle = Delegate<>::kInvalidHandle;
             Delegate<>::Handle _agent_dock_tick_handle = Delegate<>::kInvalidHandle;
+            u64 _material_publish_listener_id = 0u;
             bool _is_resource_reload_configured = false;
             bool _editor_registries_registered = false;
             bool _is_batch_mode = false;

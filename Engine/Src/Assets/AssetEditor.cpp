@@ -2898,6 +2898,15 @@ namespace Ailu
         return nullptr;
     }
 
+    bool AssetEditor::CanEdit(const Guid &guid) const
+    {
+        _system.RequireOwner();
+        if (!_incomplete_batch_id.empty())
+            return false;
+        const auto record = _system._impl->_database.Find(guid);
+        return record && !record->_sub_asset && !_system._impl->_storage.IsReadOnly(record->_domain);
+    }
+
     Ref<AssetEditSession> AssetEditor::BeginEdit(const Guid &guid)
     {
         _system.RequireOwner();
