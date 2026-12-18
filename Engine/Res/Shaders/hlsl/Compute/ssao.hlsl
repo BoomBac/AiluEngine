@@ -430,31 +430,39 @@ void SSAOGen(CSInput input)
 #endif
 }
 
-// 以下双边模糊保持现有实现，避免将滤波改造与 GTAO 算法验证混在一起。
+// 双边模糊：空间高斯 × 三维法线相似度 × 线性深度差，避免植被边缘 AO 渗色与黑晕。
 TEXTURE2D(_SourceTex)
 half3 BilateralBlur(float2 uv, float2 offset, float space_sigma, float range_sigma)
 {
     float weight_sum = 0;
     float3 color_sum = 0;
-    float3 normal_origin = SAMPLE_TEXTURE2D_LOD(_CameraNormalsTexture, g_LinearClampSampler, uv, 0);
+    const float3 normal_origin = UnpackNormal(
+        SAMPLE_TEXTURE2D_LOD(_CameraNormalsTexture, g_PointClampSampler, uv, 0).xy);
+    const float depth_origin = SAMPLE_TEXTURE2D_LOD(_CameraDepthTexture, g_PointClampSampler, uv, 0).r;
+    const float linear_depth_origin = LinearEyeDepth(depth_origin, _ProjectionParams.y, _ProjectionParams.z);
+    const float range_sigma_sq = max(range_sigma * range_sigma, 1e-6f);
     half3 color = 0;
     for (int i = -_KernelSize; i < _KernelSize; i++)
     {
         // 空域高斯
-        float2 varible = uv + float2(i * _AOScreenParams.x * offset.x, i * _AOScreenParams.y * offset.y);
-        float space_factor = i * i;
-        space_factor = (-space_factor) / (2 * space_sigma * space_sigma);
-        float space_weight = 1 / (space_sigma * space_sigma * 2 * PI) * exp(space_factor);
+        float2 sample_uv = uv + float2(i * _AOScreenParams.x * offset.x, i * _AOScreenParams.y * offset.y);
+        float space_factor = -float(i * i) / (2.0f * space_sigma * space_sigma);
+        float space_weight = exp(space_factor);
 
-        // 值域高斯（暂保留原有实现，不代表这是 GTAO 推荐的最终去噪器）
-        float3 normal_neighbor = SAMPLE_TEXTURE2D_LOD(_CameraNormalsTexture, g_LinearClampSampler, varible, 0);
-        float3 normal_distance = (normal_neighbor - normal_origin);
-        float value_factor = normal_distance.r * normal_distance.r;
-        value_factor = (-value_factor) / (2 * range_sigma * range_sigma);
-        float value_weight = saturate(1 / (2 * PI * range_sigma)) * exp(value_factor);
+        // 值域高斯：法线解包到三维后用单位向量点积，避免旧实现只比较 packed x 分量。
+        const float3 normal_neighbor = UnpackNormal(
+            SAMPLE_TEXTURE2D_LOD(_CameraNormalsTexture, g_PointClampSampler, sample_uv, 0).xy);
+        const float normal_weight = pow(saturate(dot(normal_origin, normal_neighbor)), 8.0f);
 
-        weight_sum += space_weight * value_weight;
-        color_sum += SAMPLE_TEXTURE2D_LOD(_SourceTex, g_LinearClampSampler, varible, 0) * space_weight * value_weight;
+        // 深度域权重：点采样 device depth 后线性化，抑制跨边缘的 AO 渗色。
+        const float depth_neighbor = SAMPLE_TEXTURE2D_LOD(_CameraDepthTexture, g_PointClampSampler, sample_uv, 0).r;
+        const float linear_depth_neighbor = LinearEyeDepth(depth_neighbor, _ProjectionParams.y, _ProjectionParams.z);
+        const float depth_delta = abs(linear_depth_neighbor - linear_depth_origin);
+        const float depth_weight = exp(-(depth_delta * depth_delta) / (2.0f * range_sigma_sq));
+
+        const float bilateral_weight = normal_weight * depth_weight;
+        weight_sum += space_weight * bilateral_weight;
+        color_sum += SAMPLE_TEXTURE2D_LOD(_SourceTex, g_LinearClampSampler, sample_uv, 0) * space_weight * bilateral_weight;
     }
     if (weight_sum > 0)
     {

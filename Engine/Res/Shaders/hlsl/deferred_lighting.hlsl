@@ -244,8 +244,12 @@ float4 DeferredLightingPSMain(FullScreenPSInput input) : SV_TARGET
 	surface_data.roughness = gbuf1.w;
 	surface_data.metallic = gbuf2.w;
 	surface_data.specular = 1.0.xxx;
-        surface_data.anisotropy = 0.0f;
-        surface_data.emssive = gbuf2.rgb;
+	surface_data.anisotropy = 0.0f;
+	const bool is_foliage_subsurface = environment_data.a < 0.0f;
+	const float dielectric_specular = is_foliage_subsurface ? 0.04f : environment_data.a;
+	const float3 subsurface_color = is_foliage_subsurface ? gbuf2.rgb : 0.0f.xxx;
+	const float subsurface_strength = is_foliage_subsurface ? -environment_data.a : 0.0f;
+	surface_data.emssive = is_foliage_subsurface ? 0.0f.xxx : gbuf2.rgb;
 	OrthonormalBasis(surface_data.wnormal,surface_data.tangent,surface_data.bitangent);
 	float3 surfel_irradiance;
 	const bool has_surfel_irradiance = SampleSurfelIrradiance(world_pos, surface_data.wnormal, surfel_irradiance);
@@ -275,8 +279,23 @@ float4 DeferredLightingPSMain(FullScreenPSInput input) : SV_TARGET
 	return float4(world_pos.xyz * GetPreExposure(),1);
 #else
         const bool has_diffuse_gi = has_surfel_irradiance || has_ddgi_irradiance || has_static_probe_irradiance;
+        if (has_diffuse_gi && is_foliage_subsurface && subsurface_strength > 0.0f)
+        {
+            float3 back_gi_irradiance = 0.0f.xxx;
+            bool has_back_gi = has_surfel_irradiance &&
+                SampleSurfelIrradiance(world_pos, -surface_data.wnormal, back_gi_irradiance);
+            if (!has_back_gi && has_ddgi_irradiance)
+                has_back_gi = SampleDDGIIrradiance(world_pos, -surface_data.wnormal, back_gi_irradiance);
+        #if defined(STATIC_DIFFUSE_PROBE_GPU)
+            if (!has_back_gi && has_static_probe_irradiance)
+                has_back_gi = SampleStaticDiffuseProbeIrradiance(world_pos, -surface_data.wnormal, back_gi_irradiance);
+        #endif
+            if (has_back_gi)
+                diffuse_irradiance += back_gi_irradiance * subsurface_color * (subsurface_strength * 0.35f);
+        }
         float3 light = max(0.0, CalculateLightPBR(surface_data, world_pos.xyz, input.uv, diffuse_irradiance,
-                                                 environment_irradiance, has_diffuse_gi, 1.0, environment_data.a));
+                                                 environment_irradiance, has_diffuse_gi, 1.0, dielectric_specular,
+                                                 subsurface_color, subsurface_strength));
 	light += surface_data.emssive;
 	//light = LinearEyeDepth(depth,_ProjectionParams.z,_ProjectionParams.y).xxxx;
     //light = Linear01Depth(depth,_ZBufferParams).xxxx;

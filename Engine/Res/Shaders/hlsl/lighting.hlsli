@@ -159,9 +159,26 @@ float3 EvaluateEnvironmentIrradiance(float3 normal_ws)
         return EvaluateSH9(g_environment_sh, RotateEnvironmentDirection(normal_ws));
 }
 
+float3 EvaluateFoliageTransmission(float3 light_dir, float3 view_dir, float3 normal_ws,
+                                   float3 light_color, float shadow_atten,
+                                   float3 subsurface_color, float subsurface_strength)
+{
+    const float nl = dot(normal_ws, light_dir);
+    const float wrap_nl = saturate((nl + 0.35f) / 1.35f);
+    // Thin leaves scatter light hit on their opposite side diffusely in all view directions,
+    // in addition to the view-aligned forward-scattering lobe.
+    const float back_diffuse = saturate((-nl + 0.25f) / 1.25f);
+    const float3 half_vec = normalize(light_dir + normal_ws * 0.45f);
+    const float back_scatter = pow(saturate(dot(view_dir, -half_vec)), 3.0f);
+    const float trans_shadow = lerp(0.06f, 1.0f, shadow_atten);
+    const float trans_factor = back_scatter * 0.65f + back_diffuse * 0.35f + wrap_nl * 0.12f;
+    return subsurface_color * subsurface_strength * trans_factor * trans_shadow * light_color;
+}
+
 float3 CalculateLightPBR(SurfaceData surface, float3 world_pos, float2 screen_uv, float3 diffuse_irradiance,
                         float3 environment_irradiance, bool has_diffuse_gi, float diffuse_scale = 1.0,
-                        float dielectric_specular = 0.04)
+                        float dielectric_specular = 0.04, float3 subsurface_color = float3(0.0, 0.0, 0.0),
+                        float subsurface_strength = 0.0)
 {
 #if defined(DEBUG_GI)
 	return VoxelGI(world_pos,surface.wnormal);
@@ -187,6 +204,12 @@ float3 CalculateLightPBR(SurfaceData surface, float3 world_pos, float2 screen_uv
 		light_data.shadow_atten = shadow_factor;
 		float3 f = CookTorranceBRDF(surface, shading_data, diffuse_scale, dielectric_specular);
 		light += light_data.shadow_atten * f * shading_data.nl * _DirectionalLights[i]._LightColor;
+		if (subsurface_strength > 0.0f)
+		{
+			light += EvaluateFoliageTransmission(light_data.light_dir, shading_data.view_dir, surface.wnormal,
+			                                     _DirectionalLights[i]._LightColor, light_data.shadow_atten,
+			                                     subsurface_color, subsurface_strength);
+		}
 	}
 	shadow_factor = 1.0;
 	for (uint j = 0; j < GetGlobalPointLightCount(); j++)
@@ -201,6 +224,12 @@ float3 CalculateLightPBR(SurfaceData surface, float3 world_pos, float2 screen_uv
 		light_data.shadow_atten = shadow_factor;
 		light += light_data.shadow_atten * CookTorranceBRDF(surface, shading_data, diffuse_scale, dielectric_specular)
             * shading_data.nl * light_data.light_color;
+		if (subsurface_strength > 0.0f)
+		{
+			light += EvaluateFoliageTransmission(light_data.light_dir, shading_data.view_dir, surface.wnormal,
+			                                     light_data.light_color, light_data.shadow_atten,
+			                                     subsurface_color, subsurface_strength);
+		}
 	}
 	shadow_factor = 1.0;
 	for (uint k = 0; k < GetGlobalSpotLightCount(); k++)
@@ -216,6 +245,12 @@ float3 CalculateLightPBR(SurfaceData surface, float3 world_pos, float2 screen_uv
 		light_data.shadow_atten = shadow_factor;
 		light += light_data.shadow_atten * CookTorranceBRDF(surface, shading_data, diffuse_scale, dielectric_specular)
             * shading_data.nl * light_data.light_color;
+		if (subsurface_strength > 0.0f)
+		{
+			light += EvaluateFoliageTransmission(light_data.light_dir, shading_data.view_dir, surface.wnormal,
+			                                     light_data.light_color, light_data.shadow_atten,
+			                                     subsurface_color, subsurface_strength);
+		}
 	}
 	shadow_factor = 1.0;
 	for (uint z = 0; z < GetGlobalAreaLightCount(); z++)

@@ -108,6 +108,7 @@ namespace Ailu::Render
                         builder.Read(rendering_data._rg_handles._ao_tex);
                         builder.Read(rendering_data._rg_handles._gbuffers[0]);
                         builder.Read(rendering_data._rg_handles._gbuffers[0]);
+                        builder.Read(rendering_data._rg_handles._depth_tex);
                         blur_temp = builder.Write(blur_temp, EResourceUsage::kWriteUAV); 
                     }, [params, w, h, this, blur_temp](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
                       { 
@@ -126,6 +127,8 @@ namespace Ailu::Render
                                                graph.Resolve<Texture>(data._rg_handles._gbuffers[0]));
                     ssao_computer_snapshot->SetTexture(_ssao_blur_x_kernel, "_CameraNormalsTexture",
                                                graph.Resolve<Texture>(data._rg_handles._gbuffers[0]));
+                    ssao_computer_snapshot->SetTexture(_ssao_blur_x_kernel, "_CameraDepthTexture",
+                                               graph.Resolve<Texture>(data._rg_handles._depth_tex));
                     ssao_computer_snapshot->SetTexture(_ssao_blur_x_kernel, "_DenoiseResult",
                                                graph.Resolve<Texture>(blur_temp));
                     cmd->Dispatch(ssao_computer_snapshot.get(), _ssao_blur_x_kernel, x, y, 1);
@@ -136,6 +139,7 @@ namespace Ailu::Render
                     builder.Read(blur_temp);
                     builder.Read(rendering_data._rg_handles._gbuffers[0]);
                     builder.Read(rendering_data._rg_handles._gbuffers[0]);
+                    builder.Read(rendering_data._rg_handles._depth_tex);
                     rendering_data._rg_handles._ao_tex = builder.Write(rendering_data._rg_handles._ao_tex, EResourceUsage::kWriteUAV);
                      }, [params, w, h, this, blur_temp](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
                       { 
@@ -153,6 +157,8 @@ namespace Ailu::Render
                                                graph.Resolve<Texture>(data._rg_handles._gbuffers[0]));
                     ssao_computer_snapshot->SetTexture(_ssao_blur_y_kernel, "_CameraNormalsTexture",
                                                graph.Resolve<Texture>(data._rg_handles._gbuffers[0]));
+                    ssao_computer_snapshot->SetTexture(_ssao_blur_y_kernel, "_CameraDepthTexture",
+                                               graph.Resolve<Texture>(data._rg_handles._depth_tex));
                     ssao_computer_snapshot->SetTexture(_ssao_blur_y_kernel, "_DenoiseResult",
                                                graph.Resolve<Texture>(data._rg_handles._ao_tex));
                     cmd->Dispatch(ssao_computer_snapshot.get(), _ssao_blur_y_kernel, x, y, 1);
