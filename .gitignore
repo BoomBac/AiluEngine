@@ -390,3 +390,4 @@ Tools/Blender/tests/*
 /.artifacts/diagnostics/editor-ui-cpu/
 /Temp
 /.tmp.*
+FileAppender_log-*.txt
