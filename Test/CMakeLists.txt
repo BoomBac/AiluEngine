@@ -2646,6 +2646,51 @@ add_custom_command(TARGET TerrainM5AutomationSmoke POST_BUILD
 add_custom_target(terrain_m5_acceptance_targets DEPENDS TerrainM5AuthoringSmoke TerrainScatterSmoke TerrainM5AutomationSmoke
     TerrainEditSmoke TerrainAuthoringSmoke TerrainPhysicsSmoke TerrainFoundationSmoke TerrainAutomationSmoke TerrainFixtureTool AiluBuild)
 
+add_executable(WindFieldSmoke EXCLUDE_FROM_ALL WindFieldSmoke.cpp)
+ailu_configure_test_target(WindFieldSmoke)
+set_target_properties(WindFieldSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME WindFieldSmoke COMMAND WindFieldSmoke)
+add_custom_command(TARGET WindFieldSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:WindFieldSmoke>"
+    COMMAND ${CMAKE_COMMAND}
+        "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+        "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+        "-Dconfiguration=$<CONFIG>"
+        "-Ddestination=$<TARGET_FILE_DIR:WindFieldSmoke>"
+        -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+    VERBATIM)
+add_dependencies(ailu_test_targets WindFieldSmoke)
+
+add_executable(FoliageRenderSmoke EXCLUDE_FROM_ALL FoliageRenderSmoke.cpp)
+target_link_libraries(FoliageRenderSmoke PRIVATE d3d12 dxgi dxguid)
+ailu_configure_test_target(FoliageRenderSmoke)
+add_custom_command(TARGET FoliageRenderSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:FoliageRenderSmoke>"
+    COMMAND ${CMAKE_COMMAND}
+        "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+        "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+        "-Dconfiguration=$<CONFIG>"
+        "-Ddestination=$<TARGET_FILE_DIR:FoliageRenderSmoke>"
+        -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+    VERBATIM)
+add_dependencies(ailu_test_targets FoliageRenderSmoke)
+
+add_executable(FoliageAuthoringSmoke EXCLUDE_FROM_ALL FoliageAuthoringSmoke.cpp
+    "${EDITOR_ROOT_PATH}/Src/Common/Undo.cpp"
+    "${EDITOR_ROOT_PATH}/Src/Foliage/FoliagePaintSession.cpp")
+ailu_configure_test_target(FoliageAuthoringSmoke)
+add_custom_command(TARGET FoliageAuthoringSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:FoliageAuthoringSmoke>"
+    COMMAND ${CMAKE_COMMAND}
+        "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+        "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+        "-Dconfiguration=$<CONFIG>"
+        "-Ddestination=$<TARGET_FILE_DIR:FoliageAuthoringSmoke>"
+        -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+    VERBATIM)
+add_dependencies(ailu_test_targets FoliageAuthoringSmoke)
+
 add_executable(GameViewPreviewLayoutSmoke GameViewPreviewLayoutSmoke.cpp "${CMAKE_SOURCE_DIR}/Editor/Src/Widgets/GameViewPreviewLayout.cpp")
 target_compile_features(GameViewPreviewLayoutSmoke PRIVATE cxx_std_20)
 target_include_directories(GameViewPreviewLayoutSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Editor/Inc" "${CMAKE_SOURCE_DIR}/Engine/Inc")
