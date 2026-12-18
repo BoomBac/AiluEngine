@@ -6,6 +6,10 @@
 #include "Assets/AssetDatabase.h"
 #include "Assets/AssetEditor.h"
 #include "Editors/TerrainAssetEditor.h"
+#include "Foliage/FoliagePaintSession.h"
+#include "Scene/FoliageAuthoring.h"
+#include "Scene/Components/FoliageComponents.h"
+#include "Widgets/FoliageToolPanel.h"
 #include "Terrain/TerrainInstanceQuery.h"
 #include "Common/EditorIconButton.h"
 #include "Dock/DockManager.h"
@@ -832,6 +836,13 @@ namespace Ailu
             const auto editor = _terrain_editor.lock();
             if (!editor)
                 return;
+            if (const auto *foliage_panel = dynamic_cast<FoliageToolPanel *>(DockManager::Get().FindDockWindow("Ailu::Editor::FoliageToolPanel"));
+                foliage_panel != nullptr && foliage_panel->Session().BrushEnabled())
+            {
+                if (_terrain_pointer_down || editor->IsStrokeActive())
+                    CancelTerrainPress();
+                return;
+            }
             if (Input::IsKeyDownAccurate(EKey::kESCAPE) && editor->IsEditModeActive())
             {
                 if (_terrain_pointer_down || editor->IsStrokeActive())
@@ -944,6 +955,200 @@ namespace Ailu
             _pending_place_actor_spawns.clear();
         }
 
+        bool SceneView::FoliageBrushHit(Vector2f local_position, Vector3f &world_position, Vector3f &world_normal) const
+        {
+            auto *scene = SceneMgr::Get().ActiveScene();
+            if (scene == nullptr || Camera::sCurrent == nullptr || local_position.x < 0.0f || local_position.y < 0.0f ||
+                local_position.x >= _view_size.x || local_position.y >= _view_size.y)
+                return false;
+            const Ray ray{Camera::sCurrent->Position(), Camera::sCurrent->ScreenToWorld(ViewToRenderPosition(local_position))};
+            FoliageSurfaceSample sample{};
+            if (!RaycastFoliageSurface(*scene, ray, 100000.0f, sample) || !sample._hit)
+                return false;
+            world_position = sample._position_ws;
+            world_normal = sample._normal_ws;
+            return true;
+        }
+
+        bool SceneView::FoliagePressIsCurrent() const
+        {
+            auto *panel = dynamic_cast<FoliageToolPanel *>(DockManager::Get().FindDockWindow("Ailu::Editor::FoliageToolPanel"));
+            auto *scene = SceneMgr::Get().ActiveScene();
+            if (!_foliage_pointer_down || panel == nullptr || scene == nullptr || scene->ID() != _foliage_press_scene ||
+                scene->FindEntity(_foliage_press_guid) != _foliage_press_entity ||
+                !scene->IsValidEntity(_foliage_press_entity) || scene->IsEntityPendingDelete(_foliage_press_entity))
+                return false;
+            return scene->GetRegister().GetComponent<ECS::FoliageComponent>(_foliage_press_entity) != nullptr;
+        }
+
+        void SceneView::CancelFoliageStroke()
+        {
+            auto *panel = dynamic_cast<FoliageToolPanel *>(DockManager::Get().FindDockWindow("Ailu::Editor::FoliageToolPanel"));
+            auto *scene = SceneMgr::Get().ActiveScene();
+            if (panel != nullptr && scene != nullptr && scene->ID() == _foliage_press_scene)
+                panel->Session().CancelStroke(*scene);
+            _foliage_pointer_down = false;
+            _foliage_stroke_started = false;
+            _foliage_has_last_sample = false;
+            _foliage_sample_timer = 0.0f;
+        }
+
+        void SceneView::CompleteFoliageStroke()
+        {
+            auto *panel = dynamic_cast<FoliageToolPanel *>(DockManager::Get().FindDockWindow("Ailu::Editor::FoliageToolPanel"));
+            auto *scene = SceneMgr::Get().ActiveScene();
+            if (panel == nullptr || scene == nullptr || !FoliagePressIsCurrent())
+            {
+                CancelFoliageStroke();
+                return;
+            }
+            if (_foliage_stroke_started && panel->Session().IsStrokeActive())
+                panel->Session().EndStroke(*scene, true);
+            _foliage_pointer_down = false;
+            _foliage_stroke_started = false;
+            _foliage_has_last_sample = false;
+            _foliage_sample_timer = 0.0f;
+        }
+
+        void SceneView::UpdateFoliageBrush(f32 dt)
+        {
+            auto *panel = dynamic_cast<FoliageToolPanel *>(DockManager::Get().FindDockWindow("Ailu::Editor::FoliageToolPanel"));
+            auto *scene = SceneMgr::Get().ActiveScene();
+            auto *ui_manager = UI::UIManager::Get();
+            if (panel == nullptr || scene == nullptr)
+            {
+                if (_foliage_pointer_down)
+                    CancelFoliageStroke();
+                return;
+            }
+            auto &session = panel->Session();
+            auto &settings = session.Settings();
+            const auto terrain_editor = _terrain_editor.lock();
+            if ((terrain_editor && terrain_editor->BrushEnabled()) || Application::Get()._is_playing_mode)
+            {
+                if (_foliage_pointer_down)
+                    CancelFoliageStroke();
+                return;
+            }
+            if (Input::IsKeyDownAccurate(EKey::kESCAPE))
+            {
+                if (_foliage_pointer_down || session.IsStrokeActive())
+                    CancelFoliageStroke();
+                else if (session.BrushEnabled())
+                {
+                    session.SetBrushEnabled(false);
+                }
+                return;
+            }
+            if (!session.BrushEnabled())
+            {
+                if (_foliage_pointer_down)
+                    CancelFoliageStroke();
+                return;
+            }
+            if (Input::IsKeyJustPressed(static_cast<EKey>(0xDB)))
+                settings._radius = std::max(0.25f, settings._radius * 0.9f);
+            if (Input::IsKeyJustPressed(static_cast<EKey>(0xDD)))
+                settings._radius = std::min(32.0f, settings._radius * 1.1f);
+            if (_foliage_pointer_down && (!FoliagePressIsCurrent() || (ui_manager != nullptr && ui_manager->_capture_target != _source)))
+            {
+                CancelFoliageStroke();
+                return;
+            }
+            if (_foliage_pointer_down && !Input::IsKeyDown(EKey::kLBUTTON))
+                CompleteFoliageStroke();
+            if (!_foliage_pointer_down && Input::IsKeyDown(EKey::kLBUTTON) && !_is_camera_input_active &&
+                ui_manager != nullptr && ui_manager->_hover_target == _source)
+            {
+                Vector3f hit_position, hit_normal;
+                if (FoliageBrushHit(_mouse_pos, hit_position, hit_normal))
+                {
+                    ECS::Entity target = scene->FindEntity(panel->TargetEntityGuid());
+                    if (target == ECS::kInvalidEntity || scene->GetRegister().GetComponent<ECS::FoliageComponent>(target) == nullptr)
+                    {
+                        target = ECS::kInvalidEntity;
+                        for (const ECS::Entity selected : Selection::SelectedEntities())
+                        {
+                            if (scene->IsValidEntity(selected) && scene->GetRegister().GetComponent<ECS::FoliageComponent>(selected) != nullptr)
+                            {
+                                target = selected;
+                                break;
+                            }
+                        }
+                    }
+                    if (target != ECS::kInvalidEntity && session.BeginStroke(*scene, target, hit_position, hit_normal))
+                    {
+                        _foliage_pointer_down = true;
+                        _foliage_stroke_started = true;
+                        _foliage_press_scene = scene->ID();
+                        _foliage_press_entity = target;
+                        _foliage_press_guid = scene->GetEntityGuid(target);
+                        _foliage_last_sample_world = hit_position;
+                        _foliage_has_last_sample = true;
+                        _foliage_sample_timer = 0.0f;
+                        session.ApplySample(*scene, hit_position, hit_normal, Input::IsKeyDown(EKey::kSHIFT));
+                    }
+                }
+            }
+            if (_foliage_pointer_down && FoliagePressIsCurrent())
+            {
+                Vector3f hit_position, hit_normal;
+                if (FoliageBrushHit(_mouse_pos, hit_position, hit_normal))
+                {
+                    _foliage_sample_timer += dt;
+                    const f32 spacing = std::max(0.25f, settings._radius * 0.25f);
+                    const f32 moved = Distance(hit_position, _foliage_last_sample_world);
+                    if (!_foliage_has_last_sample || moved >= spacing || _foliage_sample_timer >= 0.05f)
+                    {
+                        session.ApplySample(*scene, hit_position, hit_normal, Input::IsKeyDown(EKey::kSHIFT));
+                        _foliage_last_sample_world = hit_position;
+                        _foliage_has_last_sample = true;
+                        _foliage_sample_timer = 0.0f;
+                    }
+                }
+                else
+                {
+                    _foliage_has_last_sample = false;
+                }
+            }
+            if (!_is_camera_input_active && ui_manager != nullptr && ui_manager->_hover_target == _source)
+            {
+                Vector3f center;
+                Vector3f center_normal;
+                if (FoliageBrushHit(_mouse_pos, center, center_normal))
+                {
+                    const bool erase_preview = Input::IsKeyDown(EKey::kSHIFT) || settings._mode == EFoliageBrushMode::kErase;
+                    const Color color = erase_preview ? Color(1.0f, 0.55f, 0.12f, 1.0f) : Color(0.35f, 0.85f, 0.95f, 1.0f);
+                    const auto draw_ring = [&](f32 ring_radius)
+                    {
+                        constexpr u32 kRingSegments = 64u;
+                        Vector3f previous;
+                        bool previous_valid = false;
+                        for (u32 index = 0u; index <= kRingSegments; ++index)
+                        {
+                            const f32 angle = Math::kTwoPi * index / kRingSegments;
+                            const Vector2f xz{center.x + std::cos(angle) * ring_radius, center.z + std::sin(angle) * ring_radius};
+                            FoliageSurfaceSample sample{};
+                            const bool valid = SampleFoliageSurface(*scene, xz, center.y, std::max(8.0f, settings._radius * 3.0f), sample);
+                            if (valid)
+                            {
+                                const Vector3f point = sample._position_ws + Vector3f(0.0f, 0.03f, 0.0f);
+                                if (previous_valid)
+                                    Render::Gizmo::DrawLine(previous, point, color);
+                                previous = point;
+                            }
+                            previous_valid = valid;
+                        }
+                    };
+                    draw_ring(settings._radius);
+                    if (settings._hardness > 0.0f && settings._hardness < 1.0f)
+                        draw_ring(settings._radius * settings._hardness);
+                    Render::Gizmo::DrawLine(center + Vector3f(0.0f, 0.03f, 0.0f),
+                                            center + center_normal * 0.6f + Vector3f(0.0f, 0.03f, 0.0f), color);
+                }
+            }
+        }
+
         void SceneView::Update(f32 dt)
         {
             RenderView::Update(dt);
@@ -961,6 +1166,7 @@ namespace Ailu
                 _is_scene_toolbar_state_dirty = true;
             }
             UpdateTerrainBrush(dt);
+            UpdateFoliageBrush(dt);
             if (Application::Get()._is_playing_mode)
             {
                 auto &pipeline = Render::RenderPipeline::Get();

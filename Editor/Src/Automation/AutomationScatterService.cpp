@@ -1,5 +1,7 @@
 #include "Automation/AutomationScatterService.h"
 #include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/FoliageComponents.h"
+#include "Scene/FoliageAuthoring.h"
 #include "Framework/Math/Vector.hpp"
 #include "Framework/Math/Quaternion.h"
 #include "Framework/Math/Matrix.hpp"
@@ -16,6 +18,7 @@
 #include "Assets/PrefabAsset.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Objects/JsonArchive.h"
+#include "Render/Material.h"
 #include "Render/Mesh.h"
 #include "Scene/EntitySerializer.h"
 #include "Terrain/TerrainInstanceQuery.h"
@@ -213,6 +216,16 @@ namespace Ailu::Editor
                 error = "Scatter source requires real static mesh bounds; no implicit tiny footprint is assumed";
             return has_mesh;
         }
+        struct FoliageLayerSpec
+        {
+            Guid _mesh_guid = Guid::EmptyGuid();
+            Guid _material_guid = Guid::EmptyGuid();
+            u16 _submesh_index = 0u;
+            f32 _cull_distance = 100.0f;
+            f32 _fade_range = 15.0f;
+            f32 _shadow_cull_distance = 35.0f;
+            bool _cast_shadow = false;
+        };
         struct Plan
         {
             Scene *_scene = nullptr;
@@ -235,6 +248,16 @@ namespace Ailu::Editor
             std::map<String, ECS::Entity> _existing;
             AutomationArray _conflicts;
             u64 _conflict_count = 0u;
+            bool _target_foliage = false;
+            Guid _target_foliage_entity_guid = Guid::EmptyGuid();
+            ECS::Entity _target_foliage_entity = ECS::kInvalidEntity;
+            Vector<ECS::FoliageLayerDesc> _foliage_layers;
+            Vector<ECS::FoliagePlacementInput> _foliage_placements;
+            bool _foliage_recipe_exists = false;
+            bool _foliage_recipe_identical = false;
+            u32 _foliage_existing_instances = 0u;
+            u32 _foliage_existing_recipe_instances = 0u;
+            u64 _config_hash = 0u;
             void Conflict(String message)
             {
                 ++_conflict_count;
@@ -244,6 +267,87 @@ namespace Ailu::Editor
             u32 _create_count = 0u;
             u32 _unchanged_count = 0u;
         };
+        void ExtractPlacementRotation(const Math::Quaternion &rotation, f32 &yaw_rad, f32 &tilt_rad)
+        {
+            const Vector3f up = rotation * Vector3f::kUp;
+            const f32 clamped_y = std::clamp(up.y, -1.0f, 1.0f);
+            tilt_rad = std::clamp(std::acos(clamped_y), -0.5f, 0.5f);
+            const f32 horizontal = std::hypot(up.x, up.z);
+            if (horizontal > 1e-4f)
+            {
+                yaw_rad = std::atan2(up.x, up.z);
+                return;
+            }
+            const Vector3f forward = rotation * Vector3f::kForward;
+            yaw_rad = std::atan2(forward.x, forward.z);
+        }
+
+        bool SameFoliageLayer(const ECS::FoliageLayerDesc &left, const ECS::FoliageLayerDesc &right)
+        {
+            return left._mesh.GetGuid() == right._mesh.GetGuid() && left._material.GetGuid() == right._material.GetGuid() &&
+                left._submesh_index == right._submesh_index && left._cull_distance == right._cull_distance &&
+                left._fade_range == right._fade_range && left._shadow_cull_distance == right._shadow_cull_distance &&
+                left._cast_shadow == right._cast_shadow;
+        }
+
+        bool ParseFoliageLayerSpec(const AutomationObject &object, FoliageLayerSpec &spec, String &error)
+        {
+            const auto read_guid = [&](const char *key, Guid &out) -> bool
+            {
+                const auto *member = Member(object, key);
+                if (member == nullptr)
+                    return true;
+                if (!member->IsString())
+                {
+                    error = String("foliage layer field ") + key + " must be a GUID string";
+                    return false;
+                }
+                const String text = member->AsString();
+                if (text.empty())
+                {
+                    out = Guid::EmptyGuid();
+                    return true;
+                }
+                out = Guid(text);
+                if (!ValidGuid(out))
+                {
+                    error = String("foliage layer field ") + key + " is not a valid GUID";
+                    return false;
+                }
+                return true;
+            };
+            if (!read_guid("mesh_guid", spec._mesh_guid) || !read_guid("material_guid", spec._material_guid))
+                return false;
+            if (const auto *value = Member(object, "submesh_index"))
+            {
+                if (!value->IsInt() || value->AsInt() < 0 || value->AsInt() > 65535)
+                {
+                    error = "foliage layer submesh_index must be an integer in [0, 65535]";
+                    return false;
+                }
+                spec._submesh_index = static_cast<u16>(value->AsInt());
+            }
+            spec._cull_distance = Float(object, "cull_distance", spec._cull_distance);
+            spec._fade_range = Float(object, "fade_range", spec._fade_range);
+            spec._shadow_cull_distance = Float(object, "shadow_cull_distance", spec._shadow_cull_distance);
+            if (const auto *value = Member(object, "cast_shadow"))
+            {
+                if (!value->IsBool())
+                {
+                    error = "foliage layer cast_shadow must be boolean";
+                    return false;
+                }
+                spec._cast_shadow = value->AsBool();
+            }
+            if (!std::isfinite(spec._cull_distance) || spec._cull_distance <= 0.0f || !std::isfinite(spec._fade_range) ||
+                spec._fade_range < 0.0f || !std::isfinite(spec._shadow_cull_distance) || spec._shadow_cull_distance < 0.0f)
+            {
+                error = "foliage layer distance values must be finite and valid";
+                return false;
+            }
+            return true;
+        }
+
         String PlacementTag(const Plan &plan, const ScatterPlacement &placement)
         {
             return plan._owner_prefix + Hex(placement._stable_id);
@@ -411,6 +515,42 @@ namespace Ailu::Editor
                 !plan._scene->GetRegister().IsComponentEnabled<ECS::TerrainComponent>(plan._terrain_entity))
                 return Fail(AutomationErrors::kEntityNotFound, "entity_guid must select an enabled live Terrain instance bound to asset_guid");
             String error;
+            const String target = StringMember(arguments, "target", "prefab_entities");
+            if (target == "foliage_component")
+                plan._target_foliage = true;
+            else if (target != "prefab_entities")
+                return Fail(AutomationErrors::kInvalidArgument, "target must be prefab_entities or foliage_component");
+            if (plan._target_foliage)
+            {
+                plan._target_foliage_entity_guid = Guid(StringMember(arguments, "target_entity_guid"));
+                plan._target_foliage_entity = plan._scene->FindEntity(plan._target_foliage_entity_guid);
+                const auto *foliage = plan._scene->IsValidEntity(plan._target_foliage_entity)
+                    ? plan._scene->GetRegister().GetComponent<ECS::FoliageComponent>(plan._target_foliage_entity) : nullptr;
+                if (!ValidGuid(plan._target_foliage_entity_guid) || !foliage ||
+                    plan._scene->IsEntityPendingDelete(plan._target_foliage_entity) ||
+                    !plan._scene->IsEntityEnabled(plan._target_foliage_entity) ||
+                    !plan._scene->GetRegister().IsComponentEnabled<ECS::FoliageComponent>(plan._target_foliage_entity))
+                    return Fail(AutomationErrors::kEntityNotFound,
+                                "target_entity_guid must select an enabled live FoliageComponent instance");
+            }
+            Vector<FoliageLayerSpec> layer_specs;
+            if (const auto *foliage_layers = Member(arguments, "foliage_layers"))
+            {
+                if (!foliage_layers->IsArray())
+                    return Fail(AutomationErrors::kInvalidArgument, "foliage_layers must be an array");
+                const auto &array = foliage_layers->AsArray();
+                if (array.size() > 16u)
+                    return Fail(AutomationErrors::kInvalidArgument, "foliage_layers accepts at most 16 entries");
+                for (const auto &entry : array)
+                {
+                    FoliageLayerSpec spec{};
+                    if (!entry.IsObject())
+                        return Fail(AutomationErrors::kInvalidArgument, "foliage_layers entries must be objects");
+                    if (!ParseFoliageLayerSpec(entry.AsObject(), spec, error))
+                        return Fail(AutomationErrors::kInvalidArgument, error);
+                    layer_specs.emplace_back(spec);
+                }
+            }
             if (!ResolveTerrainTranslation(*plan._scene, plan._terrain_entity, plan._translation, &error) ||
                 !ResolveTerrainTranslation(*plan._scene, plan._scene->SceneRoot(), plan._marker_translation, &error))
                 return Fail("invalid_transform", error);
@@ -424,10 +564,13 @@ namespace Ailu::Editor
             params._seed = static_cast<u32>(Member(arguments, "seed") ? Member(arguments, "seed")->AsUInt() : 0u);
             if (!TerrainAutomationAnalysis::ParseRegion(arguments, params._region, Vector3f(0), error))
                 return Fail(AutomationErrors::kInvalidArgument, error);
+            params._allow_large_batch = plan._target_foliage;
             params._density = Float(arguments, "density", params._density);
             params._min_distance = Float(arguments, "min_distance", params._min_distance);
-            params._max_instances = static_cast<u32>(Member(arguments, "max_instances") ? Member(arguments, "max_instances")->AsUInt() : 256u);
-            params._candidate_budget = static_cast<u32>(Member(arguments, "candidate_budget") ? Member(arguments, "candidate_budget")->AsUInt() : 65536u);
+            params._max_instances = static_cast<u32>(Member(arguments, "max_instances") ? Member(arguments, "max_instances")->AsUInt()
+                : (plan._target_foliage ? 250000u : 256u));
+            params._candidate_budget = static_cast<u32>(Member(arguments, "candidate_budget") ? Member(arguments, "candidate_budget")->AsUInt()
+                : (plan._target_foliage ? 1000000u : 65536u));
             params._min_height = Float(arguments, "min_height", params._min_height);
             params._max_height = Float(arguments, "max_height", params._max_height);
             params._max_slope_deg = Float(arguments, "max_slope_deg", params._max_slope_deg);
@@ -478,8 +621,98 @@ namespace Ailu::Editor
                     {"content_hash", AutomationValue(PrefabHash(*prefab))}, {"bounds_min", ToAutomationValue(source._bounds_min)},
                     {"bounds_max", ToAutomationValue(source._bounds_max)}});
             }
+            if (plan._target_foliage && !layer_specs.empty() && layer_specs.size() != params._sources.size())
+                return Fail(AutomationErrors::kInvalidArgument, "foliage_layers must supply one entry per scatter source");
             if (!GenerateTerrainScatter(plan._snapshot->GetData(), plan._translation, params, plan._result, &error))
                 return Fail(AutomationErrors::kInvalidArgument, error);
+            if (plan._target_foliage)
+            {
+                Vector<u32> source_layers;
+                source_layers.reserve(plan._foliage_layers.size() + 1u);
+                const auto &prefab_sources = params._sources;
+                for (size_t source_index = 0u; source_index < prefab_sources.size(); ++source_index)
+                {
+                    FoliageLayerSpec spec = source_index < layer_specs.size() ? layer_specs[source_index] : FoliageLayerSpec{};
+                    const auto &prefab = *plan._prefabs[source_index];
+                    if (spec._mesh_guid.IsEmpty() || spec._material_guid.IsEmpty())
+                    {
+                        for (const auto &row : prefab._entities)
+                        {
+                            if (!row._entity._has_static_mesh_component)
+                                continue;
+                            if (spec._mesh_guid.IsEmpty() && !row._entity._static_mesh_component._mesh_guid.empty())
+                                spec._mesh_guid = Guid(row._entity._static_mesh_component._mesh_guid);
+                            if (spec._material_guid.IsEmpty())
+                            {
+                                for (const auto &material_guid : row._entity._static_mesh_component._material_guids)
+                                {
+                                    if (!material_guid.empty())
+                                    {
+                                        spec._material_guid = Guid(material_guid);
+                                        break;
+                                    }
+                                }
+                            }
+                            if (!spec._mesh_guid.IsEmpty() && spec._material_guid.IsEmpty())
+                            {
+                                if (const auto mesh = resources->LoadSnapshot<Render::Mesh>(spec._mesh_guid))
+                                {
+                                    for (const auto &material : mesh->GetCacheMaterials())
+                                    {
+                                        if (!material._asset_guid.IsEmpty())
+                                        {
+                                            spec._material_guid = material._asset_guid;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            break;
+                        }
+                    }
+                    if (!ValidGuid(spec._mesh_guid) || !ValidGuid(spec._material_guid))
+                        return Fail(AutomationErrors::kInvalidArgument,
+                                    "foliage_component scatter requires a mesh/material mapping per source (explicit foliage_layers or a StaticMesh Prefab with a registered Material)");
+                    const auto mesh_record = resources->Database().Find(spec._mesh_guid);
+                    const auto material_record = resources->Database().Find(spec._material_guid);
+                    if (!mesh_record || mesh_record->_type != Render::Mesh::StaticType() || !material_record ||
+                        material_record->_type != Render::Material::StaticType())
+                        return Fail(AutomationErrors::kAssetReferenceMissing,
+                                    "foliage layer mesh/material must reference registered Mesh and Material assets");
+                    ECS::FoliageLayerDesc layer{};
+                    layer._mesh.SetGuid(spec._mesh_guid);
+                    layer._material.SetGuid(spec._material_guid);
+                    layer._submesh_index = spec._submesh_index;
+                    layer._cull_distance = spec._cull_distance;
+                    layer._fade_range = spec._fade_range;
+                    layer._shadow_cull_distance = spec._shadow_cull_distance;
+                    layer._cast_shadow = spec._cast_shadow;
+                    u32 layer_index = static_cast<u32>(plan._foliage_layers.size());
+                    for (u32 existing = 0u; existing < plan._foliage_layers.size(); ++existing)
+                    {
+                        if (SameFoliageLayer(plan._foliage_layers[existing], layer))
+                        {
+                            layer_index = existing;
+                            break;
+                        }
+                    }
+                    if (layer_index == plan._foliage_layers.size())
+                        plan._foliage_layers.push_back(std::move(layer));
+                    source_layers.push_back(layer_index);
+                }
+                plan._foliage_placements.reserve(plan._result._placements.size());
+                for (const auto &placement : plan._result._placements)
+                {
+                    ECS::FoliagePlacementInput input{};
+                    input._layer_index = source_layers[placement._source_index];
+                    input._position = placement._position;
+                    input._scale = placement._scale;
+                    ExtractPlacementRotation(placement._rotation, input._yaw_rad, input._tilt_rad);
+                    input._seed = static_cast<f32>(((placement._stable_id >> 8u) ^ (placement._stable_id >> 32u)) & 0xffu) / 255.0f;
+                    input._tint = {1.0f, 1.0f, 1.0f, 1.0f};
+                    plan._foliage_placements.push_back(input);
+                }
+            }
             AutomationObject config = arguments;
             for (const auto *key : {"expected_revision", "expected_scene_revision", "expected_placement_hash"})
                 config.erase(key);
@@ -489,9 +722,57 @@ namespace Ailu::Editor
             plan._config = Canonical(AutomationValue(std::move(config)));
             if (plan._config.size() > 32768u)
                 return Fail(AutomationErrors::kInvalidArgument, "Scatter canonical persistent recipe exceeds 32KiB");
+            plan._config_hash = TextHash(plan._config);
             plan._owner_prefix = "recipe:" + params._recipe_id + ':';
             plan._marker_prefix = plan._owner_prefix + "scatter_config:";
             plan._marker_tag = plan._marker_prefix + plan._config;
+            if (plan._target_foliage)
+            {
+                const auto &component = *plan._scene->GetRegister().GetComponent<ECS::FoliageComponent>(plan._target_foliage_entity);
+                plan._foliage_existing_instances = static_cast<u32>(component._instances.size());
+                FoliageBakedRecipeDesc existing_recipe{};
+                bool identical = false;
+                u32 owned_instances = 0u;
+                if (FindFoliageBakedRecipe(component, params._recipe_id, existing_recipe))
+                {
+                    plan._foliage_recipe_exists = true;
+                    const u32 layer_end = std::min<u32>(static_cast<u32>(component._layers.size()),
+                                                         existing_recipe._layer_offset + existing_recipe._layer_count);
+                    const u32 layer_begin = std::min(existing_recipe._layer_offset, layer_end);
+                    for (const auto &chunk : component._chunks)
+                    {
+                        if (chunk._layer_index >= layer_begin && chunk._layer_index < layer_end)
+                            owned_instances += chunk._instance_count;
+                    }
+                    plan._foliage_existing_recipe_instances = owned_instances;
+                    identical = existing_recipe._config_hash == plan._config_hash &&
+                        existing_recipe._placement_hash == plan._result._placement_hash &&
+                        existing_recipe._layer_count == plan._foliage_layers.size() &&
+                        existing_recipe._instance_count == plan._result._placements.size() &&
+                        static_cast<u64>(existing_recipe._layer_offset) + existing_recipe._layer_count <= component._layers.size();
+                    if (identical)
+                    {
+                        for (u32 index = 0u; index < plan._foliage_layers.size(); ++index)
+                        {
+                            if (!SameFoliageLayer(component._layers[existing_recipe._layer_offset + index], plan._foliage_layers[index]))
+                            {
+                                identical = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+                plan._foliage_recipe_identical = identical;
+                if (identical)
+                    plan._unchanged_count = static_cast<u32>(plan._result._placements.size());
+                else
+                    plan._create_count = static_cast<u32>(plan._result._placements.size());
+                const u32 remaining_instances = plan._foliage_existing_instances - std::min(plan._foliage_existing_instances, owned_instances);
+                if (static_cast<u64>(remaining_instances) + plan._foliage_placements.size() > params._max_instances)
+                    return Fail(AutomationErrors::kInvalidArgument,
+                                "FoliageComponent bake exceeds max_instances component cap");
+                return AutomationResult::Ok();
+            }
             for (const auto entity : plan._scene->EntityView())
             {
                 if (plan._scene->IsSceneRoot(entity) || plan._scene->IsEntityPendingDelete(entity))
@@ -565,7 +846,7 @@ namespace Ailu::Editor
             AutomationObject diff{{"create", AutomationValue(plan._create_count)}, {"unchanged", AutomationValue(plan._unchanged_count)},
                 {"conflicts", AutomationValue(plan._conflicts)}, {"conflict_count", AutomationValue(plan._conflict_count)},
                 {"conflicts_truncated", AutomationValue(plan._conflict_count > plan._conflicts.size())},
-                {"automatic_replace_delete_supported", AutomationValue(false)}};
+                {"automatic_replace_delete_supported", AutomationValue(plan._target_foliage)}};
             return AutomationValue(AutomationObject{{"asset_guid", AutomationValue(plan._asset_guid.ToString())},
                 {"revision", AutomationValue(std::to_string(plan._revision))}, {"scene_guid", AutomationValue(plan._scene->AssetGuid().ToString())},
                 {"scene_revision", AutomationValue(plan._scene->EditRevision())}, {"algorithm_version", AutomationValue(kTerrainScatterVersion)},
@@ -578,8 +859,16 @@ namespace Ailu::Editor
                 {"placements", AutomationValue(std::move(placements))}, {"sample_limit", AutomationValue(64u)},
                 {"placements_truncated", AutomationValue(plan._result._placements.size() > count)}, {"diff", AutomationValue(std::move(diff))},
                 {"can_apply", AutomationValue(plan._conflicts.empty())}, {"recipe_config", AutomationValue(plan._config)},
-                {"scope", AutomationValue("local XZ region; world placements; conservative rotated Prefab AABB footprint, not arbitrary model collision; "
-                    "ordinary static Prefab instances; create/identical replay only; no automatic owned replacement/deletion; explicit scene save required")}});
+                {"target", AutomationValue(plan._target_foliage ? "foliage_component" : "prefab_entities")},
+                {"target_entity_guid", AutomationValue(plan._target_foliage_entity_guid.ToString())},
+                {"foliage_layer_count", AutomationValue(static_cast<u64>(plan._foliage_layers.size()))},
+                {"foliage_instance_count", AutomationValue(static_cast<u64>(plan._result._placements.size()))},
+                {"foliage_component_instances", AutomationValue(static_cast<u64>(plan._foliage_existing_instances))},
+                {"foliage_recipe_identical", AutomationValue(plan._foliage_recipe_identical)},
+                {"scope", AutomationValue(plan._target_foliage
+                    ? "foliage_component target bakes placements into recipe-owned layers of one FoliageComponent; re-bake by recipe_id is idempotent and preserves hand-painted layers"
+                    : "local XZ region; world placements; conservative rotated Prefab AABB footprint, not arbitrary model collision; "
+                      "ordinary static Prefab instances; create/identical replay only; no automatic owned replacement/deletion; explicit scene save required")}});
         }
         void AddProperty(AutomationTransaction &transaction, const String &entity, const char *component, const char *path, AutomationValue value)
         {
@@ -589,6 +878,61 @@ namespace Ailu::Editor
                 {"component_type", AutomationValue(component)}})}, {"property_path", AutomationValue(path)}, {"value", std::move(value)}};
             transaction._operations.emplace_back(std::move(operation));
         }
+        class FoliageBakeCommand final : public IEditorCommand
+        {
+        public:
+            FoliageBakeCommand(SceneManagement::Scene &scene, ECS::Entity entity, ECS::FoliageComponent before, ECS::FoliageComponent after)
+                : _scene(std::dynamic_pointer_cast<SceneManagement::Scene>(scene.SharedFromThis())),
+                  _entity_guid(scene.GetEntityGuid(entity)), _before(std::move(before)), _after(std::move(after))
+            {
+            }
+            StringView Name() const override { return "Foliage Scatter Bake"; }
+            u64 HistoryCostBytes() const override
+            {
+                return static_cast<u64>(_before._instances.size() + _after._instances.size()) * sizeof(Render::FoliageInstanceData);
+            }
+            EditorCommandResult Validate(EditorCommandContext &) override
+            {
+                auto scene = _scene.lock();
+                if (!scene || SceneMgr::Get().IsPlaying() || SceneMgr::Get().IsSimulating())
+                    return {false, "invalid_context", "Foliage baking requires an editable Scene"};
+                const auto entity = scene->FindEntity(_entity_guid);
+                const auto *component = scene->IsValidEntity(entity)
+                    ? scene->GetRegister().GetComponent<ECS::FoliageComponent>(entity) : nullptr;
+                if (!component || !scene->IsEntityEnabled(entity) ||
+                    !scene->GetRegister().IsComponentEnabled<ECS::FoliageComponent>(entity) ||
+                    component->_revision != _before._revision ||
+                    component->_layers.size() != _before._layers.size() ||
+                    component->_instances.size() != _before._instances.size())
+                    return {false, "recipe_conflict", "FoliageComponent changed after scatter preview"};
+                return EditorCommandResult{true, {}, {}};
+            }
+            EditorCommandResult Execute(EditorCommandContext &) override { return Apply(false); }
+            EditorCommandResult Undo(EditorCommandContext &) override { return Apply(true); }
+        private:
+            EditorCommandResult Apply(bool undo)
+            {
+                auto scene = _scene.lock();
+                if (!scene || SceneMgr::Get().IsPlaying() || SceneMgr::Get().IsSimulating())
+                    return {false, "invalid_context", "Foliage baking requires an editable Scene"};
+                const auto entity = scene->FindEntity(_entity_guid);
+                auto *component = scene->IsValidEntity(entity)
+                    ? scene->GetRegister().GetComponent<ECS::FoliageComponent>(entity) : nullptr;
+                if (!component)
+                    return {false, "recipe_conflict", "FoliageComponent is no longer live"};
+                const auto &expected = undo ? _after : _before;
+                if (component->_revision != expected._revision)
+                    return {false, "recipe_conflict", "FoliageComponent changed at the commit boundary"};
+                *component = undo ? _before : _after;
+                scene->MarkEdited();
+                return {true, {}, undo ? "Foliage bake undone" : "Foliage bake applied"};
+            }
+            Weak<SceneManagement::Scene> _scene;
+            Guid _entity_guid = Guid::EmptyGuid();
+            ECS::FoliageComponent _before;
+            ECS::FoliageComponent _after;
+        };
+
         AutomationResult Invoke(const AutomationObject &arguments, bool apply)
         {
             Plan plan;
@@ -606,10 +950,40 @@ namespace Ailu::Editor
                 result._error._details.emplace("preview", Report(plan));
                 return result;
             }
-            if (plan._create_count == 0u && !plan._marker_guid.IsEmpty())
+            if ((plan._target_foliage && plan._foliage_recipe_identical) ||
+                (!plan._target_foliage && plan._create_count == 0u && !plan._marker_guid.IsEmpty()))
             {
                 auto report = Report(plan);
                 report.SetMember("status", AutomationValue("no_change"));
+                return AutomationResult::Ok(std::move(report));
+            }
+            if (plan._target_foliage)
+            {
+                auto *component = plan._scene->GetRegister().GetComponent<ECS::FoliageComponent>(plan._target_foliage_entity);
+                if (component == nullptr || plan._scene->EditRevision() != plan._scene_revision ||
+                    SceneMgr::Get().ActiveScene() != plan._scene ||
+                    AssetSystem::Get().GetHandle<TerrainAsset>(plan._asset_guid).GetRevision() != plan._revision ||
+                    AssetSystem::Get().GetHandle<TerrainAsset>(plan._asset_guid).Resolve() != plan._snapshot)
+                    return Fail(AutomationErrors::kRecipeConflict, "Scatter source/Scene changed before commit");
+                for (u32 index = 0u; index < plan._params._sources.size(); ++index)
+                {
+                    if (AssetSystem::Get().GetHandle<PrefabAssetDocument>(plan._params._sources[index]._prefab_guid).GetRevision() !=
+                        plan._prefab_revisions[index])
+                        return Fail(AutomationErrors::kRecipeConflict, "Scatter Prefab source revision changed before commit");
+                }
+                auto before = *component;
+                auto after = before;
+                String bake_error;
+                if (!BakeFoliageScatterRecipe(after, plan._foliage_layers, plan._foliage_placements, plan._params._recipe_id,
+                                              plan._config_hash, plan._result._placement_hash, plan._params._max_instances, &bake_error))
+                    return Fail(AutomationErrors::kInvalidArgument, bake_error);
+                const auto command_result = EditorCommandManager::Get().ExecuteCommand(
+                    MakeScope<FoliageBakeCommand>(*plan._scene, plan._target_foliage_entity, std::move(before), std::move(after)));
+                if (!command_result._success)
+                    return Fail(command_result._error_code.empty() ? AutomationErrors::kInternalError : command_result._error_code.c_str(),
+                                command_result._message);
+                auto report = Report(plan);
+                report.SetMember("status", AutomationValue("applied"));
                 return AutomationResult::Ok(std::move(report));
             }
             AutomationTransaction transaction;
@@ -712,8 +1086,8 @@ namespace Ailu::Editor
                 Number("seed", "Independent candidate hash seed.", 0, 4294967295.0, true), TerrainAutomationAnalysis::RegionSchema(),
                 Number("density", "Candidates per clipped region AABB square meter before region/filter/spacing rejection.", 0, 1000),
                 Number("min_distance", "Minimum center distance meters; zero allowed. Bounds overlap is always rejected.", 0, 32768),
-                Number("max_instances", "Maximum accepted roots, default256; <=1024 total prefab members per batch.", 1, 256, true),
-                Number("candidate_budget", "ceil(AABB area*density) must fit, default65536; no unbounded retry.", 1, 65536, true),
+                Number("max_instances", "Maximum accepted roots, default256 prefab / 250000 foliage_component; prefab batches also cap at 1024 instantiated members.", 1, 250000, true),
+                Number("candidate_budget", "ceil(AABB area*density) must fit, default65536 prefab / 1000000 foliage_component; no unbounded retry.", 1, 1000000, true),
                 Number("min_height", "Minimum canonical local height meters; entire footprint source vertices checked.", -10000, 10000),
                 Number("max_height", "Maximum canonical local height meters; entire footprint source vertices checked.", -10000, 10000),
                 Number("max_slope_deg", "Maximum of all touching source-cell triangle slopes, degrees; conservative AABB footprint.", 0, 90),
@@ -734,6 +1108,17 @@ namespace Ailu::Editor
                 Number("weight", "Positive source choice weight, default1.", 0.000001, 1e6),
                 Tuple("placement_offset", "Explicit world XYZ meters after bottom anchoring, defaultzero.", 3u)};
             schema._params.emplace_back(std::move(sources));
+            schema._params.push_back(Field("target", "Optional target: prefab_entities (default) or foliage_component batch bake.", Type::kString));
+            schema._params.push_back(Field("target_entity_guid", "Required when target=foliage_component: live FoliageComponent entity persistent GUID.", Type::kGuid));
+            auto foliage_layers = Array("foliage_layers", "Optional explicit per-source foliage layer mapping; omitted fields auto-map from the source Prefab StaticMesh.", Type::kObject, 0, 16);
+            foliage_layers._fields = {Field("mesh_guid", "Optional source Mesh GUID.", Type::kGuid),
+                Field("material_guid", "Optional source Material GUID.", Type::kGuid),
+                Number("submesh_index", "Mesh submesh index, default0.", 0, 65535, true),
+                Number("cull_distance", "Layer cull distance meters, default100.", 0.001, 100000),
+                Number("fade_range", "Layer fade range meters, default15.", 0, 100000),
+                Number("shadow_cull_distance", "Layer shadow cull distance meters, default35.", 0, 100000),
+                Field("cast_shadow", "Whether the baked layer casts shadows, defaultfalse.", Type::kBool)};
+            schema._params.emplace_back(std::move(foliage_layers));
             if (apply)
                 schema._params.push_back(Field("expected_placement_hash", "Required 16 hex hash returned by matching scatter.preview.", Type::kString, true));
             return schema;
@@ -755,6 +1140,12 @@ namespace Ailu::Editor
                 Field("sample_limit", "Maximum returned placements64.", Type::kInteger, true),
                 Field("can_apply", "Diff contains no ownership conflicts.", Type::kBool, true),
                 Field("recipe_config", "Canonical bounded persistent config JSON stored in ordinary recipe marker tag; <=32KiB.", Type::kString, true),
+                Field("target", "Applied/predicted target mode: prefab_entities or foliage_component.", Type::kString),
+                Field("target_entity_guid", "FoliageComponent target entity GUID when target=foliage_component.", Type::kGuid),
+                Field("foliage_layer_count", "Distinct recipe-owned layer count for foliage_component target.", Type::kInteger),
+                Field("foliage_instance_count", "Placements baked into the foliage component.", Type::kInteger),
+                Field("foliage_component_instances", "Existing component instance count before the bake diff.", Type::kInteger),
+                Field("foliage_recipe_identical", "Existing recipe/config/placements match the current preview.", Type::kBool),
                 Field("scope", "Limits and persistence responsibilities.", Type::kString, true)};
             for (const auto *key : {"candidate_count", "visited_candidates", "accepted_count", "unvisited_candidates", "footprint_cells"})
                 schema._params.push_back(Field(key, "Actual complete bounded count.", Type::kInteger, true));

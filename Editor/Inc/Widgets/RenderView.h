@@ -4,6 +4,7 @@
 #include "Common/CameraControllers.h"
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Core/String.h"
+#include "Scene/EntityTypes.h"
 #include "Widgets/GameViewPreviewLayout.h"
 #include "generated/RenderView.gen.h"
 
@@ -88,6 +89,19 @@ namespace Ailu
             bool TerrainPressIsCurrent() const;
             void CancelTerrainPress();
             void CompleteTerrainPress();
+            bool FoliageBrushHit(Vector2f local_position, Vector3f &world_position, Vector3f &world_normal) const;
+            bool FoliagePressIsCurrent() const;
+            void CancelFoliageStroke();
+            void CompleteFoliageStroke();
+            void UpdateFoliageBrush(f32 dt);
+            bool _foliage_pointer_down = false;
+            bool _foliage_stroke_started = false;
+            bool _foliage_has_last_sample = false;
+            Vector3f _foliage_last_sample_world = Vector3f::kZero;
+            f32 _foliage_sample_timer = 0.0f;
+            ObjectId _foliage_press_scene = kInvalidObjectId;
+            ECS::Entity _foliage_press_entity = ECS::kInvalidEntity;
+            Guid _foliage_press_guid = Guid::EmptyGuid();
             Weak<TerrainAssetEditor> _terrain_editor;
             bool _terrain_pointer_down = false;
             bool _terrain_has_last_sample = false;

@@ -101,8 +101,9 @@ namespace Ailu
             auto game_view = CreateDockWindow("Ailu::Editor::GameView");
             auto asset_browser = CreateDockWindow("Ailu::Editor::AssetBrowser");
             auto object_detail = CreateDockWindow("Ailu::Editor::ObjectDetail");
+            auto foliage_panel = CreateDockWindow("Ailu::Editor::FoliageToolPanel");
             if (!outline || !place_actor || !output || !scene_view || !game_view || !asset_browser ||
-                !object_detail)
+                !object_detail || !foliage_panel)
                 return false;
             // Keep the same titles as the serialized layout so widget names and persistence ids stay stable.
             outline->SetTitle("WorldOutline");
@@ -112,6 +113,7 @@ namespace Ailu
             game_view->SetTitle("GameView");
             asset_browser->SetTitle("AssetBrowser");
             object_detail->SetTitle("ObjectDetail");
+            foliage_panel->SetTitle("Foliage");
 
             const Vector4f area = MainDockArea();
             const f32 width = std::max(area.z, 320.0f);
@@ -172,7 +174,7 @@ namespace Ailu
             auto asset_node = make_leaf(asset_browser);
             auto center_column = make_split(scene_tabs, asset_node, false,
                                             (content_height - asset_height) / content_height);
-            auto detail_node = make_leaf(object_detail);
+            auto detail_node = make_tab(object_detail, foliage_panel);
             auto center_right = make_split(center_column, detail_node, true,
                                            center_width / std::max(1.0f, center_width + right_width));
 

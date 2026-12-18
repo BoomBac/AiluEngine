@@ -12,6 +12,7 @@
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Core/Delegate.h"
 #include "Framework/Math/Transform.h"
+#include "Scene/FoliageAuthoring.h"
 #include <memory>
 #include <stack>
 #include <utility>
@@ -119,6 +120,33 @@ private:                                                                  \
         private:
             SceneManagement::Scene *_scene = nullptr;
             Scope<SceneManagement::ISceneCommand> _command;
+        };
+
+        // Foliage brush stroke: stores only touched chunk slices before/after the stroke.
+        class FoliageStrokeCommand final : public ICommand
+        {
+        public:
+            FoliageStrokeCommand(SceneManagement::Scene *scene, ECS::Entity entity, Guid entity_guid,
+                                 Vector<FoliageChunkSnapshot> before, Vector<FoliageChunkSnapshot> after,
+                                 u64 before_revision, u64 after_revision);
+            void Execute() override;
+            void Undo() override;
+            const String &ToString() const override;
+            u64 BeforeRevision() const { return _before_revision; }
+            u64 AfterRevision() const { return _after_revision; }
+            const Vector<FoliageChunkSnapshot> &BeforeSnapshots() const { return _before; }
+            const Vector<FoliageChunkSnapshot> &AfterSnapshots() const { return _after; }
+
+        private:
+            bool Apply(bool undo);
+
+            SceneManagement::Scene *_scene = nullptr;
+            ECS::Entity _entity = ECS::kInvalidEntity;
+            Guid _entity_guid = Guid::EmptyGuid();
+            Vector<FoliageChunkSnapshot> _before;
+            Vector<FoliageChunkSnapshot> _after;
+            u64 _before_revision = 0u;
+            u64 _after_revision = 0u;
         };
 
         class Undo

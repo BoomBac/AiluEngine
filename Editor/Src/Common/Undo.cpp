@@ -5,6 +5,7 @@
 #include "Objects/JsonArchive.h"
 #include "Objects/Type.h"
 #include "Scene/Components/CoreComponents.h"
+#include "Scene/Components/FoliageComponents.h"
 #include "Scene/Scene.h"
 #include "Scene/SceneCommand.h"
 
@@ -190,6 +191,48 @@ namespace Ailu::Editor
             _undo_views.push_back(command.get());
             m_UndoStack.push(std::move(command));
         }
+    }
+
+    FoliageStrokeCommand::FoliageStrokeCommand(SceneManagement::Scene *scene, ECS::Entity entity, Guid entity_guid,
+                                               Vector<FoliageChunkSnapshot> before, Vector<FoliageChunkSnapshot> after,
+                                               u64 before_revision, u64 after_revision)
+        : _scene(scene), _entity(entity), _entity_guid(std::move(entity_guid)), _before(std::move(before)),
+          _after(std::move(after)), _before_revision(before_revision), _after_revision(after_revision)
+    {
+    }
+
+    bool FoliageStrokeCommand::Apply(bool undo)
+    {
+        if (_scene == nullptr || !_scene->IsValidEntity(_entity))
+            return false;
+        const Guid *entity_guid = _scene->FindEntityGuid(_entity);
+        if (entity_guid == nullptr || *entity_guid != _entity_guid)
+            return false;
+        auto *component = _scene->GetRegister().GetComponent<ECS::FoliageComponent>(_entity);
+        if (component == nullptr)
+            return false;
+        const auto &snapshots = undo ? _before : _after;
+        const u64 revision = undo ? _before_revision : _after_revision;
+        if (!ApplyFoliageChunkSnapshots(*component, snapshots, revision))
+            return false;
+        _scene->MarkDocumentEdited();
+        return true;
+    }
+
+    void FoliageStrokeCommand::Execute()
+    {
+        Apply(false);
+    }
+
+    void FoliageStrokeCommand::Undo()
+    {
+        Apply(true);
+    }
+
+    const String &FoliageStrokeCommand::ToString() const
+    {
+        static String s_name = "FoliageStroke";
+        return s_name;
     }
 
     SceneQueuedCommand::~SceneQueuedCommand() = default;

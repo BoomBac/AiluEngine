@@ -773,6 +773,7 @@ namespace Ailu
                 }});
                 window_entries.push_back({"Build Profiles", []() { OpenBuildWindow(); }});
                 window_entries.push_back({"Memory Insights", []() { DockManager::Get().EnsureDockVisible("Ailu::Editor::MemoryInsightsWindow"); }});
+                window_entries.push_back({"Foliage", []() { DockManager::Get().EnsureDockVisible("Ailu::Editor::FoliageToolPanel"); }});
                 window_entries.push_back({"Scene Settings", []()
                 {
                     if (!DockManager::Get().ActivateDock("Ailu::Editor::SceneSettingsWindow") &&

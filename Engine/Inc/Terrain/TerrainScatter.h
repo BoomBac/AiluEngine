@@ -43,6 +43,9 @@ namespace Ailu
         f32 _yaw_max_deg = 360.0f;
         bool _align_to_normal = false;
         f32 _normal_align_strength = 1.0f;
+        // FoliageComponent baking may request large batches (up to 250k accepted placements / 1M candidates).
+        // Prefab-entity scatter keeps the conservative 256/65536 defaults unless explicitly opted in.
+        bool _allow_large_batch = false;
     };
 
     struct ScatterPlacement

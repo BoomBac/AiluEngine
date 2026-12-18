@@ -84,9 +84,12 @@ namespace Ailu
         {
             if (!ValidateTerrainData(data, error) || !ValidateTerrainRegion(params._region, error))
                 return false;
+            const u32 max_instance_limit = params._allow_large_batch ? 250000u : 256u;
+            const u32 candidate_budget_limit = params._allow_large_batch ? 1000000u : 65536u;
             if (params._algorithm_version != kTerrainScatterVersion || params._recipe_id.empty() || params._recipe_id.size() > 96u ||
-                params._sources.empty() || params._sources.size() > 16u || params._max_instances < 1u || params._max_instances > 256u ||
-                params._candidate_budget < 1u || params._candidate_budget > 65536u || params._exclude_mask_guids.size() > 8u)
+                params._sources.empty() || params._sources.size() > 16u || params._max_instances < 1u ||
+                params._max_instances > max_instance_limit ||
+                params._candidate_budget < 1u || params._candidate_budget > candidate_budget_limit || params._exclude_mask_guids.size() > 8u)
                 return Fail(error, "Scatter version, recipe identity, source count or allocation budget is invalid");
             for (const auto character : params._recipe_id)
             {

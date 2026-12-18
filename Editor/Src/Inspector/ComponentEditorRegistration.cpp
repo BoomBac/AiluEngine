@@ -63,6 +63,7 @@ namespace Ailu
                 "Surfel GI", "Rendering", 223);
 
             registry.RegisterCustom<ECS::EnvironmentComponent, EnvironmentComponentEditor>("Environment", "Rendering", 225);
+            registry.Register<ECS::WindGlobalComponent>("Wind Global", "Rendering", 226);
 
             registry.RegisterCustom<ECS::CCamera, CameraComponentEditor>("Camera", "Rendering", 230);
 
