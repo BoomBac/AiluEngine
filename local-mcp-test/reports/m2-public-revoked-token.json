@@ -1,0 +1,13 @@
+{
+  "timestamp_utc": "2026-12-17T13:53:44.6176342Z",
+  "endpoint": "https://happen-pixels-bullet-housewares.trycloudflare.com/mcp",
+  "old_token_before_rotation_status": 200,
+  "old_token_after_rotation_status": 401,
+  "new_token_after_rotation_status": 200,
+  "tool_log_lines_before_old_token_call": 1322,
+  "tool_log_lines_after_old_token_call": 1322,
+  "old_token_no_tool_execution": true,
+  "token_file_acl_entries": 1,
+  "token_file_acl_current_user_only": true,
+  "status": "PASS"
+}

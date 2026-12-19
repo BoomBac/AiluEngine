@@ -1,0 +1,52 @@
+{
+  "test": "M7 AiluEngine spatial awareness and visual feedback local validation",
+  "timestamp_utc": "2026-12-19T04:35:11.011942+00:00",
+  "environment": {
+    "os": "Windows-11-10.0.26320-SP0",
+    "python_version": "3.14.7"
+  },
+  "results": {
+    "capture_gate": {
+      "capture_view_denied": true,
+      "capture_snapshot_denied": true
+    },
+    "visual": {
+      "frustum": {
+        "box_visibility": true
+      },
+      "before_after": {
+        "before_sha256": "a00421d9efdb91ed69dae92e0152450bc116593f5a702f8bfe9e253c28babd9c",
+        "after_sha256": "eee2710303c05b19cf6f2078e75a38ad95b4a8f11fd03383390659df5c6e3bca",
+        "before_bytes": 39314,
+        "after_bytes": 38521,
+        "pixel_mean_abs_diff": 0.2109
+      },
+      "cancel": {
+        "capture_id": 3,
+        "state": "cancelled"
+      },
+      "step_capture": {
+        "capture_id": 4,
+        "byte_size": 15715,
+        "png_sha256": "41f5df2bb621ac0b32cf97372fcce96681d95c69d500e2743cb2fbf270a1dc3e"
+      },
+      "capture_too_large": true,
+      "raycast_reachable": true,
+      "camera_restored": true
+    },
+    "integrity": {
+      "scene_sha256_before": "11e011e21973e19142ac14cc78c0cc1cc1922e453360ea14ac07c4a9013b34d4",
+      "scene_sha256_after": "11e011e21973e19142ac14cc78c0cc1cc1922e453360ea14ac07c4a9013b34d4",
+      "unchanged": true,
+      "artifacts": {
+        "before": "before.png",
+        "after": "after.png"
+      }
+    }
+  },
+  "evidence_layers": {
+    "capture_transport": "verified when status/read/metadata checks pass",
+    "visual_acceptance": "not_claimed_by_transport_only; requires human or visual review of saved before.png/after.png"
+  },
+  "status": "PASS"
+}

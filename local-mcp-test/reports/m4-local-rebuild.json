@@ -1,0 +1,118 @@
+{
+  "test": "M4 package restore and cross-task verification",
+  "timestamp_utc": "2026-12-17T14:51:17.725425+00:00",
+  "process": {
+    "python_pid": 46556,
+    "python_version": "3.14.7",
+    "python_implementation": "CPython",
+    "os": "Windows-11-10.0.26320-SP0"
+  },
+  "environment": {
+    "current_mcp_sdk_version": "2.3.0",
+    "endpoint": "http://127.0.0.1:8765/mcp",
+    "runner_python_version": "3.14.7",
+    "runner_mcp_sdk_version": "2.3.0"
+  },
+  "package": {
+    "manifest_verified": true,
+    "files_verified": 5,
+    "package_name": "local-mcp-reuse",
+    "package_version": "0.1.1",
+    "python_min": "3.10",
+    "verified_python_versions": [
+      "3.14.7 (Windows)",
+      "3.12.16 (Dot Linux)"
+    ],
+    "mcp_sdk_version": "2.3.0",
+    "manifest_verify_ms": 1.45
+  },
+  "timings_ms": {
+    "venv_build_ms": 3094.42,
+    "dependency_install_ms": 14995.94,
+    "health_ms": 1651.914,
+    "tools_ms": 918.307,
+    "call_ping_ms": 866.01,
+    "call_add_ms": 700.638,
+    "call_echo_ms": 701.077,
+    "call_get_server_info_ms": 688.701,
+    "manifest_verify_ms": 1.45,
+    "verification_total_ms": 23830.695
+  },
+  "results": {
+    "venv_rebuilt": true,
+    "health": {
+      "ok": true,
+      "elapsed_ms": 1651.914,
+      "protocol_version": "2025-11-25",
+      "tool_names": [
+        "add",
+        "echo",
+        "get_server_info",
+        "ping"
+      ]
+    },
+    "tools": {
+      "ok": true,
+      "elapsed_ms": 918.307,
+      "source": "live",
+      "tool_count": 4
+    },
+    "four_tools": {
+      "ping": {
+        "ok": true,
+        "elapsed_ms": 866.01,
+        "call_ms": 10.775,
+        "structuredContent": {
+          "message": "reuse-ping",
+          "server": "Local MCP Test",
+          "current_time": "2026-12-17T14:51:39.400Z"
+        }
+      },
+      "add": {
+        "ok": true,
+        "elapsed_ms": 700.638,
+        "call_ms": 7.271,
+        "structuredContent": {
+          "result": 12.5
+        }
+      },
+      "echo": {
+        "ok": true,
+        "elapsed_ms": 701.077,
+        "call_ms": 7.14,
+        "structuredContent": {
+          "reuse": true,
+          "nested": {
+            "items": [
+              1,
+              null,
+              {
+                "depth": "ok"
+              }
+            ]
+          }
+        }
+      },
+      "get_server_info": {
+        "ok": true,
+        "elapsed_ms": 688.701,
+        "call_ms": 8.815,
+        "structuredContent": {
+          "os_type": "Windows",
+          "python_version": "3.14.7",
+          "mcp_sdk_version": "2.3.0",
+          "uptime_seconds": 30.351
+        }
+      }
+    },
+    "no_credential_leak": true
+  },
+  "status": "PASS",
+  "venv": {
+    "venv_created": true,
+    "venv_build_ms": 3094.42,
+    "dependency_install_ms": 14995.94,
+    "venv_python_version": "3.14.7",
+    "venv_mcp_sdk_version": "2.3.0"
+  }
+}

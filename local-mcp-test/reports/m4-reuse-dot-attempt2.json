@@ -1,0 +1,61 @@
+{
+  "auto_mounted": false,
+  "auto_mount_evidence": {
+    "commands": [
+      "pwd; uname -s; for d in \"$PWD\" \"$HOME\" \"$HOME/Downloads\" /workspace/shared /mnt/data /tmp; do for f in local-mcp-reuse-0.1.1/manifest.json local-mcp-reuse-0.1.1.zip; do test ! -f \"$d/$f\" || printf 'FOUND %s\\n' \"$d/$f\"; done; done; find \"$PWD\" /workspace/shared /tmp -maxdepth 4 -type f \\( -path '*/local-mcp-reuse-0.1.1/manifest.json' -o -name 'local-mcp-reuse-0.1.1.zip' \\) -print; test ! -d m4_reuse_khDv3Z || printf 'prior_0.1.0_workspace_present\\n'"
+    ],
+    "paths_checked": ["$PWD", "$HOME", "$HOME/Downloads", "/workspace/shared", "/mnt/data", "/tmp"],
+    "found_paths": [],
+    "result": "恢复前未在已检查位置发现 0.1.1 的 manifest 或 ZIP。/workspace/shared 不存在；/tmp 有一个受限子目录无法遍历。"
+  },
+  "restore_mode": "manual_library",
+  "restore_evidence": {
+    "commands": [
+      "通过 Library 显式恢复本次附件 local-mcp-reuse-0.1.1.zip",
+      "work=$(mktemp -d ./m4_v011_XXXXXX)",
+      "cp library-read-28l1gk_4/local-mcp-reuse-0.1.1.zip \"$work/local-mcp-reuse-0.1.1.zip\"; cd \"$work\"",
+      "printf '%s  %s\\n' c4f597d698a3a7986ed2ea3478825c6f324f0c6bda89c95478b37f8078576385 local-mcp-reuse-0.1.1.zip | sha256sum -c -",
+      "python3 -m zipfile -l local-mcp-reuse-0.1.1.zip",
+      "检查 ZIP 条目，拒绝绝对路径、父目录穿越、符号链接与非预期根目录",
+      "python3 -m zipfile -e local-mcp-reuse-0.1.1.zip .",
+      "test -f local-mcp-reuse-0.1.1/manifest.json"
+    ],
+    "restore_time_ms": 21615,
+    "archive_size_bytes": 16640,
+    "sha256": "c4f597d698a3a7986ed2ea3478825c6f324f0c6bda89c95478b37f8078576385",
+    "sha256_match": true,
+    "restored_path": "m4_v011_02Q0AO/local-mcp-reuse-0.1.1/"
+  },
+  "process_evidence": {
+    "task_started_at": "2026-12-17T15:02:56.873Z",
+    "verifier_started_at": "2026-12-17T15:04:25.428241+00:00",
+    "python_pid": 3,
+    "new_independent_task": false,
+    "evidence": "同一 Dot 对话、同一 Linux 云电脑，仍能看到上一轮 0.1.0 工作目录。本轮新建目录并启动了新的验证进程；启动器记录的 PID 与脚本 os.getpid() 一致。未启动 Work/Codex。"
+  },
+  "verify_result": {
+    "test": "M4 package restore and cross-task verification",
+    "timestamp_utc": "2026-12-17T15:04:25.650523+00:00",
+    "process": {"python_pid": 3, "python_version": "3.12.16", "python_implementation": "CPython", "os": "Linux-6.18.64-x86_64-with-glibc2.41"},
+    "environment": {"current_mcp_sdk_version": "1.29.0", "endpoint": "https://budget-mothers-cnet-gaming.trycloudflare.com/mcp", "runner_python_version": "3.12.16", "runner_mcp_sdk_version": "2.3.0"},
+    "package": {"manifest_verified": true, "files_verified": 5, "package_name": "local-mcp-reuse", "package_version": "0.1.1", "python_min": "3.10", "verified_python_versions": ["3.14.7 (Windows)", "3.12.16 (Dot Linux)"], "mcp_sdk_version": "2.3.0", "manifest_verify_ms": 0.518},
+    "timings_ms": {"venv_build_ms": 2213.16, "dependency_install_ms": 28863.39, "health_ms": 16304.436, "tools_ms": 11539.166, "call_ping_ms": 11188.943, "call_add_ms": 10224.868, "call_echo_ms": 13592.01, "call_get_server_info_ms": 8095.273, "manifest_verify_ms": 0.518, "verification_total_ms": 102165.12},
+    "results": {
+      "venv_rebuilt": true,
+      "health": {"ok": true, "elapsed_ms": 16304.436, "protocol_version": "2025-11-25", "tool_names": ["add", "echo", "get_server_info", "ping"]},
+      "tools": {"ok": true, "elapsed_ms": 11539.166, "source": "live", "tool_count": 4},
+      "four_tools": {
+        "ping": {"ok": true, "elapsed_ms": 11188.943, "call_ms": 5578.094, "structuredContent": {"message": "reuse-ping", "server": "Local MCP Test", "current_time": "2026-12-17T15:05:35.942Z"}},
+        "add": {"ok": true, "elapsed_ms": 10224.868, "call_ms": 5023.172, "structuredContent": {"result": 12.5}},
+        "echo": {"ok": true, "elapsed_ms": 13592.01, "call_ms": 8121.718, "structuredContent": {"reuse": true, "nested": {"items": [1, null, {"depth": "ok"}]}}},
+        "get_server_info": {"ok": true, "elapsed_ms": 8095.273, "call_ms": 4468.374, "structuredContent": {"os_type": "Windows", "python_version": "3.14.7", "mcp_sdk_version": "2.3.0", "uptime_seconds": 352.189}}
+      },
+      "no_credential_leak": true
+    },
+    "status": "PASS",
+    "venv": {"venv_created": true, "venv_build_ms": 2213.16, "dependency_install_ms": 28863.39, "venv_python_version": "3.12.16", "venv_mcp_sdk_version": "2.3.0"}
+  },
+  "subagent_capability": "unverified",
+  "subagent_evidence": "本轮实际启动了两个原生子智能体。两者分别从 Library 恢复并校验 ZIP 及五个文件，各自在独立目录重建 venv，运行 Python 3.12.16 与 MCP 2.3.0。子智能体 1 的 Python PID 为 6（15:06:21.891512 UTC），子智能体 2 为 5（15:06:21.565805 UTC）。子智能体 2 用非秘密占位凭据收到 HTTP 401。两者均未能独立确认凭据输入不会进入工具日志，因此未读取或注入真实凭据，也未完成鉴权 ping。独立执行 Python 已验证；原生子智能体鉴权调用未验证。",
+  "notes": "原包未修改，未使用 PIP_REQUIREMENT；实际执行 python verify_reuse.py --url \"$MCP_ENDPOINT\" --rebuild-venv，退出码 0。核验了协议版本、ping 回显及时间、add=12.5、嵌套 echo 和服务器信息。主进程关闭终端回显后在内存中接收凭据，仅通过子进程环境变量传给验证器；脚本输出与受检文件未发现凭据，不对平台审计日志作保证。结论是同一云电脑中新进程的 Library 恢复和远程调用通过，不是跨新对话或跨云环境验收。"
+}

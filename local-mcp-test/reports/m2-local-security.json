@@ -1,0 +1,53 @@
+{
+  "test": "M2 local security validation",
+  "timestamp_utc": "2026-12-17T12:20:25.702080+00:00",
+  "environment": {
+    "os": "Windows-11-10.0.26320-SP0",
+    "python_version": "3.14.7",
+    "mcp_sdk_version": "2.3.0",
+    "endpoint": "http://127.0.0.1:8765/mcp",
+    "live_timeout_included": true
+  },
+  "results": {
+    "start_refuses_occupied_port_without_killing": true,
+    "token_acl_current_user_only": true,
+    "unauthorized_methods": {
+      "POST": {
+        "missing": 401,
+        "wrong": 401,
+        "malformed": 401
+      },
+      "GET": {
+        "missing": 401,
+        "wrong": 401,
+        "malformed": 401
+      },
+      "DELETE": {
+        "missing": 401,
+        "wrong": 401,
+        "malformed": 401
+      }
+    },
+    "unauthorized_no_tool_execution": true,
+    "oversized_request_413": true,
+    "valid_token_json_stateless": true,
+    "invalid_payload_not_logged": true,
+    "concurrency_limit_live": true,
+    "request_timeout_live": {
+      "status": 504,
+      "elapsed_seconds": 30.0
+    },
+    "sdk_full_protocol_test": true,
+    "sdk_batch_success": "10/10",
+    "stop_process_isolation": true,
+    "stop_removes_state_and_token": true,
+    "token_rotation_old_token_rejected": true,
+    "token_rotation_new_token_accepted": true,
+    "repeated_stop_noop": true,
+    "token_not_in_logs_or_source": true,
+    "auto_stop_matching_run_id": true,
+    "auto_stop_mismatched_run_id_skipped": true
+  },
+  "notes": [],
+  "status": "PASS"
+}

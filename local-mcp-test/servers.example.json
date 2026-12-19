@@ -1,0 +1,11 @@
+{
+  "servers": {
+    "local": {
+      "endpoint": "http://127.0.0.1:8765/mcp",
+      "token_env": "MCP_BEARER_TOKEN",
+      "timeout_seconds": 30,
+      "allow_localhost_http": true,
+      "cache_ttl_seconds": 300
+    }
+  }
+}

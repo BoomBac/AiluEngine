@@ -1,0 +1,97 @@
+{
+  "test": "M5 Blender read-only MCP Dot validation",
+  "timestamp_utc": "2026-12-17T15:41:11.574402+00:00",
+  "environment": {
+    "os": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "python_version": "3.12.16",
+    "mcp_sdk_version": "2.3.0"
+  },
+  "endpoint": "https://additional-fruit-stroke-obtaining.trycloudflare.com/mcp",
+  "results": {
+    "initialize_tools": {
+      "protocol_version": "2025-11-25",
+      "total_tools": 9,
+      "blender_tools": [
+        "blender_inspect_object",
+        "blender_list_collections",
+        "blender_list_materials",
+        "blender_list_objects",
+        "blender_scene_info"
+      ]
+    },
+    "scene_info": {
+      "elapsed_ms": 416.201,
+      "data": {
+        "blender_version": "5.0.1",
+        "python_version": "3.11.13",
+        "scene_name": "Scene",
+        "frame_start": 1,
+        "frame_end": 250,
+        "frame_current": 1,
+        "object_count": 2356,
+        "objects_by_type": {"CAMERA": 2, "LIGHT": 4, "MESH": 2350},
+        "mesh_count": 2350,
+        "material_count": 111,
+        "collection_count": 6,
+        "camera_count": 2,
+        "light_count": 4,
+        "active_camera": "Camera \u2022 Reference portrait",
+        "world": "Clear powder-blue sky",
+        "scene_count": 1
+      }
+    },
+    "list_objects": {
+      "elapsed_ms": 944.634,
+      "total": 2356,
+      "first_objects": [
+        "Bicycle | frame tube",
+        "Bicycle | frame tube.001",
+        "Bicycle | frame tube.002",
+        "Bicycle | frame tube.003",
+        "Bicycle | frame tube.004"
+      ]
+    },
+    "inspect_object": {
+      "elapsed_ms": 376.992,
+      "name": "Bicycle | frame tube",
+      "type": "MESH",
+      "materials": ["Bicycle| weathered olive enamel"]
+    },
+    "list_materials": {
+      "elapsed_ms": 349.563,
+      "total": 111,
+      "first_names": [
+        "Bicycle| aged iron",
+        "Bicycle| leather",
+        "Bicycle| raw rubber",
+        "Bicycle| weathered olive enamel",
+        "Far foliage wash | 0"
+      ]
+    },
+    "list_collections": {
+      "elapsed_ms": 631.488,
+      "total": 6,
+      "names": [
+        "00 | Lawn, gravel paths and boundaries",
+        "04 | People and bicycle",
+        "05 | Camera and sunlight",
+        "20 House | Astra cottage",
+        "FOREGROUND | patio and productive cottage garden",
+        "Forest | summer woodland"
+      ]
+    },
+    "list_objects_mesh_filter": {
+      "elapsed_ms": 929.056,
+      "total": 2350,
+      "names": ["Bicycle | frame tube", "Bicycle | frame tube.001", "Bicycle | frame tube.002"]
+    },
+    "missing_object_error": {
+      "elapsed_ms": 341.574,
+      "is_error": true,
+      "message": "Error executing tool blender_inspect_object: Object not found: NoSuchObject_M5"
+    },
+    "no_credential_leak": true
+  },
+  "status": "PASS",
+  "elapsed_ms": 12852.392
+}

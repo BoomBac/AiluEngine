@@ -1,0 +1,36 @@
+{
+  "test": "M4 local reusable package restore, expired config, revoked token",
+  "timestamp_utc": "2026-12-17T14:51:51.656107+00:00",
+  "environment": {
+    "os": "Windows-11-10.0.26320-SP0",
+    "python_version": "3.14.7"
+  },
+  "results": {
+    "archive_and_manifest_restore": {
+      "archive_sha256": "c4f597d698a3a7986ed2ea3478825c6f324f0c6bda89c95478b37f8078576385",
+      "files_verified": 5,
+      "restore_verify_ms": 3.91
+    },
+    "restored_package_health": {
+      "ok": true,
+      "elapsed_ms": 883.783,
+      "protocol_version": "2025-11-25"
+    },
+    "expired_config_failure": {
+      "exit_code": 3,
+      "error_type": "connection_error",
+      "elapsed_ms": 2808.19
+    },
+    "revoked_token_failure": {
+      "exit_code": 3,
+      "error_type": "http_error",
+      "status_code": 401,
+      "elapsed_ms": 714.443
+    },
+    "new_token_after_rotation": {
+      "ok": true,
+      "elapsed_ms": 744.334
+    }
+  },
+  "status": "PASS"
+}

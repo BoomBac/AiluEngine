@@ -1,0 +1,61 @@
+{
+  "package_name": "local-mcp-reuse",
+  "package_version": "0.1.1",
+  "created_at": "2026-12-17T14:50:59+00:00",
+  "manifest": {
+    "package_name": "local-mcp-reuse",
+    "package_version": "0.1.1",
+    "created_at": "2026-12-17T14:50:59+00:00",
+    "python_min": "3.10",
+    "verified_python_versions": [
+      "3.14.7 (Windows)",
+      "3.12.16 (Dot Linux)"
+    ],
+    "mcp_sdk_version": "2.3.0",
+    "protocol_version": "2025-11-25",
+    "files": [
+      {
+        "path": "README.md",
+        "size": 3005,
+        "sha256": "642629cbb1a8301ae32848322a75cac8bb4118abf38ed8bd262187e4210bb618"
+      },
+      {
+        "path": "mcpctl.py",
+        "size": 39928,
+        "sha256": "4e234abecd0a7c806ce21a3c5a3fd3e4130b606a7fa7ddef726497859e437ddc"
+      },
+      {
+        "path": "requirements.txt",
+        "size": 572,
+        "sha256": "64ee0e58010839ec775861a93d802800e1d49809a211a3848e5e47bbb47049f4"
+      },
+      {
+        "path": "servers.example.json",
+        "size": 226,
+        "sha256": "d9147a04d2ffe301074a9ba21739b82118c0d1632c2c4545d618289ec355b3a6"
+      },
+      {
+        "path": "verify_reuse.py",
+        "size": 14262,
+        "sha256": "644a8d3fcbcde071050917b65a1272e740e9b060ae3e0403e5c86f47106e44e3"
+      }
+    ],
+    "excluded": [
+      "tokens",
+      "real temporary configs",
+      "logs",
+      "runtime state",
+      ".venv"
+    ]
+  },
+  "archive": {
+    "path": "C:\\Users\\BoomBac\\OneDrive\\AiluEngine\\local-mcp-test\\dist\\local-mcp-reuse-0.1.1.zip",
+    "size": 16640,
+    "sha256": "c4f597d698a3a7986ed2ea3478825c6f324f0c6bda89c95478b37f8078576385"
+  },
+  "build_environment": {
+    "os": "Windows-11-10.0.26320-SP0",
+    "python_version": "3.14.7"
+  },
+  "status": "PASS"
+}

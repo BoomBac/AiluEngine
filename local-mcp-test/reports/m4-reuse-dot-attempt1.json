@@ -1,0 +1,53 @@
+{
+  "auto_mounted": false,
+  "auto_mount_evidence": {
+    "commands": [
+      "for p in \"$PWD/local-mcp-reuse-0.1.0/manifest.json\" \"$PWD/local-mcp-reuse-0.1.0.zip\" \"$HOME/local-mcp-reuse-0.1.0/manifest.json\" \"$HOME/Downloads/local-mcp-reuse-0.1.0.zip\" \"/workspace/shared/local-mcp-reuse-0.1.0/manifest.json\" \"/workspace/shared/local-mcp-reuse-0.1.0.zip\" \"/mnt/data/local-mcp-reuse-0.1.0/manifest.json\" \"/mnt/data/local-mcp-reuse-0.1.0.zip\" \"/tmp/local-mcp-reuse-0.1.0/manifest.json\"; do test -f \"$p\"; done",
+      "find \"$PWD\" /workspace/shared /mnt/data -maxdepth 3 \\( -name local-mcp-reuse-0.1.0 -o -name local-mcp-reuse-0.1.0.zip \\) -print 2>/dev/null"
+    ],
+    "paths_checked": ["$PWD", "$HOME", "$HOME/Downloads", "/workspace/shared", "/mnt/data", "/tmp"],
+    "result": "初检未发现自动挂载的 manifest 或 ZIP；发现路径为空，仅覆盖列出的检查范围。初检时间 2026-12-17T14:45:43Z。"
+  },
+  "restore_mode": "manual_library",
+  "restore_evidence": {
+    "commands": [
+      "从本条消息的 Library 附件显式恢复 ZIP，再复制到新工作目录",
+      "printf '%s  %s\\n' d06df002f6616d808204ff741445c59d349edad0e5e5b38cc10b6b49eae4f222 local-mcp-reuse-0.1.0.zip | sha256sum -c -",
+      "unzip -Z -1 local-mcp-reuse-0.1.0.zip",
+      "unzip -q local-mcp-reuse-0.1.0.zip",
+      "test -f local-mcp-reuse-0.1.0/manifest.json"
+    ],
+    "restore_time_ms": 8666
+  },
+  "process_evidence": {
+    "task_started_at": "2026-12-17T14:45:43Z",
+    "python_pid": 6,
+    "new_independent_task": false,
+    "evidence": "本轮是新请求，在新建工作目录启动了独立 Python 进程，初次 verifier PID 7，补测 verifier PID 6（均为各执行命名空间内 PID）。仍是同一 Dot 云电脑与对话，不是新的云环境或独立 Work/Codex 任务，也不是复用 M3 的进程。"
+  },
+  "verify_result": {
+    "test": "M4 package restore and cross-task verification",
+    "timestamp_utc": "2026-12-17T14:47:31.759026+00:00",
+    "process": {"python_pid": 6, "python_version": "3.12.16", "python_implementation": "CPython", "os": "Linux-6.18.64-x86_64-with-glibc2.41"},
+    "environment": {"current_mcp_sdk_version": "2.3.0", "endpoint": "https://head-identification-bomb-stays.trycloudflare.com/mcp", "runner_python_version": "3.12.16", "runner_mcp_sdk_version": "2.3.0"},
+    "package": {"manifest_verified": true, "files_verified": 5, "package_name": "local-mcp-reuse", "package_version": "0.1.0", "python_min": "3.10", "verified_python_versions": ["3.14.7 (Windows)", "3.12.16 (Dot Linux)"], "mcp_sdk_version": "2.3.0", "manifest_verify_ms": 0.432},
+    "timings_ms": {"venv_build_ms": 2207.25, "dependency_install_ms": 10796.59, "health_ms": 5495.642, "tools_ms": 5632.992, "call_ping_ms": 7562.181, "call_add_ms": 6003.065, "call_echo_ms": 6738.17, "call_get_server_info_ms": 7418.475, "manifest_verify_ms": 0.432, "verification_total_ms": 51985.556},
+    "results": {
+      "venv_rebuilt": true,
+      "health": {"ok": true, "elapsed_ms": 5495.642, "protocol_version": "2025-11-25", "tool_names": ["add", "echo", "get_server_info", "ping"]},
+      "tools": {"ok": true, "elapsed_ms": 5632.992, "source": "live", "tool_count": 4},
+      "four_tools": {
+        "ping": {"ok": true, "elapsed_ms": 7562.181, "call_ms": 3639.346, "structuredContent": {"message": "reuse-ping", "server": "Local MCP Test", "current_time": "2026-12-17T14:48:03.844Z"}},
+        "add": {"ok": true, "elapsed_ms": 6003.065, "call_ms": 2627.248, "structuredContent": {"result": 12.5}},
+        "echo": {"ok": true, "elapsed_ms": 6738.17, "call_ms": 3179.598, "structuredContent": {"reuse": true, "nested": {"items": [1, null, {"depth": "ok"}]}}},
+        "get_server_info": {"ok": true, "elapsed_ms": 7418.475, "call_ms": 3346.967, "structuredContent": {"os_type": "Windows", "python_version": "3.14.7", "mcp_sdk_version": "2.3.0", "uptime_seconds": 443.398}}
+      },
+      "no_credential_leak": true
+    },
+    "status": "PASS",
+    "venv": {"venv_created": true, "venv_build_ms": 2207.25, "dependency_install_ms": 10796.59, "venv_python_version": "3.12.16", "venv_mcp_sdk_version": "2.3.0"}
+  },
+  "subagent_capability": "tested_pass",
+  "subagent_evidence": "启动了两个原生 Dot 子智能体。各自从 Library 恢复到独立目录并核对相同 ZIP SHA-256，各自使用独立终端和 Python 进程，仅向自己的 CLI 进程注入运行时凭据。两次只读 ping 都退出 0，分别原样回显 m4-worker-1、m4-worker-2，服务器均为 Local MCP Test，CLI 各报告 1 次握手。子智能体的调用输出未单独报告协议版本。两者使用同一云电脑，不代表有独立云电脑。",
+  "notes": "原包按指定命令首次执行失败：退出 1；health 被 CLI 分类为 protocol_error，底层 ImportError: Using SOCKS proxy, but the 'socksio' package is not installed. HTTP 请求尚未发出，无状态码或 MCP 握手。原因是包的 requirements.txt 未锁定此云环境 SOCKS 代理所需的 socksio。保留原包不改，另用 PIP_REQUIREMENT 额外安装 socksio==1.0.0 后，以同一命令重建隔离 venv 并复测；verify_result 是该次脚本的完整 stdout，退出 0。未持久化凭据，也未在本轮测试过期配置或撤销凭据。"
+}

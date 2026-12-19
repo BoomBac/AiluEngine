@@ -1,0 +1,119 @@
+{
+  "test": "M6 AiluEngine tools and undo local validation",
+  "timestamp_utc": "2026-12-19T07:13:36.912137+00:00",
+  "environment": {
+    "os": "Windows-11-10.0.26320-SP0",
+    "python_version": "3.14.7"
+  },
+  "results": {
+    "read_only": {
+      "tools": {
+        "total": 42,
+        "ailu_tools": [
+          "ailu_acquire_scene_lock",
+          "ailu_add_component",
+          "ailu_apply_transaction",
+          "ailu_asset_inspect",
+          "ailu_asset_query",
+          "ailu_capture_snapshot",
+          "ailu_capture_view",
+          "ailu_capture_view_cancel",
+          "ailu_capture_view_read",
+          "ailu_capture_view_status",
+          "ailu_create_entity",
+          "ailu_delete_entity",
+          "ailu_get_scene_camera",
+          "ailu_get_scene_lock_status",
+          "ailu_get_state",
+          "ailu_get_type_schema",
+          "ailu_inspect_entity",
+          "ailu_instantiate_prefab",
+          "ailu_list_methods",
+          "ailu_observe",
+          "ailu_physics_query",
+          "ailu_ping",
+          "ailu_place_mesh",
+          "ailu_preview_transaction",
+          "ailu_query_entities",
+          "ailu_recipe_apply",
+          "ailu_recipe_preview",
+          "ailu_redo",
+          "ailu_release_scene_lock",
+          "ailu_remove_component",
+          "ailu_rename_entity",
+          "ailu_render_stats",
+          "ailu_renew_scene_lock",
+          "ailu_reparent_entity",
+          "ailu_scene_raycast",
+          "ailu_set_property",
+          "ailu_set_scene_camera",
+          "ailu_undo"
+        ]
+      },
+      "state": {
+        "editor_mode": "edit",
+        "physics3d_paused": false,
+        "project_path": "<project>/",
+        "scene_guid": "8a6cb1b4-d4b2-4e4c-b9a2-c537ef15b281",
+        "scene_name": "Main",
+        "scene_has_unsaved_edits": false,
+        "scene_structure_revision": 1,
+        "scene_edit_revision": 1,
+        "physics3d_bodies": 0,
+        "software_geometry_rebuild_count": 1,
+        "physics3d_steps": 0,
+        "physics3d_failed": false,
+        "entity_count": 0,
+        "tlas_rebuild_count": 1,
+        "tlas_skipped_rebuild_count": 167,
+        "tlas_node_count": 0,
+        "selection": [],
+        "scene_revision": 1
+      },
+      "query_entities": {
+        "count": 0,
+        "has_more": false
+      },
+      "schema_and_assets": {
+        "method_count": 28,
+        "asset_count": 5
+      },
+      "write_gate": {
+        "create_denied": true,
+        "apply_denied": true,
+        "revision_unchanged": true
+      }
+    },
+    "write": {
+      "l0_undo_redo": {
+        "entity_guid": "82120cf5-df1c-40c6-a312-f6267449a24a",
+        "undo_count": 3,
+        "redo_ok": true
+      },
+      "l1_positive": {
+        "operations": 4,
+        "single_undo_restored": true
+      },
+      "l1_negative": {
+        "failed_operation_index": 1,
+        "state_restored": true,
+        "revision_unchanged": true
+      },
+      "optimistic_conflicts": {
+        "stale_transaction": true,
+        "stale_set_property": true,
+        "wrong_scene_guid": true
+      },
+      "l2_recipe": {
+        "preview_valid": true,
+        "apply_and_undo": true
+      }
+    },
+    "integrity": {
+      "scene_sha256_before": "11e011e21973e19142ac14cc78c0cc1cc1922e453360ea14ac07c4a9013b34d4",
+      "scene_sha256_after": "11e011e21973e19142ac14cc78c0cc1cc1922e453360ea14ac07c4a9013b34d4",
+      "unchanged": true
+    }
+  },
+  "status": "PASS"
+}

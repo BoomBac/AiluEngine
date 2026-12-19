@@ -1,0 +1,540 @@
+{
+  "test": "M2 MCP layered benchmark",
+  "timestamp_utc": "2026-12-17T12:48:31+00:00",
+  "environment": {
+    "os": "Windows-11-10.0.26320-SP0",
+    "python_version": "3.14.7",
+    "mcp_sdk_version": "2.3.0",
+    "processor": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD"
+  },
+  "config": {
+    "label": "windows-public-http2",
+    "url": "https://wires-alike-firefox-sentence.trycloudflare.com/mcp",
+    "modes": [
+      "cold",
+      "reused-session"
+    ],
+    "warmup": 3,
+    "samples": 30,
+    "concurrency_levels": [
+      1,
+      2,
+      4,
+      8
+    ],
+    "payload": {
+      "tool": "ping",
+      "arguments": {
+        "message": "benchmark-ping"
+      }
+    },
+    "timing_method": "client-side time.perf_counter(); P95 nearest-rank sorted[ceil(0.95*n)-1]",
+    "command": "python benchmark.py --url https://wires-alike-firefox-sentence.trycloudflare.com/mcp --label windows-public-http2 --modes cold,reused-session --warmup 3 --samples 30 --json-out reports\\m2-benchmark-public.json --md-out reports\\m2-benchmark-public.md"
+  },
+  "results": {
+    "cold": {
+      "total": 30,
+      "success_count": 30,
+      "failure_count": 0,
+      "success_rate_percent": 100.0,
+      "metric": "total_ms",
+      "p95_method": "nearest-rank: sorted[ceil(0.95*n)-1]",
+      "stats": {
+        "count": 30,
+        "mean_ms": 5723.121,
+        "median_ms": 5648.416,
+        "p95_ms": 8609.588,
+        "min_ms": 2992.121,
+        "max_ms": 12065.153
+      },
+      "phases": {
+        "init": {
+          "count": 30,
+          "mean_ms": 1821.445,
+          "median_ms": 1707.385,
+          "p95_ms": 4082.194,
+          "min_ms": 786.125,
+          "max_ms": 4500.012
+        },
+        "discovery": {
+          "count": 30,
+          "mean_ms": 3009.18,
+          "median_ms": 2762.02,
+          "p95_ms": 5886.266,
+          "min_ms": 1425.825,
+          "max_ms": 6189.974
+        },
+        "call": {
+          "count": 30,
+          "mean_ms": 892.075,
+          "median_ms": 925.514,
+          "p95_ms": 1845.097,
+          "min_ms": 397.081,
+          "max_ms": 1995.182
+        }
+      },
+      "formal_wall_seconds": 171.696,
+      "throughput_per_second": 0.175,
+      "warmup_calls": 3,
+      "warmup_failures": 0,
+      "server_side": {
+        "source": "server.log middleware duration_ms (includes SDK dispatch and tool handler)",
+        "expected_ping_calls": 30,
+        "observed_ping_logs": 30,
+        "error_logs": 0,
+        "stats": {
+          "count": 30,
+          "mean_ms": 0.359,
+          "median_ms": 0.352,
+          "p95_ms": 0.428,
+          "min_ms": 0.312,
+          "max_ms": 0.457
+        }
+      },
+      "samples": [
+        {
+          "index": 1,
+          "status": "success",
+          "init_ms": 895.27,
+          "discovery_ms": 3747.112,
+          "call_ms": 1358.43,
+          "total_ms": 6001.204
+        },
+        {
+          "index": 2,
+          "status": "success",
+          "init_ms": 1431.655,
+          "discovery_ms": 2444.937,
+          "call_ms": 970.121,
+          "total_ms": 4847.112
+        },
+        {
+          "index": 3,
+          "status": "success",
+          "init_ms": 1251.435,
+          "discovery_ms": 1425.825,
+          "call_ms": 881.101,
+          "total_ms": 3558.812
+        },
+        {
+          "index": 4,
+          "status": "success",
+          "init_ms": 1851.945,
+          "discovery_ms": 1526.313,
+          "call_ms": 659.931,
+          "total_ms": 4038.607
+        },
+        {
+          "index": 5,
+          "status": "success",
+          "init_ms": 1570.492,
+          "discovery_ms": 2030.92,
+          "call_ms": 1995.182,
+          "total_ms": 5597.004
+        },
+        {
+          "index": 6,
+          "status": "success",
+          "init_ms": 1381.005,
+          "discovery_ms": 3781.418,
+          "call_ms": 1279.963,
+          "total_ms": 6442.785
+        },
+        {
+          "index": 7,
+          "status": "success",
+          "init_ms": 1882.219,
+          "discovery_ms": 1846.436,
+          "call_ms": 969.928,
+          "total_ms": 4698.981
+        },
+        {
+          "index": 8,
+          "status": "success",
+          "init_ms": 4500.012,
+          "discovery_ms": 3700.242,
+          "call_ms": 408.93,
+          "total_ms": 8609.588
+        },
+        {
+          "index": 9,
+          "status": "success",
+          "init_ms": 1828.559,
+          "discovery_ms": 3559.734,
+          "call_ms": 1006.621,
+          "total_ms": 6395.345
+        },
+        {
+          "index": 10,
+          "status": "success",
+          "init_ms": 1583.697,
+          "discovery_ms": 2833.792,
+          "call_ms": 423.249,
+          "total_ms": 4841.178
+        },
+        {
+          "index": 11,
+          "status": "success",
+          "init_ms": 2423.164,
+          "discovery_ms": 1774.076,
+          "call_ms": 397.081,
+          "total_ms": 4594.713
+        },
+        {
+          "index": 12,
+          "status": "success",
+          "init_ms": 1562.321,
+          "discovery_ms": 3174.33,
+          "call_ms": 1279.592,
+          "total_ms": 6016.664
+        },
+        {
+          "index": 13,
+          "status": "success",
+          "init_ms": 1835.647,
+          "discovery_ms": 3693.19,
+          "call_ms": 1845.097,
+          "total_ms": 7374.369
+        },
+        {
+          "index": 14,
+          "status": "success",
+          "init_ms": 1639.93,
+          "discovery_ms": 4955.825,
+          "call_ms": 984.291,
+          "total_ms": 7580.433
+        },
+        {
+          "index": 15,
+          "status": "success",
+          "init_ms": 814.059,
+          "discovery_ms": 2490.138,
+          "call_ms": 415.737,
+          "total_ms": 3720.343
+        },
+        {
+          "index": 16,
+          "status": "success",
+          "init_ms": 4082.194,
+          "discovery_ms": 6189.974,
+          "call_ms": 1792.536,
+          "total_ms": 12065.153
+        },
+        {
+          "index": 17,
+          "status": "success",
+          "init_ms": 2590.812,
+          "discovery_ms": 2690.248,
+          "call_ms": 418.328,
+          "total_ms": 5699.829
+        },
+        {
+          "index": 18,
+          "status": "success",
+          "init_ms": 873.649,
+          "discovery_ms": 2543.82,
+          "call_ms": 1121.624,
+          "total_ms": 4539.494
+        },
+        {
+          "index": 19,
+          "status": "success",
+          "init_ms": 1825.72,
+          "discovery_ms": 5886.266,
+          "call_ms": 649.513,
+          "total_ms": 8361.916
+        },
+        {
+          "index": 20,
+          "status": "success",
+          "init_ms": 1060.25,
+          "discovery_ms": 1459.387,
+          "call_ms": 642.354,
+          "total_ms": 3162.432
+        },
+        {
+          "index": 21,
+          "status": "success",
+          "init_ms": 1610.444,
+          "discovery_ms": 2045.948,
+          "call_ms": 490.534,
+          "total_ms": 4147.343
+        },
+        {
+          "index": 22,
+          "status": "success",
+          "init_ms": 1816.532,
+          "discovery_ms": 2301.658,
+          "call_ms": 1013.359,
+          "total_ms": 5132.103
+        },
+        {
+          "index": 23,
+          "status": "success",
+          "init_ms": 1605.235,
+          "discovery_ms": 3234.635,
+          "call_ms": 1024.564,
+          "total_ms": 5864.864
+        },
+        {
+          "index": 24,
+          "status": "success",
+          "init_ms": 1817.412,
+          "discovery_ms": 4245.13,
+          "call_ms": 422.921,
+          "total_ms": 6485.862
+        },
+        {
+          "index": 25,
+          "status": "success",
+          "init_ms": 3104.761,
+          "discovery_ms": 3469.492,
+          "call_ms": 645.1,
+          "total_ms": 7219.773
+        },
+        {
+          "index": 26,
+          "status": "success",
+          "init_ms": 1774.841,
+          "discovery_ms": 1748.48,
+          "call_ms": 397.928,
+          "total_ms": 3921.662
+        },
+        {
+          "index": 27,
+          "status": "success",
+          "init_ms": 2360.002,
+          "discovery_ms": 3444.224,
+          "call_ms": 985.318,
+          "total_ms": 6789.944
+        },
+        {
+          "index": 28,
+          "status": "success",
+          "init_ms": 2090.667,
+          "discovery_ms": 4247.461,
+          "call_ms": 1227.681,
+          "total_ms": 7566.227
+        },
+        {
+          "index": 29,
+          "status": "success",
+          "init_ms": 793.309,
+          "discovery_ms": 1992.962,
+          "call_ms": 641.063,
+          "total_ms": 3427.755
+        },
+        {
+          "index": 30,
+          "status": "success",
+          "init_ms": 786.125,
+          "discovery_ms": 1791.433,
+          "call_ms": 414.172,
+          "total_ms": 2992.121
+        }
+      ],
+      "mode_wall_seconds": 187.571
+    },
+    "reused-session": {
+      "total": 30,
+      "success_count": 30,
+      "failure_count": 0,
+      "success_rate_percent": 100.0,
+      "metric": "call_ms",
+      "p95_method": "nearest-rank: sorted[ceil(0.95*n)-1]",
+      "stats": {
+        "count": 30,
+        "mean_ms": 882.483,
+        "median_ms": 643.809,
+        "p95_ms": 1960.933,
+        "min_ms": 400.029,
+        "max_ms": 4553.46
+      },
+      "session_setup": {
+        "initialize_ms": 2040.275,
+        "discovery_ms": 2857.895,
+        "tools": [
+          "add",
+          "echo",
+          "get_server_info",
+          "ping"
+        ],
+        "server_name": "Local MCP Test",
+        "server_version": "0.1.0",
+        "protocol_version": "2025-11-25"
+      },
+      "formal_wall_seconds": 26.475,
+      "throughput_per_second": 1.133,
+      "warmup_calls": 3,
+      "warmup_failures": 0,
+      "server_side": {
+        "source": "server.log middleware duration_ms (includes SDK dispatch and tool handler)",
+        "expected_ping_calls": 30,
+        "observed_ping_logs": 30,
+        "error_logs": 0,
+        "stats": {
+          "count": 30,
+          "mean_ms": 0.361,
+          "median_ms": 0.344,
+          "p95_ms": 0.453,
+          "min_ms": 0.304,
+          "max_ms": 0.454
+        }
+      },
+      "samples": [
+        {
+          "index": 1,
+          "status": "success",
+          "call_ms": 4553.46
+        },
+        {
+          "index": 2,
+          "status": "success",
+          "call_ms": 408.435
+        },
+        {
+          "index": 3,
+          "status": "success",
+          "call_ms": 983.755
+        },
+        {
+          "index": 4,
+          "status": "success",
+          "call_ms": 412.518
+        },
+        {
+          "index": 5,
+          "status": "success",
+          "call_ms": 1251.394
+        },
+        {
+          "index": 6,
+          "status": "success",
+          "call_ms": 981.997
+        },
+        {
+          "index": 7,
+          "status": "success",
+          "call_ms": 981.567
+        },
+        {
+          "index": 8,
+          "status": "success",
+          "call_ms": 408.617
+        },
+        {
+          "index": 9,
+          "status": "success",
+          "call_ms": 418.115
+        },
+        {
+          "index": 10,
+          "status": "success",
+          "call_ms": 969.917
+        },
+        {
+          "index": 11,
+          "status": "success",
+          "call_ms": 411.28
+        },
+        {
+          "index": 12,
+          "status": "success",
+          "call_ms": 974.248
+        },
+        {
+          "index": 13,
+          "status": "success",
+          "call_ms": 406.311
+        },
+        {
+          "index": 14,
+          "status": "success",
+          "call_ms": 643.137
+        },
+        {
+          "index": 15,
+          "status": "success",
+          "call_ms": 411.17
+        },
+        {
+          "index": 16,
+          "status": "success",
+          "call_ms": 1960.933
+        },
+        {
+          "index": 17,
+          "status": "success",
+          "call_ms": 993.142
+        },
+        {
+          "index": 18,
+          "status": "success",
+          "call_ms": 400.029
+        },
+        {
+          "index": 19,
+          "status": "success",
+          "call_ms": 1001.739
+        },
+        {
+          "index": 20,
+          "status": "success",
+          "call_ms": 412.467
+        },
+        {
+          "index": 21,
+          "status": "success",
+          "call_ms": 1392.405
+        },
+        {
+          "index": 22,
+          "status": "success",
+          "call_ms": 1370.423
+        },
+        {
+          "index": 23,
+          "status": "success",
+          "call_ms": 991.472
+        },
+        {
+          "index": 24,
+          "status": "success",
+          "call_ms": 407.602
+        },
+        {
+          "index": 25,
+          "status": "success",
+          "call_ms": 407.675
+        },
+        {
+          "index": 26,
+          "status": "success",
+          "call_ms": 413.612
+        },
+        {
+          "index": 27,
+          "status": "success",
+          "call_ms": 408.789
+        },
+        {
+          "index": 28,
+          "status": "success",
+          "call_ms": 414.608
+        },
+        {
+          "index": 29,
+          "status": "success",
+          "call_ms": 1039.185
+        },
+        {
+          "index": 30,
+          "status": "success",
+          "call_ms": 644.482
+        }
+      ],
+      "mode_wall_seconds": 33.714
+    }
+  },
+  "status": "PASS"
+}

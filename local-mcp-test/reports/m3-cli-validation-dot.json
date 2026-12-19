@@ -1,0 +1,52 @@
+{
+  "test": "M3 generic MCP CLI Dot validation",
+  "timestamp_utc": "2026-12-17T14:20:04.488234+00:00",
+  "environment": {
+    "os": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "python_version": "3.12.16",
+    "mcp_sdk_version": "2.3.0",
+    "mcpctl": "mcpctl.py"
+  },
+  "endpoint": "https://pdf-mats-sells-overhead.trycloudflare.com/mcp",
+  "results": {
+    "servers": true,
+    "health": {
+      "protocol_version": "2025-11-25",
+      "tool_names": ["add", "echo", "get_server_info", "ping"]
+    },
+    "tools_and_cache": true,
+    "schema": true,
+    "four_tools_call": true,
+    "error_classification": true,
+    "batch_serial_order": true,
+    "batch_failure_semantics": true,
+    "batch_read_only_concurrency": true,
+    "cli_vs_batch_comparison": true,
+    "no_credential_leak": true
+  },
+  "status": "PASS",
+  "comparison": {
+    "operation_count": 8,
+    "trials": 3,
+    "independent": {
+      "trials": [
+        {"trial": 1, "total_ms": 68445.19, "handshakes": 8, "processes": 8},
+        {"trial": 2, "total_ms": 66833.48, "handshakes": 8, "processes": 8},
+        {"trial": 3, "total_ms": 84542.68, "handshakes": 8, "processes": 8}
+      ],
+      "mean_total_ms": 73273.78
+    },
+    "batch": {
+      "trials": [
+        {"trial": 1, "total_ms": 8832.35, "handshakes": 1, "processes": 1},
+        {"trial": 2, "total_ms": 10371.61, "handshakes": 1, "processes": 1},
+        {"trial": 3, "total_ms": 14240.69, "handshakes": 1, "processes": 1}
+      ],
+      "mean_total_ms": 11148.22
+    },
+    "mean_speedup_ratio": 6.57,
+    "notes": [
+      "Independent calls include Dot-side Python startup and one MCP initialize per call; batch uses one process/session/handshake."
+    ]
+  }
+}

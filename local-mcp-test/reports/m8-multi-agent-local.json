@@ -1,0 +1,63 @@
+{
+  "test": "M8 multi-agent roles, scene write lease, revision fencing and undo ownership local validation",
+  "timestamp_utc": "2026-12-19T07:14:06.120202+00:00",
+  "environment": {
+    "os": "Windows-11-10.0.26320-SP0",
+    "python_version": "3.14.7"
+  },
+  "results": {
+    "observer_overreach": {
+      "ailu_acquire_scene_lock": {
+        "is_error": true,
+        "error_code": "permission_denied"
+      },
+      "ailu_create_entity": {
+        "is_error": true,
+        "error_code": "permission_denied"
+      },
+      "ailu_undo": {
+        "is_error": true,
+        "error_code": "permission_denied"
+      },
+      "ailu_apply_transaction": {
+        "is_error": true,
+        "error_code": "permission_denied"
+      }
+    },
+    "lock_mutual_exclusion": {
+      "builder2_acquire": "lock_held",
+      "builder2_write": "lock_required",
+      "builder2_stolen_lease": "lock_held",
+      "status_hides_lease_id": true
+    },
+    "ttl_expiry": {
+      "ttl_seconds": 5,
+      "takeover": true,
+      "old_lease_error": "lock_expired"
+    },
+    "undo_ownership": {
+      "builder1_entity_preserved": true,
+      "builder2_cross_lease_undo": "undo_ownership_conflict"
+    },
+    "collaboration": {
+      "builder_built": true,
+      "observer_observed_target": true,
+      "builder_fixed_position": true,
+      "observer_capture_before_sha256": "9bafd97f2e64237a772a08e0c95196b13d9e766174abe1c40e62efe1a9038440",
+      "observer_capture_after_sha256": "c31981b06fb2547f33993754220b091ae3db3ae154dabc03f214d06643855374",
+      "capture_changed": true,
+      "scene_saved": false
+    },
+    "audit": {
+      "records": 44,
+      "schema_ok": true,
+      "zero_leak": true
+    },
+    "cleanup": {
+      "runtime_cleaned": true,
+      "agent_tokens_removed": true,
+      "scene_sha256_unchanged": true
+    }
+  },
+  "status": "PASS"
+}

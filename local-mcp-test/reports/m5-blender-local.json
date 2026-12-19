@@ -1,0 +1,174 @@
+{
+  "test": "M5 Blender read-only MCP local validation",
+  "timestamp_utc": "2026-12-19T04:36:58.150137+00:00",
+  "environment": {
+    "os": "Windows-11-10.0.26320-SP0",
+    "python_version": "3.14.7"
+  },
+  "results": {
+    "fixture": {
+      "sha256_before": "02c894da484ac4940ab2c8ac4d9a5411991dd75402cebcd0f8bc866beb9263a6",
+      "sha256_after": "02c894da484ac4940ab2c8ac4d9a5411991dd75402cebcd0f8bc866beb9263a6",
+      "unchanged": true,
+      "tools": {
+        "tools": {
+          "total_tools": 9,
+          "blender_tools": [
+            "blender_inspect_object",
+            "blender_list_collections",
+            "blender_list_materials",
+            "blender_list_objects",
+            "blender_scene_info"
+          ]
+        },
+        "scene_info": {
+          "blender_version": "5.0.1",
+          "python_version": "3.11.13",
+          "scene_name": "M5FixtureScene",
+          "frame_start": 1,
+          "frame_end": 250,
+          "frame_current": 1,
+          "object_count": 5,
+          "objects_by_type": {
+            "CAMERA": 1,
+            "EMPTY": 1,
+            "LIGHT": 1,
+            "MESH": 2
+          },
+          "mesh_count": 2,
+          "material_count": 2,
+          "collection_count": 1,
+          "camera_count": 1,
+          "light_count": 1,
+          "active_camera": "TestCamera",
+          "world": "TestWorld",
+          "scene_count": 1
+        },
+        "list_objects": {
+          "total": 5,
+          "mesh_filter": [
+            "ChildSphere",
+            "TestCube"
+          ],
+          "props_count": 3
+        },
+        "inspect_object": {
+          "cube": {
+            "name": "TestCube",
+            "type": "MESH",
+            "parent": "RootEmpty",
+            "children": [
+              "ChildSphere"
+            ],
+            "collections": [
+              "Props"
+            ],
+            "location": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "rotation_euler": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "scale": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "dimensions": [
+              2.0,
+              2.0,
+              2.0
+            ],
+            "hide_viewport": false,
+            "hide_render": false,
+            "hide_select": false,
+            "users": 1,
+            "materials": [
+              "MatRed"
+            ],
+            "modifiers": [
+              {
+                "name": "Bevel",
+                "type": "BEVEL",
+                "show_viewport": true,
+                "show_render": true
+              }
+            ],
+            "constraints": [],
+            "mesh": {
+              "name": "Cube",
+              "vertices": 8,
+              "edges": 12,
+              "polygons": 6,
+              "uv_layers": [
+                "UVMap"
+              ],
+              "color_attributes": []
+            },
+            "camera": null,
+            "light": null,
+            "armature_bones": null,
+            "vertex_groups": 0
+          },
+          "camera_lens_mm": 50.0,
+          "light_type": "POINT"
+        },
+        "list_materials": {
+          "total": 2,
+          "names": [
+            "MatBlue",
+            "MatRed"
+          ]
+        },
+        "list_collections": {
+          "total": 1,
+          "props_object_count": 3
+        }
+      }
+    },
+    "worker_cleanup": {
+      "workers_during": 1,
+      "workers_after_stop": 0
+    },
+    "woodland": {
+      "source_name": "Woodland_Cottage_Astra.blend",
+      "sha256_before": "31b5bd051ad6aef6a84a0fdcd97d7c7ed681e6025147bbad2c0762e32e1ce524",
+      "sha256_after": "31b5bd051ad6aef6a84a0fdcd97d7c7ed681e6025147bbad2c0762e32e1ce524",
+      "unchanged": true,
+      "scene_info": {
+        "blender_version": "5.0.1",
+        "python_version": "3.11.13",
+        "scene_name": "Scene",
+        "frame_start": 1,
+        "frame_end": 250,
+        "frame_current": 1,
+        "object_count": 2356,
+        "objects_by_type": {
+          "CAMERA": 2,
+          "LIGHT": 4,
+          "MESH": 2350
+        },
+        "mesh_count": 2350,
+        "material_count": 111,
+        "collection_count": 6,
+        "camera_count": 2,
+        "light_count": 4,
+        "active_camera": "Camera • Reference portrait",
+        "world": "Clear powder-blue sky",
+        "scene_count": 1
+      },
+      "first_objects": [
+        "Bicycle | frame tube",
+        "Bicycle | frame tube.001",
+        "Bicycle | frame tube.002",
+        "Bicycle | frame tube.003",
+        "Bicycle | frame tube.004"
+      ]
+    }
+  },
+  "status": "PASS"
+}

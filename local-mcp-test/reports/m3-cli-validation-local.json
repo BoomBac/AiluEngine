@@ -1,0 +1,49 @@
+{
+  "test": "M3 generic MCP CLI local validation",
+  "timestamp_utc": "2026-12-19T04:35:44.741055+00:00",
+  "environment": {
+    "os": "Windows-11-10.0.26320-SP0",
+    "python_version": "3.14.7",
+    "mcp_sdk_version": "2.3.0"
+  },
+  "results": {
+    "servers_non_sensitive": true,
+    "health_real_initialize_list": true,
+    "tools_cache_and_refresh": true,
+    "schema_and_unknown_tool": true,
+    "cache_ttl_expiry": true,
+    "list_changed_cache_invalidation": true,
+    "pagination": {
+      "pages": 2,
+      "tools": [
+        "alpha",
+        "beta",
+        "fail",
+        "slow_tool",
+        "write_tool"
+      ]
+    },
+    "four_tools_via_call": true,
+    "call_error_classification": true,
+    "wrong_token_http_401": true,
+    "tool_is_error_preserved": true,
+    "timeout_classification": true,
+    "cross_origin_redirect_not_followed": true,
+    "config_error_classifications": true,
+    "batch_serial_order": true,
+    "batch_stops_on_error": true,
+    "batch_tool_error_stop": true,
+    "batch_read_only_concurrency": true,
+    "batch_limits_and_missing_file": true,
+    "cli_vs_batch_comparison": {
+      "operation_count": 8,
+      "independent_mean_ms": 6702.32,
+      "batch_mean_ms": 811.28,
+      "speedup_ratio": 8.26,
+      "independent_handshakes_per_trial": 8,
+      "batch_handshakes_per_trial": 1
+    },
+    "no_credential_leak": true
+  },
+  "status": "PASS"
+}

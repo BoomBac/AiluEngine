@@ -1,0 +1,99 @@
+{
+  "test": "M9 cloud Blender glTF/GLB staging upload and asset import local validation",
+  "timestamp_utc": "2026-12-19T07:09:22.075723+00:00",
+  "environment": {
+    "os": "Windows-11-10.0.26320-SP0",
+    "python_version": "3.14.7"
+  },
+  "results": {
+    "gate_off": {
+      "total_tools": 42,
+      "asset_tools_absent": true
+    },
+    "pipeline": {
+      "tools": {
+        "total": 47,
+        "asset_tools": [
+          "ailu_asset_import_gltf",
+          "ailu_upload_begin",
+          "ailu_upload_chunk",
+          "ailu_upload_cleanup",
+          "ailu_upload_finish"
+        ]
+      },
+      "invalid_begin_cases": 7,
+      "begin": {
+        "upload_id": "808248604554e6b7",
+        "source_path": "project://Staging/808248604554e6b7/crate.gltf",
+        "max_chunk_bytes": 196608,
+        "files": 3
+      },
+      "upload": {
+        "chunks": 3,
+        "files": 3
+      },
+      "hash_mismatch_cleanup": true,
+      "invalid_import_cases": 5,
+      "import": {
+        "outputs": [
+          {
+            "asset_guid": "3a5d0352-d45b-484e-9343-1c853726bcbf",
+            "path": "project://Imported/M9_Crate/M9_Crate.alasset",
+            "type": "Ailu.Render.Mesh"
+          },
+          {
+            "asset_guid": "e0acea51-f227-4332-b908-72e838125a55",
+            "path": "project://Imported/M9_Crate/MAT_M9_CrateWoodTextured.alasset",
+            "type": "Ailu.Render.Material"
+          },
+          {
+            "asset_guid": "64acc8d7-4c31-40b6-b73b-d1e23d02594d",
+            "path": "project://Imported/M9_Crate/wood.alasset",
+            "type": "Ailu.Render.Texture2D"
+          }
+        ],
+        "query_count": 3,
+        "mesh": 1,
+        "materials": 1,
+        "textures": 1
+      },
+      "existing_destination_rejected": true,
+      "glb": {
+        "upload_id": "1ee73b38ca26977e",
+        "source_path": "project://Staging/1ee73b38ca26977e/crate.glb",
+        "chunks": 1,
+        "outputs": [
+          {
+            "asset_guid": "c956da9d-cd47-48f1-b2f9-e424172c336d",
+            "path": "project://Imported/M9_CrateGlb/M9_CrateGlb.alasset",
+            "type": "Ailu.Render.Mesh"
+          },
+          {
+            "asset_guid": "93fc218f-1dab-49db-ab25-92a9625282f8",
+            "path": "project://Imported/M9_CrateGlb/MAT_M9_CrateGlbWood.alasset",
+            "type": "Ailu.Render.Material"
+          }
+        ],
+        "query_count": 2,
+        "textures": 0
+      },
+      "placement": {
+        "scene_revision": 2,
+        "preview_bytes": 136900,
+        "preview_sha256": "1ae162296ce1d3c6fb2fd370823ad936b8a98f301c522918393677267065772b",
+        "entities": [
+          "M9_ImportedCrate",
+          "M9_ImportedCrateGlb"
+        ]
+      },
+      "staging_cleanup": true
+    },
+    "integrity": {
+      "scene_sha256_before": "11e011e21973e19142ac14cc78c0cc1cc1922e453360ea14ac07c4a9013b34d4",
+      "scene_sha256_after": "11e011e21973e19142ac14cc78c0cc1cc1922e453360ea14ac07c4a9013b34d4",
+      "unchanged": true,
+      "staging_cleaned": true
+    }
+  },
+  "status": "PASS"
+}

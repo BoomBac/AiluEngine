@@ -1,0 +1,43 @@
+{
+  "test": "M2 public security validation",
+  "timestamp_utc": "2026-12-17T12:40:32.830409+00:00",
+  "environment": {
+    "os": "Windows-11-10.0.26320-SP0",
+    "python_version": "3.14.7",
+    "endpoint": "https://wires-alike-firefox-sentence.trycloudflare.com/mcp"
+  },
+  "results": {
+    "dns_addresses": [],
+    "tls": {
+      "error": "gaierror: [Errno 11001] getaddrinfo failed"
+    },
+    "unauthorized_methods": {
+      "POST": {
+        "missing": 401,
+        "wrong": 401,
+        "malformed": 401
+      },
+      "GET": {
+        "missing": 401,
+        "wrong": 401,
+        "malformed": 401
+      },
+      "DELETE": {
+        "missing": 401,
+        "wrong": 401,
+        "malformed": 401
+      }
+    },
+    "unauthorized_no_tool_execution": true,
+    "oversized_request_413": true,
+    "valid_token_json_stateless": true,
+    "protocol_version": "2025-11-25",
+    "server_info": {
+      "name": "Local MCP Test",
+      "version": "0.1.0"
+    },
+    "sdk_four_tools_positive": true,
+    "sdk_batch_success": "10/10"
+  },
+  "status": "PASS"
+}

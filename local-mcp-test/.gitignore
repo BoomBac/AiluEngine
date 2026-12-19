@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+logs/*
+!logs/.gitkeep
+runtime/
+servers.json
+tools/cloudflared.exe
+dist/
+reuse-package/

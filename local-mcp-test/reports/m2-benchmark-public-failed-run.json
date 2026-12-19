@@ -1,0 +1,641 @@
+{
+  "test": "M2 MCP layered benchmark",
+  "timestamp_utc": "2026-12-17T12:26:22+00:00",
+  "environment": {
+    "os": "Windows-11-10.0.26320-SP0",
+    "python_version": "3.14.7",
+    "mcp_sdk_version": "2.3.0",
+    "processor": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD"
+  },
+  "config": {
+    "label": "windows-public",
+    "url": "https://achievements-matched-diagram-bond.trycloudflare.com/mcp",
+    "modes": [
+      "cold",
+      "reused-http",
+      "reused-session",
+      "concurrency",
+      "http-probe"
+    ],
+    "warmup": 3,
+    "samples": 30,
+    "concurrency_levels": [
+      1,
+      2,
+      4,
+      8
+    ],
+    "payload": {
+      "tool": "ping",
+      "arguments": {
+        "message": "benchmark-ping"
+      }
+    },
+    "timing_method": "client-side time.perf_counter(); P95 nearest-rank sorted[ceil(0.95*n)-1]",
+    "command": "python benchmark.py --url https://achievements-matched-diagram-bond.trycloudflare.com/mcp --label windows-public --modes cold,reused-http,reused-session,concurrency,http-probe --warmup 3 --samples 30 --concurrency-levels 1,2,4,8 --json-out reports\\m2-benchmark-public.json --md-out reports\\m2-benchmark-public.md"
+  },
+  "results": {
+    "cold": {
+      "total": 30,
+      "success_count": 30,
+      "failure_count": 0,
+      "success_rate_percent": 100.0,
+      "metric": "total_ms",
+      "p95_method": "nearest-rank: sorted[ceil(0.95*n)-1]",
+      "stats": {
+        "count": 30,
+        "mean_ms": 4362.407,
+        "median_ms": 3973.356,
+        "p95_ms": 6668.087,
+        "min_ms": 2534.178,
+        "max_ms": 7721.457
+      },
+      "phases": {
+        "init": {
+          "count": 30,
+          "mean_ms": 1529.411,
+          "median_ms": 1114.774,
+          "p95_ms": 3712.222,
+          "min_ms": 771.311,
+          "max_ms": 3757.259
+        },
+        "discovery": {
+          "count": 30,
+          "mean_ms": 2066.987,
+          "median_ms": 1662.903,
+          "p95_ms": 4124.996,
+          "min_ms": 1164.115,
+          "max_ms": 5730.841
+        },
+        "call": {
+          "count": 30,
+          "mean_ms": 765.569,
+          "median_ms": 632.966,
+          "p95_ms": 1442.07,
+          "min_ms": 394.873,
+          "max_ms": 1594.219
+        }
+      },
+      "formal_wall_seconds": 130.874,
+      "throughput_per_second": 0.229,
+      "warmup_calls": 3,
+      "warmup_failures": 0,
+      "server_side": {
+        "source": "server.log middleware duration_ms (includes SDK dispatch and tool handler)",
+        "expected_ping_calls": 30,
+        "observed_ping_logs": 30,
+        "error_logs": 0,
+        "stats": {
+          "count": 30,
+          "mean_ms": 0.366,
+          "median_ms": 0.35,
+          "p95_ms": 0.49,
+          "min_ms": 0.31,
+          "max_ms": 0.528
+        }
+      },
+      "samples": [
+        {
+          "index": 1,
+          "status": "success",
+          "init_ms": 1020.852,
+          "discovery_ms": 1207.779,
+          "call_ms": 420.282,
+          "total_ms": 2649.323
+        },
+        {
+          "index": 2,
+          "status": "success",
+          "init_ms": 1287.755,
+          "discovery_ms": 1470.526,
+          "call_ms": 395.248,
+          "total_ms": 3153.983
+        },
+        {
+          "index": 3,
+          "status": "success",
+          "init_ms": 1672.256,
+          "discovery_ms": 1614.209,
+          "call_ms": 656.68,
+          "total_ms": 3943.673
+        },
+        {
+          "index": 4,
+          "status": "success",
+          "init_ms": 1807.211,
+          "discovery_ms": 2012.055,
+          "call_ms": 1202.422,
+          "total_ms": 5022.149
+        },
+        {
+          "index": 5,
+          "status": "success",
+          "init_ms": 3712.222,
+          "discovery_ms": 1651.433,
+          "call_ms": 976.315,
+          "total_ms": 6340.396
+        },
+        {
+          "index": 6,
+          "status": "success",
+          "init_ms": 1600.255,
+          "discovery_ms": 3065.096,
+          "call_ms": 615.901,
+          "total_ms": 5281.637
+        },
+        {
+          "index": 7,
+          "status": "success",
+          "init_ms": 2168.317,
+          "discovery_ms": 2508.572,
+          "call_ms": 669.441,
+          "total_ms": 5346.768
+        },
+        {
+          "index": 8,
+          "status": "success",
+          "init_ms": 3757.259,
+          "discovery_ms": 1164.115,
+          "call_ms": 1594.219,
+          "total_ms": 6516.064
+        },
+        {
+          "index": 9,
+          "status": "success",
+          "init_ms": 2410.131,
+          "discovery_ms": 2071.614,
+          "call_ms": 412.888,
+          "total_ms": 4895.107
+        },
+        {
+          "index": 10,
+          "status": "success",
+          "init_ms": 1048.921,
+          "discovery_ms": 2288.104,
+          "call_ms": 638.641,
+          "total_ms": 3976.051
+        },
+        {
+          "index": 11,
+          "status": "success",
+          "init_ms": 2054.543,
+          "discovery_ms": 2967.035,
+          "call_ms": 634.736,
+          "total_ms": 5656.767
+        },
+        {
+          "index": 12,
+          "status": "success",
+          "init_ms": 1795.86,
+          "discovery_ms": 1458.58,
+          "call_ms": 1442.07,
+          "total_ms": 4696.904
+        },
+        {
+          "index": 13,
+          "status": "success",
+          "init_ms": 1013.081,
+          "discovery_ms": 1405.572,
+          "call_ms": 395.632,
+          "total_ms": 2814.693
+        },
+        {
+          "index": 14,
+          "status": "success",
+          "init_ms": 1112.921,
+          "discovery_ms": 4124.996,
+          "call_ms": 1409.167,
+          "total_ms": 6647.559
+        },
+        {
+          "index": 15,
+          "status": "success",
+          "init_ms": 1107.608,
+          "discovery_ms": 2466.276,
+          "call_ms": 631.197,
+          "total_ms": 4205.499
+        },
+        {
+          "index": 16,
+          "status": "success",
+          "init_ms": 1526.192,
+          "discovery_ms": 2729.252,
+          "call_ms": 420.203,
+          "total_ms": 4676.051
+        },
+        {
+          "index": 17,
+          "status": "success",
+          "init_ms": 1595.301,
+          "discovery_ms": 5730.841,
+          "call_ms": 394.873,
+          "total_ms": 7721.457
+        },
+        {
+          "index": 18,
+          "status": "success",
+          "init_ms": 795.721,
+          "discovery_ms": 1396.439,
+          "call_ms": 1332.653,
+          "total_ms": 3525.255
+        },
+        {
+          "index": 19,
+          "status": "success",
+          "init_ms": 1243.591,
+          "discovery_ms": 1609.177,
+          "call_ms": 398.36,
+          "total_ms": 3251.522
+        },
+        {
+          "index": 20,
+          "status": "success",
+          "init_ms": 1014.349,
+          "discovery_ms": 1310.859,
+          "call_ms": 635.773,
+          "total_ms": 2961.432
+        },
+        {
+          "index": 21,
+          "status": "success",
+          "init_ms": 771.311,
+          "discovery_ms": 2940.551,
+          "call_ms": 616.173,
+          "total_ms": 4328.465
+        },
+        {
+          "index": 22,
+          "status": "success",
+          "init_ms": 783.307,
+          "discovery_ms": 1182.292,
+          "call_ms": 1115.97,
+          "total_ms": 3082.111
+        },
+        {
+          "index": 23,
+          "status": "success",
+          "init_ms": 1009.973,
+          "discovery_ms": 1199.494,
+          "call_ms": 405.539,
+          "total_ms": 2615.415
+        },
+        {
+          "index": 24,
+          "status": "success",
+          "init_ms": 1016.417,
+          "discovery_ms": 1674.372,
+          "call_ms": 1232.863,
+          "total_ms": 3924.065
+        },
+        {
+          "index": 25,
+          "status": "success",
+          "init_ms": 812.463,
+          "discovery_ms": 1932.965,
+          "call_ms": 395.285,
+          "total_ms": 3141.112
+        },
+        {
+          "index": 26,
+          "status": "success",
+          "init_ms": 1116.627,
+          "discovery_ms": 1233.567,
+          "call_ms": 1373.262,
+          "total_ms": 3723.93
+        },
+        {
+          "index": 27,
+          "status": "success",
+          "init_ms": 1026.418,
+          "discovery_ms": 2540.485,
+          "call_ms": 403.268,
+          "total_ms": 3970.662
+        },
+        {
+          "index": 28,
+          "status": "success",
+          "init_ms": 904.273,
+          "discovery_ms": 1223.094,
+          "call_ms": 406.374,
+          "total_ms": 2534.178
+        },
+        {
+          "index": 29,
+          "status": "success",
+          "init_ms": 3677.315,
+          "discovery_ms": 1644.699,
+          "call_ms": 1345.624,
+          "total_ms": 6668.087
+        },
+        {
+          "index": 30,
+          "status": "success",
+          "init_ms": 1019.895,
+          "discovery_ms": 2185.547,
+          "call_ms": 396.026,
+          "total_ms": 3601.884
+        }
+      ],
+      "mode_wall_seconds": 147.03
+    },
+    "reused-http": {
+      "total": 30,
+      "success_count": 27,
+      "failure_count": 3,
+      "success_rate_percent": 90.0,
+      "metric": "total_ms",
+      "p95_method": "nearest-rank: sorted[ceil(0.95*n)-1]",
+      "stats": {
+        "count": 30,
+        "mean_ms": 3652.894,
+        "median_ms": 3534.981,
+        "p95_ms": 5715.651,
+        "min_ms": 262.966,
+        "max_ms": 6506.124
+      },
+      "phases": {
+        "init": {
+          "count": 27,
+          "mean_ms": 633.842,
+          "median_ms": 422.709,
+          "p95_ms": 1151.918,
+          "min_ms": 392.088,
+          "max_ms": 2303.456
+        },
+        "discovery": {
+          "count": 27,
+          "mean_ms": 2343.064,
+          "median_ms": 1982.243,
+          "p95_ms": 4294.093,
+          "min_ms": 1159.002,
+          "max_ms": 4408.529
+        },
+        "call": {
+          "count": 27,
+          "mean_ms": 819.681,
+          "median_ms": 629.927,
+          "p95_ms": 1670.474,
+          "min_ms": 387.752,
+          "max_ms": 1920.478
+        }
+      },
+      "formal_wall_seconds": 109.587,
+      "throughput_per_second": 0.274,
+      "warmup_calls": 3,
+      "warmup_failures": 0,
+      "server_side": {
+        "source": "server.log middleware duration_ms (includes SDK dispatch and tool handler)",
+        "expected_ping_calls": 27,
+        "observed_ping_logs": 27,
+        "error_logs": 0,
+        "stats": {
+          "count": 27,
+          "mean_ms": 0.358,
+          "median_ms": 0.36,
+          "p95_ms": 0.401,
+          "min_ms": 0.318,
+          "max_ms": 0.436
+        }
+      },
+      "samples": [
+        {
+          "index": 1,
+          "status": "success",
+          "init_ms": 1104.672,
+          "discovery_ms": 1813.026,
+          "call_ms": 598.575,
+          "total_ms": 3516.506
+        },
+        {
+          "index": 2,
+          "status": "success",
+          "init_ms": 392.675,
+          "discovery_ms": 1168.353,
+          "call_ms": 399.832,
+          "total_ms": 1961.129
+        },
+        {
+          "index": 3,
+          "status": "success",
+          "init_ms": 605.193,
+          "discovery_ms": 4408.529,
+          "call_ms": 425.271,
+          "total_ms": 5439.208
+        },
+        {
+          "index": 4,
+          "status": "success",
+          "init_ms": 482.623,
+          "discovery_ms": 1982.243,
+          "call_ms": 410.029,
+          "total_ms": 2875.131
+        },
+        {
+          "index": 5,
+          "status": "success",
+          "init_ms": 420.384,
+          "discovery_ms": 4075.477,
+          "call_ms": 647.346,
+          "total_ms": 5143.43
+        },
+        {
+          "index": 6,
+          "status": "success",
+          "init_ms": 406.046,
+          "discovery_ms": 1421.932,
+          "call_ms": 400.766,
+          "total_ms": 2228.984
+        },
+        {
+          "index": 7,
+          "status": "success",
+          "init_ms": 392.088,
+          "discovery_ms": 1931.979,
+          "call_ms": 1444.133,
+          "total_ms": 3768.481
+        },
+        {
+          "index": 8,
+          "status": "success",
+          "init_ms": 1145.917,
+          "discovery_ms": 1192.687,
+          "call_ms": 400.381,
+          "total_ms": 2739.218
+        },
+        {
+          "index": 9,
+          "status": "success",
+          "init_ms": 399.071,
+          "discovery_ms": 1453.899,
+          "call_ms": 1670.474,
+          "total_ms": 3523.684
+        },
+        {
+          "index": 10,
+          "status": "success",
+          "init_ms": 645.043,
+          "discovery_ms": 2254.757,
+          "call_ms": 1216.984,
+          "total_ms": 4117.017
+        },
+        {
+          "index": 11,
+          "status": "success",
+          "init_ms": 422.709,
+          "discovery_ms": 1734.974,
+          "call_ms": 655.165,
+          "total_ms": 2813.129
+        },
+        {
+          "index": 12,
+          "status": "success",
+          "init_ms": 410.971,
+          "discovery_ms": 2252.424,
+          "call_ms": 629.927,
+          "total_ms": 3293.599
+        },
+        {
+          "index": 13,
+          "status": "success",
+          "init_ms": 392.739,
+          "discovery_ms": 1159.002,
+          "call_ms": 1118.391,
+          "total_ms": 2670.356
+        },
+        {
+          "index": 14,
+          "status": "success",
+          "init_ms": 623.318,
+          "discovery_ms": 2152.032,
+          "call_ms": 1129.746,
+          "total_ms": 3905.319
+        },
+        {
+          "index": 15,
+          "status": "success",
+          "init_ms": 398.345,
+          "discovery_ms": 4074.253,
+          "call_ms": 842.111,
+          "total_ms": 5314.947
+        },
+        {
+          "index": 16,
+          "status": "success",
+          "init_ms": 392.91,
+          "discovery_ms": 1391.919,
+          "call_ms": 1326.141,
+          "total_ms": 3111.202
+        },
+        {
+          "index": 17,
+          "status": "success",
+          "init_ms": 395.374,
+          "discovery_ms": 1165.539,
+          "call_ms": 1635.524,
+          "total_ms": 3196.663
+        },
+        {
+          "index": 18,
+          "status": "success",
+          "init_ms": 609.444,
+          "discovery_ms": 3608.89,
+          "call_ms": 387.752,
+          "total_ms": 4606.333
+        },
+        {
+          "index": 19,
+          "status": "success",
+          "init_ms": 1130.715,
+          "discovery_ms": 3454.704,
+          "call_ms": 1920.478,
+          "total_ms": 6506.124
+        },
+        {
+          "index": 20,
+          "status": "success",
+          "init_ms": 2303.456,
+          "discovery_ms": 2019.032,
+          "call_ms": 430.234,
+          "total_ms": 4752.939
+        },
+        {
+          "index": 21,
+          "status": "success",
+          "init_ms": 476.741,
+          "discovery_ms": 1408.871,
+          "call_ms": 396.716,
+          "total_ms": 2282.54
+        },
+        {
+          "index": 22,
+          "status": "success",
+          "init_ms": 611.474,
+          "discovery_ms": 2176.876,
+          "call_ms": 607.793,
+          "total_ms": 3396.391
+        },
+        {
+          "index": 23,
+          "status": "success",
+          "init_ms": 1151.918,
+          "discovery_ms": 1949.306,
+          "call_ms": 842.414,
+          "total_ms": 3943.858
+        },
+        {
+          "index": 24,
+          "status": "success",
+          "init_ms": 393.824,
+          "discovery_ms": 4284.845,
+          "call_ms": 427.882,
+          "total_ms": 5106.798
+        },
+        {
+          "index": 25,
+          "status": "success",
+          "init_ms": 410.749,
+          "discovery_ms": 1867.082,
+          "call_ms": 1268.223,
+          "total_ms": 3546.277
+        },
+        {
+          "index": 26,
+          "status": "success",
+          "init_ms": 393.648,
+          "discovery_ms": 4294.093,
+          "call_ms": 396.751,
+          "total_ms": 5084.737
+        },
+        {
+          "index": 27,
+          "status": "success",
+          "init_ms": 601.686,
+          "discovery_ms": 2566.008,
+          "call_ms": 502.358,
+          "total_ms": 3670.278
+        },
+        {
+          "index": 28,
+          "status": "failure",
+          "error": "ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)",
+          "total_ms": 5715.651
+        },
+        {
+          "index": 29,
+          "status": "failure",
+          "error": "ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)",
+          "total_ms": 262.966
+        },
+        {
+          "index": 30,
+          "status": "failure",
+          "error": "ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)",
+          "total_ms": 1093.939
+        }
+      ],
+      "mode_wall_seconds": 120.135
+    }
+  },
+  "status": "FAIL",
+  "error": "ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)"
+}
