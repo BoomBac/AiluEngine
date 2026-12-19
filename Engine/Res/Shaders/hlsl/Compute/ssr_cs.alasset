@@ -1,0 +1,11 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "c2d1e8b4-6a7f-4c3d-9e2b-5f1a0d8c7e42",
+        "_asset_type": "Ailu::Render::ComputeShader",
+        "_asset_name": "ssr_cs",
+        "_dependencies": []
+    },
+    "_file": "ssr.hlsl",
+    "_kernel": "Noname"
+}

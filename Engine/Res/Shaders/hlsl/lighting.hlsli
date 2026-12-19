@@ -65,7 +65,7 @@ float3 GetSpotLightIrridance(uint index,float3 world_pos)
 }
 
 float3 AmbientLighting(SurfaceData surface, ShadingData data, float3 irradiance, float3 prefiltered_color, float2 lut,
-                       float diffuse_scale = 1.0, float dielectric_specular = 0.04)
+                       float diffuse_scale = 1.0, float dielectric_specular = 0.04, bool skip_specular_ibl = false)
 {
 #ifdef _MULTI_SCATTER
 	//https://bruop.github.io/ibl/
@@ -80,12 +80,16 @@ float3 AmbientLighting(SurfaceData surface, ShadingData data, float3 irradiance,
     float3 FmsEms = Ems * FssEss * F_avg / (1.0 - F_avg * Ems);
     float3 k_D = surface.albedo.rgb * (1.0 - FssEss - FmsEms);
         float reflection_scale = dielectric_specular > 0.0 || surface.metallic > 0.0 ? 1.0 : 0.0;
-        return reflection_scale * (FssEss * prefiltered_color + FmsEms * irradiance)
-            + diffuse_scale * k_D * irradiance;
+        float3 specular = reflection_scale * (FssEss * prefiltered_color + FmsEms * irradiance);
+        if (skip_specular_ibl)
+            specular = 0.0.xxx;
+        return specular + diffuse_scale * k_D * irradiance;
 #else
         float3 diffuse = (1.0 - surface.metallic) * surface.albedo.rgb;
         diffuse *= irradiance * INV_PI;
-        float3 specular = prefiltered_color * EnvBRDF(surface.metallic, surface.albedo.rgb, lut, dielectric_specular);
+        float3 specular = skip_specular_ibl
+            ? 0.0.xxx
+            : prefiltered_color * EnvBRDF(surface.metallic, surface.albedo.rgb, lut, dielectric_specular);
         return diffuse_scale * diffuse + specular;
 #endif//_MULTI_SCATTER
 }
@@ -178,7 +182,7 @@ float3 EvaluateFoliageTransmission(float3 light_dir, float3 view_dir, float3 nor
 float3 CalculateLightPBR(SurfaceData surface, float3 world_pos, float2 screen_uv, float3 diffuse_irradiance,
                         float3 environment_irradiance, bool has_diffuse_gi, float diffuse_scale = 1.0,
                         float dielectric_specular = 0.04, float3 subsurface_color = float3(0.0, 0.0, 0.0),
-                        float subsurface_strength = 0.0)
+                        float subsurface_strength = 0.0, bool skip_specular_ibl = false)
 {
 #if defined(DEBUG_GI)
 	return VoxelGI(world_pos,surface.wnormal);
@@ -296,7 +300,7 @@ float3 CalculateLightPBR(SurfaceData surface, float3 world_pos, float2 screen_uv
 	float voxel_shadow = 1.0;//ConeTraceShadow(world_pos + surface.wnormal * 0.05,-_DirectionalLights[0]._LightPosOrDir);
 	float environment_scale = (_RenderFeatureFlags & kRenderFeatureEnvironmentIbl) != 0u ? g_EnvironmentIntensity : 0.0;
 	float3 environment_light = AmbientLighting(surface, shading_data, environment_irradiance, radiance, lut,
-                                              diffuse_scale, dielectric_specular) *
+                                              diffuse_scale, dielectric_specular, skip_specular_ibl) *
 	                           environment_scale;
 	float3 diffuse_gi_light = has_diffuse_gi
 	    ? AmbientLighting(surface, shading_data, diffuse_irradiance, 0.0.xxx, lut, diffuse_scale, dielectric_specular)

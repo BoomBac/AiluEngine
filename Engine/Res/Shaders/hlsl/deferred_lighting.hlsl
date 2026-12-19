@@ -59,6 +59,7 @@ PerMaterialCBufferBegin
     uint _SurfelCount;
     uint _override_background;
     float4 _background_color;
+    int _SkipSpecularIBL;
 PerMaterialCBufferEnd
 
 bool SampleSurfelIrradiance(float3 world_position, float3 normal_ws, out float3 irradiance)
@@ -295,7 +296,7 @@ float4 DeferredLightingPSMain(FullScreenPSInput input) : SV_TARGET
         }
         float3 light = max(0.0, CalculateLightPBR(surface_data, world_pos.xyz, input.uv, diffuse_irradiance,
                                                  environment_irradiance, has_diffuse_gi, 1.0, dielectric_specular,
-                                                 subsurface_color, subsurface_strength));
+                                                 subsurface_color, subsurface_strength, _SkipSpecularIBL != 0));
 	light += surface_data.emssive;
 	//light = LinearEyeDepth(depth,_ProjectionParams.z,_ProjectionParams.y).xxxx;
     //light = Linear01Depth(depth,_ZBufferParams).xxxx;

@@ -33,6 +33,7 @@
 #include "Render/2D/SpriteRenderFeature.h"
 #include "Render/Vfx/VfxRenderFeature.h"
 #include "Render/Features/StreamlineSrPass.h"
+#include "Render/Features/SSR.h"
 #include "Render/RenderPipeline.h"
 #include "Render/RenderingData.h"
 #include "Render/CommandBuffer.h"
@@ -150,6 +151,7 @@ namespace Ailu::Render
         _terrain_renderer = register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, TerrainRenderer));
         _foliage_renderer = register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, FoliageRenderer));
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, StreamlineSrFeature));
+        register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, SSR), false);
     }
 
     void Renderer::RenderFeatureDeleter::operator()(RenderFeature *feature) const
@@ -394,6 +396,8 @@ namespace Ailu::Render
                     rendering_data._rg_handles._hzb = _rd_graph->CreateResource(hzb_desc, RenderResourceName::kHZB);
             }
             rendering_data._rg_handles._ao_tex = RDG::RGHandle{0u, 0u};
+            rendering_data._rg_handles._ssr_tex = {};
+            rendering_data._rg_handles._ssr_active = false;
             // 由 PostprocessStack 在注册阶段填充；未启用后处理时 FinalBlit 回退到 _color_target。
     }
 

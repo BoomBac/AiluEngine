@@ -1,0 +1,12 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "3f0c8f6e-1f39-4d0b-9b8a-8f4e2c7c5d21",
+        "_asset_type": "Ailu::Render::Shader",
+        "_asset_name": "ssr_resolve",
+        "_dependencies": []
+    },
+    "_file": "ssr_resolve.hlsl",
+    "_vs_entry": "FullscreenVSMain",
+    "_ps_entry": "SSRResolvePSMain"
+}

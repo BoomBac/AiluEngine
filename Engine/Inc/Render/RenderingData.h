@@ -337,6 +337,8 @@ struct ResolvedRenderViewConfig
         RDG::RGHandle         _addi_shadow_maps;
         RDG::RGHandle         _point_light_shadow_maps;
         RDG::RGHandle         _ao_tex;
+        RDG::RGHandle         _ssr_tex;
+        bool                  _ssr_active = false;
         RDG::RGHandle         _volumetric_fog_accum;
         RDG::RGHandle         _sky_view_lut;
         RDG::RGHandle         _environment_sky;

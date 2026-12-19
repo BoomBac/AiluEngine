@@ -461,6 +461,44 @@ Froxel XY dimensions are derived from the current renderer viewport using the fe
 Z slicing uses the runtime depth of the froxel textures. A viewport or quality layout change recreates the light,
 accumulation, and per-camera history textures, which resets temporal history.
 
+### Screen Space Reflections (SSR)
+
+`SSR` is a built-in `RenderFeature` registered with default-active=false; Editor and Automation can enable or override it
+at runtime. `SupportsView` admits only camera, deferred, lit, non-cubemap, non-debug-voxel views. Water and forward
+transparent materials are outside this standard deferred SSR path.
+
+Data flow:
+
+- `SSRPreparePass` (event 250) sets `RenderGraphResources::_ssr_active`. `DeferredLightingPass` then passes
+  `_SkipSpecularIBL = 1` into `CalculateLightPBR`/`AmbientLighting` and omits only the `PrefilterEnvTex` specular IBL
+  term; direct lighting, diffuse IBL/GI, AO and emissive remain unchanged.
+- `SSRPass` (453) runs after `MotionVectorPass`, `TerrainMotion` and `FoliageMotion` (450-452) and before
+  `TAAOpaqueSnapshot` (456), so opaque lighting, sky and fog are available as a snapshot and the result enters TAA/SR and
+  forward transparent passes. The graph records `SSR_CopyColor` (color-target snapshot), `SSR_Trace`, optional
+  `SSR_SpatialDenoise`, optional `SSR_Upsample` and optional `SSR_TemporalAccum`; every read/write is an explicit
+  RenderGraph declaration.
+- `SSR_Trace` rejects pixels with far depth, roughness above `_max_roughness`, negative subsurface specular data, or no
+  F0/metallic, then Hi-Z marches min-max `(closest, farthest)` `_hzb` (`kRGFloat`, half-resolution mip0..N-1) and validates full-resolution hits against
+  `_depth_tex` with `_REVERSED_Z` signed checks. Smooth pixels (`roughness < 0.08`) use deterministic reflection;
+  rougher pixels use GGX VNDF sampling with frame-index jitter. Hit radiance is converted from the current pre-exposed
+  target to SceneLinear by dividing the current pre-exposure. Confidence combines edge vignette, camera-facing fade,
+  roughness fade and hit validity; output is RGBA16F `(radiance * confidence, confidence)`.
+- `SSRSpatialFilter` runs a normal/plane-distance/roughness bilateral filter over trace resolution with adaptive radius
+  (3x3 for `< 0.25`, 5x5 otherwise; smooth mirrors bypass blur). For half-resolution tracing, `SSRUpsample` performs a
+  full-resolution bilateral upsample using full-resolution geometry.
+- `SSRTemporalAccum` keeps two footprint-exact RGBA16F SceneLinear history textures per `Camera::RuntimeId()` inside the
+  SSR feature. History use requires a contiguous rendered frame, unchanged view ID, dimensions, projection/camera pose,
+  exposure mode, camera reset revision and temporal enable state; it is invalidated on cut, resize, skipped frames,
+  disabled temporal/debug and explicit reset, and idle cameras older than 120 frames are evicted. Reprojection uses
+  surface motion vectors plus the TAA-aligned previous/current jitter difference; 3x3 neighborhood variance clipping,
+  normal/plane/roughness discontinuity rejection and history confidence clipping limit ghosting.
+- `SSR_Resolve` (454) additively blends `lerp(PrefilterEnvTex, SSR, confidence) * EnvBRDF * AO * GetPreExposure()` into
+  `_color_target` (`One, One`), restoring energy conservation with the skipped specular IBL when the SSR texture is absent
+  or confidence is zero. The split additive path is quantized by the existing R11G11B10 color target; measured
+  off/on differences are target-quantization budget, not a second lighting term.
+- Debug mode 1 outputs SSR radiance, mode 2 confidence and mode 3 HZB mip/step/hit debug values through `SSR_Debug`
+  (600), overriding the final color for inspection.
+
 ### Surfel GI CPU Buffers, Debug Host & Surface Identity
 
 The legacy GPU Surfel GI placement, spatial grid, ray-traced lighting, two-bounce, visibility bounds, and deferred gather algorithms have been removed.
