@@ -1227,6 +1227,9 @@ namespace Ailu::Render
                             {
                                 const auto hzb_gen_snapshot = _hzb_gen.Get();
                                 hzb_gen_snapshot->SetInt("NumMipLevels", first_dispatch_mip_num);
+                                hzb_gen_snapshot->SetVector("HZInputParams",
+                                                            Vector4f(static_cast<f32>(rendering_data._view._width),
+                                                                     static_cast<f32>(rendering_data._view._height), 0.0f, 0.0f));
                                 hzb_gen_snapshot->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip1", hzb_tex, ECubemapFace::kUnknown, 0);
                                 // The shader skips unused outputs, but all reflected UAV slots still need valid views.
                                 hzb_gen_snapshot->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip2", hzb_tex, ECubemapFace::kUnknown, std::min<u16>(1u, mip - 1u));
@@ -1246,7 +1249,10 @@ namespace Ailu::Render
                           }, [=](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &rendering_data)
                           {
                                 const auto hzb_gen_snapshot = _hzb_gen.Get();
+                                const auto [input_w, input_h] = Texture::CalculateMipSize(w, h, 3);
                                 hzb_gen_snapshot->SetInt("NumMipLevels", second_dispatch_mip_num);
+                                hzb_gen_snapshot->SetVector("HZInputParams",
+                                                            Vector4f(static_cast<f32>(input_w), static_cast<f32>(input_h), 1.0f, 0.0f));
                                 auto *hzb_tex = graph.Resolve<Texture>(rendering_data._rg_handles._hzb);
                                 hzb_gen_snapshot->SetTexture(_hzb_kernel, "_DepthInput", hzb_tex, ECubemapFace::kUnknown, 3);
                                 hzb_gen_snapshot->SetTexture(_hzb_kernel, "_HZ_Buffer_Mip1", hzb_tex, ECubemapFace::kUnknown, 4);

@@ -48,6 +48,7 @@ namespace Ailu
         };
         class GraphicsContext;
         class RenderTexture;
+        class Texture2D;
         class TerrainRenderer;
         class FoliageRenderer;
         class RenderPass;
@@ -208,6 +209,15 @@ namespace Ailu
             };
             inline static constexpr u32 kMaxCachedViewSizes = 64u;
             HashMap<u64, ViewSizeState> _view_sizes;
+            struct HzbHistoryEntry
+            {
+                Ref<Texture2D> _texture;
+                u16 _width = 0u;
+                u16 _height = 0u;
+                u64 _last_frame = 0u;
+                bool _has_rendered = false;
+            };
+            HashMap<u64, HzbHistoryEntry> _hzb_history;
 
             RDG::RenderGraph* _rd_graph;
             Scope<RenderGraphTextureDebugger> _texture_debugger;

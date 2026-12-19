@@ -184,8 +184,16 @@ namespace Ailu::Render
             if (frame_index > it->second._last_used_frame && frame_index - it->second._last_used_frame > 120u)
             {
                 _presentation_texture_cache.erase(it->first);
+                _hzb_history.erase(it->first);
                 it = _view_sizes.erase(it);
             }
+            else
+                ++it;
+        }
+        for (auto it = _hzb_history.begin(); it != _hzb_history.end();)
+        {
+            if (frame_index > it->second._last_frame && frame_index - it->second._last_frame > 120u)
+                it = _hzb_history.erase(it);
             else
                 ++it;
         }
@@ -351,10 +359,40 @@ namespace Ailu::Render
             auto mv_desc = TextureDesc(rendering_data._view._width, rendering_data._view._height, ERenderTargetFormat::kRGHalf);
             mv_desc._format = EALGFormat::kALGFormatR16G16B16A16_FLOAT;
             rendering_data._rg_handles._motion_vector_tex = _rd_graph->CreateResource(mv_desc, RenderResourceName::kMotionVectorTex);
-            auto hzb_desc = TextureDesc((rendering_data._view._width + 1) >> 1, (rendering_data._view._height + 1) >> 1, ERenderTargetFormat::kRFloat);
+            auto hzb_desc = TextureDesc((rendering_data._view._width + 1) >> 1, (rendering_data._view._height + 1) >> 1, ERenderTargetFormat::kRGFloat);
             hzb_desc._is_random_access = true;
             hzb_desc._mip_num = Texture::MaxMipmapCount(hzb_desc._width, hzb_desc._height);
-            rendering_data._rg_handles._hzb = _rd_graph->CreateResource(hzb_desc, RenderResourceName::kHZB);
+            // Keep one persistent HZB texture per view: FoliageGBuffer reads the previous frame's HZB
+            // (before HZBPass overwrites it for the current frame) while SSR consumes the current frame result.
+            {
+                auto &history = _hzb_history[rendering_data._view._view_id];
+                const u64 frame_index = _frame_context._frame_index;
+                const bool reuse = history._has_rendered && history._texture != nullptr &&
+                    history._width == hzb_desc._width && history._height == hzb_desc._height &&
+                    history._last_frame + 1u == frame_index;
+                if (!reuse)
+                {
+                    history._texture = nullptr;
+                    auto texture = Texture2D::Create(hzb_desc);
+                    if (texture != nullptr)
+                    {
+                        texture->Name(std::format("RendererHZBHistory_{}", rendering_data._view._view_id));
+                        texture->ApplySync();
+                        history._texture = std::move(texture);
+                        history._width = hzb_desc._width;
+                        history._height = hzb_desc._height;
+                    }
+                }
+                rendering_data._view._hzb_history_valid = reuse && history._texture != nullptr &&
+                    _is_hiz_active && rendering_data._view._request._purpose == ERenderPurpose::kCamera &&
+                    !rendering_data._scene_data._is_debug_voxel;
+                history._last_frame = frame_index;
+                history._has_rendered = history._texture != nullptr;
+                if (history._texture != nullptr)
+                    rendering_data._rg_handles._hzb = _rd_graph->Import(history._texture.get());
+                else
+                    rendering_data._rg_handles._hzb = _rd_graph->CreateResource(hzb_desc, RenderResourceName::kHZB);
+            }
             rendering_data._rg_handles._ao_tex = RDG::RGHandle{0u, 0u};
             // 由 PostprocessStack 在注册阶段填充；未启用后处理时 FinalBlit 回退到 _color_target。
     }

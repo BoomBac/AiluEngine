@@ -466,6 +466,7 @@ struct ResolvedRenderViewConfig
         const CullResult *_cull_results = nullptr;
         const ShadowSet *_shadow_set = nullptr;
         bool _render_shadow_maps = false;
+        bool _hzb_history_valid = false;
         const Camera *_camera = nullptr;
         CameraData _camera_data;
         PostprocessSettings _postprocess_settings;
