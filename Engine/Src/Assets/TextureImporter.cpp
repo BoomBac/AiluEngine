@@ -23,6 +23,7 @@
 #include <limits>
 #include <mutex>
 #include <stdexcept>
+#include <vector>
 #include <objbase.h>
 #include <wincodec.h>
 #include <wrl/client.h>
@@ -31,37 +32,326 @@ namespace Ailu
 {
     namespace
     {
+        const double *GetSrgbToLinearTable()
+        {
+            static const auto s_srgb_to_linear = []
+            {
+                std::array<double, 256u> values{};
+                for (size_t index = 0u; index < values.size(); ++index)
+                {
+                    const double encoded = static_cast<double>(index) / 255.0;
+                    values[index] = encoded <= 0.04045 ? encoded / 12.92 : std::pow((encoded + 0.055) / 1.055, 2.4);
+                }
+                return values;
+            }();
+            return s_srgb_to_linear.data();
+        }
+
+        u8 EncodeChannel(double value, bool is_srgb)
+        {
+            if (is_srgb)
+            {
+                value = 255.0 * (value <= 0.0031308 ? 12.92 * value : 1.055 * std::pow(std::max(value, 0.0), 1.0 / 2.4) - 0.055);
+            }
+            return static_cast<u8>(std::clamp(std::lround(value), 0l, 255l));
+        }
+
+        // Detects zero-alpha transparency and distinguishes cutout masks (low mid-alpha fraction) from soft translucency.
+        bool AnalyzeAlphaRgba8(const DirectX::Image &image, bool &out_is_cutout)
+        {
+            out_is_cutout = false;
+            const size_t pixel_count = image.width * image.height;
+            if (pixel_count == 0u)
+                return false;
+            size_t zero_count = 0u;
+            size_t opaque_count = 0u;
+            size_t mid_count = 0u;
+            for (size_t y = 0u; y < image.height; ++y)
+            {
+                const u8 *row = image.pixels + y * image.rowPitch;
+                for (size_t x = 0u; x < image.width; ++x)
+                {
+                    const u8 alpha = row[x * 4u + 3u];
+                    if (alpha == 0u)
+                        ++zero_count;
+                    else if (alpha == 255u)
+                        ++opaque_count;
+                    else if (alpha >= 16u && alpha <= 240u)
+                        ++mid_count;
+                }
+            }
+            if (zero_count == 0u || opaque_count + mid_count == 0u)
+                return false;
+            out_is_cutout = (static_cast<double>(mid_count) / static_cast<double>(pixel_count)) < 0.15;
+            return true;
+        }
+
+        // Multi-source wave BFS fills transparent/fringe pixels with averaged neighbor RGB so linear filtering and BC blocks do not bleed black.
+        // For cutout masks, seed only from alpha==255 because many exported grass atlases store blackened RGB on alpha<255 edges.
+        void DilateTransparentRgbRgba8(const DirectX::Image &image, bool is_cutout)
+        {
+            const size_t width = image.width;
+            const size_t height = image.height;
+            const size_t pixel_count = width * height;
+            if (pixel_count == 0u)
+                return;
+            const u8 seed_alpha_min = is_cutout ? 255u : 1u;
+            std::vector<u8> filled(pixel_count, 0u);
+            std::vector<u32> frontier;
+            std::vector<u32> next_frontier;
+            frontier.reserve(pixel_count / 8u);
+            next_frontier.reserve(pixel_count / 8u);
+            for (size_t y = 0u; y < height; ++y)
+            {
+                const u8 *row = image.pixels + y * image.rowPitch;
+                for (size_t x = 0u; x < width; ++x)
+                {
+                    const size_t idx = y * width + x;
+                    if (row[x * 4u + 3u] >= seed_alpha_min)
+                    {
+                        filled[idx] = 1u;
+                    }
+                    else
+                    {
+                        bool has_solid_neighbor = false;
+                        for (int dy = -1; dy <= 1 && !has_solid_neighbor; ++dy)
+                        {
+                            const ptrdiff_t ny = static_cast<ptrdiff_t>(y) + dy;
+                            if (ny < 0 || ny >= static_cast<ptrdiff_t>(height))
+                                continue;
+                            const u8 *nrow = image.pixels + static_cast<size_t>(ny) * image.rowPitch;
+                            for (int dx = -1; dx <= 1; ++dx)
+                            {
+                                const ptrdiff_t nx = static_cast<ptrdiff_t>(x) + dx;
+                                if (nx < 0 || nx >= static_cast<ptrdiff_t>(width))
+                                    continue;
+                                if (nrow[static_cast<size_t>(nx) * 4u + 3u] >= seed_alpha_min)
+                                {
+                                    has_solid_neighbor = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (has_solid_neighbor)
+                        {
+                            filled[idx] = 2u;
+                            frontier.push_back(static_cast<u32>(idx));
+                        }
+                    }
+                }
+            }
+            while (!frontier.empty())
+            {
+                for (const u32 idx : frontier)
+                {
+                    const size_t x = idx % width;
+                    const size_t y = idx / width;
+                    u32 sum_r = 0u;
+                    u32 sum_g = 0u;
+                    u32 sum_b = 0u;
+                    u32 count = 0u;
+                    for (int dy = -1; dy <= 1; ++dy)
+                    {
+                        const ptrdiff_t ny = static_cast<ptrdiff_t>(y) + dy;
+                        if (ny < 0 || ny >= static_cast<ptrdiff_t>(height))
+                            continue;
+                        const u8 *nrow = image.pixels + static_cast<size_t>(ny) * image.rowPitch;
+                        for (int dx = -1; dx <= 1; ++dx)
+                        {
+                            const ptrdiff_t nx = static_cast<ptrdiff_t>(x) + dx;
+                            if (nx < 0 || nx >= static_cast<ptrdiff_t>(width))
+                                continue;
+                            const size_t nidx = static_cast<size_t>(ny) * width + static_cast<size_t>(nx);
+                            if (filled[nidx] == 1u)
+                            {
+                                const u8 *np = nrow + static_cast<size_t>(nx) * 4u;
+                                sum_r += np[0];
+                                sum_g += np[1];
+                                sum_b += np[2];
+                                ++count;
+                            }
+                        }
+                    }
+                    if (count > 0u)
+                    {
+                        u8 *dst = image.pixels + y * image.rowPitch + x * 4u;
+                        dst[0] = static_cast<u8>((sum_r + count / 2u) / count);
+                        dst[1] = static_cast<u8>((sum_g + count / 2u) / count);
+                        dst[2] = static_cast<u8>((sum_b + count / 2u) / count);
+                    }
+                }
+                next_frontier.clear();
+                for (const u32 idx : frontier)
+                {
+                    filled[idx] = 1u;
+                }
+                for (const u32 idx : frontier)
+                {
+                    const size_t x = idx % width;
+                    const size_t y = idx / width;
+                    for (int dy = -1; dy <= 1; ++dy)
+                    {
+                        const ptrdiff_t ny = static_cast<ptrdiff_t>(y) + dy;
+                        if (ny < 0 || ny >= static_cast<ptrdiff_t>(height))
+                            continue;
+                        for (int dx = -1; dx <= 1; ++dx)
+                        {
+                            const ptrdiff_t nx = static_cast<ptrdiff_t>(x) + dx;
+                            if (nx < 0 || nx >= static_cast<ptrdiff_t>(width))
+                                continue;
+                            const size_t nidx = static_cast<size_t>(ny) * width + static_cast<size_t>(nx);
+                            if (filled[nidx] == 0u)
+                            {
+                                filled[nidx] = 2u;
+                                next_frontier.push_back(static_cast<u32>(nidx));
+                            }
+                        }
+                    }
+                }
+                frontier.swap(next_frontier);
+            }
+        }
+
+        // Generates an RGBA8 mip chain with linear-light alpha-weighted RGB averaging and optional cutout coverage preservation.
+        HRESULT GenerateColorMipMapsRgba8(const DirectX::Image &base, bool is_srgb, bool preserve_alpha_coverage,
+                                          DirectX::ScratchImage &out_mipmapped)
+        {
+            const HRESULT init_hr = out_mipmapped.Initialize2D(base.format, base.width, base.height, 1u, 0u);
+            if (FAILED(init_hr))
+                return init_hr;
+            const auto *mip0 = out_mipmapped.GetImage(0u, 0u, 0u);
+            if (mip0 == nullptr)
+                return E_FAIL;
+            for (size_t y = 0u; y < base.height; ++y)
+            {
+                std::memcpy(mip0->pixels + y * mip0->rowPitch, base.pixels + y * base.rowPitch, base.width * 4u);
+            }
+
+            constexpr float kCoverageThreshold = 0.5f;
+            float target_coverage = 0.0f;
+            if (preserve_alpha_coverage)
+            {
+                size_t covered = 0u;
+                for (size_t y = 0u; y < base.height; ++y)
+                {
+                    const u8 *row = base.pixels + y * base.rowPitch;
+                    for (size_t x = 0u; x < base.width; ++x)
+                    {
+                        if (static_cast<float>(row[x * 4u + 3u]) / 255.0f >= kCoverageThreshold)
+                            ++covered;
+                    }
+                }
+                target_coverage = static_cast<float>(covered) / static_cast<float>(base.width * base.height);
+            }
+
+            const double *srgb_to_lin = is_srgb ? GetSrgbToLinearTable() : nullptr;
+            const size_t mip_count = out_mipmapped.GetMetadata().mipLevels;
+            std::vector<float> mip_alphas;
+            for (size_t mip = 1u; mip < mip_count; ++mip)
+            {
+                const auto *src = out_mipmapped.GetImage(mip - 1u, 0u, 0u);
+                const auto *dst = out_mipmapped.GetImage(mip, 0u, 0u);
+                if (src == nullptr || dst == nullptr)
+                    return E_FAIL;
+                const size_t dst_pixels = dst->width * dst->height;
+                mip_alphas.resize(dst_pixels);
+                for (size_t y = 0u; y < dst->height; ++y)
+                {
+                    const size_t y0 = (y * src->height) / dst->height;
+                    const size_t y1 = std::max(y0 + 1u, ((y + 1u) * src->height) / dst->height);
+                    u8 *out_row = dst->pixels + y * dst->rowPitch;
+                    for (size_t x = 0u; x < dst->width; ++x)
+                    {
+                        const size_t x0 = (x * src->width) / dst->width;
+                        const size_t x1 = std::max(x0 + 1u, ((x + 1u) * src->width) / dst->width);
+                        double w_r = 0.0;
+                        double w_g = 0.0;
+                        double w_b = 0.0;
+                        double sum_r = 0.0;
+                        double sum_g = 0.0;
+                        double sum_b = 0.0;
+                        double sum_a = 0.0;
+                        double count = 0.0;
+                        for (size_t sy = y0; sy < y1; ++sy)
+                        {
+                            const u8 *srow = src->pixels + sy * src->rowPitch;
+                            for (size_t sx = x0; sx < x1; ++sx)
+                            {
+                                const u8 *p = srow + sx * 4u;
+                                const double r = is_srgb ? srgb_to_lin[p[0]] : static_cast<double>(p[0]);
+                                const double g = is_srgb ? srgb_to_lin[p[1]] : static_cast<double>(p[1]);
+                                const double b = is_srgb ? srgb_to_lin[p[2]] : static_cast<double>(p[2]);
+                                const double a = static_cast<double>(p[3]) / 255.0;
+                                w_r += r * a;
+                                w_g += g * a;
+                                w_b += b * a;
+                                sum_r += r;
+                                sum_g += g;
+                                sum_b += b;
+                                sum_a += a;
+                                count += 1.0;
+                            }
+                        }
+                        const double inv_weight = sum_a > 1e-6 ? 1.0 / sum_a : 1.0 / std::max(count, 1.0);
+                        const double final_r = (sum_a > 1e-6 ? w_r : sum_r) * inv_weight;
+                        const double final_g = (sum_a > 1e-6 ? w_g : sum_g) * inv_weight;
+                        const double final_b = (sum_a > 1e-6 ? w_b : sum_b) * inv_weight;
+                        out_row[x * 4u] = EncodeChannel(final_r, is_srgb);
+                        out_row[x * 4u + 1u] = EncodeChannel(final_g, is_srgb);
+                        out_row[x * 4u + 2u] = EncodeChannel(final_b, is_srgb);
+                        mip_alphas[y * dst->width + x] = static_cast<float>(sum_a / std::max(count, 1.0));
+                    }
+                }
+
+                float alpha_scale = 1.0f;
+                if (preserve_alpha_coverage && dst_pixels >= 16u && target_coverage > 0.0f && target_coverage < 0.999f)
+                {
+                    float lo = 0.25f;
+                    float hi = 8.0f;
+                    for (int iter = 0; iter < 14; ++iter)
+                    {
+                        const float mid = 0.5f * (lo + hi);
+                        size_t covered = 0u;
+                        for (const float a : mip_alphas)
+                        {
+                            if (a * mid >= kCoverageThreshold)
+                                ++covered;
+                        }
+                        const float coverage = static_cast<float>(covered) / static_cast<float>(dst_pixels);
+                        if (coverage < target_coverage)
+                            lo = mid;
+                        else
+                            hi = mid;
+                    }
+                    alpha_scale = 0.5f * (lo + hi);
+                }
+                for (size_t y = 0u; y < dst->height; ++y)
+                {
+                    u8 *out_row = dst->pixels + y * dst->rowPitch;
+                    for (size_t x = 0u; x < dst->width; ++x)
+                    {
+                        const float scaled = std::clamp(mip_alphas[y * dst->width + x] * alpha_scale, 0.0f, 1.0f);
+                        out_row[x * 4u + 3u] = static_cast<u8>(std::clamp(std::lround(scaled * 255.0f), 0l, 255l));
+                    }
+                }
+            }
+            return S_OK;
+        }
+
         HRESULT ResizeIntegerRgba8(const DirectX::Image &source, size_t width, size_t height, DirectX::ScratchImage &resized)
         {
             const HRESULT result = resized.Initialize2D(source.format, width, height, 1u, 1u);
             if (FAILED(result))
                 return result;
             const bool is_srgb = DirectX::IsSRGB(source.format);
-            const double *linear_values = nullptr;
-            if (is_srgb)
-            {
-                static const auto s_srgb_to_linear = []
-                {
-                    std::array<double, 256u> values{};
-                    for (size_t index = 0u; index < values.size(); ++index)
-                    {
-                        const double encoded = static_cast<double>(index) / 255.0;
-                        values[index] = encoded <= 0.04045 ? encoded / 12.92 : std::pow((encoded + 0.055) / 1.055, 2.4);
-                    }
-                    return values;
-                }();
-                linear_values = s_srgb_to_linear.data();
-            }
+            const double *linear_values = is_srgb ? GetSrgbToLinearTable() : nullptr;
             const size_t block_width = source.width / width, block_height = source.height / height;
             const u64 sample_count = static_cast<u64>(block_width) * block_height;
             const double inverse_count = 1.0 / static_cast<double>(sample_count);
             const auto *destination = resized.GetImage(0u, 0u, 0u);
             const auto encode = [is_srgb, inverse_count](double sum)
             {
-                double value = sum * inverse_count;
-                if (is_srgb)
-                    value = 255.0 * (value <= 0.0031308 ? 12.92 * value : 1.055 * std::pow(value, 1.0 / 2.4) - 0.055);
-                return static_cast<u8>(std::clamp(std::lround(value), 0l, 255l));
+                return EncodeChannel(sum * inverse_count, is_srgb);
             };
             // Each input pixel is visited once. Double sums keep full-image reductions stable;
             // alpha is always numeric and RGB is quantized only after the complete linear-light average.
@@ -754,12 +1044,36 @@ namespace Ailu
             }
             working = &resized;
         }
+        bool has_alpha_transparency = false;
+        bool is_cutout_alpha = false;
+        if (setting._content == ETextureContent::kColor && working->GetMetadata().format == DXGI_FORMAT_R8G8B8A8_UNORM)
+        {
+            if (const auto *base_image = working->GetImage(0u, 0u, 0u))
+            {
+                has_alpha_transparency = AnalyzeAlphaRgba8(*base_image, is_cutout_alpha);
+                if (has_alpha_transparency)
+                {
+                    DilateTransparentRgbRgba8(*base_image, is_cutout_alpha);
+                }
+            }
+        }
         DirectX::ScratchImage mipmapped;
         if (setting._generate_mipmap)
         {
-            const HRESULT mipmap_result = DirectX::GenerateMipMaps(working->GetImages(), working->GetImageCount(),
-                                                                    working->GetMetadata(), DirectX::TEX_FILTER_DEFAULT,
-                                                                    0u, mipmapped);
+            HRESULT mipmap_result = E_FAIL;
+            if (has_alpha_transparency)
+            {
+                if (const auto *base_image = working->GetImage(0u, 0u, 0u))
+                {
+                    mipmap_result = GenerateColorMipMapsRgba8(*base_image, setting._is_srgb, is_cutout_alpha, mipmapped);
+                }
+            }
+            else
+            {
+                mipmap_result = DirectX::GenerateMipMaps(working->GetImages(), working->GetImageCount(),
+                                                         working->GetMetadata(), DirectX::TEX_FILTER_DEFAULT,
+                                                         0u, mipmapped);
+            }
             if (FAILED(mipmap_result))
             {
                 LOG_ERROR(L"Texture import failed at mipmap generation: {} (HRESULT=0x{:08x})", source_path,
