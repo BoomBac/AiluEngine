@@ -513,9 +513,77 @@ namespace Ailu
         }
     }// namespace
 
-    bool GltfParser::ValidateImportBudget(const WString &sys_path, String &error)
+    bool GltfParser::ReadJsonDocument(const WString &sys_path, String &out_json, String &error)
     {
         constexpr size_t kMaxJsonBytes = 16u * 1024u * 1024u;
+        constexpr u64 kMaxGlbBytes = 64u * 1024u * 1024u;
+        constexpr u32 kGlbMagic = 0x46546C67u;
+        constexpr u32 kGlbChunkTypeJson = 0x4E4F534Au;
+        const auto fail = [&](const char *message)
+        {
+            error = message;
+            return false;
+        };
+        out_json.clear();
+        error.clear();
+        std::ifstream file(std::filesystem::path(sys_path), std::ios::binary | std::ios::ate);
+        const auto length = file ? file.tellg() : std::streampos(-1);
+        if (length <= 0)
+            return fail("glTF JSON is missing or exceeds 16 MiB");
+        const u64 file_size = static_cast<u64>(length);
+        const auto read_u32 = [&](u32 &value)
+        {
+            std::array<u8, 4> bytes{};
+            if (!file.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size())))
+                return false;
+            value = static_cast<u32>(bytes[0]) | (static_cast<u32>(bytes[1]) << 8u) |
+                    (static_cast<u32>(bytes[2]) << 16u) | (static_cast<u32>(bytes[3]) << 24u);
+            return true;
+        };
+        file.seekg(0);
+        u32 magic = 0u;
+        if (!read_u32(magic))
+            return fail("glTF JSON could not be read");
+        if (magic != kGlbMagic)
+        {
+            if (file_size > kMaxJsonBytes)
+                return fail("glTF JSON is missing or exceeds 16 MiB");
+            out_json.resize(static_cast<size_t>(file_size), '\0');
+            file.seekg(0);
+            if (!file.read(out_json.data(), static_cast<std::streamsize>(out_json.size())))
+                return fail("glTF JSON could not be read");
+            if (out_json.find('\0') != String::npos)
+                return fail("Invalid glTF JSON");
+            return true;
+        }
+        if (file_size > kMaxGlbBytes)
+            return fail("GLB exceeds 64 MiB");
+        u32 version = 0u, total_length = 0u;
+        if (!read_u32(version) || !read_u32(total_length))
+            return fail("GLB header could not be read");
+        if (version != 2u)
+            return fail("Only glTF 2.0 is supported");
+        if (static_cast<u64>(total_length) != file_size)
+            return fail("GLB header length does not match the file size");
+        u32 chunk_length = 0u, chunk_type = 0u;
+        if (!read_u32(chunk_length) || !read_u32(chunk_type))
+            return fail("GLB JSON chunk header is missing");
+        if (file_size < 20u || chunk_type != kGlbChunkTypeJson || chunk_length == 0u ||
+            chunk_length > kMaxJsonBytes || static_cast<u64>(chunk_length) > file_size - 20u)
+            return fail("GLB JSON chunk is invalid or exceeds 16 MiB");
+        out_json.resize(chunk_length, '\0');
+        if (!file.read(out_json.data(), static_cast<std::streamsize>(out_json.size())))
+            return fail("GLB JSON chunk could not be read");
+        // GLB pads the JSON chunk with spaces; some exporters use NUL padding instead.
+        while (!out_json.empty() && (out_json.back() == ' ' || out_json.back() == '\0'))
+            out_json.pop_back();
+        if (out_json.empty() || out_json.find('\0') != String::npos)
+            return fail("GLB JSON chunk is invalid or exceeds 16 MiB");
+        return true;
+    }
+
+    bool GltfParser::ValidateImportBudget(const WString &sys_path, String &error, String *out_json)
+    {
         constexpr size_t kMaxNodes = 4096u, kMaxDepth = 64u, kMaxVisits = 4096u;
         constexpr size_t kMaxMeshes = 4096u, kMaxAccessors = 16384u, kMaxPrimitives = 16384u;
         constexpr u64 kMaxElements = 1000000u;
@@ -525,14 +593,9 @@ namespace Ailu
             return false;
         };
         error.clear();
-        std::ifstream file(std::filesystem::path(sys_path), std::ios::binary | std::ios::ate);
-        const auto length = file ? file.tellg() : std::streampos(-1);
-        if (length <= 0 || length > static_cast<std::streamoff>(kMaxJsonBytes))
-            return fail("glTF JSON is missing or exceeds 16 MiB");
-        String json(static_cast<size_t>(length), '\0');
-        file.seekg(0);
-        if (!file.read(json.data(), static_cast<std::streamsize>(json.size())))
-            return fail("glTF JSON could not be read");
+        String json;
+        if (!ReadJsonDocument(sys_path, json, error))
+            return false;
         rapidjson::Document document;
         document.Parse<rapidjson::kParseValidateEncodingFlag>(json.data(), json.size());
         if (document.HasParseError() || !document.IsObject())
@@ -718,7 +781,11 @@ namespace Ailu
                 visits.emplace_back(child, depth + 1u);
             }
         }
-        return has_mesh || fail("glTF scene has no mesh instances");
+        if (!has_mesh)
+            return fail("glTF scene has no mesh instances");
+        if (out_json != nullptr)
+            *out_json = std::move(json);
+        return true;
     }
 
     Vector<String> GltfParser::CollectExternalDependencyUris(const WString &sys_path)

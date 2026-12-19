@@ -23,8 +23,10 @@ namespace Ailu
             out_mesh = std::move(_loaded_meshes);
         }
 
+        // Read the JSON document of a .gltf file or the JSON chunk of a .glb container.
+        static bool ReadJsonDocument(const WString &sys_path, String &out_json, String &error);
         // Validate scene expansion before invoking the CPU or GPU importer.
-        static bool ValidateImportBudget(const WString &sys_path, String &error);
+        static bool ValidateImportBudget(const WString &sys_path, String &error, String *out_json = nullptr);
         static Vector<String> CollectExternalDependencyUris(const WString &sys_path);
         static bool TryResolveExternalDependencyPath(const WString &sys_path, StringView uri, Path &out_path);
 

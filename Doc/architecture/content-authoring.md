@@ -513,9 +513,11 @@ unready/unsupported geometry is not a fabricated contact. Layout currently suppo
 corners around the authored pivot, and checks spacing only against that layout's planned horizontal footprints. Complex slopes/full-scene collision
 remain outside that guarantee. Re-scatter appends by default; it does not silently replace arbitrary scene entities.
 
-`asset.import_mesh` is safe-write thin orchestration over AssetEditor.Import. It accepts bounded project-contained glTF2 sources/dependencies and an
-explicitly new destination directory, returns the actual registered outputs instead of guessing mesh names, and uses the shared glTF expansion
-preflight before decoding. Unsupported GLB/FBX/extensions are explicit. Failed imports preserve partial evidence and report incomplete restoration.
+`asset.import_mesh` is safe-write thin orchestration over AssetEditor.Import. It accepts bounded project-contained glTF2 sources (`.gltf` with
+project-relative dependencies, or self-contained `.glb` containers) and an explicitly new destination directory, returns the actual registered outputs
+instead of guessing mesh names, and uses the shared glTF expansion preflight before decoding (including the JSON chunk of GLB containers). Embedded GLB
+buffers and bufferView images stay within the single-file budget; FBX and non-empty glTF extensions remain explicit. Failed imports preserve partial
+evidence and report incomplete restoration.
 `asset.move` is destructive and retains the existing AssetEditor.Move behavior: project/type/old URI/edit and published revision are rechecked,
 and the stable GUID is read back after moving. Failure conservatively reports state_restored=false because the existing bool owner cannot prove rollback.
 Neither wrapper writes the authoritative Catalog directly or bypasses normal persistence/permission checks.

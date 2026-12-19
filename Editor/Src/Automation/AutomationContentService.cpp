@@ -241,8 +241,9 @@ namespace Ailu
                 if (!NormalizeProjectUri(source_it->second.AsString(), source_uri, error) ||
                     !NormalizeProjectUri(dest_it->second.AsString(), dest_uri, error) ||
                     source_uri != source_it->second.AsString() || dest_uri != dest_it->second.AsString() ||
-                    !source_uri.ends_with(".gltf") || dest_uri == "project://")
-                    return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, "Use canonical project URIs and a .gltf source; GLB is unsupported");
+                    !(source_uri.ends_with(".gltf") || source_uri.ends_with(".glb")) || dest_uri == "project://")
+                    return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, "Use canonical project URIs and a .gltf or .glb source");
+                const bool is_glb = source_uri.ends_with(".glb");
                 Path source, destination;
                 String checked;
                 if (!resources.Authoring().ResolveWritablePath(source_uri, checked, source, error) ||
@@ -280,14 +281,14 @@ namespace Ailu
                 } leases;
                 leases._handles.reserve(kMaxDependencies + 1u);
                 u64 source_size = 0u;
-                if (!leases.Acquire(source, kMaxSourceBytes, source_size))
-                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Source is missing, busy, or exceeds 16 MiB");
-                if (!GltfParser::ValidateImportBudget(source.wstring(), error))
+                const u64 source_limit = is_glb ? kMaxDependencyBytes : kMaxSourceBytes;
+                if (!leases.Acquire(source, source_limit, source_size))
+                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
+                                                  is_glb ? "Source is missing, busy, or exceeds 64 MiB"
+                                                         : "Source is missing, busy, or exceeds 16 MiB");
+                String json;
+                if (!GltfParser::ValidateImportBudget(source.wstring(), error, &json))
                     return AutomationResult::Fail(AutomationErrors::kInvalidArgument, error);
-                String json(static_cast<size_t>(source_size), '\0');
-                std::ifstream stream(source, std::ios::binary);
-                if (!stream.read(json.data(), static_cast<std::streamsize>(json.size())) || json.find('\0') != String::npos)
-                    return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Cannot read glTF JSON");
                 AutomationValue parsed;
                 if (!AutomationJson::Read(json, parsed) || !parsed.IsObject())
                     return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Invalid glTF JSON");
@@ -330,6 +331,15 @@ namespace Ailu
                             buffer_bytes += length->second.AsUInt();
                         }
                         const auto uri = object.find("uri");
+                        if (is_glb && uri == object.end())
+                        {
+                            if (kind == "buffers")
+                                continue;
+                            const auto buffer_view = object.find("bufferView");
+                            if (kind == "images" && buffer_view != object.end() && buffer_view->second.IsInt() &&
+                                buffer_view->second.AsInt() >= 0)
+                                continue;
+                        }
                         if (uri == object.end() || !uri->second.IsString())
                             return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "Embedded images and missing buffer URIs are unsupported");
                         const String &value = uri->second.AsString();
@@ -2524,10 +2534,10 @@ return script
             {
                 AutomationMethodDesc desc;
                 desc._name = "asset.import_mesh";
-                desc._description = "Import a bounded project-local glTF 2.0 into a new directory using the existing asset importer.";
+                desc._description = "Import a bounded project-local glTF 2.0 (.gltf or .glb) into a new directory using the existing asset importer.";
                 desc._permission = EAutomationPermission::kSafeWrite;
                 desc._run_mode = EAutomationRunMode::kEdit;
-                desc._input_schema.AddParam("source_path", "Canonical project:// path to a .gltf source.", EAutomationValueType::kString, true);
+                desc._input_schema.AddParam("source_path", "Canonical project:// path to a .gltf or .glb source.", EAutomationValueType::kString, true);
                 desc._input_schema.AddParam("destination_dir", "New project:// directory under an existing directory.", EAutomationValueType::kString, true);
                 registry.Register("asset.import_mesh", std::move(desc), [](EditorAutomationContext &, const AutomationObject &arguments)
                 {
