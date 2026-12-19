@@ -5,7 +5,7 @@
 #include "Objects/ReflectTemplate.h"
 #define __EDITORAPP_GEN_H__
 //Struct EditorConfig begin...........................
-#define EDITORAPP_GEN_H_60_GENERATED_BODY \
+#define EDITORAPP_GEN_H_61_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_EditorConfig_Type();\
                                 static const Type* GetPrivateStaticClass();\

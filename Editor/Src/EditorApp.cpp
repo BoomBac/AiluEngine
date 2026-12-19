@@ -602,8 +602,8 @@ namespace Ailu
             billboards._camera = create_billboard("CameraBillboard", "camera");
             billboards._light_probe = create_billboard("LightProbeBillboard", "light_probe");
             _pipeline->GetRenderer()->SetBillboardMaterials(std::move(billboards));
-            Material::s_checker =
-                    AssetSystem::Get().LoadSnapshot<Material>("engine://Materials/M_Default.alasset");
+            _checker_material = AssetSystem::Get().LoadSnapshot<Material>("engine://Materials/M_Default.alasset");
+            Material::s_checker = _checker_material;
         }
 
         void EditorApp::WatchEditorThemeFiles()

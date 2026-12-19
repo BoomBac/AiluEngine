@@ -46,6 +46,7 @@ namespace Ailu
     namespace Render
     {
         class Camera;
+        class Material;
     }
     namespace Editor
     {
@@ -357,6 +358,7 @@ namespace Ailu
             f32 _scene_streaming_progress_elapsed = 0.0f;
             bool _scene_streaming_progress_failed = false;
             Ref<GraphicsAnalyzerPreviewState> _graphics_analyzer_preview_state;
+            Ref<Render::Material> _checker_material;
             Scope<EditorLogService> _log_service;
             Ref<UI::Widget> _launcher_widget;
             UI::VerticalBox *_launcher_root = nullptr;
