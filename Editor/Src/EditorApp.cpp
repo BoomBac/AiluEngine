@@ -497,7 +497,6 @@ namespace Ailu
             if (from_launcher_handoff && _launcher_theme_overridden)
                 _editor_config._theme_preset = launcher_theme_preset;
             _p_scene_camera = AL_NEW_TAG(EMemoryTag::kEditor, Camera);
-            _p_scene_camera->_anti_aliasing = EAntiAliasing::kNone;
             _p_scene_camera->Name("SceneCamera");
             _p_scene_camera->Position(_editor_config._position);
             _p_scene_camera->Rotation(_editor_config._rotation);

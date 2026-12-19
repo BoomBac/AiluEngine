@@ -572,6 +572,9 @@ return script
                 {"Rendering.WireframeSceneCapture", "Rendering", "offscreen", ETestKind::kOffscreenGraphFinalCapture, 60u},
                 {"Rendering.LitWireframeSceneCapture", "Rendering", "offscreen", ETestKind::kOffscreenGraphFinalCapture, 60u},
                 {"Rendering.PsoComputeCapture", "Rendering", "offscreen", ETestKind::kOffscreenGraphCapture, 45u},
+                {"Rendering.TaaBaselineCapture", "Rendering", "offscreen", ETestKind::kOffscreenGraphCapture, 90u},
+                {"Rendering.TaaBaselineRawCapture", "Rendering", "offscreen", ETestKind::kOffscreenGraphCapture, 90u},
+                {"Rendering.TaaBaselineStableCapture", "Rendering", "offscreen", ETestKind::kOffscreenGraphCapture, 90u},
                 {"Runner.DeliberateFailure", "Runner", "hidden-compat", ETestKind::kDeliberateFailure, 5u},
                 {"Runner.DeliberateTimeout", "Runner", "hidden-compat", ETestKind::kDeliberateTimeout, 1u},
             };
@@ -2266,6 +2269,20 @@ return script
             if (test._kind == ETestKind::kOffscreenGraphCapture ||
                 test._kind == ETestKind::kOffscreenGraphFinalCapture)
             {
+                const bool taa_tonemap_capture = test._name == "Rendering.TaaBaselineCapture";
+                const bool taa_raw_capture = test._name == "Rendering.TaaBaselineRawCapture";
+                const bool taa_stable_capture = test._name == "Rendering.TaaBaselineStableCapture";
+                const bool taa_capture = taa_tonemap_capture || taa_raw_capture || taa_stable_capture;
+                if (taa_capture)
+                {
+                    if (auto *camera = Render::Camera::sCurrent; camera != nullptr && camera->_anti_aliasing != Render::EAntiAliasing::kTAA)
+                    {
+                        camera->_anti_aliasing = Render::EAntiAliasing::kTAA;
+                        return;
+                    }
+                    if (_app.GetFrameCount() < 16u)
+                        return;
+                }
                 if (_app.GetFrameCount() < std::max<u64>(8u, _graph_mode_ready_frame))
                     return;
                 if (!_pending_request.has_value())
@@ -2280,20 +2297,38 @@ return script
                     {
                         const bool final_capture = test._kind == ETestKind::kOffscreenGraphFinalCapture;
                         const bool compute_capture = test._name == "Rendering.PsoComputeCapture";
+                        const bool taa_tonemap_capture = test._name == "Rendering.TaaBaselineCapture";
+                        const bool taa_raw_capture = test._name == "Rendering.TaaBaselineRawCapture";
+                        const bool taa_stable_capture = test._name == "Rendering.TaaBaselineStableCapture";
+                        const bool taa_capture = taa_tonemap_capture || taa_raw_capture || taa_stable_capture;
                         const bool wireframe_capture = _graph_mode_ready_frame != 0u;
-                        request._arguments.emplace("pass_name", AutomationValue(wireframe_capture ? "WireFramePass" : compute_capture ? "SSAO Final" :
-                            final_capture ? "FinalBlit" : "ToneMapping"));
+                        if (taa_capture)
+                        {
+                            if (auto *camera = Render::Camera::sCurrent; camera != nullptr)
+                                camera->_anti_aliasing = Render::EAntiAliasing::kTAA;
+                        }
+                        const char *pass_name = wireframe_capture ? "WireFramePass" :
+                            compute_capture ? "SSAO Final" :
+                            taa_raw_capture ? "TemporalAA" :
+                            taa_stable_capture ? "TemporalAAStabilize" :
+                            final_capture ? "FinalBlit" : "ToneMapping";
+                        const char *file_prefix = compute_capture ? "pso_compute" :
+                            taa_tonemap_capture ? "taa_baseline_tonemap" :
+                            taa_raw_capture ? "taa_baseline_raw" :
+                            taa_stable_capture ? "taa_baseline_stable" :
+                            final_capture ? "offscreen_graph_final" : "offscreen_graph";
+                        const String subdir = taa_capture ? test._name :
+                            (wireframe_capture ? test._name : String("graph_capture"));
+                        request._arguments.emplace("pass_name", AutomationValue(pass_name));
                         request._arguments.emplace("capture_output", AutomationValue(true));
                         request._arguments.emplace("access_index", AutomationValue(0));
-                        request._arguments.emplace("frame_count", AutomationValue(1));
-                        request._arguments.emplace("file_prefix", AutomationValue(compute_capture ? "pso_compute" :
-                            final_capture ? "offscreen_graph_final" : "offscreen_graph"));
-                        const auto output_directory = std::filesystem::path(_options._report_path).parent_path() /
-                            (wireframe_capture ? test._name : String("graph_capture"));
+                        request._arguments.emplace("frame_count", AutomationValue(taa_capture ? 16 : 1));
+                        request._arguments.emplace("file_prefix", AutomationValue(file_prefix));
+                        const auto output_directory = std::filesystem::path(_options._report_path).parent_path() / subdir;
                         _graph_capture_output_directory = output_directory.wstring();
                         request._arguments.emplace("output_directory", AutomationValue(output_directory.string()));
                         request._arguments.emplace("output_format",
-                                                   AutomationValue(compute_capture ? "dds_native" : "png"));
+                                                   AutomationValue((compute_capture || taa_raw_capture || taa_stable_capture) ? "dds_native" : "png"));
                     }
                     _pending_request = _app.GetAutomationService()->Submit(std::move(request), policy);
                     ++_request_id;

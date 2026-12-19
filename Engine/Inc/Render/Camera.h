@@ -397,7 +397,7 @@ namespace Ailu
             bool _postprocess_enabled = true;
             bool _is_gen_voxel = false;
             bool _is_enable = false;
-            EAntiAliasing _anti_aliasing = EAntiAliasing::kNone;
+            EAntiAliasing _anti_aliasing = EAntiAliasing::kTAA;
             f32 _jitter_scale = 1.0f;
 
         private:

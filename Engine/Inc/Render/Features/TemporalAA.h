@@ -94,7 +94,7 @@ namespace Ailu::Render
                              const ResolvedRenderViewConfig &view_config) override;
         u64 GetHistoryCameraCount() const { return _execute_pass.GetHistoryCameraCount(); }
         APROPERTY(Range(0.0f,1.0f))
-        f32 _history_factor = 0.95f;
+        f32 _history_factor = 0.875f;
         APROPERTY(Range(0.0f, 2.0f))
         f32 _clamp_quality = 2.0f;
         APROPERTY(Range(0.0f, 2.0f))
@@ -104,7 +104,7 @@ namespace Ailu::Render
         APROPERTY(Range(0.0f, 2.0f))
         f32 _variance_clip_scale = 1.0f;
         APROPERTY(Range(0.0f, 4.0f))
-        f32 _sharpness = 1.0f;
+        f32 _sharpness = 0.25f;
     private:
         TAAReactivePreparePass _prepare_pass;
         TAAExecutePass _execute_pass;

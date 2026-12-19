@@ -41,11 +41,38 @@ RWTEXTURE2D(_StableTarget,float3)
 
 #define TAA_YCOCG 0
 #define _USE_DILATION 1
-#define _FILTER_CENTER 1
+#define _FILTER_CENTER 0
 
-half4 CAS_Sharpen(half4 color, half4 minColor, half4 maxColor, float sharpness) 
+// HDR-safe FidelityFX CAS-style local adaptive sharpening (applied only to presentation output).
+float3 ApplyPresentationSharpen(int2 pixel_index, int2 dims, float sharpness)
 {
-    return saturate(lerp(minColor, maxColor, sharpness) * color);
+    const float3 e = max(_ResolvedColor[pixel_index].rgb, 0.0.xxx);
+    if (sharpness <= 0.001)
+        return e;
+
+    const int2 max_coord = dims - 1;
+    const float3 b = max(_ResolvedColor[clamp(pixel_index + int2( 0, -1), int2(0, 0), max_coord)].rgb, 0.0.xxx);
+    const float3 h = max(_ResolvedColor[clamp(pixel_index + int2( 0,  1), int2(0, 0), max_coord)].rgb, 0.0.xxx);
+    const float3 d = max(_ResolvedColor[clamp(pixel_index + int2(-1,  0), int2(0, 0), max_coord)].rgb, 0.0.xxx);
+    const float3 f = max(_ResolvedColor[clamp(pixel_index + int2( 1,  0), int2(0, 0), max_coord)].rgb, 0.0.xxx);
+
+    const float3 mn = min(min(min(d, e), min(f, b)), h);
+    const float3 mx = max(max(max(d, e), max(f, b)), h);
+
+    // Estimate CAS contrast attenuation in Reinhard-compressed [0, 1] space so HDR > 1.0 stays safe.
+    const float3 mn_n = mn * rcp(1.0 + mn);
+    const float3 mx_n = mx * rcp(1.0 + mx);
+    const float3 amp = sqrt(saturate(min(mn_n, 1.0 - mx_n) * rcp(max(mx_n, 1e-5))));
+
+    // Maps TemporalAA._sharpness Range(0, 4) smoothly into CAS lobe strength [0, -0.189]
+    // so the entire slider responds and 1 + 4 * w always stays strictly positive.
+    const float s = clamp(sharpness, 0.0, 4.0);
+    const float peak = -0.22 * (s / (s + 0.65));
+    const float3 w = amp * peak;
+
+    const float3 rcp_weight = rcp(1.0 + 4.0 * w);
+    const float3 out_color = (b * w + d * w + f * w + h * w + e) * rcp_weight;
+    return max(out_color, 0.0.xxx);
 }
 
 //urp TemporalAA.hlsl
@@ -68,13 +95,31 @@ half4 LinearToPostFxSpace(float4 src)
 #endif
 }
 
+// Unbiased HDR-safe YCoCg helpers (avoiding the 8-bit 128/255 chroma bias in color_space_utils.hlsli).
+float3 RGBToYCoCgHDR(float3 rgb)
+{
+    float3 ycocg;
+    ycocg.x = dot(rgb, float3(0.25, 0.5, 0.25));
+    ycocg.y = dot(rgb, float3(0.5, 0.0, -0.5));
+    ycocg.z = dot(rgb, float3(-0.25, 0.5, -0.25));
+    return ycocg;
+}
+
+float3 YCoCgToRGBHDR(float3 ycocg)
+{
+    float y = ycocg.x;
+    float co = ycocg.y;
+    float cg = ycocg.z;
+    return float3(y + co - cg, y + cg, y - co - cg);
+}
+
 // Working Space: The color space that we will do the calculation in.
 // Scene: The incoming/outgoing scene color. Either linear or gamma space
 half4 SceneToWorkingSpace(half4 src)
 {
     half4 linColor = PostFxSpaceToLinear(src);
 #if TAA_YCOCG
-    half4 dst = half4(RGBToYCoCg(linColor.xyz), linColor.w);
+    half4 dst = half4(RGBToYCoCgHDR(linColor.xyz), linColor.w);
 #else
     half4 dst = src;
 #endif
@@ -84,7 +129,7 @@ half4 SceneToWorkingSpace(half4 src)
 half4 WorkingSpaceToScene(half4 src)
 {
 #if TAA_YCOCG
-    half4 linColor = half4(YCoCgToRGB(src.xyz), src.w);
+    half4 linColor = half4(YCoCgToRGBHDR(src.xyz), src.w);
 #else
     half4 linColor = src;
 #endif
@@ -111,26 +156,30 @@ float MitchellFilter(float x, float a = 0.3333)
 float2 GetClosestFragment(float2 uv)
 {
     float2 k = _SourceTex_TexelSize.xy;
-    //在上下左右四个点
-    const float4 neighborhood = float4(
-        SAMPLE_TEXTURE2D_LOD(_CameraDepthTexture, g_PointClampSampler, saturate(uv - k),0).r,
-        SAMPLE_TEXTURE2D_LOD(_CameraDepthTexture, g_PointClampSampler, saturate(uv + float2(k.x, -k.y)),0).r,
-        SAMPLE_TEXTURE2D_LOD(_CameraDepthTexture, g_PointClampSampler, saturate(uv + float2(-k.x, k.y)),0).r,
-        SAMPLE_TEXTURE2D_LOD(_CameraDepthTexture, g_PointClampSampler, saturate(uv + k),0).r
-    );
-    // 获取离相机最近的点
     #if defined(_REVERSED_Z)
         #define COMPARE_DEPTH(a, b) step(b, a)
     #else
         #define COMPARE_DEPTH(a, b) step(a, b)
     #endif
-    // 获取离相机最近的点，这里使用 lerp 是避免在shader中写分支判断,原实现使用点过滤
-    float3 result = float3(0.0, 0.0, SAMPLE_TEXTURE2D_LOD(_CameraDepthTexture, g_PointClampSampler, uv,0).r);
-    result = lerp(result, float3(-1.0, -1.0, neighborhood.x), COMPARE_DEPTH(neighborhood.x, result.z));
-    result = lerp(result, float3( 1.0, -1.0, neighborhood.y), COMPARE_DEPTH(neighborhood.y, result.z));
-    result = lerp(result, float3(-1.0,  1.0, neighborhood.z), COMPARE_DEPTH(neighborhood.z, result.z));
-    result = lerp(result, float3( 1.0,  1.0, neighborhood.w), COMPARE_DEPTH(neighborhood.w, result.z));
-    return (uv + result.xy * k);
+    // Full 3x3 depth dilation so horizontal/vertical thin geometry is never missed.
+    float3 result = float3(0.0, 0.0, SAMPLE_TEXTURE2D_LOD(_CameraDepthTexture, g_PointClampSampler, saturate(uv), 0).r);
+    const float d_nw = SAMPLE_TEXTURE2D_LOD(_CameraDepthTexture, g_PointClampSampler, saturate(uv + float2(-k.x, -k.y)), 0).r;
+    const float d_n  = SAMPLE_TEXTURE2D_LOD(_CameraDepthTexture, g_PointClampSampler, saturate(uv + float2( 0.0, -k.y)), 0).r;
+    const float d_ne = SAMPLE_TEXTURE2D_LOD(_CameraDepthTexture, g_PointClampSampler, saturate(uv + float2( k.x, -k.y)), 0).r;
+    const float d_w  = SAMPLE_TEXTURE2D_LOD(_CameraDepthTexture, g_PointClampSampler, saturate(uv + float2(-k.x,  0.0)), 0).r;
+    const float d_e  = SAMPLE_TEXTURE2D_LOD(_CameraDepthTexture, g_PointClampSampler, saturate(uv + float2( k.x,  0.0)), 0).r;
+    const float d_sw = SAMPLE_TEXTURE2D_LOD(_CameraDepthTexture, g_PointClampSampler, saturate(uv + float2(-k.x,  k.y)), 0).r;
+    const float d_s  = SAMPLE_TEXTURE2D_LOD(_CameraDepthTexture, g_PointClampSampler, saturate(uv + float2( 0.0,  k.y)), 0).r;
+    const float d_se = SAMPLE_TEXTURE2D_LOD(_CameraDepthTexture, g_PointClampSampler, saturate(uv + float2( k.x,  k.y)), 0).r;
+    result = lerp(result, float3(-1.0, -1.0, d_nw), COMPARE_DEPTH(d_nw, result.z));
+    result = lerp(result, float3( 0.0, -1.0, d_n ), COMPARE_DEPTH(d_n,  result.z));
+    result = lerp(result, float3( 1.0, -1.0, d_ne), COMPARE_DEPTH(d_ne, result.z));
+    result = lerp(result, float3(-1.0,  0.0, d_w ), COMPARE_DEPTH(d_w,  result.z));
+    result = lerp(result, float3( 1.0,  0.0, d_e ), COMPARE_DEPTH(d_e,  result.z));
+    result = lerp(result, float3(-1.0,  1.0, d_sw), COMPARE_DEPTH(d_sw, result.z));
+    result = lerp(result, float3( 0.0,  1.0, d_s ), COMPARE_DEPTH(d_s,  result.z));
+    result = lerp(result, float3( 1.0,  1.0, d_se), COMPARE_DEPTH(d_se, result.z));
+    return saturate(uv + result.xy * k);
 }
 
 half4 GetCurColorSamples(float2 uv, out half4 samples[9],bool filter_center = false)
@@ -143,7 +192,7 @@ half4 GetCurColorSamples(float2 uv, out half4 samples[9],bool filter_center = fa
     };
     for(int i = 0; i < 9; i++)
     {
-        samples[i] = SceneToWorkingSpace(SAMPLE_TEXTURE2D_LOD(_CurrentColor, g_PointClampSampler, uv + _SourceTex_TexelSize.xy * kOffsets[i],0));
+        samples[i] = SceneToWorkingSpace(SAMPLE_TEXTURE2D_LOD(_CurrentColor, g_LinearClampSampler, saturate(uv + _SourceTex_TexelSize.xy * kOffsets[i]), 0));
     }
     if (filter_center)
     {
@@ -160,54 +209,34 @@ half4 GetCurColorSamples(float2 uv, out half4 samples[9],bool filter_center = fa
     return samples[4];
 }
 
-float3 Filter(float3 samples[9]) 
+void MinMax(half4 samples[9], out half4 min_color, out half4 max_color, float clamp_quality)
 {
-    #ifdef _TAA_UseBlurSharpenFilter
-        const float k_blur0 = 0.6915221;
-        const float k_blur1 = 0.07002799;
-        const float k_blur2 = 0.007091487;
-        float3 blur_color = (samples[0] + samples[2] + samples[6] + samples[8]) * k_blur2 +
-                            (samples[1] + samples[3] + samples[5] + samples[7]) * k_blur1 +
-                            samples[4] * k_blur0;
-        float3 avg_color = (samples[0] + samples[1] + samples[2]
-                        + samples[3] + samples[4] + samples[5]
-                        + samples[6] + samples[7] + samples[8]) / 9;
-        float3 sharp_color = blur_color + (blur_color - avg_color) * _SharpFactor * 3;
-        return clamp(sharp_color, 0, 65472.0);
-    #else
-        return samples[4];
-    #endif
-}
-
-void MinMax(half4 samples[9], out half4 min_color, out half4 max_color,float clamp_quality)
-{
-    half4 color[9];
-    // Neighborhood samples are already in working space.
-    for (int i = 0; i < 9; ++i)
-        color[i] = samples[i];
-    min_color = max_color = color[0];
-    for(int i = 0; i < 9; i++)
+    min_color = max_color = samples[0];
+    for (int i = 1; i < 9; ++i)
     {
-        min_color = min(color[i],min_color);
-        max_color = max(color[i],max_color);
+        min_color = min(samples[i], min_color);
+        max_color = max(samples[i], max_color);
     }
-    //使用采样点估计期望值和标准差来确定aabb的大小，避免直接使用最大最小值在亮度差异较大的区域形成一个偏大的aabb
+    // Use FP32 moments so bright HDR values (> 255.9) cannot overflow FP16 squares to Inf - Inf = NaN.
     if (clamp_quality >= 1)
     {
-        half4 m1 = color[0] + color[1] + color[2]
-                + color[3] + color[4] + color[5]
-                + color[6] + color[7] + color[8];
-        half4 m2 = color[0] * color[0] + color[1] * color[1] + color[2] * color[2]
-                + color[3] * color[3] + color[4] * color[4] + color[5] * color[5]
-                + color[6] * color[6] + color[7] * color[7] + color[8] * color[8];
-        half per_sample = 1 / half(9);
-        half4 mean = m1 * per_sample;
-        half4 std_dev = sqrt(abs(m2 * per_sample - mean * mean));
-        half4 dev_min = mean - _VarianceClampScale * std_dev;
-        half4 dev_max = mean + _VarianceClampScale * std_dev;
+        float4 m1 = 0.0.xxxx;
+        float4 m2 = 0.0.xxxx;
+        for (int i = 0; i < 9; ++i)
+        {
+            float4 c = float4(samples[i]);
+            m1 += c;
+            m2 += c * c;
+        }
+        const float inv_n = 1.0 / 9.0;
+        float4 mean = m1 * inv_n;
+        float4 variance = max(m2 * inv_n - mean * mean, 0.0.xxxx);
+        float4 std_dev = sqrt(variance);
+        float4 dev_min = mean - _VarianceClampScale * std_dev;
+        float4 dev_max = mean + _VarianceClampScale * std_dev;
         // Variance rejection intersects the current color envelope; it must not admit stale brighter/darker colors.
-        min_color = max(min_color,dev_min);
-        max_color = min(max_color,dev_max);
+        min_color = max(min_color, (half4)dev_min);
+        max_color = min(max_color, (half4)dev_max);
     }
 }
 //clamp和clip，想象一个二维空间将点p限制到一个aabb，前者去aabb 四个顶点的其中一个，后者则表示p到aabb中心的连线与aabb边的交点
@@ -227,6 +256,12 @@ half4 ClipColor(half4 color,half4 min_color, half4 max_color)
         return color;
 }
 
+bool ColorDiffers(float3 a, float3 b)
+{
+    float3 scale = max(abs(a), abs(b));
+    return any(abs(a - b) > max(1e-4.xxx, scale * 1e-3));
+}
+
 void ExpandStaticCoverageBounds(float2 uv, float2 motion, half4 history_color, half4 samples[9],
                                 inout half4 min_color, inout half4 max_color)
 {
@@ -237,7 +272,7 @@ void ExpandStaticCoverageBounds(float2 uv, float2 motion, half4 history_color, h
         return;
     for (int i = 1; i < 9; ++i)
     {
-        if (any(samples[i].rgb != samples[0].rgb))
+        if (ColorDiffers(samples[i].rgb, samples[0].rgb))
             return;
     }
     half4 guard_min = min_color;
@@ -251,7 +286,7 @@ void ExpandStaticCoverageBounds(float2 uv, float2 motion, half4 history_color, h
                 continue;
             half4 sample_color = SceneToWorkingSpace(SAMPLE_TEXTURE2D_LOD(_CurrentColor, g_PointClampSampler,
                 uv + float2(x, y) * _SourceTex_TexelSize.xy, 0));
-            coverage_samples += any(sample_color.rgb != samples[0].rgb) ? 1 : 0;
+            coverage_samples += ColorDiffers(sample_color.rgb, samples[0].rgb) ? 1 : 0;
             guard_min = min(guard_min, sample_color);
             guard_max = max(guard_max, sample_color);
         }
@@ -269,17 +304,17 @@ half4 ClipHistoryChroma(half4 history_color, half4 samples[9])
 #if !TAA_YCOCG
     // Preserve the accepted RGB luminance/coverage filter. Clipping the full YCoCg ray makes tiny
     // R11G11B10 quantization chroma differences unnecessarily reject luminance history on thin geometry.
-    float2 chroma_min = RGBToYCoCg(samples[0].rgb).yz;
+    float2 chroma_min = RGBToYCoCgHDR(samples[0].rgb).yz;
     float2 chroma_max = chroma_min;
     for (int i = 1; i < 9; ++i)
     {
-        float2 chroma = RGBToYCoCg(samples[i].rgb).yz;
+        float2 chroma = RGBToYCoCgHDR(samples[i].rgb).yz;
         chroma_min = min(chroma_min, chroma);
         chroma_max = max(chroma_max, chroma);
     }
-    float3 history_ycocg = RGBToYCoCg(history_color.rgb);
+    float3 history_ycocg = RGBToYCoCgHDR(history_color.rgb);
     history_ycocg.yz = clamp(history_ycocg.yz, chroma_min, chroma_max);
-    history_color.rgb = YCoCgToRGB(history_ycocg);
+    history_color.rgb = max(YCoCgToRGBHDR(history_ycocg), 0.0.xxx);
 #endif
     return history_color;
 }
@@ -344,25 +379,33 @@ void CSMain(CSInput input)
     VALID_INDEX(_SourceTex_TexelSize.zw)
     int2 pixel_index = input.DispatchThreadID.xy;
     float2 uv = (input.DispatchThreadID.xy + 0.5.xx) * _SourceTex_TexelSize.xy;
+    // History lives on the unjittered presentation grid so stationary pixels reproject to exact
+    // texel centers without recursive subpixel resampling blur. Align only the current input once.
+    float2 cur_uv = saturate(uv + _JitterCur);
     float3 raw_current = _CurrentColor[pixel_index].rgb;
     // A changed composed color is responsive even when its blended layer has no object velocity.
     float reactive = _ReactiveValid > 0.5 && any(abs(raw_current - _OpaqueColor[pixel_index].rgb) > 0.001) ? 1 : 0;
     _CurrentReactive[pixel_index] = reactive;
-    half4 cur_color = SceneToWorkingSpace(float4(raw_current, 1));
+
+    half4 samples[9];
+    half4 raw_min, raw_max;
+    GetCurColorSamples(cur_uv, samples, false);
+    MinMax(samples, raw_min, raw_max, 0.0);
+    half4 cur_color = clamp(SampleBicubic5TapHalf(_CurrentColor, cur_uv, _SourceTex_TexelSize), raw_min, raw_max);
     if (_HistoryValid < 0.5 || _HistoryFactor <= 0.0)
     {
-        _CurrentTarget[pixel_index] = raw_current;
+        _CurrentTarget[pixel_index] = max(WorkingSpaceToScene(cur_color).xyz, 0.0.xxx);
         return;
     }
 #ifdef _USE_DILATION
-    float2 mv = SAMPLE_TEXTURE2D_LOD(_MotionVectorTexture, g_PointClampSampler, GetClosestFragment(uv),0).xy;
+    float2 mv = SAMPLE_TEXTURE2D_LOD(_MotionVectorTexture, g_PointClampSampler, GetClosestFragment(cur_uv), 0).xy;
 #else
-    float2 mv = SAMPLE_TEXTURE2D_LOD(_MotionVectorTexture, g_PointClampSampler, uv,0).xy;
+    float2 mv = SAMPLE_TEXTURE2D_LOD(_MotionVectorTexture, g_PointClampSampler, cur_uv, 0).xy;
 #endif//_USE_DILATION
-    float2 prev_uv = uv - mv + (_JitterPrev - _JitterCur);
+    float2 prev_uv = uv - mv;
     if (any(prev_uv != saturate(prev_uv)))
     {
-        _CurrentTarget[pixel_index] = raw_current;
+        _CurrentTarget[pixel_index] = max(WorkingSpaceToScene(cur_color).xyz, 0.0.xxx);
         return;
     }
     if (_ReactiveValid > 0.5)
@@ -375,33 +418,55 @@ void CSMain(CSInput input)
                     g_LinearClampSampler, prev_uv + float2(x, y) * _SourceTex_TexelSize.xy, 0).r);
         if (reactive > 0 || previous_reactive > 0)
         {
-            _CurrentTarget[pixel_index] = raw_current;
+            // Write unjittered current color so reactive pixels stay aligned with the presentation grid.
+            _CurrentTarget[pixel_index] = max(WorkingSpaceToScene(cur_color).xyz, 0.0.xxx);
             return;
         }
     }
-    half4 samples[9];
-    half4 aabb_min,aabb_max;
-#if defined(_FILTER_CENTER)
-    cur_color = GetCurColorSamples(uv,samples,true);
-#else
-    GetCurColorSamples(uv,samples);
-#endif
-    MinMax(samples,aabb_min,aabb_max,_ClampQuality);
-    //cur_color = CAS_Sharpen(cur_color,aabb_min,aabb_max,_Sharpness);
-    half4 history_color = _HistoryQuality>= 2? SampleBicubic5TapHalf(_HistoryColor,prev_uv,_SourceTex_TexelSize) : SceneToWorkingSpace(SAMPLE_TEXTURE2D_LOD(_HistoryColor, g_LinearClampSampler, prev_uv,0));
+    half4 aabb_min, aabb_max;
+    MinMax(samples, aabb_min, aabb_max, _ClampQuality);
+    // Relax tight variance clipping toward the full 3x3 neighborhood envelope on stationary pixels
+    // so Halton jitter shifting across high-contrast static edges does not cause sawtooth history resets.
+    const float motion_px = length(mv * _SourceTex_TexelSize.zw);
+    const half static_relax = (half)(1.0 - smoothstep(0.1, 0.75, motion_px));
+    aabb_min = lerp(aabb_min, raw_min, static_relax);
+    aabb_max = lerp(aabb_max, raw_max, static_relax);
+    // Avoid resampling when reprojecting onto the exact same texel center (stationary camera/object).
+    const float2 prev_offset_px = abs(prev_uv - uv) * _SourceTex_TexelSize.zw;
+    half4 history_color;
+    if (all(prev_offset_px < 1e-3))
+    {
+        history_color = SceneToWorkingSpace(float4(_HistoryColor[pixel_index].rgb, 1));
+    }
+    else
+    {
+        history_color = _HistoryQuality >= 2
+            ? SampleBicubic5TapHalf(_HistoryColor, prev_uv, _SourceTex_TexelSize)
+            : SceneToWorkingSpace(SAMPLE_TEXTURE2D_LOD(_HistoryColor, g_LinearClampSampler, prev_uv, 0));
+    }
     float current_pre_exposure = _CurrentPreExposureTextureValid > 0.5
         ? exp2(_CurrentPreExposureEV.Load(int3(0, 0, 0)).r) : _CurrentPreExposure;
     float previous_pre_exposure = _PreviousPreExposureTextureValid > 0.5
         ? exp2(_PreviousPreExposureEV.Load(int3(0, 0, 0)).r) : _PreviousPreExposure;
-    history_color.rgb *= current_pre_exposure / max(previous_pre_exposure, 1e-6);
-    ExpandStaticCoverageBounds(uv, mv, history_color, samples, aabb_min, aabb_max);
-    half4 clamped_history = _ClampQuality>= 2? ClipColor(history_color,aabb_min,aabb_max) : clamp(history_color,aabb_min,aabb_max);
+    if (!isfinite(current_pre_exposure) || current_pre_exposure <= 0.0)
+        current_pre_exposure = isfinite(_CurrentPreExposure) && _CurrentPreExposure > 0.0 ? _CurrentPreExposure : 1.0;
+    if (!isfinite(previous_pre_exposure) || previous_pre_exposure <= 0.0)
+        previous_pre_exposure = isfinite(_PreviousPreExposure) && _PreviousPreExposure > 0.0 ? _PreviousPreExposure : 1.0;
+    float exposure_ratio = clamp(current_pre_exposure / max(previous_pre_exposure, 1e-6), 1e-4, 1e4);
+    history_color.rgb *= exposure_ratio;
+    ExpandStaticCoverageBounds(cur_uv, mv, history_color, samples, aabb_min, aabb_max);
+    half4 clamped_history = _ClampQuality >= 2 ? ClipColor(history_color, aabb_min, aabb_max) : clamp(history_color, aabb_min, aabb_max);
     clamped_history = ClipHistoryChroma(clamped_history, samples);
-    //half4 clamped_history = ClipColor(history_color,aabb_min,aabb_max);
-    half history_factor = saturate((half)_HistoryFactor);
-    half4 final_color = lerp(cur_color, clamped_history, history_factor);
-    //final_color = CAS_Sharpen(final_color,aabb_min,aabb_max,_Sharpness);
-    _CurrentTarget[pixel_index] = WorkingSpaceToScene(final_color).xyz;
+    float history_factor = saturate(_HistoryFactor);
+    // Karis luminance weighting suppresses HDR specular/thin-edge temporal flicker during blending.
+    float w_cur = (1.0 - history_factor) * rcp(1.0 + max(Luminance(cur_color.rgb), 0.0));
+    float w_hist = history_factor * rcp(1.0 + max(Luminance(clamped_history.rgb), 0.0));
+    float w_sum = w_cur + w_hist;
+    float3 blended_rgb = w_sum > 1e-6
+        ? (cur_color.rgb * w_cur + clamped_history.rgb * w_hist) / w_sum
+        : cur_color.rgb;
+    half4 final_color = half4(blended_rgb, lerp(cur_color.a, clamped_history.a, (half)history_factor));
+    _CurrentTarget[pixel_index] = max(WorkingSpaceToScene(final_color).xyz, 0.0.xxx);
 }
 
 [numthreads(GROUP_SIZE,GROUP_SIZE,1)]
@@ -409,34 +474,33 @@ void CSStabilize(CSInput input)
 {
     VALID_INDEX(_SourceTex_TexelSize.zw)
     int2 pixel_index = input.DispatchThreadID.xy;
-    float2 uv = (pixel_index + 0.5.xx) * _SourceTex_TexelSize.xy;
-    // History stays on the jittered raster grid. Only presentation samples the stable pixel's raster location.
-    float2 source_uv = uv + _JitterCur;
+    int2 dims = int2(_SourceTex_TexelSize.zw);
+    // _ResolvedColor is already on the unjittered presentation grid; skip the second bicubic resample
+    // that previously blurred every stationary pixel.
     if (_ReactiveValid > 0.5)
     {
-        // Policy A layers (including stable billboards) retain current-frame pixels; avoid filtering across their edge.
+        float2 uv = (pixel_index + 0.5.xx) * _SourceTex_TexelSize.xy;
+        float2 cur_uv = saturate(uv + _JitterCur);
         float reactive = _ResolvedReactive[pixel_index].r;
-        // The resolve also protects newly uncovered pixels using last frame's responsive coverage.
         if (_HistoryValid > 0.5)
         {
-            float2 motion = SAMPLE_TEXTURE2D_LOD(_MotionVectorTexture, g_PointClampSampler, GetClosestFragment(uv), 0).xy;
-            float2 previous_uv = uv - motion + (_JitterPrev - _JitterCur);
+            float2 motion = SAMPLE_TEXTURE2D_LOD(_MotionVectorTexture, g_PointClampSampler, GetClosestFragment(cur_uv), 0).xy;
+            float2 previous_uv = uv - motion;
             if (all(previous_uv == saturate(previous_uv)))
                 for (int y = -1; y <= 1; ++y)
                     for (int x = -1; x <= 1; ++x)
                         reactive = max(reactive, SAMPLE_TEXTURE2D_LOD(_PreviousReactive, g_LinearClampSampler,
                             previous_uv + float2(x, y) * _SourceTex_TexelSize.xy, 0).r);
         }
-        for (int y = -2; y <= 2; ++y)
-            for (int x = -2; x <= 2; ++x)
+        for (int y = -1; y <= 1; ++y)
+            for (int x = -1; x <= 1; ++x)
                 reactive = max(reactive, SAMPLE_TEXTURE2D_LOD(_ResolvedReactive, g_PointClampSampler,
-                    source_uv + float2(x, y) * _SourceTex_TexelSize.xy, 0).r);
+                    uv + float2(x, y) * _SourceTex_TexelSize.xy, 0).r);
         if (reactive > 0)
         {
-            _StableTarget[pixel_index] = _ResolvedColor[pixel_index].rgb;
+            _StableTarget[pixel_index] = max(_ResolvedColor[pixel_index].rgb, 0.0.xxx);
             return;
         }
     }
-    _StableTarget[pixel_index] = max(WorkingSpaceToScene(
-        SampleBicubic5TapHalf(_ResolvedColor, source_uv, _SourceTex_TexelSize)).rgb, 0.0.xxx);
+    _StableTarget[pixel_index] = max(ApplyPresentationSharpen(pixel_index, dims, _Sharpness), 0.0.xxx);
 }

@@ -409,7 +409,7 @@ namespace Ailu::Render
                 builder.Read(motion, EResourceUsage::kReadSRV);
                 *stable_output = builder.Write(stable_target, EResourceUsage::kWriteUAV);
             },
-            [this, resolved_color, resolved_reactive, stable_output, jitter, width, height, opaque_color,
+            [this, resolved_color, resolved_reactive, stable_output, jitter, params, width, height, opaque_color,
              reactive_read, depth, motion, can_reproject]
             (RDG::RenderGraph &pass_graph, CommandBuffer *cmd, const RenderPassContext &)
             {
@@ -419,6 +419,7 @@ namespace Ailu::Render
                 taa_gen_snapshot->SetVector("_Jitter", jitter);
                 taa_gen_snapshot->SetFloat("_ReactiveValid", opaque_color.IsValid() ? 1.0f : 0.0f);
                 taa_gen_snapshot->SetFloat("_HistoryValid", can_reproject ? 1.0f : 0.0f);
+                taa_gen_snapshot->SetFloat("_Sharpness", params.y);
                 taa_gen_snapshot->SetTexture(_stabilize_kernel, "_ResolvedColor", pass_graph.Resolve<Texture>(resolved_color));
                 taa_gen_snapshot->SetTexture(_stabilize_kernel, "_ResolvedReactive",
                     pass_graph.Resolve<Texture>(resolved_reactive));
