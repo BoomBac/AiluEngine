@@ -4984,6 +4984,167 @@ return Ailu::SceneTerrainComponentDocument::StaticType();
 return Ailu::SceneTerrainComponentDocument::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_SceneTerrainComponentDocument(&Ailu::SceneTerrainComponentDocument::StaticType, "Ailu::SceneTerrainComponentDocument");
+const Ailu::Type* Ailu::Z_Construct_SceneFoliageLodDocument_Type()
+{
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
+if(cur_type == nullptr)
+{
+TypeInitializer initializer;
+initializer._name = "SceneFoliageLodDocument";
+initializer._size = sizeof(Ailu::SceneFoliageLodDocument);
+initializer._full_name = "Ailu::SceneFoliageLodDocument";
+initializer._is_class = true;
+initializer._is_abstract = false;
+initializer._namespace = "Ailu";
+initializer._base_name = "";
+initializer._constructor = []()->Ailu::SceneFoliageLodDocument* {return new Ailu::SceneFoliageLodDocument;};
+Meta meta_mesh_guid;
+meta_mesh_guid.Set("Category","");
+meta_mesh_guid.Set("IsColor",false);
+meta_mesh_guid.Set("IsRange",false);
+meta_mesh_guid.Set("IsFloatRange",true);
+meta_mesh_guid.Set("RangeMin",(f32)0);
+meta_mesh_guid.Set("RangeMax",(f32)1);
+MemberBuilder builder_mesh_guid;
+builder_mesh_guid._name = "_mesh_guid";
+builder_mesh_guid._type_name = "String";
+builder_mesh_guid._offset = offsetof(SceneFoliageLodDocument,_mesh_guid);
+builder_mesh_guid._is_const = false;
+builder_mesh_guid._is_static = false;
+builder_mesh_guid._is_public = true;
+builder_mesh_guid._is_pointer = false;
+builder_mesh_guid._is_ref = false;
+builder_mesh_guid._is_template = false;
+builder_mesh_guid._meta = meta_mesh_guid;
+builder_mesh_guid._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<String>);
+builder_mesh_guid._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<String>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_mesh_guid));
+Meta meta_material_guid;
+meta_material_guid.Set("Category","");
+meta_material_guid.Set("IsColor",false);
+meta_material_guid.Set("IsRange",false);
+meta_material_guid.Set("IsFloatRange",true);
+meta_material_guid.Set("RangeMin",(f32)0);
+meta_material_guid.Set("RangeMax",(f32)1);
+MemberBuilder builder_material_guid;
+builder_material_guid._name = "_material_guid";
+builder_material_guid._type_name = "String";
+builder_material_guid._offset = offsetof(SceneFoliageLodDocument,_material_guid);
+builder_material_guid._is_const = false;
+builder_material_guid._is_static = false;
+builder_material_guid._is_public = true;
+builder_material_guid._is_pointer = false;
+builder_material_guid._is_ref = false;
+builder_material_guid._is_template = false;
+builder_material_guid._meta = meta_material_guid;
+builder_material_guid._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<String>);
+builder_material_guid._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<String>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_material_guid));
+Meta meta_submesh_index;
+meta_submesh_index.Set("Category","");
+meta_submesh_index.Set("IsColor",false);
+meta_submesh_index.Set("IsRange",false);
+meta_submesh_index.Set("IsFloatRange",true);
+meta_submesh_index.Set("RangeMin",(f32)0);
+meta_submesh_index.Set("RangeMax",(f32)1);
+MemberBuilder builder_submesh_index;
+builder_submesh_index._name = "_submesh_index";
+builder_submesh_index._type_name = "u16";
+builder_submesh_index._offset = offsetof(SceneFoliageLodDocument,_submesh_index);
+builder_submesh_index._is_const = false;
+builder_submesh_index._is_static = false;
+builder_submesh_index._is_public = true;
+builder_submesh_index._is_pointer = false;
+builder_submesh_index._is_ref = false;
+builder_submesh_index._is_template = false;
+builder_submesh_index._meta = meta_submesh_index;
+builder_submesh_index._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<u16>);
+builder_submesh_index._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<u16>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_submesh_index));
+Meta meta_screen_relative_transition;
+meta_screen_relative_transition.Set("Category","");
+meta_screen_relative_transition.Set("IsColor",false);
+meta_screen_relative_transition.Set("IsRange",false);
+meta_screen_relative_transition.Set("IsFloatRange",true);
+meta_screen_relative_transition.Set("RangeMin",(f32)0);
+meta_screen_relative_transition.Set("RangeMax",(f32)1);
+MemberBuilder builder_screen_relative_transition;
+builder_screen_relative_transition._name = "_screen_relative_transition";
+builder_screen_relative_transition._type_name = "f32";
+builder_screen_relative_transition._offset = offsetof(SceneFoliageLodDocument,_screen_relative_transition);
+builder_screen_relative_transition._is_const = false;
+builder_screen_relative_transition._is_static = false;
+builder_screen_relative_transition._is_public = true;
+builder_screen_relative_transition._is_pointer = false;
+builder_screen_relative_transition._is_ref = false;
+builder_screen_relative_transition._is_template = false;
+builder_screen_relative_transition._meta = meta_screen_relative_transition;
+builder_screen_relative_transition._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_screen_relative_transition._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_screen_relative_transition));
+Meta meta_max_distance;
+meta_max_distance.Set("Category","");
+meta_max_distance.Set("IsColor",false);
+meta_max_distance.Set("IsRange",false);
+meta_max_distance.Set("IsFloatRange",true);
+meta_max_distance.Set("RangeMin",(f32)0);
+meta_max_distance.Set("RangeMax",(f32)1);
+MemberBuilder builder_max_distance;
+builder_max_distance._name = "_max_distance";
+builder_max_distance._type_name = "f32";
+builder_max_distance._offset = offsetof(SceneFoliageLodDocument,_max_distance);
+builder_max_distance._is_const = false;
+builder_max_distance._is_static = false;
+builder_max_distance._is_public = true;
+builder_max_distance._is_pointer = false;
+builder_max_distance._is_ref = false;
+builder_max_distance._is_template = false;
+builder_max_distance._meta = meta_max_distance;
+builder_max_distance._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_max_distance._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_max_distance));
+Meta meta_cast_shadow;
+meta_cast_shadow.Set("Category","");
+meta_cast_shadow.Set("IsColor",false);
+meta_cast_shadow.Set("IsRange",false);
+meta_cast_shadow.Set("IsFloatRange",true);
+meta_cast_shadow.Set("RangeMin",(f32)0);
+meta_cast_shadow.Set("RangeMax",(f32)1);
+MemberBuilder builder_cast_shadow;
+builder_cast_shadow._name = "_cast_shadow";
+builder_cast_shadow._type_name = "bool";
+builder_cast_shadow._offset = offsetof(SceneFoliageLodDocument,_cast_shadow);
+builder_cast_shadow._is_const = false;
+builder_cast_shadow._is_static = false;
+builder_cast_shadow._is_public = true;
+builder_cast_shadow._is_pointer = false;
+builder_cast_shadow._is_ref = false;
+builder_cast_shadow._is_template = false;
+builder_cast_shadow._meta = meta_cast_shadow;
+builder_cast_shadow._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<bool>);
+builder_cast_shadow._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<bool>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_cast_shadow));
+cur_type = std::make_unique<Ailu::Type>(initializer);
+Ailu::Type::RegisterType(cur_type.get());
+}
+return cur_type.get();
+}
+
+const Ailu::Type* Ailu::SceneFoliageLodDocument::GetPrivateStaticClass()
+{
+	static const Ailu::Type* type = Z_Construct_SceneFoliageLodDocument_Type();
+	return type;
+}
+
+template<> const Ailu::Type* Ailu::StaticClass<Ailu::SceneFoliageLodDocument>()
+{
+return Ailu::SceneFoliageLodDocument::StaticType();
+}
+    const Type *Ailu::SceneFoliageLodDocument::GetType()
+{
+return Ailu::SceneFoliageLodDocument::GetPrivateStaticClass();
+}
+ClassTypeRegister s_register_SceneFoliageLodDocument(&Ailu::SceneFoliageLodDocument::StaticType, "Ailu::SceneFoliageLodDocument");
 const Ailu::Type* Ailu::Z_Construct_SceneFoliageLayerDocument_Type()
 {
 static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
@@ -5061,6 +5222,27 @@ builder_submesh_index._meta = meta_submesh_index;
 builder_submesh_index._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<u16>);
 builder_submesh_index._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<u16>);
 initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_submesh_index));
+Meta meta_lods;
+meta_lods.Set("Category","");
+meta_lods.Set("IsColor",false);
+meta_lods.Set("IsRange",false);
+meta_lods.Set("IsFloatRange",true);
+meta_lods.Set("RangeMin",(f32)0);
+meta_lods.Set("RangeMax",(f32)1);
+MemberBuilder builder_lods;
+builder_lods._name = "_lods";
+builder_lods._type_name = "Vector<SceneFoliageLodDocument>";
+builder_lods._offset = offsetof(SceneFoliageLayerDocument,_lods);
+builder_lods._is_const = false;
+builder_lods._is_static = false;
+builder_lods._is_public = true;
+builder_lods._is_pointer = false;
+builder_lods._is_ref = false;
+builder_lods._is_template = true;
+builder_lods._meta = meta_lods;
+builder_lods._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<Vector<SceneFoliageLodDocument>>);
+builder_lods._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<Vector<SceneFoliageLodDocument>>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_lods));
 Meta meta_cull_distance;
 meta_cull_distance.Set("Category","");
 meta_cull_distance.Set("IsColor",false);

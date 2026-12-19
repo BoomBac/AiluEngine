@@ -8,6 +8,7 @@
 //Stencil: {Ref:1,Comp:Always,Pass:Replace}
 //multi_compile _ ALPHA_TEST
 //multi_compile _ FOLIAGE_INSTANCED
+//multi_compile _ FOLIAGE_INDIRECT
 //pass end::
 //pass begin::
 //name: ShadowCaster
@@ -18,6 +19,7 @@
 //multi_compile _ ALPHA_TEST
 //multi_compile _ CAST_POINT_SHADOW
 //multi_compile _ FOLIAGE_INSTANCED
+//multi_compile _ FOLIAGE_INDIRECT
 //pass end::
 //pass begin::
 //name: MotionVector
@@ -30,6 +32,7 @@
 //ZWrite: Off
 //multi_compile _ ALPHA_TEST
 //multi_compile _ FOLIAGE_INSTANCED
+//multi_compile _ FOLIAGE_INDIRECT
 //pass end::
 //pass begin::
 //name: DepthOnly
@@ -41,6 +44,7 @@
 //ZWrite: On
 //multi_compile _ ALPHA_TEST
 //multi_compile _ FOLIAGE_INSTANCED
+//multi_compile _ FOLIAGE_INDIRECT
 //pass end::
 //pass begin::
 //name: FoliageWireframe
@@ -51,6 +55,7 @@
 //ZTest: LEqual
 //ZWrite: Off
 //multi_compile _ FOLIAGE_INSTANCED
+//multi_compile _ FOLIAGE_INDIRECT
 //pass end::
 //Properties
 //{
@@ -96,6 +101,14 @@ void ApplyFoliageDitherClip(float2 pixel_pos, float fade)
     }
     const float noise = frac(52.9829189f * frac(dot(pixel_pos, float2(0.06711056f, 0.00583715f))));
     clip(fade - noise);
+}
+
+void ApplyFoliageAlphaTest(float alpha)
+{
+    // TextureImporter generates dilated, alpha-weighted, coverage-preserving mip chains for cutout
+    // color textures, so deterministic thresholding keeps silhouettes consistent across GBuffer,
+    // ShadowCaster, MotionVector and DepthOnly without static stipple noise.
+    clip(alpha - _AlphaCulloff);
 }
 
 float FoliageHash21(float2 p)
@@ -199,7 +212,7 @@ FoliageGBufferOutput FoliageGBufferPSMain(FoliagePSInput input, bool is_front_fa
     }
 
 #ifdef ALPHA_TEST
-    clip(albedo.a - _AlphaCulloff);
+    ApplyFoliageAlphaTest(albedo.a);
 #endif
     ApplyFoliageDitherClip(input.position.xy, input.fade);
 
@@ -340,7 +353,7 @@ float FoliageShadowPSMain(FoliageShadowPSInput input) : SV_Depth
     float alpha = _AlbedoValue.a;
     if ((_SamplerMask & 1u) != 0u)
         alpha *= _AlbedoTex.SampleBias(g_material_samplers[_AlbedoTexSamplerIndex], albedo_uv, _TextureManualMipBias).a;
-    clip(alpha - _AlphaCulloff);
+    ApplyFoliageAlphaTest(alpha);
 #endif
 
 #ifdef CAST_POINT_SHADOW
@@ -409,7 +422,7 @@ float4 FoliageMotionPSMain(FoliageMotionPSInput input) : SV_TARGET
     float alpha = _AlbedoValue.a;
     if ((_SamplerMask & 1u) != 0u)
         alpha *= _AlbedoTex.SampleBias(g_material_samplers[_AlbedoTexSamplerIndex], albedo_uv, FoliageMaterialViewMipBias(0u)).a;
-    clip(alpha - _AlphaCulloff);
+    ApplyFoliageAlphaTest(alpha);
 #endif
     ApplyFoliageDitherClip(input.position.xy, input.fade);
     return float4(CalculateFoliageNdcMotion(input.clip_pos_cur, input.clip_pos_pre), 1.0f);
@@ -449,7 +462,7 @@ float FoliageDepthOnlyPSMain(FoliageDepthPSInput input) : SV_Depth
     float alpha = _AlbedoValue.a;
     if ((_SamplerMask & 1u) != 0u)
         alpha *= _AlbedoTex.SampleBias(g_material_samplers[_AlbedoTexSamplerIndex], albedo_uv, FoliageMaterialViewMipBias(0u)).a;
-    clip(alpha - _AlphaCulloff);
+    ApplyFoliageAlphaTest(alpha);
 #endif
     return input.position.z;
 }

@@ -1,0 +1,11 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "7f4a2c19-3b8e-4d61-a2f7-9c0e5d1b8a63",
+        "_asset_type": "Ailu::Render::ComputeShader",
+        "_asset_name": "foliage_cull",
+        "_dependencies": []
+    },
+    "_file": "foliage_cull.hlsl",
+    "_kernel": "Noname"
+}

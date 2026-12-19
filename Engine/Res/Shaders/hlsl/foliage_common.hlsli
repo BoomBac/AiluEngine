@@ -20,6 +20,9 @@ Texture2D _RoughnessTex : register(t2);
 
 #if defined(FOLIAGE_INSTANCED)
 StructuredBuffer<FoliageInstanceData> _FoliageInstances : register(t14);
+#if defined(FOLIAGE_INDIRECT)
+StructuredBuffer<uint> _FoliageVisibleIndices : register(t15);
+#endif
 #endif
 
 PerMaterialCBufferBegin
@@ -147,7 +150,11 @@ struct FoliageDecodedInstance
 FoliageDecodedInstance DecodeFoliageInstance(uint instance_id, float3 local_pos, float3 local_normal, float3 local_tangent)
 {
     FoliageDecodedInstance decoded;
+#if defined(FOLIAGE_INDIRECT)
+    const FoliageInstanceData inst = _FoliageInstances[_FoliageVisibleIndices[_ObjectID + instance_id]];
+#else
     const FoliageInstanceData inst = _FoliageInstances[_ObjectID + instance_id];
+#endif
     decoded.yaw = (float(inst._packed_rot_seed & 0xffffu) / 65535.0f) * 6.283185307f;
     decoded.tilt = (float((inst._packed_rot_seed >> 16u) & 0xffu) / 255.0f) - 0.5f;
     decoded.seed = float((inst._packed_rot_seed >> 24u) & 0xffu) / 255.0f;

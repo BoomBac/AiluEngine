@@ -2676,6 +2676,21 @@ add_custom_command(TARGET FoliageRenderSmoke POST_BUILD
     VERBATIM)
 add_dependencies(ailu_test_targets FoliageRenderSmoke)
 
+add_executable(FoliageGpuDrivenSmoke EXCLUDE_FROM_ALL FoliageGpuDrivenSmoke.cpp)
+target_link_libraries(FoliageGpuDrivenSmoke PRIVATE d3d12 dxgi dxguid)
+ailu_configure_test_target(FoliageGpuDrivenSmoke)
+add_custom_command(TARGET FoliageGpuDrivenSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:FoliageGpuDrivenSmoke>"
+    COMMAND ${CMAKE_COMMAND}
+        "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
+        "-Dpix_directory=${ENGINE_ROOT_PATH}/Ext/pix"
+        "-Dconfiguration=$<CONFIG>"
+        "-Ddestination=$<TARGET_FILE_DIR:FoliageGpuDrivenSmoke>"
+        -P "${CMAKE_SOURCE_DIR}/Scripts/cmake/CopyMissingRuntimeDependencies.cmake"
+    VERBATIM)
+add_dependencies(ailu_test_targets FoliageGpuDrivenSmoke)
+add_test(NAME FoliageGpuDrivenSmoke COMMAND FoliageGpuDrivenSmoke)
+
 add_executable(FoliageAuthoringSmoke EXCLUDE_FROM_ALL FoliageAuthoringSmoke.cpp
     "${EDITOR_ROOT_PATH}/Src/Common/Undo.cpp"
     "${EDITOR_ROOT_PATH}/Src/Foliage/FoliagePaintSession.cpp")

@@ -291,13 +291,30 @@ namespace Ailu::Render
             for (const auto &layer_desc : component._layers)
             {
                 FoliageRenderLayer layer{};
-                layer._mesh = layer_desc._mesh.ResolveMutableSnapshot();
-                layer._material = layer_desc._material.ResolveMutableSnapshot();
-                if (layer._mesh)
-                    frame_resource.RetainAssetSnapshot(layer._mesh);
-                if (layer._material)
-                    frame_resource.RetainAssetSnapshot(layer._material);
-                layer._submesh_index = layer_desc._submesh_index;
+                const u32 lod_count = ECS::GetFoliageLayerLodCount(layer_desc);
+                layer._lods.reserve(lod_count);
+                for (u32 lod_index = 0u; lod_index < lod_count; ++lod_index)
+                {
+                    const auto lod_desc = ECS::ResolveFoliageLayerLod(layer_desc, lod_index);
+                    FoliageRenderLod lod{};
+                    lod._mesh = lod_desc._mesh.ResolveMutableSnapshot();
+                    lod._material = lod_desc._material.ResolveMutableSnapshot();
+                    if (lod._mesh)
+                        frame_resource.RetainAssetSnapshot(lod._mesh);
+                    if (lod._material)
+                        frame_resource.RetainAssetSnapshot(lod._material);
+                    lod._submesh_index = lod_desc._submesh_index;
+                    lod._screen_relative_transition = lod_desc._screen_relative_transition;
+                    lod._max_distance = lod_desc._max_distance;
+                    lod._cast_shadow = lod_desc._cast_shadow;
+                    layer._lods.push_back(std::move(lod));
+                }
+                if (!layer._lods.empty())
+                {
+                    layer._mesh = layer._lods.front()._mesh;
+                    layer._material = layer._lods.front()._material;
+                    layer._submesh_index = layer._lods.front()._submesh_index;
+                }
                 layer._cull_distance = layer_desc._cull_distance;
                 layer._fade_range = layer_desc._fade_range;
                 layer._shadow_cull_distance = layer_desc._shadow_cull_distance;

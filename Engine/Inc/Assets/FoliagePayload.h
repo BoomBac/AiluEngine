@@ -9,7 +9,8 @@
 namespace Ailu
 {
     inline constexpr u32 kFoliagePayloadMagic = 0x47464C41u; // "ALFG" little-endian
-    inline constexpr u16 kFoliagePayloadVersion = 1u;
+    inline constexpr u16 kFoliagePayloadVersion = 2u;
+    inline constexpr u16 kFoliagePayloadLegacyVersion = 1u;
     inline constexpr u32 kFoliageInlineInstanceLimit = 2048u;
 
     // Versioned little-endian binary sidecar (.ailufoliage). Fields are written explicitly; no C++ object layout dump.

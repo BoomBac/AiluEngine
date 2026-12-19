@@ -370,6 +370,16 @@ struct ResolvedRenderViewConfig
         String _error;
     };
 
+    struct FoliageRenderLod
+    {
+        Ref<Mesh> _mesh;
+        Ref<Material> _material;
+        u16 _submesh_index = 0u;
+        f32 _screen_relative_transition = 0.0f;
+        f32 _max_distance = 0.0f;
+        bool _cast_shadow = true;
+    };
+
     struct FoliageRenderLayer
     {
         Ref<Mesh> _mesh;
@@ -379,6 +389,7 @@ struct ResolvedRenderViewConfig
         f32 _fade_range = 15.0f;
         f32 _shadow_cull_distance = 35.0f;
         bool _cast_shadow = false;
+        Vector<FoliageRenderLod> _lods;
     };
 
     struct FoliageChunkData

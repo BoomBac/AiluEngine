@@ -2363,6 +2363,19 @@ AssetSaveResult SceneAssetHandler::Save(const AssetSaveContext &context)
                 if (!layer_doc._material_guid.empty() && Guid(layer_doc._material_guid).IsValid())
                     layer._material.SetGuid(Guid(layer_doc._material_guid));
                 layer._submesh_index = layer_doc._submesh_index;
+                for (const auto &lod_doc : layer_doc._lods)
+                {
+                    ECS::FoliageLodDesc lod{};
+                    if (!lod_doc._mesh_guid.empty() && Guid(lod_doc._mesh_guid).IsValid())
+                        lod._mesh.SetGuid(Guid(lod_doc._mesh_guid));
+                    if (!lod_doc._material_guid.empty() && Guid(lod_doc._material_guid).IsValid())
+                        lod._material.SetGuid(Guid(lod_doc._material_guid));
+                    lod._submesh_index = lod_doc._submesh_index;
+                    lod._screen_relative_transition = lod_doc._screen_relative_transition;
+                    lod._max_distance = lod_doc._max_distance;
+                    lod._cast_shadow = lod_doc._cast_shadow;
+                    layer._lods.push_back(std::move(lod));
+                }
                 layer._cull_distance = layer_doc._cull_distance;
                 layer._fade_range = layer_doc._fade_range;
                 layer._shadow_cull_distance = layer_doc._shadow_cull_distance;

@@ -4,8 +4,24 @@
 #endif 
 #include "Objects/ReflectTemplate.h"
 #define __FOLIAGECOMPONENTS_GEN_H__
+//Struct FoliageLodDesc begin...........................
+#define FOLIAGECOMPONENTS_GEN_H_33_GENERATED_BODY \
+                            private: \
+                                friend const Type* Z_Construct_FoliageLodDesc_Type();\
+                                static const Type* GetPrivateStaticClass();\
+                            public:\
+                                static const Type *StaticType() {return GetPrivateStaticClass();};\
+                                const Type  *GetType();
+                            namespace Ailu {class Type;}
+namespace Ailu::ECS{
+struct FoliageLodDesc ;
+}
+template<>
+AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ECS::FoliageLodDesc>();
+//Struct FoliageLodDesc end...........................
+
 //Struct FoliageLayerDesc begin...........................
-#define FOLIAGECOMPONENTS_GEN_H_31_GENERATED_BODY \
+#define FOLIAGECOMPONENTS_GEN_H_52_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_FoliageLayerDesc_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -21,7 +37,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ECS::FoliageLaye
 //Struct FoliageLayerDesc end...........................
 
 //Struct FoliageChunkDesc begin...........................
-#define FOLIAGECOMPONENTS_GEN_H_50_GENERATED_BODY \
+#define FOLIAGECOMPONENTS_GEN_H_74_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_FoliageChunkDesc_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -37,7 +53,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ECS::FoliageChun
 //Struct FoliageChunkDesc end...........................
 
 //Struct FoliageComponent begin...........................
-#define FOLIAGECOMPONENTS_GEN_H_93_GENERATED_BODY \
+#define FOLIAGECOMPONENTS_GEN_H_117_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_FoliageComponent_Type();\
                                 static const Type* GetPrivateStaticClass();\

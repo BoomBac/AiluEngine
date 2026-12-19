@@ -326,6 +326,46 @@ Renderer 按 Scene identity 持有 `SceneRenderPreparation`。该组件负责场
 
 Foliage is the first GPU consumer of this global wind contract. `foliage_common.hlsli` evaluates bend/gust/flutter from the global scene slots and the integrated current/previous advection and gust phase, so speed changes do not rewind phase and the MotionVector pass compares the same current/previous snapshot values. `FoliageRenderer` owns no time-based wind state; `FoliageComponent::_wind_strength` maps to the per-object local strength multiplier (`_FoliageWindOverride.x`). Foliage materials expose `_HeightScale`, `_WindStrength`, `_WindFlutter` and `_WindSpatialFrequency`; `_WindParams`, `_WindDirection` and the retired component direction/speed fields were removed and the project vegetation assets were migrated to the new schema.
 
+### GPU-driven foliage, multi-LOD and historical HZB
+
+`FoliageRenderer` defaults to the GPU-driven path while keeping the M1 CPU chunk path available through
+`SetGpuDrivenEnabled(false)`. CPU coarse chunk culling still bounds the candidate work; `foliage_cull.hlsl` then runs
+`FoliagePrepare` once and `FoliageCull` per component chunk item. `FoliageCull` performs per-instance frustum/distance
+checks, stochastic LOD selection, optional historical-HZB occlusion, and writes compact `uint` indices into
+`_FoliageVisibleIndices` (`4B` per instance; `FoliageInstanceData` remains `32B`) while atomically incrementing the
+per-bucket argument count.
+
+`FoliageGpuBucketDesc`/`_FoliageBatchArgs` represent each active `(layer, LOD)` bucket. Arguments are stored as five
+`u32` words so the count field is a plain `InterlockedAdd` target; D3D12 `ExecuteIndirect` reads the same 20-byte
+`D3D12_DRAW_INDEXED_ARGUMENTS` records. `CommandBuffer::DrawIndexedIndirect` exposes multi-command `max_command_count`
+and an optional `count_buffer`; `FoliageRenderer` currently submits one single-command indirect draw per bucket with no
+count buffer. Each bucket binds `_FoliageInstances` and `_FoliageVisibleIndices`, while `FOLIAGE_INDIRECT` indexes the
+visible slice through `_ObjectID` (the bucket's reserved `_visible_offset`). D3D12 `SV_InstanceID` does not include
+`StartInstanceLocation`; the per-object base is carried explicitly instead of relying on that field.
+
+`FoliageLayerDesc::_lods` accepts up to four `FoliageLodDesc` entries with independent mesh/material/submesh,
+`_screen_relative_transition`, `_max_distance` and `_cast_shadow`. Legacy `_mesh`/`_material`/`_submesh_index` remain the
+LOD0 compatibility fields and are synchronized by `NormalizeFoliageLayerLods`; old `.almap` layers without `_lods`
+migrate to LOD0 when deserialized, and `.ailufoliage` v2 payloads preserve LOD descriptors while v1 payloads remain
+readable. Main-view LOD selection uses the projected screen-relative radius with a seed-derived jitter for stochastic
+transitions; shadow views use LOD0 and skip historical HZB.
+
+The main view consumes the previous frame's HZB because `HZBPass` runs after GBuffer (`kAfterGbuffer`). `Renderer` keeps
+one persistent `RendererHZBHistory_<view_id>` texture per view (`kRGFloat`, half-resolution `float2` min-max mip chain),
+imports it into the RenderGraph, and exposes `RenderViewContext::_hzb_history_valid` only when a contiguous previous
+frame rendered at the same dimensions. `FoliageRenderer` additionally checks camera/projection continuity and disables
+historical HZB on the first frame, cuts, resizes or toggle-off. `hzb.hlsl` stores `(nearest, farthest)` per texel; under
+`_REVERSED_Z`, `.x` is the maximum depth and `.y` is the conservative minimum (farthest) depth used by occlusion tests,
+and the 2x2 reduction uses offsets `(0,0),(1,0),(0,1),(1,1)`. SSR consumes the same min-max HZB contract. Shadow views
+use only light-frustum/distance culling.
+
+Foliage instance data is uploaded with `GPUBuffer::SetPersistentData`: the static instance buffer version is reused by
+command recording across frames, whereas a transient frontend frame upload page can be retired and reused after its
+frame slot cycles. `FoliageRenderer::ReadBackViewGpuStats` provides a blocking test/inspection readback of cull counters
+and per-bucket indirect arguments.
+
+Foliage cutout passes (GBuffer, ShadowCaster, MotionVector and DepthOnly in `foliage_lit.hlsl`) use deterministic alpha cutoff (`clip(alpha - _AlphaCulloff)` via `ApplyFoliageAlphaTest`). `TextureImporter` prepares transparent color textures (`ETextureContent::kColor`) with multi-source RGB dilation into `alpha == 0` pixels and linear-light alpha-weighted mipmaps; cutout textures (low mid-alpha fraction) also apply per-mip coverage-preserving alpha scaling against threshold `0.5` so sparse grass blades preserve coverage at medium/long range without black mip bleed or static stipple noise. `Camera::_anti_aliasing` defaults to `EAntiAliasing::kTAA` (cubemap probe snapshots keep `kNone`).
+
 主要步骤：
 
 ```text

@@ -184,8 +184,15 @@ namespace Ailu
         Vector<u8> body;
         body.reserve(component._layers.size() * 64u + component._chunks.size() * 44u + component._instances.size() * 32u);
         WriteU32(body, static_cast<u32>(component._layers.size()));
-        for (const auto &layer : component._layers)
+        for (const auto &layer_source : component._layers)
         {
+            ECS::FoliageLayerDesc layer = layer_source;
+            ECS::NormalizeFoliageLayerLods(layer);
+            if (layer._lods.size() > ECS::kMaxFoliageLodsPerLayer ||
+                !std::isfinite(layer._cull_distance) || layer._cull_distance <= 0.0f ||
+                !std::isfinite(layer._fade_range) || layer._fade_range < 0.0f ||
+                !std::isfinite(layer._shadow_cull_distance) || layer._shadow_cull_distance < 0.0f)
+                return Fail(error, "Foliage payload layer metadata is invalid");
             WriteString(body, layer._mesh.GetGuid().ToString());
             WriteString(body, layer._material.GetGuid().ToString());
             WriteU16(body, layer._submesh_index);
@@ -193,6 +200,19 @@ namespace Ailu
             WriteF32(body, layer._cull_distance);
             WriteF32(body, layer._fade_range);
             WriteF32(body, layer._shadow_cull_distance);
+            WriteU8(body, static_cast<u8>(layer._lods.size()));
+            for (const auto &lod : layer._lods)
+            {
+                if (!std::isfinite(lod._screen_relative_transition) || lod._screen_relative_transition < 0.0f ||
+                    !std::isfinite(lod._max_distance) || lod._max_distance < 0.0f)
+                    return Fail(error, "Foliage payload LOD metadata is invalid");
+                WriteString(body, lod._mesh.GetGuid().ToString());
+                WriteString(body, lod._material.GetGuid().ToString());
+                WriteU16(body, lod._submesh_index);
+                WriteF32(body, lod._screen_relative_transition);
+                WriteF32(body, lod._max_distance);
+                WriteU8(body, lod._cast_shadow ? 1u : 0u);
+            }
         }
         WriteU32(body, static_cast<u32>(component._chunks.size()));
         for (const auto &chunk : component._chunks)
@@ -252,7 +272,8 @@ namespace Ailu
                 !reader.ReadU32(layer_count) || !reader.ReadU32(chunk_count) || !reader.ReadU32(instance_count) ||
                 !reader.ReadU64(stored_hash) || !reader.ReadF32(chunk_size))
                 return Fail(error, "Foliage payload header is truncated");
-            if (magic != kFoliagePayloadMagic || version != kFoliagePayloadVersion || reserved != 0u)
+            if (magic != kFoliagePayloadMagic ||
+                (version != kFoliagePayloadVersion && version != kFoliagePayloadLegacyVersion) || reserved != 0u)
                 return Fail(error, "Foliage payload magic or version is invalid");
             if (layer_count > kMaxPayloadLayers || instance_count > kMaxPayloadInstances || chunk_count > kMaxPayloadChunks)
                 return Fail(error, "Foliage payload header counts exceed limits");
@@ -300,6 +321,55 @@ namespace Ailu
                         layer._material.SetGuid(Guid(material_guid));
                     layer._submesh_index = submesh;
                     layer._cast_shadow = cast_shadow != 0u;
+                }
+                if (version >= kFoliagePayloadVersion)
+                {
+                    u8 lod_count = 0u;
+                    if (!reader.ReadU8(lod_count))
+                        return Fail(error, "Foliage payload layer LOD count is truncated");
+                    if (lod_count == 0u || lod_count > ECS::kMaxFoliageLodsPerLayer)
+                        return Fail(error, "Foliage payload layer LOD count is invalid");
+                    for (u8 lod_index = 0u; lod_index < lod_count; ++lod_index)
+                    {
+                        ECS::FoliageLodDesc lod{};
+                        String lod_mesh_guid, lod_material_guid;
+                        u16 lod_submesh = 0u;
+                        u8 lod_cast_shadow = 0u;
+                        if (!reader.ReadString(lod_mesh_guid) || !reader.ReadString(lod_material_guid) ||
+                            !reader.ReadU16(lod_submesh) || !reader.ReadF32(lod._screen_relative_transition) ||
+                            !reader.ReadF32(lod._max_distance) || !reader.ReadU8(lod_cast_shadow))
+                            return Fail(error, "Foliage payload LOD section is truncated");
+                        if (!lod_mesh_guid.empty() && !Guid(lod_mesh_guid).IsValid())
+                            return Fail(error, "Foliage payload LOD mesh GUID is invalid");
+                        if (!lod_material_guid.empty() && !Guid(lod_material_guid).IsValid())
+                            return Fail(error, "Foliage payload LOD material GUID is invalid");
+                        if (!std::isfinite(lod._screen_relative_transition) || lod._screen_relative_transition < 0.0f ||
+                            !std::isfinite(lod._max_distance) || lod._max_distance < 0.0f || lod_cast_shadow > 1u)
+                            return Fail(error, "Foliage payload LOD metadata is invalid");
+                        if (import_layers_into_component && import_layers)
+                        {
+                            if (!lod_mesh_guid.empty())
+                                lod._mesh.SetGuid(Guid(lod_mesh_guid));
+                            if (!lod_material_guid.empty())
+                                lod._material.SetGuid(Guid(lod_material_guid));
+                            lod._submesh_index = lod_submesh;
+                            lod._cast_shadow = lod_cast_shadow != 0u;
+                            layer._lods.push_back(std::move(lod));
+                        }
+                    }
+                }
+                else if (import_layers_into_component && import_layers)
+                {
+                    ECS::NormalizeFoliageLayerLods(layer);
+                }
+                if (import_layers_into_component && import_layers)
+                {
+                    if (!layer._lods.empty())
+                    {
+                        layer._mesh = layer._lods.front()._mesh;
+                        layer._material = layer._lods.front()._material;
+                        layer._submesh_index = layer._lods.front()._submesh_index;
+                    }
                     candidate._layers.push_back(std::move(layer));
                 }
             }

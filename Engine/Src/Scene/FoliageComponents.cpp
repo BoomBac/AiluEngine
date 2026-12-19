@@ -34,6 +34,52 @@ namespace Ailu::ECS
         return quantize(tint.x) | (quantize(tint.y) << 8u) | (quantize(tint.z) << 16u) | (quantize(tint.w) << 24u);
     }
 
+    u32 GetFoliageLayerLodCount(const FoliageLayerDesc &layer)
+    {
+        if (layer._lods.empty())
+            return 1u;
+        return std::clamp<u32>(static_cast<u32>(layer._lods.size()), 1u, kMaxFoliageLodsPerLayer);
+    }
+
+    FoliageLodDesc ResolveFoliageLayerLod(const FoliageLayerDesc &layer, u32 lod_index)
+    {
+        if (lod_index < layer._lods.size() && lod_index < kMaxFoliageLodsPerLayer)
+            return layer._lods[lod_index];
+        if (lod_index == 0u && layer._lods.empty())
+        {
+            FoliageLodDesc lod{};
+            lod._mesh = layer._mesh;
+            lod._material = layer._material;
+            lod._submesh_index = layer._submesh_index;
+            lod._screen_relative_transition = 0.0f;
+            lod._max_distance = 0.0f;
+            lod._cast_shadow = layer._cast_shadow;
+            return lod;
+        }
+        return {};
+    }
+
+    void NormalizeFoliageLayerLods(FoliageLayerDesc &layer)
+    {
+        if (layer._lods.empty())
+        {
+            FoliageLodDesc lod{};
+            lod._mesh = layer._mesh;
+            lod._material = layer._material;
+            lod._submesh_index = layer._submesh_index;
+            lod._screen_relative_transition = 0.0f;
+            lod._max_distance = 0.0f;
+            lod._cast_shadow = layer._cast_shadow;
+            layer._lods.push_back(std::move(lod));
+        }
+        if (layer._lods.size() > kMaxFoliageLodsPerLayer)
+            layer._lods.resize(kMaxFoliageLodsPerLayer);
+        const auto &lod0 = layer._lods.front();
+        layer._mesh = lod0._mesh;
+        layer._material = lod0._material;
+        layer._submesh_index = lod0._submesh_index;
+    }
+
     void ComputeFoliageInstanceWorldBounds(const AABB &local_box, const Render::FoliageInstanceData &instance,
                                            Math::Vector3f &bounds_min, Math::Vector3f &bounds_max)
     {
@@ -80,11 +126,12 @@ namespace Ailu::ECS
         Vector<AABB> layer_bounds(layer_count, AABB(Math::Vector3f(-0.5f, 0.0f, -0.5f), Math::Vector3f(0.5f, 1.0f, 0.5f)));
         for (u32 layer_index = 0u; layer_index < layer_count; ++layer_index)
         {
-            const auto mesh = component._layers[layer_index]._mesh.ResolveMutableSnapshot();
+            const auto lod0 = ResolveFoliageLayerLod(component._layers[layer_index], 0u);
+            const auto mesh = lod0._mesh.ResolveMutableSnapshot();
             if (mesh != nullptr && !mesh->BoundBox().empty())
             {
-                const u16 bound_index = component._layers[layer_index]._submesh_index + 1u < mesh->BoundBox().size()
-                    ? static_cast<u16>(component._layers[layer_index]._submesh_index + 1u)
+                const u16 bound_index = lod0._submesh_index + 1u < mesh->BoundBox().size()
+                    ? static_cast<u16>(lod0._submesh_index + 1u)
                     : 0u;
                 layer_bounds[layer_index] = mesh->GetBoundBox(bound_index);
             }

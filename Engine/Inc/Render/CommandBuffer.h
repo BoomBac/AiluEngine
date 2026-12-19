@@ -184,6 +184,13 @@ namespace Ailu
         void DrawIndexedInstanced(VertexBuffer *vb, IndexBuffer *ib, ConstantBuffer *per_obj_cb, Material *mat,
                                   u16 pass_index, u32 instance_count, u32 start_instance = 0u, u32 index_start = 0u,
                                   u32 index_num = 0u);
+        // Executes up to `max_command_count` D3D12_DRAW_INDEXED_ARGUMENTS entries from `arg_buffer`.
+        // `count_buffer` optionally holds a GPU-written command count at `count_offset`; when null the fixed
+        // `max_command_count` is executed without counter-buffer dependency.
+        void DrawIndexedIndirect(VertexBuffer *vb, IndexBuffer *ib, ConstantBuffer *per_obj_cb, Material *mat,
+                                 u16 pass_index, GPUBuffer *arg_buffer, u32 arg_offset = 0u,
+                                 u32 max_command_count = 1u, GPUBuffer *count_buffer = nullptr,
+                                 u32 count_offset = 0u);
         void DrawSceneMesh(VertexBuffer *vb, IndexBuffer *ib, Material *material, u16 submesh_index, u16 pass_index,
                            const CBufferPrimitiveDrawData &draw_data, u32 instance_count = 1u,
                            u32 variant_override_hash = UINT32_MAX);

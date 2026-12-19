@@ -135,7 +135,14 @@ namespace Ailu::Render
         u32 _index_num;
         BufferHandle _arg_buffer;
         u32 _arg_offset;
-
+        // Indirect draw execution: stride is zero for legacy procedural indirect (derived from draw kind).
+        u32 _indirect_max_command_count = 1u;
+        u32 _indirect_command_stride = 0u;
+        BufferHandle _indirect_count_buffer{};
+        u32 _indirect_count_offset = 0u;
+        Ref<GPUBuffer> _indirect_count_owner;
+        BufferDataVersion _indirect_count_version;
+        Ref<GpuResource> _indirect_count_upload_owner;
     };
     struct CommandDispatch : public TypedGfxCommand<EGpuCommandType::kDispatch>
     {

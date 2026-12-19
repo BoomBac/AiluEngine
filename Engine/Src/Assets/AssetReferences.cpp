@@ -107,6 +107,14 @@ namespace Ailu
                     const auto &layer = entity._foliage_component._layers[index];
                     AddReference(references, layer._mesh_guid, std::format("{}.Foliage.Layers[{}].Mesh", prefix, index));
                     AddReference(references, layer._material_guid, std::format("{}.Foliage.Layers[{}].Material", prefix, index));
+                    for (u32 lod_index = 0u; lod_index < layer._lods.size(); ++lod_index)
+                    {
+                        const auto &lod = layer._lods[lod_index];
+                        AddReference(references, lod._mesh_guid,
+                                     std::format("{}.Foliage.Layers[{}].Lods[{}].Mesh", prefix, index, lod_index));
+                        AddReference(references, lod._material_guid,
+                                     std::format("{}.Foliage.Layers[{}].Lods[{}].Material", prefix, index, lod_index));
+                    }
                 }
             }
             if (entity._has_sprite_renderer_component)
@@ -272,12 +280,32 @@ namespace Ailu
                         const auto &layer = (*layers)[index];
                         if (!layer.IsObject())
                             continue;
-                        AddJsonReference(result, ReferenceField(layer, "_mesh_guid"),
-                                         std::format("{}.Foliage.Layers[{}].Mesh", prefix, index),
-                                         EAssetReferenceKind::kRuntimeRequired, "Mesh");
-                        AddJsonReference(result, ReferenceField(layer, "_material_guid"),
-                                         std::format("{}.Foliage.Layers[{}].Material", prefix, index),
-                                         EAssetReferenceKind::kRuntimeRequired, "Material");
+                        bool visited_lods = false;
+                        if (const auto *lods = ReferenceField(layer, "_lods"); lods != nullptr && lods->IsArray() && !lods->Empty())
+                        {
+                            visited_lods = true;
+                            for (rapidjson::SizeType lod_index = 0u; lod_index < lods->Size(); ++lod_index)
+                            {
+                                const auto &lod = (*lods)[lod_index];
+                                if (!lod.IsObject())
+                                    continue;
+                                AddJsonReference(result, ReferenceField(lod, "_mesh_guid"),
+                                                 std::format("{}.Foliage.Layers[{}].Lods[{}].Mesh", prefix, index, lod_index),
+                                                 EAssetReferenceKind::kRuntimeRequired, "Mesh");
+                                AddJsonReference(result, ReferenceField(lod, "_material_guid"),
+                                                 std::format("{}.Foliage.Layers[{}].Lods[{}].Material", prefix, index, lod_index),
+                                                 EAssetReferenceKind::kRuntimeRequired, "Material");
+                            }
+                        }
+                        if (!visited_lods)
+                        {
+                            AddJsonReference(result, ReferenceField(layer, "_mesh_guid"),
+                                             std::format("{}.Foliage.Layers[{}].Mesh", prefix, index),
+                                             EAssetReferenceKind::kRuntimeRequired, "Mesh");
+                            AddJsonReference(result, ReferenceField(layer, "_material_guid"),
+                                             std::format("{}.Foliage.Layers[{}].Material", prefix, index),
+                                             EAssetReferenceKind::kRuntimeRequired, "Material");
+                        }
                     }
                 }
             }

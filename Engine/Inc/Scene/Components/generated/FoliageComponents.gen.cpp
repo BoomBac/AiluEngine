@@ -6,6 +6,125 @@
 #include <Objects/SerializeSpecializations.h>
 #include <Framework/Common/Log.h>
 using namespace Ailu;
+const Ailu::Type* Ailu::ECS::Z_Construct_FoliageLodDesc_Type()
+{
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
+if(cur_type == nullptr)
+{
+TypeInitializer initializer;
+initializer._name = "FoliageLodDesc";
+initializer._size = sizeof(Ailu::ECS::FoliageLodDesc);
+initializer._full_name = "Ailu::ECS::FoliageLodDesc";
+initializer._is_class = true;
+initializer._is_abstract = false;
+initializer._namespace = "Ailu::ECS";
+initializer._base_name = "";
+initializer._constructor = []()->Ailu::ECS::FoliageLodDesc* {return new Ailu::ECS::FoliageLodDesc;};
+Meta meta_submesh_index;
+meta_submesh_index.Set("Category","");
+meta_submesh_index.Set("IsColor",false);
+meta_submesh_index.Set("IsRange",false);
+meta_submesh_index.Set("IsFloatRange",true);
+meta_submesh_index.Set("RangeMin",(f32)0);
+meta_submesh_index.Set("RangeMax",(f32)1);
+MemberBuilder builder_submesh_index;
+builder_submesh_index._name = "_submesh_index";
+builder_submesh_index._type_name = "u16";
+builder_submesh_index._offset = offsetof(FoliageLodDesc,_submesh_index);
+builder_submesh_index._is_const = false;
+builder_submesh_index._is_static = false;
+builder_submesh_index._is_public = true;
+builder_submesh_index._is_pointer = false;
+builder_submesh_index._is_ref = false;
+builder_submesh_index._is_template = false;
+builder_submesh_index._meta = meta_submesh_index;
+builder_submesh_index._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<u16>);
+builder_submesh_index._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<u16>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_submesh_index));
+Meta meta_screen_relative_transition;
+meta_screen_relative_transition.Set("Category","");
+meta_screen_relative_transition.Set("IsColor",false);
+meta_screen_relative_transition.Set("IsRange",false);
+meta_screen_relative_transition.Set("IsFloatRange",true);
+meta_screen_relative_transition.Set("RangeMin",(f32)0);
+meta_screen_relative_transition.Set("RangeMax",(f32)1);
+MemberBuilder builder_screen_relative_transition;
+builder_screen_relative_transition._name = "_screen_relative_transition";
+builder_screen_relative_transition._type_name = "f32";
+builder_screen_relative_transition._offset = offsetof(FoliageLodDesc,_screen_relative_transition);
+builder_screen_relative_transition._is_const = false;
+builder_screen_relative_transition._is_static = false;
+builder_screen_relative_transition._is_public = true;
+builder_screen_relative_transition._is_pointer = false;
+builder_screen_relative_transition._is_ref = false;
+builder_screen_relative_transition._is_template = false;
+builder_screen_relative_transition._meta = meta_screen_relative_transition;
+builder_screen_relative_transition._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_screen_relative_transition._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_screen_relative_transition));
+Meta meta_max_distance;
+meta_max_distance.Set("Category","");
+meta_max_distance.Set("IsColor",false);
+meta_max_distance.Set("IsRange",false);
+meta_max_distance.Set("IsFloatRange",true);
+meta_max_distance.Set("RangeMin",(f32)0);
+meta_max_distance.Set("RangeMax",(f32)1);
+MemberBuilder builder_max_distance;
+builder_max_distance._name = "_max_distance";
+builder_max_distance._type_name = "f32";
+builder_max_distance._offset = offsetof(FoliageLodDesc,_max_distance);
+builder_max_distance._is_const = false;
+builder_max_distance._is_static = false;
+builder_max_distance._is_public = true;
+builder_max_distance._is_pointer = false;
+builder_max_distance._is_ref = false;
+builder_max_distance._is_template = false;
+builder_max_distance._meta = meta_max_distance;
+builder_max_distance._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<f32>);
+builder_max_distance._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<f32>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_max_distance));
+Meta meta_cast_shadow;
+meta_cast_shadow.Set("Category","");
+meta_cast_shadow.Set("IsColor",false);
+meta_cast_shadow.Set("IsRange",false);
+meta_cast_shadow.Set("IsFloatRange",true);
+meta_cast_shadow.Set("RangeMin",(f32)0);
+meta_cast_shadow.Set("RangeMax",(f32)1);
+MemberBuilder builder_cast_shadow;
+builder_cast_shadow._name = "_cast_shadow";
+builder_cast_shadow._type_name = "bool";
+builder_cast_shadow._offset = offsetof(FoliageLodDesc,_cast_shadow);
+builder_cast_shadow._is_const = false;
+builder_cast_shadow._is_static = false;
+builder_cast_shadow._is_public = true;
+builder_cast_shadow._is_pointer = false;
+builder_cast_shadow._is_ref = false;
+builder_cast_shadow._is_template = false;
+builder_cast_shadow._meta = meta_cast_shadow;
+builder_cast_shadow._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<bool>);
+builder_cast_shadow._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<bool>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_cast_shadow));
+cur_type = std::make_unique<Ailu::Type>(initializer);
+Ailu::Type::RegisterType(cur_type.get());
+}
+return cur_type.get();
+}
+
+const Ailu::Type* Ailu::ECS::FoliageLodDesc::GetPrivateStaticClass()
+{
+	static const Ailu::Type* type = Z_Construct_FoliageLodDesc_Type();
+	return type;
+}
+
+template<> const Ailu::Type* Ailu::StaticClass<Ailu::ECS::FoliageLodDesc>()
+{
+return Ailu::ECS::FoliageLodDesc::StaticType();
+}
+    const Type *Ailu::ECS::FoliageLodDesc::GetType()
+{
+return Ailu::ECS::FoliageLodDesc::GetPrivateStaticClass();
+}
+ClassTypeRegister s_register_FoliageLodDesc(&Ailu::ECS::FoliageLodDesc::StaticType, "Ailu::ECS::FoliageLodDesc");
 const Ailu::Type* Ailu::ECS::Z_Construct_FoliageLayerDesc_Type()
 {
 static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);

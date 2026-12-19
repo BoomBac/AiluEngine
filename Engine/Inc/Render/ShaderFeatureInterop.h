@@ -95,6 +95,45 @@ namespace Ailu::Render
         uint _packed_tint;     // RGBA8: RGB tint multiplier, A = blend/random weight
     };
 
+    // Per-(layer, LOD) GPU draw bucket. Cull items select a LOD and use the matching bucket's visible slice.
+    struct FoliageGpuBucketDesc
+    {
+        uint _args_index;
+        uint _visible_offset;
+        uint _lod_index;
+        uint _index_count;
+        int _base_vertex_location;
+        uint _start_index_location;
+        float _screen_transition;
+        float _max_distance;
+    };
+
+    // One CPU-coarse-culled chunk candidate. Compute derives per-instance bounds from _position/_scale only.
+    struct FoliageCullItem
+    {
+        uint _instance_offset;
+        uint _instance_count;
+        uint _first_bucket;
+        uint _lod_count;
+        float _cull_distance;
+        float _fade_range;
+        uint _flags;
+        uint _padding0;
+        float4 _local_bounds_center_radius; // xyz: local bounds center, w: conservative local sphere radius
+    };
+
+    struct FoliageCullStats
+    {
+        uint _input_instances;
+        uint _frustum_culled;
+        uint _distance_culled;
+        uint _hzb_culled;
+        uint _visible_instances;
+        uint _bucket_count;
+        uint _item_count;
+        uint _reserved;
+    };
+
 #ifdef __cplusplus
     static_assert(sizeof(PrimitiveGIData) == 144u);
     static_assert(offsetof(PrimitiveGIData, _sh) == 0u);
@@ -129,6 +168,16 @@ namespace Ailu::Render
     static_assert(offsetof(FoliageInstanceData, _packed_rot_seed) == 12u);
     static_assert(offsetof(FoliageInstanceData, _scale) == 16u);
     static_assert(offsetof(FoliageInstanceData, _packed_tint) == 28u);
+    static_assert(sizeof(FoliageGpuBucketDesc) == 32u);
+    static_assert(offsetof(FoliageGpuBucketDesc, _visible_offset) == 4u);
+    static_assert(offsetof(FoliageGpuBucketDesc, _base_vertex_location) == 16u);
+    static_assert(offsetof(FoliageGpuBucketDesc, _screen_transition) == 24u);
+    static_assert(sizeof(FoliageCullItem) == 48u);
+    static_assert(offsetof(FoliageCullItem, _first_bucket) == 8u);
+    static_assert(offsetof(FoliageCullItem, _local_bounds_center_radius) == 32u);
+    static_assert(sizeof(FoliageCullStats) == 32u);
+    static_assert(offsetof(FoliageCullStats, _visible_instances) == 16u);
+    static_assert(offsetof(FoliageCullStats, _bucket_count) == 20u);
 }
 #endif
 

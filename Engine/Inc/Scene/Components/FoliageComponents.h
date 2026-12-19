@@ -25,6 +25,27 @@ namespace Ailu
 {
     namespace ECS
     {
+    inline constexpr u32 kMaxFoliageLodsPerLayer = 4u;
+
+    ASTRUCT()
+    struct AILU_API FoliageLodDesc
+    {
+        GENERATED_BODY()
+
+        AssetRef<Render::Mesh> _mesh;
+        AssetRef<Render::Material> _material;
+        APROPERTY()
+        u16 _submesh_index = 0u;
+        // Minimum screen-height occupancy to keep using this LOD when a lower-detail LOD exists.
+        APROPERTY()
+        f32 _screen_relative_transition = 0.0f;
+        // Optional distance-based downgrade threshold in world units (0 = disabled).
+        APROPERTY()
+        f32 _max_distance = 0.0f;
+        APROPERTY()
+        bool _cast_shadow = true;
+    };
+
     ASTRUCT()
     struct AILU_API FoliageLayerDesc
     {
@@ -34,6 +55,9 @@ namespace Ailu
         AssetRef<Render::Material> _material;
         APROPERTY()
         u16 _submesh_index = 0u;
+        // Optional multi-LOD chain (<= kMaxFoliageLodsPerLayer). Legacy layers leave this empty and use
+        // _mesh/_material/_submesh_index as LOD0; loaders may materialize that legacy LOD0 here.
+        Vector<FoliageLodDesc> _lods;
         APROPERTY()
         f32 _cull_distance = 100.0f;
         APROPERTY()
@@ -120,6 +144,12 @@ namespace Ailu
 
     AILU_API u32 PackFoliageRotationSeed(f32 yaw_rad, f32 tilt_rad, f32 seed_01);
     AILU_API u32 PackFoliageTint(const Math::Vector4f &tint);
+    AILU_API u32 GetFoliageLayerLodCount(const FoliageLayerDesc &layer);
+    // Resolves LOD `lod_index`; legacy layers without `_lods` expose their legacy mesh/material as LOD0.
+    AILU_API FoliageLodDesc ResolveFoliageLayerLod(const FoliageLayerDesc &layer, u32 lod_index);
+    // Materializes legacy LOD0 into `_lods` when empty, clamps to kMaxFoliageLodsPerLayer and syncs legacy
+    // fields from LOD0. Existing LOD entries are preserved.
+    AILU_API void NormalizeFoliageLayerLods(FoliageLayerDesc &layer);
     AILU_API void ComputeFoliageInstanceWorldBounds(const AABB &local_box, const Render::FoliageInstanceData &instance,
                                                     Math::Vector3f &bounds_min, Math::Vector3f &bounds_max);
     AILU_API bool BuildFoliageChunks(FoliageComponent &component, const Vector<FoliagePlacementInput> &placements,

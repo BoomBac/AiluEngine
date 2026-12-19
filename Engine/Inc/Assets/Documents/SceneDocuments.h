@@ -616,6 +616,24 @@ namespace Ailu
     };
 
     ASTRUCT()
+    struct AILU_API SceneFoliageLodDocument
+    {
+        GENERATED_BODY()
+        APROPERTY()
+        String _mesh_guid;
+        APROPERTY()
+        String _material_guid;
+        APROPERTY()
+        u16 _submesh_index = 0u;
+        APROPERTY()
+        f32 _screen_relative_transition = 0.0f;
+        APROPERTY()
+        f32 _max_distance = 0.0f;
+        APROPERTY()
+        bool _cast_shadow = true;
+    };
+
+    ASTRUCT()
     struct AILU_API SceneFoliageLayerDocument
     {
         GENERATED_BODY()
@@ -625,6 +643,9 @@ namespace Ailu
         String _material_guid;
         APROPERTY()
         u16 _submesh_index = 0u;
+        // Optional multi-LOD entries; legacy documents omit this and migrate to LOD0 from the fields above.
+        APROPERTY()
+        Vector<SceneFoliageLodDocument> _lods;
         APROPERTY()
         f32 _cull_distance = 100.0f;
         APROPERTY()

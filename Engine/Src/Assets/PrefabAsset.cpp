@@ -58,6 +58,11 @@ namespace Ailu
             {
                 usage.AddString(layer._mesh_guid);
                 usage.AddString(layer._material_guid);
+                for (const auto &lod : layer._lods)
+                {
+                    usage.AddString(lod._mesh_guid);
+                    usage.AddString(lod._material_guid);
+                }
             }
         }
         return usage;

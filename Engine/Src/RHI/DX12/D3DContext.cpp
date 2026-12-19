@@ -3138,27 +3138,52 @@ namespace Ailu::RHI::DX12
                     d3dcmd->SetIndexBufferActive(ib, ib_view_version);
                 }
                 ++d3dcmd->Statistics()._draw_call;
-                u32 vertex_count = is_produced ? 3u : captured_vertex_count * draw_cmd->_instance_count;//目前只有程序化矩形
-                vertex_count = draw_cmd->_vertex_count > 0 ? draw_cmd->_vertex_count : vertex_count;
-                u32 triangle_count = is_indexed_draw ? captured_index_count / 3
-                                     : vb ? captured_vertex_count / 3
-                                                     : 0u;
-                triangle_count *= draw_cmd->_instance_count;
-                d3dcmd->Statistics()._triangle_num += triangle_count;
-                d3dcmd->Statistics()._vertex_num += vertex_count;
+                if (arg_buffer == nullptr)
+                {
+                    u32 vertex_count = is_produced ? 3u : captured_vertex_count * draw_cmd->_instance_count;//目前只有程序化矩形
+                    vertex_count = draw_cmd->_vertex_count > 0 ? draw_cmd->_vertex_count : vertex_count;
+                    u32 triangle_count = is_indexed_draw ? captured_index_count / 3
+                                         : vb ? captured_vertex_count / 3
+                                              : 0u;
+                    triangle_count *= draw_cmd->_instance_count;
+                    d3dcmd->Statistics()._triangle_num += triangle_count;
+                    d3dcmd->Statistics()._vertex_num += vertex_count;
+                }
                 if (arg_buffer)
                 {
                     auto *d3d_buf = AsD3DBuffer(arg_buffer);
-                    ValidateIndirectBuffer(d3d_buf, draw_cmd->_arg_offset,
-                                           is_indexed_draw ? sizeof(D3D12_DRAW_INDEXED_ARGUMENTS) : sizeof(D3D12_DRAW_ARGUMENTS));
+                    const u32 stride = draw_cmd->_indirect_command_stride != 0u
+                        ? draw_cmd->_indirect_command_stride
+                        : (is_indexed_draw ? static_cast<u32>(sizeof(D3D12_DRAW_INDEXED_ARGUMENTS))
+                                           : static_cast<u32>(sizeof(D3D12_DRAW_ARGUMENTS)));
+                    const u32 max_command_count = std::max(1u, draw_cmd->_indirect_max_command_count);
+                    const u64 argument_bytes = static_cast<u64>(stride) * max_command_count;
+                    ValidateIndirectBuffer(d3d_buf, draw_cmd->_arg_offset, argument_bytes);
                     d3dcmd->EnsureBufferVersion(d3d_buf, draw_cmd->_argument_version);
                     ResourceAccessDesc access{EAccessType::kIndirectRead, EPipelineStage::kDrawIndirect};
-                    access._buffer_range = {draw_cmd->_arg_offset,
-                        is_indexed_draw ? sizeof(D3D12_DRAW_INDEXED_ARGUMENTS) : sizeof(D3D12_DRAW_ARGUMENTS)};
+                    access._buffer_range = {draw_cmd->_arg_offset, argument_bytes};
                     d3dcmd->RequireAccess(d3d_buf, access);
-                    dxcmd->ExecuteIndirect(is_indexed_draw ? _draw_indexed_cmd_sig.Get() : _draw_cmd_sig.Get(), 1u,
+                    ID3D12Resource *count_native = nullptr;
+                    UINT count_offset = 0u;
+                    if (draw_cmd->_indirect_count_buffer.IsValid())
+                    {
+                        auto *count_buffer = AsD3DBuffer(GpuResourceRegistry::Get().Resolve(draw_cmd->_indirect_count_buffer));
+                        ValidateIndirectBuffer(count_buffer, draw_cmd->_indirect_count_offset, sizeof(u32));
+                        d3dcmd->EnsureBufferVersion(count_buffer, draw_cmd->_indirect_count_version);
+                        ResourceAccessDesc count_access{EAccessType::kIndirectRead, EPipelineStage::kDrawIndirect};
+                        count_access._buffer_range = {draw_cmd->_indirect_count_offset, sizeof(u32)};
+                        d3dcmd->RequireAccess(count_buffer, count_access);
+                        count_native = d3dcmd->ResolveBufferResource(count_buffer).Get();
+                        count_offset = draw_cmd->_indirect_count_offset;
+                    }
+                    else if (!is_indexed_draw)
+                    {
+                        // Legacy DrawProceduralIndirect consumers rely on the buffer-owned counter resource.
+                        count_native = d3d_buf->GetCounterBuffer();
+                    }
+                    dxcmd->ExecuteIndirect(is_indexed_draw ? _draw_indexed_cmd_sig.Get() : _draw_cmd_sig.Get(), max_command_count,
                                            d3dcmd->ResolveBufferResource(d3d_buf).Get(), draw_cmd->_arg_offset,
-                                           d3d_buf->GetCounterBuffer(), 0u);
+                                           count_native, count_offset);
                 }
                 else
                 {

@@ -372,10 +372,25 @@ namespace Ailu::SceneManagement
                         layer._material = assets.Reference<Material>(mat_guid);
                     }
                     layer._submesh_index = layer_doc._submesh_index;
+                    for (const auto &lod_doc : layer_doc._lods)
+                    {
+                        ECS::FoliageLodDesc lod{};
+                        if (!lod_doc._mesh_guid.empty())
+                            lod._mesh = assets.Reference<Mesh>(Guid(lod_doc._mesh_guid));
+                        if (!lod_doc._material_guid.empty())
+                            lod._material = assets.Reference<Material>(Guid(lod_doc._material_guid));
+                        lod._submesh_index = lod_doc._submesh_index;
+                        lod._screen_relative_transition = lod_doc._screen_relative_transition;
+                        lod._max_distance = lod_doc._max_distance;
+                        lod._cast_shadow = lod_doc._cast_shadow;
+                        layer._lods.push_back(std::move(lod));
+                    }
                     layer._cull_distance = layer_doc._cull_distance;
                     layer._fade_range = layer_doc._fade_range;
                     layer._shadow_cull_distance = layer_doc._shadow_cull_distance;
                     layer._cast_shadow = layer_doc._cast_shadow;
+                    // Legacy documents omit `_lods`; materialize their single mesh/material as LOD0 at load.
+                    ECS::NormalizeFoliageLayerLods(layer);
                     component._layers.push_back(std::move(layer));
                 }
                 component._chunk_size = std::isfinite(document._chunk_size) && document._chunk_size > 0.0f ? document._chunk_size : 32.0f;
@@ -524,10 +539,19 @@ namespace Ailu::SceneManagement
                 {
                     if ((!layer._mesh_guid.empty() && Guid(layer._mesh_guid).IsEmpty()) ||
                         (!layer._material_guid.empty() && Guid(layer._material_guid).IsEmpty()) ||
+                        layer._lods.size() > ECS::kMaxFoliageLodsPerLayer ||
                         !std::isfinite(layer._cull_distance) || layer._cull_distance <= 0.0f ||
                         !std::isfinite(layer._fade_range) || layer._fade_range < 0.0f ||
                         !std::isfinite(layer._shadow_cull_distance) || layer._shadow_cull_distance < 0.0f)
                         return SetEntityLoadError(error, "Invalid Foliage layer metadata");
+                    for (const auto &lod : layer._lods)
+                    {
+                        if ((!lod._mesh_guid.empty() && Guid(lod._mesh_guid).IsEmpty()) ||
+                            (!lod._material_guid.empty() && Guid(lod._material_guid).IsEmpty()) ||
+                            !std::isfinite(lod._screen_relative_transition) || lod._screen_relative_transition < 0.0f ||
+                            !std::isfinite(lod._max_distance) || lod._max_distance < 0.0f)
+                            return SetEntityLoadError(error, "Invalid Foliage LOD metadata");
+                    }
                 }
                 for (const auto &chunk : foliage._chunks)
                 {
@@ -852,13 +876,24 @@ namespace Ailu::SceneManagement
             {
                 for (const auto &layer : document._foliage_component._layers)
                 {
-                    const Guid mesh_guid(layer._mesh_guid);
-                    const Guid mat_guid(layer._material_guid);
-                    if ((!mesh_guid.IsEmpty() && (!correct_type.template operator()<Mesh>(mesh_guid) ||
-                         (assets.Resolve<Mesh>(mesh_guid) && !assets.Reference<Mesh>(mesh_guid).IsAssigned()))) ||
-                        (!mat_guid.IsEmpty() && (!correct_type.template operator()<Material>(mat_guid) ||
-                         (assets.Resolve<Material>(mat_guid) && !assets.Reference<Material>(mat_guid).IsAssigned()))))
+                    const auto validate_binding = [&](const String &mesh_guid_str, const String &mat_guid_str)
+                    {
+                        const Guid mesh_guid(mesh_guid_str);
+                        const Guid mat_guid(mat_guid_str);
+                        if ((!mesh_guid.IsEmpty() && (!correct_type.template operator()<Mesh>(mesh_guid) ||
+                             (assets.Resolve<Mesh>(mesh_guid) && !assets.Reference<Mesh>(mesh_guid).IsAssigned()))) ||
+                            (!mat_guid.IsEmpty() && (!correct_type.template operator()<Material>(mat_guid) ||
+                             (assets.Resolve<Material>(mat_guid) && !assets.Reference<Material>(mat_guid).IsAssigned()))))
+                            return false;
+                        return true;
+                    };
+                    if (!validate_binding(layer._mesh_guid, layer._material_guid))
                         return SetEntityLoadError(error, "Foliage component requires prepared Mesh and Material bindings");
+                    for (const auto &lod : layer._lods)
+                    {
+                        if (!validate_binding(lod._mesh_guid, lod._material_guid))
+                            return SetEntityLoadError(error, "Foliage component LOD requires prepared Mesh and Material bindings");
+                    }
                 }
             }
         }
@@ -1349,14 +1384,29 @@ namespace Ailu::SceneManagement
             document._layers.reserve(foliage->_layers.size());
             for (const auto &layer : foliage->_layers)
             {
+                ECS::FoliageLayerDesc normalized_layer = layer;
+                ECS::NormalizeFoliageLayerLods(normalized_layer);
                 SceneFoliageLayerDocument layer_doc{};
-                layer_doc._mesh_guid = layer._mesh.GetGuid().IsEmpty() ? String{} : layer._mesh.GetGuid().ToString();
-                layer_doc._material_guid = layer._material.GetGuid().IsEmpty() ? String{} : layer._material.GetGuid().ToString();
-                layer_doc._submesh_index = layer._submesh_index;
-                layer_doc._cull_distance = layer._cull_distance;
-                layer_doc._fade_range = layer._fade_range;
-                layer_doc._shadow_cull_distance = layer._shadow_cull_distance;
-                layer_doc._cast_shadow = layer._cast_shadow;
+                const auto &lod0 = normalized_layer._lods.front();
+                layer_doc._mesh_guid = lod0._mesh.GetGuid().IsEmpty() ? String{} : lod0._mesh.GetGuid().ToString();
+                layer_doc._material_guid = lod0._material.GetGuid().IsEmpty() ? String{} : lod0._material.GetGuid().ToString();
+                layer_doc._submesh_index = lod0._submesh_index;
+                layer_doc._lods.reserve(normalized_layer._lods.size());
+                for (const auto &lod : normalized_layer._lods)
+                {
+                    SceneFoliageLodDocument lod_doc{};
+                    lod_doc._mesh_guid = lod._mesh.GetGuid().IsEmpty() ? String{} : lod._mesh.GetGuid().ToString();
+                    lod_doc._material_guid = lod._material.GetGuid().IsEmpty() ? String{} : lod._material.GetGuid().ToString();
+                    lod_doc._submesh_index = lod._submesh_index;
+                    lod_doc._screen_relative_transition = lod._screen_relative_transition;
+                    lod_doc._max_distance = lod._max_distance;
+                    lod_doc._cast_shadow = lod._cast_shadow;
+                    layer_doc._lods.push_back(std::move(lod_doc));
+                }
+                layer_doc._cull_distance = normalized_layer._cull_distance;
+                layer_doc._fade_range = normalized_layer._fade_range;
+                layer_doc._shadow_cull_distance = normalized_layer._shadow_cull_distance;
+                layer_doc._cast_shadow = normalized_layer._cast_shadow;
                 document._layers.push_back(std::move(layer_doc));
             }
             document._chunks.reserve(foliage->_chunks.size());
@@ -1696,14 +1746,21 @@ namespace Ailu::SceneManagement
                     continue;
                 for (const auto &layer : entity._foliage_component._layers)
                 {
-                    for (const auto &guid_str : {layer._mesh_guid, layer._material_guid})
+                    const auto add_dependency = [&](const String &guid_str)
                     {
                         if (guid_str.empty())
-                            continue;
+                            return;
                         const Guid guid(guid_str);
                         if (!guid.IsEmpty() && std::none_of(doc._header._dependencies.begin(), doc._header._dependencies.end(),
                                                             [&guid](const AssetDependency &dependency) { return dependency._guid == guid; }))
                             doc._header._dependencies.emplace_back(guid, EAssetDependencyType::kRuntime);
+                    };
+                    for (const auto &guid_str : {layer._mesh_guid, layer._material_guid})
+                        add_dependency(guid_str);
+                    for (const auto &lod : layer._lods)
+                    {
+                        add_dependency(lod._mesh_guid);
+                        add_dependency(lod._material_guid);
                     }
                 }
             }

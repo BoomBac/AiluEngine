@@ -52,10 +52,11 @@ namespace Ailu
         AABB LayerLocalBounds(const FoliageLayerDesc &layer)
         {
             AABB local_box(Math::Vector3f(-0.5f, 0.0f, -0.5f), Math::Vector3f(0.5f, 1.0f, 0.5f));
-            if (const auto mesh = layer._mesh.ResolveMutableSnapshot(); mesh != nullptr && !mesh->BoundBox().empty())
+            const auto lod0 = ResolveFoliageLayerLod(layer, 0u);
+            if (const auto mesh = lod0._mesh.ResolveMutableSnapshot(); mesh != nullptr && !mesh->BoundBox().empty())
             {
-                const u16 bound_index = layer._submesh_index + 1u < mesh->BoundBox().size()
-                    ? static_cast<u16>(layer._submesh_index + 1u) : 0u;
+                const u16 bound_index = lod0._submesh_index + 1u < mesh->BoundBox().size()
+                    ? static_cast<u16>(lod0._submesh_index + 1u) : 0u;
                 local_box = mesh->GetBoundBox(bound_index);
             }
             return local_box;

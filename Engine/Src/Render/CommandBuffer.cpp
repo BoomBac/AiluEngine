@@ -15,6 +15,7 @@
 #include "RHI/DX12/D3DCommandBuffer.h"
 #include "Render/CommandBuffer.h"
 #include "Render/ShaderInterop.h"
+#include "Render/Buffer.h"
 #include <algorithm>
 #include <optional>
 #include <limits>
@@ -912,6 +913,39 @@ namespace Ailu::Render
             _geometry_binding_cache.Commit(*cmd);
             packet_owner.release();
         }
+        void DrawIndexedIndirect(VertexBuffer *vb, IndexBuffer *ib, ConstantBuffer *per_obj_cb, Material *mat,
+                                 u16 pass_index, GPUBuffer *arg_buffer, u32 arg_offset, u32 max_command_count,
+                                 GPUBuffer *count_buffer, u32 count_offset)
+        {
+            if (arg_buffer == nullptr)
+                throw std::invalid_argument("DrawIndexedIndirect requires an argument buffer");
+            auto cmd = CommandPool::Get().Alloc<CommandDraw>();
+            UnsubmittedCommand packet_owner(cmd);
+            CaptureVertexBinding(cmd, vb);
+            CaptureIndexBinding(cmd, ib);
+            cmd->_per_obj_cb = GetBufferHandle(per_obj_cb);
+            cmd->_pass_index = pass_index;
+            cmd->_instance_count = 0u;
+            cmd->_arg_buffer = GetBufferHandle(arg_buffer);
+            cmd->_arg_offset = arg_offset;
+            cmd->_indirect_max_command_count = std::max(1u, max_command_count);
+            cmd->_indirect_command_stride = sizeof(DrawIndexedArguments);
+            cmd->_argument_owner = std::dynamic_pointer_cast<GPUBuffer>(arg_buffer->SharedFromThis());
+            cmd->_argument_version = arg_buffer->CurrentDataVersion();
+            cmd->_argument_upload_owner = cmd->_argument_version.PinUploadOwner();
+            cmd->_indirect_count_buffer = GetBufferHandle(count_buffer);
+            cmd->_indirect_count_offset = count_offset;
+            if (count_buffer != nullptr)
+            {
+                cmd->_indirect_count_owner = std::dynamic_pointer_cast<GPUBuffer>(count_buffer->SharedFromThis());
+                cmd->_indirect_count_version = count_buffer->CurrentDataVersion();
+                cmd->_indirect_count_upload_owner = cmd->_indirect_count_version.PinUploadOwner();
+            }
+            PushMaterialState(cmd, mat, UINT32_MAX, per_obj_cb);
+            _commands.push_back(cmd);
+            _geometry_binding_cache.Commit(*cmd);
+            packet_owner.release();
+        }
         void DrawSceneMesh(VertexBuffer *vb, IndexBuffer *ib, Material *material, u16 submesh_index, u16 pass_index,
                            const CBufferPrimitiveDrawData &draw_data, u32 instance_count, u32 variant_override_hash)
         {
@@ -1706,6 +1740,14 @@ namespace Ailu::Render
         [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->DrawIndexedInstanced(vb, ib, per_obj_cb, mat, pass_index, instance_count, start_instance, index_start,
                                     index_num);
+    }
+    void CommandBuffer::DrawIndexedIndirect(VertexBuffer *vb, IndexBuffer *ib, ConstantBuffer *per_obj_cb, Material *mat,
+                                           u16 pass_index, GPUBuffer *arg_buffer, u32 arg_offset,
+                                           u32 max_command_count, GPUBuffer *count_buffer, u32 count_offset)
+    {
+        [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
+        _impl->DrawIndexedIndirect(vb, ib, per_obj_cb, mat, pass_index, arg_buffer, arg_offset, max_command_count,
+                                   count_buffer, count_offset);
     }
     void CommandBuffer::SetViewport(Rect viewport)
     {

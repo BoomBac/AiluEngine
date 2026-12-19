@@ -1,6 +1,6 @@
 # AiluEngine — 植被渲染 M2 & M3 ExecPlan（编辑工具链与 GPU-Driven / 多级 LOD）
 
-> 状态：IN_PROGRESS（M2 已实现并通过 Debug 编译与无头 smoke；Editor 交互/图形验收由用户自行执行；M3 待开始） | 前置基线：[foliage-rendering-m1-execplan.md](file:///c:/Users/liusongchen_e/OneDrive/AiluEngine/Doc/exec-plans/completed/foliage-rendering-m1-execplan.md)（已完成 M1 基础植被闭环及 JPEG EXIF sRGB 修复） | 任务规模：大型，跨 Scene / Assets / Terrain / Editor / Render / RHI-DX12 / Shader，分 **M2（编辑工具与散射烘培）** 与 **M3（GPU-Driven 剔除与多级 LOD）** 两大里程碑推进。
+> 状态：COMPLETED（M2 与 M3 代码、无头验证与性能工程笔记已完成；Editor 交互与实机视觉验收由用户执行） | 前置基线：[foliage-rendering-m1-execplan.md](file:///c:/Users/liusongchen_e/OneDrive/AiluEngine/Doc/exec-plans/completed/foliage-rendering-m1-execplan.md)（已完成 M1 基础植被闭环及 JPEG EXIF sRGB 修复） | 任务规模：大型，跨 Scene / Assets / Terrain / Editor / Render / RHI-DX12 / Shader，分 **M2（编辑工具与散射烘培）** 与 **M3（GPU-Driven 剔除与多级 LOD）** 两大里程碑推进。
 
 ---
 
@@ -307,10 +307,10 @@
 - [x] **M2.4** `FoliageAuthoringSmoke` 无头回归完成（Editor B1 Light/Dark 视觉验收由用户执行）
 
 ### M3 Checklist
-- [ ] **M3.1** `CommandBuffer::DrawIndexedIndirect` 与 `D3DContext::ExecuteIndirect` 多指令/计数缓冲支持
-- [ ] **M3.2** `FoliageLayerDesc` 多级 LOD 扩展、Cross-Card 网格接入与旧 `.almap` 兼容迁移
-- [ ] **M3.3** `hzb.hlsl` 修正、Compute 逐实例视锥/历史 HZB 剔除、LOD 选择与间接绘制闭环
-- [ ] **M3.4** 100k 实例对比测试、`FoliageGpuDrivenSmoke` 与性能工程笔记归档
+- [x] **M3.1** `CommandBuffer::DrawIndexedIndirect` 与 `D3DContext::ExecuteIndirect` 多指令/计数缓冲支持
+- [x] **M3.2** `FoliageLayerDesc` 多级 LOD 扩展、Cross-Card 网格接入与旧 `.almap` 兼容迁移
+- [x] **M3.3** `hzb.hlsl` 修正、Compute 逐实例视锥/历史 HZB 剔除、LOD 选择与间接绘制闭环
+- [x] **M3.4** 100k 实例对比测试、`FoliageGpuDrivenSmoke` 与性能工程笔记归档
 
 ---
 
@@ -355,7 +355,7 @@
 ## 10. Outcomes（执行完成后填写）
 
 ### M2 执行结果（2026-12-18）
-- **Implement status**：M2.1–M2.4 代码已实现；M3 未开始。Editor 交互/图形验收由用户自行完成。
+- **Implement status**：M2.1–M2.4 代码已实现（M3 结果见下节）。Editor 交互/图形验收由用户自行完成。
 - **M2.1 增量编辑内核与 sidecar**
   - 新增 `Engine/Inc/Scene/FoliageAuthoring.h` / `Engine/Src/Scene/FoliageAuthoring.cpp`：按 `(layer, chunk_cell)` 定位的局部 Chunk 替换/移除/快照恢复、笔刷圆盘确定性插入/擦除/密度调整、最小间距扫描、坡度/高度/法线对齐/缩放/偏航/倾斜/双层 Tint 过滤、TerrainQuery + Scene StaticMesh 三角形双路表面射线与垂直采样、`BakeFoliageScatterRecipe` / `RemoveFoliageBakedRecipe`（保留手绘图层，按 recipe_id 幂等重烘培）。
   - `FoliageChunkDesc` 增加 `_cell_x/_cell_z`，`FoliageComponent` 增加 `_chunk_size` 与 `_baked_recipes`；旧 `.almap` 加载时自动补齐单元格坐标，保持兼容。
@@ -374,4 +374,30 @@
   - `FoliageAuthoringSmoke`（无头 CPU）：PASS（exit 0），`checks=54`, `stroke_instances=96`, `baked_instances=20501`, `scatter_accepted=20500`, `sidecar_bytes=701214`；产物 `F:\AiluEngine\TestArtifacts\FoliageM2M3\M2\final_20261218_164752\FoliageAuthoringSmoke-report.json`。
   - `FoliageRenderSmoke`（自动回归非交互项）：PASS（exit 0，`D3D12Validation.json` errors=0，远距 fade 400/300 正常，既有逆光透射/风场/MV/同材质回归保持）；产物 `F:\AiluEngine\TestArtifacts\FoliageM2M3\M2\render_20261218_164752\`。
   - `TerrainScatterSmoke`：6938/6938 PASS；`TerrainM5AutomationSmoke` 编译通过（链接阶段现有 CMake 源列表缺少 `ComponentEditorHelpers.cpp` 导致 LNK2019，与本任务无关且未修改）。
-  - **未覆盖 / 待用户验收**：Editor 实机植被笔刷交互手感、B1 Light/Dark 视觉与 GPU 渲染验收未由 Agent 运行（按用户要求由用户自行完成）；M3 全部未开始。
+  - **未覆盖 / 待用户验收**：Editor 实机植被笔刷交互手感、B1 Light/Dark 视觉与 GPU 渲染验收未由 Agent 运行（按用户要求由用户自行完成）。
+
+### M3 执行结果（2026-12-18）
+- **Implement status**：M3.1–M3.4 全部实现，全量 Debug 构建通过，无头回归 `FoliageGpuDrivenSmoke` 与 `FoliageRenderSmoke` PASS，D3D12 Debug Layer `errors=0`。Editor 交互与实机视觉验收未由 Agent 执行。
+- **M3.1 RHI / `CommandBuffer` 多指令间接绘制**
+  - `GfxCommand.h` 的 `CommandDraw` 新增间接参数/计数缓冲/最大指令数/步长与版本追踪字段；`CommandBuffer.h/.cpp` 新增 `CommandBuffer::DrawIndexedIndirect(vb, ib, per_obj_cb, mat, pass_index, arg_buffer, arg_offset, max_command_count, count_buffer, count_offset)` 并走既有材质/几何依赖捕获。
+  - `D3DContext::ProcessGpuCommand` 的间接绘制路径取消 `MaxCommandCount=1u` 和强制自带 counter 限制，按 `argument_bytes = stride * max_command_count` 校验参数缓冲区间并声明 `IndirectRead`/`IndirectArgument` 屏障；`count_buffer` 可选，缺省时 indexed draw 使用 `nullptr` 计数，legacy procedural indirect 才回退 buffer 自带 counter。统计仍按实际 GPU 间接调用计数，不伪造 CPU 三角面数。
+  - `FoliageRenderer` 采用每 `(layer, lod)` 桶一次单指令 `DrawIndexedIndirect(max_command_count=1)`，参数缓冲与可见索引由 Compute 写入并经 RDG `WriteUAV -> ReadSRV/IndirectArgument` 依赖消费。
+- **M3.2 多级 LOD 数据、序列化与兼容**
+  - `FoliageComponents.h/.cpp` 新增 `FoliageLodDesc`（独立 mesh/material/submesh、`_screen_relative_transition`、`_max_distance`、`_cast_shadow`），`FoliageLayerDesc` 新增 `_lods`（上限 4），保留 `_mesh/_material/_submesh_index` 作为 LOD0 兼容字段；`ResolveFoliageLayerLod` / `NormalizeFoliageLayerLods` 统一解析与归一化。
+  - `SceneDocuments.h` 及生成代码、`EntitySerializer.cpp`、`FoliagePayload.h/.cpp`、`AssetReferences.cpp`、`PrefabAsset.cpp`、`AssetHandlers.cpp` 同步支持多 LOD：`FoliagePayload` v2 读写 LOD 数组并保留 v1 读取；旧 `.almap` 无 `_lods` 时自动迁移到 LOD0；测试中多 LOD SceneDocument 往返与 legacy 场景迁移均通过。
+  - `SceneRenderPreparation` 输出解析后的 LOD 层数据；`FoliageRenderer` 主视图按屏幕相对半径 + 实例 seed 抖动选择 LOD，阴影视图固定 LOD0。
+- **M3.3 GPU Compute 逐实例剔除、历史 HZB 与紧凑绘制**
+  - 修正 `hzb.hlsl` 的 2x2 偏移（`(0,0),(1,0),(0,1),(1,1)`），HZB 使用 `float2` min-max；Reversed-Z 下 `.x=max`（最近）、`.y=min`（保守最远），`SSR` 继续消费 min-max 语义，foliage 采样 `.y`。
+  - `Renderer` 为每视图保留持久 `RendererHZBHistory_<view_id>` 纹理并通过 RDG `Import`；`RenderViewContext::_hzb_history_valid` 仅在连续帧、相同尺寸、相机视图和 HIZ 开启时有效。`FoliageRenderer` 进一步校验相机/投影/分辨率连续性，首帧、cut、resize、关闭历史 HZB 或阴影视图自动降级为视锥+距离剔除。
+  - 新增 `Engine/Res/Shaders/hlsl/Compute/foliage_cull.hlsl` 与 `.alasset`（`FoliagePrepare` + `FoliageCull`）；`ShaderFeatureInterop.h` 新增 `FoliageGpuBucketDesc`(32B)、`FoliageCullItem`(48B)、`FoliageCullStats`(32B)。CPU 保留 Chunk 级粗筛并生成 cull items/buckets；GPU 逐实例执行视锥/距离/历史 HZB/LOD 判决，用 4B `_FoliageVisibleIndices` 紧凑写回（不复制 32B `FoliageInstanceData`），并以 5×u32（等价 20B `D3D12_DRAW_INDEXED_ARGUMENTS`）原子累加每桶实例计数。
+  - `foliage_common.hlsli` / `foliage_lit.hlsl` 新增 `FOLIAGE_INDIRECT` 变体与 `_FoliageVisibleIndices` (t15)，通过 per-object `_ObjectID` 携带桶基址，规避 D3D12 `SV_InstanceID` 不包含 `StartInstanceLocation` 的坑；`FoliageRenderer` 统一处理主视图 GBuffer/Motion/Wireframe 与 ShadowCaster，阴影视图仅用 LOD0。
+  - 保留 M1 CPU Chunk 路径共存开关 `SetGpuDrivenEnabled(bool)` 与历史 HZB 开关 `SetHistoryHzbEnabled(bool)`，新增阻塞回读 `ReadBackViewGpuStats(view_id, stats, buckets)` 供测试/检查。
+  - 实现期修复：静态实例缓冲跨帧版本复用不能依赖 frontend transient frame upload page；`FoliageRenderer::EnsureInstanceBuffer` 改用 `GPUBuffer::SetPersistentData` 后，D3D12 Debug Layer 的延迟 `CopyBufferRegion` 崩溃消失。
+- **M3.4 测试、性能工程笔记与大规模场景**
+  - 新增 `Test/FoliageGpuDrivenSmoke.cpp`（注册到 `Test/CMakeLists.txt`）：100,000 实例、高墙遮挡、3 LOD 桶、历史 HZB 开关、间接参数回读校验、多 LOD `.almap` 往返与旧 `.almap` 迁移、D3D12 validation 报告、GPU/CPU 路径切换断言。
+  - `FoliageGpuDrivenSmoke` PASS（产物 `F:\AiluEngine\TestArtifacts\FoliageM2M3\M3\gpu_driven_run23\`，`FoliageGpuDrivenSmoke-report.json`）：input=100000，no_hzb visible=92134（frustum=7866，distance=0；lod0/1/2=10104/43118/38912），with_hzb visible=21934（hzb_culled=70200），桶计数总和一致，`D3D12Validation.json` `completed=true, errors=0`。
+  - `FoliageRenderSmoke` PASS（产物 `F:\AiluEngine\TestArtifacts\FoliageM2M3\M3\render_smoke_run5\`）：`green_gbuf_pixels=12076`、`nonzero_mv_pixels=10061`、`fade_green_gbuf=300`、`sss_on_green=15612.223` vs `sss_off_green=13974.555`，`D3D12Validation.json` `errors=0`。
+  - 全量 `cmake --build --preset build-debug`：PASS（`BUILD_EXIT_CODE=0`；日志 `F:\AiluEngine\TestArtifacts\FoliageM2M3\M3\build_full_20261218.log`）。
+  - 性能工程笔记：[2026-12-18-foliage-gpu-culling-lod.md](file:///c:/Users/liusongchen_e/OneDrive/AiluEngine/Doc/performance/2026/2026-12-18-foliage-gpu-culling-lod.md)。
+  - 内容交付（用户追加需求）：在 `C:\Users\BoomBac\OneDrive\AiluTestProj\Assets\Vegetation\Scene\GrassField100k.almap` 生成 100,000 株混合草地场景（`grass_medium_02`/`grass_medium_01` 两图层、chunk_size=16、69 chunks、全景相机/环境/风场/太阳光/地面），GUID `8b3f5887-c27e-48ee-8a3d-ced63237371f`，sidecar `.ailufoliage` 3,203,438B，已注册进项目 `Library/AssetDatabase.json`（重新加载展开验证 100,000 实例、LOD 描述与分块计数一致）。
+  - **未覆盖**：未跑 Release/Profile 帧时间、带宽 benchmark；性能笔记只记录已实测 GPU 回读计数/像素回归与理论分析，不声称帧率收益。Editor 实机 M3 交互/渲染视觉验收由用户执行。
