@@ -246,18 +246,22 @@ RWTexture3D<float4> _OutMip4;// : register( u3 ,space1);
 [numthreads( 8, 8, 8)]
 void MipmapGen3D(CSInput IN)
 {
+    uint3 outputSize;
+    _OutMip1.GetDimensions(outputSize.x, outputSize.y, outputSize.z);
+    // Padded lanes replicate the edge for the shared reduction and reach every barrier.
+    const uint3 sampleID = min(IN.DispatchThreadID.xyz, outputSize - 1u);
     float4 Src1 = (float4)0;
     switch (SrcDimension)
     {
         case WIDTH_HEIGHT_DEPTH_EVEN:
         {
-            float3 UV = TexelSize.xyz * (IN.DispatchThreadID.xyz + 0.5);
+            float3 UV = TexelSize.xyz * (sampleID + 0.5);
             Src1 = _SrcMip.SampleLevel(g_LinearClampSampler, UV, SrcMipLevel);
         }
         break;
         case WIDTH_ODD_HEIGHT_DEPTH_EVEN:
         {
-            float3 UV1 = TexelSize.xyz * (IN.DispatchThreadID.xyz + float3(0.25, 0.5, 0.5));
+            float3 UV1 = TexelSize.xyz * (sampleID + float3(0.25, 0.5, 0.5));
             float3 Off = TexelSize.xyz * float3(0.5, 0.0, 0.0);
             Src1 = 0.5 * (_SrcMip.SampleLevel(g_LinearClampSampler, UV1, SrcMipLevel) +
                           _SrcMip.SampleLevel(g_LinearClampSampler, UV1 + Off, SrcMipLevel));
@@ -265,7 +269,7 @@ void MipmapGen3D(CSInput IN)
         break;
         case WIDTH_EVEN_HEIGHT_DEPTH_ODD:
         {
-            float3 UV1 = TexelSize.xyz * (IN.DispatchThreadID.xyz + float3(0.5, 0.25, 0.5));
+            float3 UV1 = TexelSize.xyz * (sampleID + float3(0.5, 0.25, 0.5));
             float3 Off = TexelSize.xyz * float3(0.0, 0.5, 0.0);
             Src1 = 0.5 * (_SrcMip.SampleLevel(g_LinearClampSampler, UV1, SrcMipLevel) +
                           _SrcMip.SampleLevel(g_LinearClampSampler, UV1 + Off, SrcMipLevel));
@@ -273,7 +277,7 @@ void MipmapGen3D(CSInput IN)
         break;
         case WIDTH_HEIGHT_DEPTH_ODD:
         {
-            float3 UV1 = TexelSize.xyz * (IN.DispatchThreadID.xyz + float3(0.25, 0.25, 0.25));
+            float3 UV1 = TexelSize.xyz * (sampleID + float3(0.25, 0.25, 0.25));
             float3 Off = TexelSize.xyz * 0.5;
             Src1 =  _SrcMip.SampleLevel(g_LinearClampSampler, UV1, SrcMipLevel);
             Src1 += _SrcMip.SampleLevel(g_LinearClampSampler, UV1 + float3(Off.x, 0.0, 0.0), SrcMipLevel);
@@ -286,7 +290,8 @@ void MipmapGen3D(CSInput IN)
     #if defined(_INGORE_ALPHA)
         Src1.a  = Src1.a > 0? 1.0 : 0.0;
     #endif
-    _OutMip1[IN.DispatchThreadID.xyz] = PackColor(Src1);
+    if (all(IN.DispatchThreadID.xyz < outputSize))
+        _OutMip1[IN.DispatchThreadID.xyz] = PackColor(Src1);
     if (NumMipLevels == 1)
         return;
 
@@ -307,7 +312,11 @@ void MipmapGen3D(CSInput IN)
     #if defined(_INGORE_ALPHA)
         Src1.a  = Src1.a > 0? 1.0 : 0.0;
     #endif
-        _OutMip2[IN.DispatchThreadID.xyz / 2] = PackColor(Src1);
+        uint3 currentSize;
+        _OutMip2.GetDimensions(currentSize.x, currentSize.y, currentSize.z);
+        const uint3 dst = IN.DispatchThreadID.xyz / 2u;
+        if (all(dst < currentSize))
+            _OutMip2[dst] = PackColor(Src1);
         StoreColor3D(IN.GroupIndex, Src1);
     }
     if (NumMipLevels == 2)
@@ -320,15 +329,19 @@ void MipmapGen3D(CSInput IN)
         float4 Src2 = LoadColor3D(IN.GroupIndex + 0x02);
         float4 Src3 = LoadColor3D(IN.GroupIndex + 0x10);
         float4 Src4 = LoadColor3D(IN.GroupIndex + 0x12);
-        float4 Src5 = LoadColor3D(IN.GroupIndex + 0x40);
-        float4 Src6 = LoadColor3D(IN.GroupIndex + 0x42);
-        float4 Src7 = LoadColor3D(IN.GroupIndex + 0x4A);
-        float4 Src8 = LoadColor3D(IN.GroupIndex + 0x4C);
+        float4 Src5 = LoadColor3D(IN.GroupIndex + 0x80);
+        float4 Src6 = LoadColor3D(IN.GroupIndex + 0x82);
+        float4 Src7 = LoadColor3D(IN.GroupIndex + 0x90);
+        float4 Src8 = LoadColor3D(IN.GroupIndex + 0x92);
         Src1 = 0.125 * (Src1 + Src2 + Src3 + Src4 + Src5 + Src6 + Src7 + Src8);
     #if defined(_INGORE_ALPHA)
         Src1.a  = Src1.a > 0? 1.0 : 0.0;
     #endif
-        _OutMip3[IN.DispatchThreadID.xyz / 4] = PackColor(Src1);
+        uint3 currentSize;
+        _OutMip3.GetDimensions(currentSize.x, currentSize.y, currentSize.z);
+        const uint3 dst = IN.DispatchThreadID.xyz / 4u;
+        if (all(dst < currentSize))
+            _OutMip3[dst] = PackColor(Src1);
         StoreColor3D(IN.GroupIndex, Src1);
     }
     if (NumMipLevels == 3)
@@ -342,15 +355,19 @@ void MipmapGen3D(CSInput IN)
         float4 Src2 = LoadColor3D(IN.GroupIndex + 0x04);
         float4 Src3 = LoadColor3D(IN.GroupIndex + 0x20);
         float4 Src4 = LoadColor3D(IN.GroupIndex + 0x24);
-        float4 Src5 = LoadColor3D(IN.GroupIndex + 0x40);
-        float4 Src6 = LoadColor3D(IN.GroupIndex + 0x44);
-        float4 Src7 = LoadColor3D(IN.GroupIndex + 0x60);
-        float4 Src8 = LoadColor3D(IN.GroupIndex + 0x64);
+        float4 Src5 = LoadColor3D(IN.GroupIndex + 0x100);
+        float4 Src6 = LoadColor3D(IN.GroupIndex + 0x104);
+        float4 Src7 = LoadColor3D(IN.GroupIndex + 0x120);
+        float4 Src8 = LoadColor3D(IN.GroupIndex + 0x124);
         Src1 = 0.125 * (Src1 + Src2 + Src3 + Src4 + Src5 + Src6 + Src7 + Src8);
     #if defined(_INGORE_ALPHA)
         Src1.a  = Src1.a > 0? 1.0 : 0.0;
     #endif
-        _OutMip4[IN.DispatchThreadID.xyz / 8] = PackColor(Src1);
+        uint3 currentSize;
+        _OutMip4.GetDimensions(currentSize.x, currentSize.y, currentSize.z);
+        const uint3 dst = IN.DispatchThreadID.xyz / 8u;
+        if (all(dst < currentSize))
+            _OutMip4[dst] = PackColor(Src1);
     }
 }
 

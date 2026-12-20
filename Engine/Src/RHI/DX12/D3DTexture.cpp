@@ -869,6 +869,7 @@ namespace Ailu::RHI::DX12
     void D3DTexture3D::GenerateMipmap()
     {
         if (_mipmap_count <= 1) return;
+        const auto groups = [](u32 n, u32 group_size) { return (n + group_size - 1u) / group_size; };
         auto cmd = CommandBufferPool::Get("MipmapGen0");
         u16 thread_num_x, thread_num_y, thread_num_z;
         const auto p_mipmapgen_cs0_snapshot = _p_mipmapgen_cs0.Get();
@@ -883,7 +884,7 @@ namespace Ailu::RHI::DX12
         BindMipmapOutputs(p_mipmapgen_cs0_snapshot.get(), _mipmap_gen_3d_kernel, this, "_OutMip", 1u,
                           std::min<u16>(_mipmap_count - 1u, 4u));
         //保证线程数和第一级输出的mipmap像素数一一对应
-        cmd->Dispatch(p_mipmapgen_cs0_snapshot.get(), _mipmap_gen_3d_kernel, mip1w / thread_num_x, mip1h / thread_num_y, mip1d / thread_num_z);
+        cmd->Dispatch(p_mipmapgen_cs0_snapshot.get(), _mipmap_gen_3d_kernel, groups(mip1w, thread_num_x), groups(mip1h, thread_num_y), groups(mip1d, thread_num_z));
         cmd->UavBarrier(this);
         if (_mipmap_count > 5)
         {
@@ -897,7 +898,7 @@ namespace Ailu::RHI::DX12
             p_mipmapgen_cs1_snapshot->SetTexture(_mipmap_gen_3d_kernel, "_SrcMip", this, 4);
             BindMipmapOutputs(p_mipmapgen_cs1_snapshot.get(), _mipmap_gen_3d_kernel, this, "_OutMip", 5u,
                               std::min<u16>(_mipmap_count - 5u, 4u));
-            cmd->Dispatch(p_mipmapgen_cs1_snapshot.get(), _mipmap_gen_3d_kernel, mip5w / thread_num_x, mip5h / thread_num_y, mip5d / thread_num_z);
+            cmd->Dispatch(p_mipmapgen_cs1_snapshot.get(), _mipmap_gen_3d_kernel, groups(mip5w, thread_num_x), groups(mip5h, thread_num_y), groups(mip5d, thread_num_z));
             // Kept: the dispatch binds this resource as SRV and UAV views at once, so the tracked state after
             // the dispatch is not guaranteed to still be kUnorderedAccess.  Without that guarantee the
             // transition below would be a no-op and the mip writes would stay unordered.

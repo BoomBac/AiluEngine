@@ -3,6 +3,7 @@
 #include "RhiFramePoolValidation.h"
 #include <array>
 #include <cstring>
+#include <cmath>
 #include <vector>
 
 namespace Ailu::Tests
@@ -14,21 +15,20 @@ namespace Ailu::Tests
         auto &context = Render::GraphicsContext::Get();
         auto *device = static_cast<dx::D3DContext &>(context).GetDevice();
         u32 checks = 0, cases = 0, generated_mips = 0, undispatched_tail_mips = 0;
-        u64 verified_texels = 0;
+        u64 verified_texels = 0, bad_texels = 0;
         std::ofstream observations(directory / "view-mipmap.csv");
         observations << "case,mip,width,height,depth,kind,submitted,completed,result\n";
         const auto check = [&](bool valid, const char *message) { ++checks; RequirePool(valid, message); };
         constexpr std::array<float, 4> kConstant{.25f, .5f, .75f, 1.f};
         struct MipmapCase { u16 _size; bool _volume; bool _full_chain; u16 _generated_levels; };
-        // Current 3D dispatch dimensions use floor(size / 8). Its second batch is zero for 128^3 and 32^3;
-        // numerical acceptance covers only levels actually dispatched, while all binding slots must remain valid.
         constexpr std::array kCases{
-            MipmapCase{128, true, true, 4}, MipmapCase{32, true, true, 4}, MipmapCase{16, true, true, 4},
-            MipmapCase{8, true, true, 0}, MipmapCase{16, true, false, 0}, MipmapCase{32, false, true, 5},
+            MipmapCase{16, true, true, 4}, MipmapCase{32, true, true, 5}, MipmapCase{128, true, true, 7},
+            MipmapCase{8, true, true, 3}, MipmapCase{16, true, false, 0}, MipmapCase{32, false, true, 5},
             MipmapCase{8, false, true, 0}, MipmapCase{16, false, false, 0}};
         for (const auto &test : kCases)
+        for (u32 mode = 0; mode < (test._volume && test._full_chain ? 4u : 1u); ++mode)
         {
-            const auto name = std::string(test._volume ? "3d-" : "2d-") + std::to_string(test._size) + (test._full_chain ? "-chain" : "-single");
+            const auto name = std::string(test._volume ? "3d-" : "2d-") + std::to_string(test._size) + (test._full_chain ? "-chain" : "-single") + "-pattern" + std::to_string(mode);
             Render::TextureDesc desc;
             desc._width = desc._height = test._size;
             desc._depth = test._volume ? test._size : 1;
@@ -40,6 +40,18 @@ namespace Ailu::Tests
             desc._mip_num = test._full_chain ? 2 : 1;
             const std::size_t base_texels = static_cast<std::size_t>(test._size) * test._size * (test._volume ? test._size : 1u);
             std::vector<std::array<float, 4>> base(base_texels, kConstant);
+            const auto side = static_cast<u32>(test._size);
+            const auto supplied = [&](u32 x, u32 y, u32 z)->std::array<float,4>
+            {
+                if (mode == 1u) return {static_cast<float>(z) / side, .5f, .75f, 1.f};
+                if (mode == 2u) return {z == side / 2u - 1u ? 1.f : 0.f, .5f, .75f, 1.f};
+                if (mode == 3u) return {static_cast<float>((x*19u + y*3u + z*5u) & 7u) / 8.f,
+                                        static_cast<float>((x*7u ^ y*3u ^ z*5u) & 7u) / 8.f,
+                                        static_cast<float>(((x+z*3u) ^ (y*5u)) & 7u) / 8.f, 1.f};
+                return kConstant;
+            };
+            if(mode) for (u32 z=0; z<side; ++z) for(u32 y=0; y<side; ++y) for(u32 x=0; x<side; ++x)
+                base[(static_cast<size_t>(z)*side+y)*side+x]=supplied(x,y,z);
             Ref<Render::Texture> texture;
             if (test._volume)
             {
@@ -55,6 +67,7 @@ namespace Ailu::Tests
             }
             texture->Name("M9 mip boundary " + name);
             texture->ApplySync();
+            std::cout << "upload " << name << std::endl;
             context.WaitForGpu();
             const auto physical = texture->GetPhysicalTextureDesc();
             const auto expected_mips = test._full_chain ? RHI::FullTextureMipCount({test._size, test._size, test._volume ? test._size : 1u}) : 1u;
@@ -62,6 +75,7 @@ namespace Ailu::Tests
             check(physical._format == RHI::EPixelFormat::kRGBA32Float, "VIEW mipgen fixture must use float4 for an independent exact oracle");
             // This is the production wrapper entry which previously bound nonexistent output mip slots.
             texture->GenerateMipmap();
+            std::cout << "dispatch " << name << std::endl;
             context.EndFrame();
             context.WaitForGpu();
             check(texture->IsTextureViewValid(texture->GetOrCreateTextureView(RHI::DefaultTextureViewDesc(physical))),
@@ -109,7 +123,9 @@ namespace Ailu::Tests
                 const auto height = width;
                 const auto depth = test._volume ? width : 1u;
                 const auto &footprint = footprints[mip];
-                bool valid = rows[mip] == height && row_sizes[mip] == width * 16u && footprint.Footprint.Depth == depth;
+                const bool valid_footprint = rows[mip] == height && row_sizes[mip] == width * 16u && footprint.Footprint.Depth == depth;
+                check(valid_footprint, "VIEW mipgen readback footprint must match every level");
+                bool valid = true;
                 for (u32 z = 0; z < depth; ++z)
                     for (u32 y = 0; y < height; ++y)
                     {
@@ -118,13 +134,28 @@ namespace Ailu::Tests
                         {
                             std::array<float, 4> actual;
                             std::memcpy(actual.data(), row + x * 16u, 16);
-                            valid &= actual == kConstant;
+                            auto truth = kConstant;
+                            if(mode)
+                            {
+                                const u32 block = 1u << mip;
+                                std::array<double, 4> sum{};
+                                for(u32 dz=0; dz<block; ++dz) for(u32 dy=0; dy<block; ++dy) for(u32 dx=0; dx<block; ++dx)
+                                {
+                                    const auto v = supplied(x*block+dx,y*block+dy,z*block+dz);
+                                    for(u32 c=0;c<4;++c)sum[c]+=v[c];
+                                }
+                                for(u32 c=0;c<4;++c)truth[c]=static_cast<float>(sum[c]/(block*block*block));
+                            }
+                            bool matches = true;
+                            for(u32 c=0;c<4;++c)matches &= std::abs(actual[c]-truth[c]) <= 1e-6f;
+                            valid &= matches;
+                            bad_texels += !matches;
                         }
                     }
                 observations << name << ',' << mip << ',' << width << ',' << height << ',' << depth << ','
                     << (mip == 0 ? "unchanged-base" : "generated-dispatched") << ',' << submitted << ',' << context.GetFenceValueGPU()
                     << ',' << (valid ? "PASS" : "FAIL") << '\n' << std::flush;
-                check(valid, "VIEW mipgen generated values differ from independently supplied constant-color oracle");
+                ++checks; // Preserve all failures in the CSV before reporting.
                 verified_texels += static_cast<u64>(width) * height * depth;
                 generated_mips += mip != 0;
             }
@@ -139,10 +170,11 @@ namespace Ailu::Tests
         }
         context.EndFrame();
         context.WaitForGpu();
-        std::ofstream(directory / "view-mipmap.json") << "{\"status\":\"PASS\",\"checks\":" << checks << ",\"cases\":" << cases
+        std::ofstream(directory / "view-mipmap.json") << "{\"status\":\"" << (bad_texels ? "FAIL" : "PASS") << "\",\"checks\":" << checks << ",\"cases\":" << cases
             << ",\"numerically_verified_generated_mips\":" << generated_mips << ",\"verified_texels\":" << verified_texels
-            << ",\"undispatched_tail_mips\":" << undispatched_tail_mips
-            << ",\"oracle\":\"exact float4 constant in unchanged base and levels covered by existing nonzero dispatches\"}\n";
+            << ",\"bad_texels\":" << bad_texels << ",\"undispatched_tail_mips\":" << undispatched_tail_mips
+            << ",\"oracle\":\"exact float4 direct box average of unchanged base; constants, Z ramps, Z impulses, periodic RGB\"}\n";
+        if (bad_texels) throw std::runtime_error("Mipmap oracle mismatch; see reports");
 #else
         (void)directory;
         throw std::runtime_error("VIEW-MIPMAP requires Debug");
