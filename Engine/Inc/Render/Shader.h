@@ -29,6 +29,7 @@ namespace Ailu::Render
 {
     struct PsoKey;
     class Texture;
+    class Texture3D;
     enum class ECubemapFace;
     class GPUBuffer;
     class ConstantBuffer;
@@ -447,6 +448,8 @@ namespace Ailu::Render
         void SetTexture(ShaderPropertyId property_id, Texture *texture);
         void SetTexture(ShaderPropertyId property_id, Texture *texture, ECubemapFace face, u16 mipmap);
         void SetTexture(ComputeShaderKernelId kernel, const String &name, Texture *texture);
+        // Bind all mips of a sampled 3D texture. For single-mip UAV/SRV use SetTexture.
+        void SetTexture3DFullMipChain(ComputeShaderKernelId kernel, const String &name, Texture3D *texture);
         void SetTexture(ComputeShaderKernelId kernel, ShaderPropertyId property_id, Texture *texture);
         void SetTexture(ComputeShaderKernelId kernel, ShaderPropertyId property_id, Texture *texture,
                         ECubemapFace face, u16 mipmap);
@@ -475,6 +478,7 @@ namespace Ailu::Render
         void SetInts(ShaderPropertyId property_id, const Vector<i32> &values);
         void SetVector(const String &name, Vector4f vector);
         void SetVector(ShaderPropertyId property_id, Vector4f vector);
+        bool TrySetKernelFloat4(ComputeShaderKernelId kernel, const String &name, Vector4f value);
         void SetVectorArray(const String& name,const Vector<Vector4f>& vectors);
         void SetVectorArray(ShaderPropertyId property_id, const Vector<Vector4f> &vectors);
         void SetVectorArray(const String& name,Vector4f* vectors,u16 num);

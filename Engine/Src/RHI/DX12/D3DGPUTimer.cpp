@@ -63,43 +63,64 @@ namespace Ailu::RHI::DX12
         UNREFERENCED_PARAMETER(commandList);
     }
 
+    struct D3DGPUTimer::PassReadbackState
+    {
+        struct Entry
+        {
+            u64 _serial = 0, _fence = 0;
+        };
+        std::mutex _mutex;
+        std::vector<Entry> _entries;
+        std::vector<size_t> _pending;
+        std::array<u64, RenderConstants::kMaxGpuTimerNum> _last_read{};
+        u64 _serial = 0;
+    };
+
     void D3DGPUTimer::EndFrame()
     {
-        //auto commandList = static_cast<D3DCommandBuffer*>(cmd)->NativeCmdList();
-        //// Resolve query for the current frame.
-        //static UINT resolveToFrameID = 0;
-        ////buffer大小为 sizeof(u64) * 3 * c_timerSlots，为每一帧维护c_timerSlots个 u64.
-        ////开始查询和结束查询分别进行 query_index 和 query_index + 1两个查询
-        //u64 resolveToBaseAddress = resolveToFrameID * c_timerSlots * sizeof(u64);
-        ////这里第四个参数应该是实际使用的timer数量 * 2，对没查询索引的解析结果会报错
-        //commandList->ResolveQueryData(m_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, m_buffer.Get(), resolveToBaseAddress);
-
-        // Grab read-back data for the queries from a finished frame m_maxframeCount ago.
-        SIZE_T readBackBaseOffset = GraphicsContext::Get().CurBackbufIndex() * c_timerSlots * sizeof(u64);
-        D3D12_RANGE dataRange =
+        const auto state = _pass_readback;
+        if (!state || !m_buffer) return;
+        const u64 completed = GraphicsContext::Get().GetFenceValueGPU();
+        if (completed == ~u64(0)) return; // Device removal is not completion.
         {
-            readBackBaseOffset,
-            readBackBaseOffset + c_timerSlots * sizeof(u64),
-        };
-
-        u64* timingData;
-        ThrowIfFailed(m_buffer->Map(0, &dataRange, reinterpret_cast<void**>(&timingData)));
-        memcpy(m_timing, timingData, sizeof(u64) * c_timerSlots);
-        //memcpy(timings.data(), timingData, sizeof(u64) * c_timerSlots);
-        m_buffer->Unmap(0, nullptr);
-
-        for (u32 j = 0; j < RenderConstants::kMaxGpuTimerNum; ++j)
-        {
-            u64 start = m_timing[j * 2];
-            u64 end = m_timing[j * 2 + 1];
-
-            DebugWarnings(j, start, end);
-
-            f32 value = f32(double(end - start) * m_gpuFreqInv);
-            m_avg[j] = UpdateRunningAverage(m_avg[j], value);
+            std::lock_guard lock(state->_mutex);
+            SIZE_T first = SIZE_MAX, last = 0;
+            for (const auto i : state->_pending)
+            {
+                const auto &entry = state->_entries[i];
+                if (entry._fence == 0u || completed < entry._fence) continue;
+                const SIZE_T offset = i * 2u * sizeof(u64);
+                first = std::min(first, offset);
+                last = std::max(last, offset + 2u * sizeof(u64));
+            }
+            if (first != SIZE_MAX)
+            {
+                const D3D12_RANGE range{first, last}, no_write{0, 0};
+                void *mapped_data = nullptr;
+                ThrowIfFailed(m_buffer->Map(0, &range, &mapped_data));
+                const auto *mapped = static_cast<const u64 *>(mapped_data);
+                for (size_t cursor = 0; cursor < state->_pending.size();)
+                {
+                    const auto i = state->_pending[cursor];
+                    auto &entry = state->_entries[i];
+                    if (entry._fence == 0u || completed < entry._fence) { ++cursor; continue; }
+                    // Map returns the base of the resource, not the start of range.
+                    const u64 *ticks = mapped + 2u * i;
+                    const auto timer = i % RenderConstants::kMaxGpuTimerNum;
+                    if (entry._serial > state->_last_read[timer] && ticks[0] != 0u && ticks[1] >= ticks[0])
+                    {
+                        m_timing[timer * 2u] = ticks[0];
+                        m_timing[timer * 2u + 1u] = ticks[1];
+                        state->_last_read[timer] = entry._serial;
+                        m_avg[timer] = UpdateRunningAverage(m_avg[timer], f32(double(ticks[1] - ticks[0]) * m_gpuFreqInv));
+                    }
+                    entry = {};
+                    state->_pending[cursor] = state->_pending.back();
+                    state->_pending.pop_back();
+                }
+                m_buffer->Unmap(0, &no_write);
+            }
         }
-        //LOG_INFO("GPU Timer: {}", resolveToFrameID);
-        //resolveToFrameID = readBackFrameID;
     }
 
     struct D3DGPUTimer::SubmissionTimingState
@@ -397,13 +418,43 @@ namespace Ailu::RHI::DX12
         const u32 start_query_index = timerid * 2;
         const u32 end_query_index = start_query_index + 1;
         commandList->EndQuery(m_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, end_query_index);
-        // Resolve query for the current frame.
-        //static UINT resolveToFrameID = 0;
-        //buffer大小为 sizeof(u64) * 3 * c_timerSlots，为每一帧维护c_timerSlots个 u64.
-        //开始查询和结束查询分别进行 query_index 和 query_index + 1两个查询
-        u64 dst_offset = (GraphicsContext::Get().CurBackbufIndex() * c_timerSlots + start_query_index) * sizeof(u64);
-        //这里第四个参数应该是实际使用的timer数量 * 2，对没查询索引的解析结果会报错
-        commandList->ResolveQueryData(m_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, start_query_index, 2, m_buffer.Get(), dst_offset);
+        const auto state = _pass_readback;
+        if (state)
+        {
+            const size_t preferred = GraphicsContext::Get().CurBackbufIndex() * RenderConstants::kMaxGpuTimerNum + timerid;
+            std::lock_guard lock(state->_mutex);
+            size_t index = preferred;
+            if (index >= state->_entries.size() || state->_entries[index]._serial != 0u)
+            {
+                // A previous query for this timer can still be outstanding in
+                // the preferred slot. Use a free sibling before dropping timing.
+                for (index = timerid; index < state->_entries.size(); index += RenderConstants::kMaxGpuTimerNum)
+                    if (state->_entries[index]._serial == 0u) break;
+            }
+            if (index < state->_entries.size())
+            {
+                const u64 serial = ++state->_serial;
+                const std::weak_ptr<PassReadbackState> owner = state;
+                auto *d3d = static_cast<D3DCommandBuffer *>(cmd);
+                d3d->AddPostSubmitCallback([owner, index, serial](u64 fence)
+                {
+                    if (fence == 0u) return;
+                    if (const auto state = owner.lock())
+                    {
+                        std::lock_guard guard(state->_mutex);
+                        auto &entry = state->_entries[index];
+                        if (entry._serial == serial) entry._fence = fence;
+                    }
+                });
+                state->_entries[index] = {serial, 0u};
+                state->_pending.push_back(index);
+                const UINT64 offset = index * 2u * sizeof(u64);
+                commandList->ResolveQueryData(m_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, start_query_index, 2, m_buffer.Get(), offset);
+            }
+            // No free per-pass slot? Keep the last completed measurement. Do not
+            // overwrite an in-flight/unread sample and do not stall recording.
+        }
+
     }
 
     void D3DGPUTimer::Reset()
@@ -430,6 +481,8 @@ namespace Ailu::RHI::DX12
 
     void D3DGPUTimer::ReleaseDevice()
     {
+        _pass_readback.reset();
+        std::memset(m_timing, 0, sizeof(m_timing));
         _submission_timing.reset();
         m_heap.Reset();
         m_buffer.Reset();
@@ -477,7 +530,13 @@ namespace Ailu::RHI::DX12
         // have been submitted since. This is due to a fact that Present stalls when none of the m_maxframeCount frames are done/available.
         size_t nPerFrameInstances = m_maxframeCount + 1;
 
-        auto bufferDesc = CD3DX12_RESOURCE_DESC::Buffer(nPerFrameInstances * c_timerSlots * sizeof(u64));
+        const size_t sample_count = nPerFrameInstances * RenderConstants::kMaxGpuTimerNum;
+        _pass_readback = std::make_shared<PassReadbackState>();
+        _pass_readback->_entries.resize(sample_count);
+        _pass_readback->_pending.reserve(sample_count);
+        std::memset(m_timing, 0, sizeof(m_timing));
+        std::memset(m_avg, 0, sizeof(m_avg));
+        auto bufferDesc = CD3DX12_RESOURCE_DESC::Buffer(sample_count * 2u * sizeof(u64));
         ThrowIfFailed(device->CreateCommittedResource(
             &readBack,
             D3D12_HEAP_FLAG_NONE,

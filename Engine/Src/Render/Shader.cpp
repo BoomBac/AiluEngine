@@ -1419,6 +1419,15 @@ namespace Ailu::Render
                            ComputeBindParams{static_cast<u16>(ECubemapFace::kUnknown), 0u, depth_slice, UINT32_MAX});
     }
 
+    void ComputeShader::SetTexture3DFullMipChain(ComputeShaderKernelId kernel, const String &name, Texture3D *texture)
+    {
+        if (texture == nullptr || !IsKernelValid(kernel))
+            return;
+        ComputeBindParams params{static_cast<u16>(ECubemapFace::kUnknown), 0u, texture->Depth(), UINT32_MAX};
+        params._view_index = Texture::kMainSRVIndex;
+        SetResourceBinding(kernel, ShaderPropertyRegistry::Get().Intern(name), texture, params);
+    }
+
     void ComputeShader::SetTexture(ComputeShaderKernelId kernel, ShaderPropertyId property_id, Texture *texture,
                                    ECubemapFace face, u16 mipmap)
     {
@@ -1654,6 +1663,19 @@ namespace Ailu::Render
             else if (binding->_resource_type & EBindResDescType::kCBufferFloats)
                 memcpy(_cbuf_data + binding->_buffer_offset, &vector, size);
         }
+    }
+
+    bool ComputeShader::TrySetKernelFloat4(ComputeShaderKernelId kernel, const String &name, Vector4f value)
+    {
+        if (!IsKernelValid(kernel)) return false;
+        const auto *layout=GetBindingLayout(kernel, ActiveVariant(kernel));
+        if (!layout) return false;
+        const auto *slot=layout->FindConstant(ShaderPropertyRegistry::Get().Intern(name),kCBufferSize);
+        if (!slot || !(slot->_resource_type & EBindResDescType::kCBufferFloats) ||
+            slot->_buffer_size!=16u || slot->_buffer_offset > kCBufferSize-16u) return false;
+        static_assert(sizeof(Vector4f)==16u);
+        memcpy(_cbuf_data+slot->_buffer_offset,&value,16u);
+        return true;
     }
 
     void ComputeShader::SetVectorArray(const String& name,const Vector<Vector4f>& vectors)
@@ -1992,6 +2014,8 @@ namespace Ailu::Render
                 return;
             if (!IsShaderResourceTypeCompatible(resource, resource_type))
                 throw std::invalid_argument("Compute shader resource type does not match reflection");
+            if (resource_type == EBindResDescType::kRWTexture3D && params._view_index == Texture::kMainSRVIndex)
+                throw std::invalid_argument("A 3D UAV must bind a single mip");
             auto *entry = find_captured(slot);
             if (entry == nullptr)
             {

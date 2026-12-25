@@ -73,6 +73,8 @@ namespace Ailu::RHI::DX12
         void RestoreDevice(ID3D12Device* device,ID3D12CommandQueue* commandQueue, UINT maxFrameCount);
 
     private:
+        struct PassReadbackState;
+        std::shared_ptr<PassReadbackState> _pass_readback;
         struct SubmissionTimingState;
         std::shared_ptr<SubmissionTimingState> _submission_timing;
         //kMaxGpuTimerNum * kBakcBufferCount

@@ -100,6 +100,7 @@ namespace Ailu::RHI::DX12
         void ReleaseView(ETextureViewType view_type, u16 mipmap, u16 dpeth_slice) final;
         void Name(const String &new_name) final;
         void GenerateMipmap() final;
+        void GenerateMipmap(Render::CommandBuffer *cmd) final;
         void RequireState(Render::RHICommandBuffer *rhi_cmd, Render::EResourceState state, u32 sub_res = Render::kTotalSubRes) final;
         void UavBarrier(Render::RHICommandBuffer* rhi_cmd) final;
         const D3DResource &Resource() const { return _p_d3dres; }

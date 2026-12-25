@@ -869,11 +869,21 @@ namespace Ailu::RHI::DX12
     void D3DTexture3D::GenerateMipmap()
     {
         if (_mipmap_count <= 1) return;
-        const auto groups = [](u32 n, u32 group_size) { return (n + group_size - 1u) / group_size; };
         auto cmd = CommandBufferPool::Get("MipmapGen0");
-        u16 thread_num_x, thread_num_y, thread_num_z;
+        GenerateMipmap(cmd.get());
+        GraphicsContext::Get().ExecuteCommandBuffer(cmd);
+        CommandBufferPool::Release(cmd);
+    }
+
+    void D3DTexture3D::GenerateMipmap(CommandBuffer *cmd)
+    {
+        if (_mipmap_count <= 1 || cmd == nullptr) return;
+        const auto groups = [](u32 n, u32 group_size) { return (n + group_size - 1u) / group_size; };
+        u16 thread_num_x = 0u, thread_num_y = 0u, thread_num_z = 0u;
         const auto p_mipmapgen_cs0_snapshot = _p_mipmapgen_cs0.Get();
+        if (!p_mipmapgen_cs0_snapshot || !p_mipmapgen_cs0_snapshot->IsKernelValid(_mipmap_gen_3d_kernel)) return;
         p_mipmapgen_cs0_snapshot->GetThreadNum(_mipmap_gen_3d_kernel, thread_num_x, thread_num_y, thread_num_z);
+        if (!thread_num_x || !thread_num_y || !thread_num_z) return;
         p_mipmapgen_cs0_snapshot->SetInt("SrcMipLevel", 0);
         p_mipmapgen_cs0_snapshot->SetInt("NumMipLevels", std::min<u16>(_mipmap_count - 1u, 4u));
         p_mipmapgen_cs0_snapshot->SetInt("SrcDimension", 0);
@@ -889,7 +899,8 @@ namespace Ailu::RHI::DX12
         if (_mipmap_count > 5)
         {
             auto [mip5w, mip5h, mip5d] = CalculateMipSize(_width, _height, _depth, 5);
-            const auto p_mipmapgen_cs1_snapshot = _p_mipmapgen_cs1.Get();
+            // Both reductions use the same shader generation in this recorded batch.
+            const auto &p_mipmapgen_cs1_snapshot = p_mipmapgen_cs0_snapshot;
             p_mipmapgen_cs1_snapshot->SetInt("SrcMipLevel", 4);
             p_mipmapgen_cs1_snapshot->SetInt("NumMipLevels", std::min<u16>(_mipmap_count - 5, 4));
             p_mipmapgen_cs1_snapshot->SetInt("SrcDimension", 0);
@@ -905,8 +916,6 @@ namespace Ailu::RHI::DX12
             cmd->UavBarrier(this);
         }
         cmd->RequireState(this, D3DConvertUtils::ToALResState(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
-        GraphicsContext::Get().ExecuteCommandBuffer(cmd);
-        CommandBufferPool::Release(cmd);
     }
 
     TextureHandle D3DTexture3D::GetView(Texture::ETextureViewType view_type, u16 mipmap, u16 dpeth_slice) const
