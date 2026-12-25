@@ -1,5 +1,6 @@
 #include "cs_common.hlsli"
 #pragma kernel ShapeNoiseMain
+#pragma kernel ShapeNoisePackedMain
 #pragma kernel DetailNoiseMain
 #pragma kernel CurlNoiseMain
 
@@ -127,10 +128,9 @@ CBUFFER_END
 
 RWTEXTURE3D(_OutNoise3D,float4)
 
-[numthreads(8,8,8)]
-void ShapeNoiseMain(CSInput input)
+float4 EvaluateShapeNoise(uint3 texel)
 {
-    float3 uvw = (float3)input.DispatchThreadID.xyz + 0.5;
+    float3 uvw = (float3)texel + 0.5;
     uvw /= _Size.xyz;
     float freq = 4.;
     float4 col = 0.0.xxxx;
@@ -140,22 +140,33 @@ void ShapeNoiseMain(CSInput input)
     col.b += worleyFbm(uvw, freq*2.);
     col.a += worleyFbm(uvw, freq*4.);
     col.r += remap(pfbm, 0., 1., col.g, 1.); // perlin-worley
-    _OutNoise3D[input.DispatchThreadID.xyz] = col;
+    return col;
 }
+
+[numthreads(8,8,8)]
+void ShapeNoiseMain(CSInput input)
+{
+    _OutNoise3D[input.DispatchThreadID.xyz] = EvaluateShapeNoise(input.DispatchThreadID.xyz);
+}
+
+[numthreads(8,8,8)]
+void ShapeNoisePackedMain(CSInput input)
+{
+    const float4 shape = EvaluateShapeNoise(input.DispatchThreadID.xyz);
+    _OutNoise3D[input.DispatchThreadID.xyz] = float4(shape.rb, 0.0, 1.0);
+}
+
 [numthreads(8,8,8)]
 void DetailNoiseMain(CSInput input)
 {
     float3 uvw = (float3)input.DispatchThreadID.xyz + 0.5;
     uvw /= _Size.xyz;
-    float freq = 4.;
+    // On the stock 32^3 volume use at most 16 periods per axis.
+    // Keep the existing 4/8/16 red spectrum; M4 can re-evaluate the noise family.
     float4 col = 0.0.xxxx;
-    float pfbm= lerp(1.0, perlinfbm(uvw, 4., 7), .5);
-    col.r = lerp(1.0, perlinfbm(uvw, freq, 3), .5);
-    col.g = lerp(1.0, perlinfbm(uvw, freq * 2, 7), .5);
-    col.b = lerp(1.0, perlinfbm(uvw, freq * 4, 10), .5);
-    // col.g += worleyFbm(uvw, freq);
-    // col.b += worleyFbm(uvw, freq*2.);
-    // col.a += worleyFbm(uvw, freq*4.);
+    col.r = lerp(1.0, perlinfbm(uvw, 4.0, 3), .5);
+    col.g = lerp(1.0, perlinfbm(uvw, 8.0, 2), .5);
+    col.b = lerp(1.0, perlinfbm(uvw, 16.0, 1), .5);
     _OutNoise3D[input.DispatchThreadID.xyz] = col;
 }
 

@@ -54,7 +54,15 @@ namespace Ailu::Render
                 // Read depth (optional, for depth testing)
                 builder.Read(rendering_data._rg_handles._depth_target, EResourceUsage::kDSV);
                 if (use_volumetric_fog)
+                {
                     builder.Read(fog_handle);
+                    if (rendering_data._rg_handles._environment_transmittance_lut.IsValid())
+                        builder.Read(rendering_data._rg_handles._environment_transmittance_lut, EResourceUsage::kReadSRV);
+                }
+                if (rendering_data._rg_handles._atmosphere_l.IsValid()) {
+                    builder.Read(rendering_data._rg_handles._atmosphere_l);
+                    builder.Read(rendering_data._rg_handles._atmosphere_t);
+                }
             },
             [this, use_volumetric_fog, fog_handle](RDG::RenderGraph &graph, CommandBuffer *cmd,
                                                    const RenderPassContext &data)
@@ -65,6 +73,10 @@ namespace Ailu::Render
                     graph.Resolve<RenderTexture>(data._rg_handles._depth_target);
                 if (use_volumetric_fog)
                     cmd->SetGlobalTexture("_VolumetricFogAccum", graph.Resolve<Texture>(fog_handle));
+                if (data._rg_handles._atmosphere_l.IsValid()) {
+                    cmd->SetGlobalTexture("_AtmosphereL",graph.Resolve<Texture>(data._rg_handles._atmosphere_l));
+                    cmd->SetGlobalTexture("_AtmosphereT",graph.Resolve<Texture>(data._rg_handles._atmosphere_t));
+                }
 
                 cmd->SetRenderTargetLoadAction(color_target, ELoadStoreAction::kLoad);
                 cmd->SetRenderTargetLoadAction(depth_target, ELoadStoreAction::kLoad);

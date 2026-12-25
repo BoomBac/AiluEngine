@@ -6,7 +6,7 @@
 //Cull: Off
 //Queue: Transparent
 //ZWrite: Off
-//Blend: One,One
+//Blend: One,One,Zero,One
 //multi_compile _ PER_OBJECT_CB
 //pass end::
 //Properties
@@ -110,7 +110,8 @@ float4 DustPSMain(DustPSInput input, bool is_front_face : SV_ISFRONTFACE) : SV_T
     }
     const float strength = max(0.0, _DustEmission.w * ramp * spatial);
     const float view_depth = mul(_MatrixV, float4(input.world_pos, 1.0)).z;
-    const float transmission = SampleVolumetricFog(input.position.xy * _ScreenParams.xy, view_depth).a;
+    float3 medium_radiance, transmission;
+    QueryViewMedium(input.position.xy * _ScreenParams.xy, view_depth, medium_radiance, transmission);
     // The background is already fogged. Add only attenuated radiance, preserving its color/alpha and full white-transparent throughput.
     return float4(_DustEmission.rgb * strength * saturate(transmission) * GetPreExposure(), 0.0);
 }

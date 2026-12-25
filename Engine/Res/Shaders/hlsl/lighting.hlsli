@@ -182,7 +182,7 @@ float3 EvaluateFoliageTransmission(float3 light_dir, float3 view_dir, float3 nor
 float3 CalculateLightPBR(SurfaceData surface, float3 world_pos, float2 screen_uv, float3 diffuse_irradiance,
                         float3 environment_irradiance, bool has_diffuse_gi, float diffuse_scale = 1.0,
                         float dielectric_specular = 0.04, float3 subsurface_color = float3(0.0, 0.0, 0.0),
-                        float subsurface_strength = 0.0, bool skip_specular_ibl = false)
+                        float subsurface_strength = 0.0, bool skip_specular_ibl = false, float cloud_solar_visibility = 1.0f, float3 solar_air_transmittance = float3(1,1,1))
 {
 #if defined(DEBUG_GI)
 	return VoxelGI(world_pos,surface.wnormal);
@@ -207,11 +207,14 @@ float3 CalculateLightPBR(SurfaceData surface, float3 world_pos, float2 screen_uv
 		}
 		light_data.shadow_atten = shadow_factor;
 		float3 f = CookTorranceBRDF(surface, shading_data, diffuse_scale, dielectric_specular);
-		light += light_data.shadow_atten * f * shading_data.nl * _DirectionalLights[i]._LightColor;
+		// SceneRenderPreparation publishes the last directional light as _MainlightWorldPosition.
+		const bool is_sun = i + 1u == GetGlobalDirectionalLightCount();
+		const float3 light_color = _DirectionalLights[i]._LightColor * (is_sun ? cloud_solar_visibility * solar_air_transmittance : 1.0.xxx);
+		light += light_data.shadow_atten * f * shading_data.nl * light_color;
 		if (subsurface_strength > 0.0f)
 		{
 			light += EvaluateFoliageTransmission(light_data.light_dir, shading_data.view_dir, surface.wnormal,
-			                                     _DirectionalLights[i]._LightColor, light_data.shadow_atten,
+			                                     light_color, light_data.shadow_atten,
 			                                     subsurface_color, subsurface_strength);
 		}
 	}

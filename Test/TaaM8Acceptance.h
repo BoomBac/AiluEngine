@@ -9,6 +9,7 @@
 #include "Render/Features/Surfel/SurfelGI.h"
 #include "Render/Features/VolumetricFog.h"
 #include "Render/RenderingStates.h"
+#include "Scene/Components/EnvironmentComponents.h"
 #include "Framework/Common/Profiler.h"
 #include <chrono>
 #include <iomanip>

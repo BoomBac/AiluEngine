@@ -5,6 +5,7 @@
 
 #include "Framework/Common/AssetSystem.h"
 #include "Render/Environment.h"
+#include "Render/RenderingData.h"
 #include "Render/LightTransport/CpuTextureSnapshotAdapter.h"
 #include "Render/LightTransport/CpuEnvironmentSnapshot.h"
 #include "Render/RenderGraph/RenderGraph.h"

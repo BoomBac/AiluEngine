@@ -17,11 +17,62 @@
 //Queue: Transparent
 //Blend: One,Src
 //pass end::
+//pass begin::
+//name: CloudBlitForegroundFog
+//vert: FullscreenVSMain
+//pixel: BlitForegroundFogPSMain
+//Cull: Back
+//ZTest: Always
+//ZWrite: Off
+//Queue: Transparent
+//Blend: One,Src
+//pass end::
+//pass begin::
+//name: CloudBlitAerial
+//vert: FullscreenVSMain
+//pixel: BlitAerialPSMain
+//Cull: Back
+//ZTest: Always
+//ZWrite: Off
+//Queue: Transparent
+//Blend: One,Src
+//pass end::
+//pass begin::
+//name: CloudBlitAerialFog
+//vert: FullscreenVSMain
+//pixel: BlitAerialFogPSMain
+//Cull: Back
+//ZTest: Always
+//ZWrite: Off
+//Queue: Transparent
+//Blend: One,Src
+//pass end::
+//pass begin::
+//name: M4UnifiedCompose
+//vert: FullscreenVSMain
+//pixel: M4UnifiedComposePS
+//Cull: Back
+//ZTest: Always
+//ZWrite: Off
+//Blend: One,Zero
+//Queue: Transparent
+//pass end::
+//pass begin::
+//name: M4UnifiedPublish
+//vert: FullscreenVSMain
+//pixel: M4UnifiedPublishPS
+//Cull: Back
+//ZTest: Always
+//ZWrite: Off
+//Blend: One,Zero
+//Queue: Transparent
+//pass end::
 //info end
 
 #include "common.hlsli"
 #include "geometry.hlsli"
 #include "fullscreen_quad.hlsli"
+#include "volumetric_fog_common.hlsli"
 
 PerMaterialCBufferBegin
     float4 _Params;
@@ -34,6 +85,11 @@ PerMaterialCBufferBegin
     float _DensityMultply;
     float _Threshold;
     uint _CloudStartHeight;
+    float _M4UnifiedHasFog;
+    float _M4UnifiedReady;
+    float _M4CloudReady;
+    float4 _M4SkyColor;
+    float4 _M4GroundColor;
 PerMaterialCBufferEnd
 
 TEXTURE3D(_MainTex)
@@ -178,9 +234,7 @@ float3 LightMarch(float3 p,float cos_theta,float3 light_dir,float dist,float3 si
 }
 float4 ComputePSMain(FullScreenPSInput input) : SV_Target
 {
-    float3 cam_dir = lerp(_LT,_RT,input.uv.x);
-    cam_dir = lerp(cam_dir,lerp(_LB,_RB,input.uv.x),input.uv.y);
-    cam_dir = normalize(cam_dir - _CameraPos.xyz);
+    float3 cam_dir = CloudAirRay(input.uv);
     Ray ray;
     ray.o = _CameraPos.xyz;
     ray.d = cam_dir;
@@ -259,13 +313,187 @@ float4 ComputePSMain(FullScreenPSInput input) : SV_Target
 }
 
 TEXTURE2D(_CloudTex);
-TEXTURE2D(_CameraDepthTexture)
+Texture2D<float> _CloudOpacityRayDistance;
+bool CloudNeedsUpsampling(uint2 size)
+{
+    return any(size != uint2(_ScreenParams.zw));
+}
+float4 LoadCloudBlitInput(float2 uv)
+{
+    uint2 size;
+    _CloudTex.GetDimensions(size.x, size.y);
+    if (CloudNeedsUpsampling(size))
+        return SAMPLE_TEXTURE2D_LOD(_CloudTex,g_LinearClampSampler,uv,0);
+    return SAMPLE_TEXTURE2D_LOD(_CloudTex,g_PointClampSampler,uv,0);
+}
+
+// Ray distance zero means empty; do not interpolate this sentinel into valid
+// cloud distances. Weight range by coverage over the same bilinear footprint.
+float LoadCloudBlitDistance(float2 uv)
+{
+    uint2 size;
+    _CloudOpacityRayDistance.GetDimensions(size.x, size.y);
+    if (!CloudNeedsUpsampling(size))
+        return _CloudOpacityRayDistance.SampleLevel(g_PointClampSampler,uv,0);
+    float2 texel = uv * size - 0.5;
+    int2 base = int2(floor(texel));
+    float2 f = frac(texel);
+    float weight = 0, distance = 0;
+    [unroll] for (int y=0; y<2; ++y)
+    {
+        [unroll] for (int x=0; x<2; ++x)
+        {
+            int2 p = clamp(base + int2(x,y), int2(0,0), int2(size)-1);
+            float d = _CloudOpacityRayDistance.Load(int3(p,0));
+            float opacity = saturate(1-_CloudTex.Load(int3(p,0)).a);
+            if (d > 0 && isfinite(d))
+            {
+                float w = (x ? f.x : 1-f.x) * (y ? f.y : 1-f.y) * opacity;
+                weight += w;
+                distance += w*d;
+            }
+        }
+    }
+    return weight > 0 ? distance/weight : 0;
+}
+
 float4 BlitPSMain(FullScreenPSInput input) : SV_Target
 {
-    float d = SAMPLE_TEXTURE2D_DEPTH(_CameraDepthTexture,g_LinearWrapSampler,input.uv);
-    if (d != 1.0)
-        return float4(0,0,0,1);
-    float4 cloud = SAMPLE_TEXTURE2D_LOD(_CloudTex,g_LinearClampSampler,input.uv,0);
+    float4 cloud = LoadCloudBlitInput(input.uv);
     cloud.rgb *= GetPreExposure();
     return cloud;
 }
+
+float4 BlitForegroundFogPSMain(FullScreenPSInput input) : SV_Target
+{
+    float4 cloud = LoadCloudBlitInput(input.uv);
+    // Neutral for uncovered pixels; sample the current view's fog only for actual cloud coverage.
+    if (cloud.a < 1.0f && _volumetric_fog_enabled > 0.5f)
+    {
+        const float distance_m = LoadCloudBlitDistance(input.uv);
+        if (distance_m > 0.0 && isfinite(distance_m))
+        {
+            const float3 ray = CloudAirRay(input.uv);
+            // Froxel slices are view-space Z, not Euclidean ray distance.
+            const float view_depth = distance_m * mul(_MatrixV, float4(ray, 0.0f)).z;
+            cloud.rgb = ApplyVolumetricFogPremultiplied(cloud.rgb, 1.0f - cloud.a, input.uv, view_depth);
+        }
+    }
+    // Match the fog composite and ordinary cloud blit: one pre-exposure multiply, alpha unchanged.
+    cloud.rgb *= GetPreExposure();
+    return cloud;
+}
+
+#include "cloud_aerial_prefix.hlsli"
+Texture3D<float4> _CloudAerialL;
+Texture3D<float4> _CloudAerialT;
+float4 ComposeCloudAerial(FullScreenPSInput input, bool fog)
+{
+    float4 cloud=LoadCloudBlitInput(input.uv);
+    float distance_m=cloud.a<1 ? LoadCloudBlitDistance(input.uv) : 0;
+    if (cloud.a<1 && distance_m>0 && isfinite(distance_m))
+    {
+        float view_z=distance_m*mul(_MatrixV,float4(CloudAirRay(input.uv),0)).z;
+        float begin_z=CloudAirStartZ(fog);
+        float opacity=1-cloud.a;
+        if(view_z>begin_z && _ProjectionParams.z>begin_z)
+        {
+            uint w,h,n;
+            _CloudAerialT.GetDimensions(w,h,n);
+            float index=CloudAirSliceU(view_z,begin_z)*(n-1);
+            uint lo=min((uint)index,n-2);
+            float a=CloudAirSliceZ((float)lo/(n-1),begin_z);
+            float b=CloudAirSliceZ((float)(lo+1)/(n-1),begin_z);
+            float3 uvw=float3(input.uv,(lo+saturate((view_z-a)/max(b-a,1e-6))+0.5)/n);
+            cloud.rgb=cloud.rgb*_CloudAerialT.SampleLevel(g_LinearClampSampler,uvw,0).rgb+
+                      opacity*_CloudAerialL.SampleLevel(g_LinearClampSampler,uvw,0).rgb;
+        }
+        if(fog) cloud.rgb=ApplyVolumetricFogPremultiplied(cloud.rgb,opacity,input.uv,view_z);
+    }
+    cloud.rgb*=GetPreExposure();
+    return cloud;
+}
+float4 BlitAerialPSMain(FullScreenPSInput input) : SV_Target {return ComposeCloudAerial(input,false);}
+float4 BlitAerialFogPSMain(FullScreenPSInput input) : SV_Target {return ComposeCloudAerial(input,true);}
+
+#include "atmosphere_common.hlsli"
+#include "atmosphere_solar_disk.hlsli"
+#include "m4_unified_air.hlsli"
+
+Texture2D<float4> _M4SurfaceBackground;
+Texture2D<float> _M4SurfaceDepth;
+
+Texture2D<float4> _M4SkyDeltaL;
+Texture2D<float4> _M4SkyDeltaT;
+
+// Endpoint differences use the same cloud/fog integral as the finite-distance
+// prefix. Reject neighbours on the other side of a planetary silhouette.
+void QueryAtmosphereSkyDelta(float2 uv,AtmosphereRayDomain domain,float3 observer,out float3 L,out float3 T)
+{
+    L=0;T=0;
+    if(domain.end_m<=domain.start_m)return;
+    uint w,h;_M4SkyDeltaL.GetDimensions(w,h);
+    float2 size=float2(w,h),p=uv*size-.5;
+    int2 cell=(int2)floor(p);float2 f=frac(p);
+    float weights=0.;
+    [unroll]for(int y=0;y<2;y++)[unroll]for(int x=0;x<2;x++)
+    {
+        int2 c=clamp(cell+int2(x,y),int2(0,0),int2(w,h)-1);
+        float2 q=(float2(c)+.5)/size;
+        AtmosphereRayDomain d=AtmosphereDomain(observer,CloudAirRay(q));
+        if(d.ground!=domain.ground||d.end_m<=d.start_m)continue;
+        float wgt=(x?f.x:1-f.x)*(y?f.y:1-f.y);
+        L+=wgt*_M4SkyDeltaL.Load(int3(c,0)).rgb;
+        T+=wgt*_M4SkyDeltaT.Load(int3(c,0)).rgb;
+        weights+=wgt;
+    }
+    if(weights>1e-5){L/=weights;T/=weights;}
+}
+
+float4 M4UnifiedComposePS(FullScreenPSInput input):SV_TARGET
+{
+    float3 bg=_M4SurfaceBackground.SampleLevel(g_PointClampSampler,input.uv,0).rgb;
+    if(_M4UnifiedReady<.5)return float4(bg,1);
+    float pe=max(GetPreExposure(),1e-6);
+    float deviceDepth=_M4SurfaceDepth.SampleLevel(g_PointClampSampler,input.uv,0);
+    bool sky=DeviceDepthToLogic(deviceDepth)>=1;
+    float3 ray=CloudAirRay(input.uv);
+    float cosine=max(mul(_MatrixV,float4(ray,0)).z,.001);
+    float3 observer=AtmosphereObserver(_CameraPos.xyz);
+    AtmosphereRayDomain domain=AtmosphereDomain(observer,ray);
+    float end=sky?domain.end_m:LinearEyeDepth(deviceDepth,_ProjectionParams.y,_ProjectionParams.z)/cosine;
+    float3 le=0,te=1;
+    if(!sky)QueryAtmosphereRadial(input.uv,end,le,te);
+    // Same sun definition and sky presentation; opaque input is still un-fogged HDR.
+    float3 tint=sky?AtmosphereSkyTint(float3(0,dot(ray,AtmosphereLocalUp(observer)),0),_M4SkyColor.rgb,_M4GroundColor.rgb):1.xxx;
+    le*=tint;
+    float3 boundary=sky?0.xxx:max(bg/pe,0);
+    float3 sun;
+    if(sky&&AtmosphereMainSun(sun))
+    {
+        if(!domain.ground)boundary=AtmosphereSolarBoundary(ray,sun,g_EnvironmentIntensity)*tint;
+        else if(AtmosphereAnalyticSurface())
+        {
+            float3 ground=AtmospherePlanetPositionMM(observer)+ray*(domain.end_m*1e-6);
+            boundary=AtmosphereGroundBoundaryFull(ground,sun)*max(_MainlightColor,0)*max(g_EnvironmentIntensity,0)*tint;
+        }
+    }
+    float3 terminal=le+te*boundary;
+    if(sky)
+    {
+        float3 deltaL,deltaT;
+        QueryAtmosphereSkyDelta(input.uv,domain,observer,deltaL,deltaT);
+        terminal=max(bg/pe+deltaL*tint+deltaT*boundary,0.);
+    }
+    if(_M4CloudReady<.5)return float4(max(terminal,0)*pe,1);
+    float4 cloud=LoadCloudBlitInput(input.uv);
+    float Tc=saturate(cloud.a);
+    if(Tc>.99999)return float4(max(terminal,0)*pe,1);
+    float dc=LoadCloudBlitDistance(input.uv);
+    if(dc<=0||dc>=end||!isfinite(dc))return float4(max(terminal,0)*pe,1);
+    float3 lf,tf;QueryAtmosphereRadial(input.uv,dc,lf,tf);lf*=tint;
+    return float4(max((1.-Tc)*lf+tf*cloud.rgb+Tc*terminal,0)*pe,1);
+}
+
+Texture2D<float4> _M4UnifiedResult;
+float4 M4UnifiedPublishPS(FullScreenPSInput i):SV_TARGET {return float4(_M4UnifiedResult.SampleLevel(g_PointClampSampler,i.uv,0).rgb,1);}

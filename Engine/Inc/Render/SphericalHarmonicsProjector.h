@@ -21,14 +21,17 @@ namespace Ailu::Render
     {
     public:
         SphericalHarmonicsProjector();
+        explicit SphericalHarmonicsProjector(bool exact_solid_angles);
 
         void Initialize();
+        bool IsProjectionReady() const;
         RDG::RGHandle RecordRenderGraph(RDG::RenderGraph &graph, RDG::RGHandle cubemap);
         void Execute(CommandBuffer *cmd, Texture *cubemap, GPUBuffer *output);
 
         const Ref<GPUBuffer> &Output() const { return _output; }
 
     private:
+        void InitializeImpl(bool exact_solid_angles);
         static constexpr u32 kMaxProjectionSize = 128u;
         static constexpr u32 kMaxGroupCount = 8u * 8u * 6u;
         static constexpr u32 kPartialCount = kMaxGroupCount * SphericalHarmonicsL2::kCoefficientCount;

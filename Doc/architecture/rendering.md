@@ -1287,3 +1287,27 @@ The supported route is deferred lit camera/probe raster. Path tracing, voxel deb
 no ScenePrimitive identity and provides no claimed geometry participation in DXR/PathTracing/Surfel/DDGI traces.
 See [terrain.md](terrain.md) for canonical data, LOD and status contracts. Source implementation is distinct from build,
 actual image/native validation and milestone acceptance recorded by the Terrain ExecPlan.
+
+### Environment-authored cloud regions
+
+The active Environment can author up to four world-XZ cloud footprints, each with a soft edge, base altitude, thickness, coverage, type and density. Zero regions retains the existing feature/debug behavior, and the explicit cloud-fog trial presets take precedence over scene authoring. Authored clouds are scheduled on deferred perspective camera views. The active Environment settings are copied into the runtime render snapshot and packed by the cloud feature; region editing does not trigger a sky/IBL rebuild.
+
+CloudMain, local solar self-shadow and the planar cloud solar atlas sample the same medium. Overlapping regions combine with maximum density (not stacked extinction). As with the existing atlas, below-cloud receivers use a shared projected ground transmittance; it does not describe partial paths from inside a cloud. The scene-integrated horizontal wind displacement (scaled by Wind Global Cloud Speed Scale) advects shape and detail for authored regions. By default (`_cloud_coverage_wind_advection` off, preserving existing scenes) region bounds, altitude, imported coverage and paint stay fixed in world space, and wind moves only cloud detail. When the opt-in flag is enabled with Coverage Texture, the active base coverage (after optional source remap) also moves with the same offset: inside the map it samples the observed base directly, and at the boundary it feathers into the shared synthetic fallback over a noise-varied width capped at 1.35 * 2300 m, without wrapping or extending border pixels. Region bounds and altitude remain fixed, so a clear gap moves with its cloud band. Painted overrides are baked separately as fixed-world affine coefficients (RG = retain base, add coverage; neutral (1,0)) and composited as saturate(retain * moving + add), keeping hand-painted holes world-anchored. In that mode low-sun self-shadow retains the geometric region clip but drops the obsolete fixed map-domain cap. Procedural weather presets and the Congestus reference advect their weather and density together. Missing/disabled global wind and a zero cloud scale give stationary density. The sparse cloud reprojection path remains disabled; it does not currently carry cloud motion. The default path allocates no cloud resources until an authored region or explicit trial is rendered.
+
+### Local Volumetric Cloud
+
+1. Import an OpenVDB float grid named density via Asset Browser, or import the native .ailuvolume directly.
+2. Select an entity and add Rendering > Local Volumetric Cloud. Pick the imported resource under Density Volume and start at Density Multiplier 1.
+3. Place and rotate the entity with the usual Transform gizmo. The pivot is the center of the imported active domain. Blender X/Y/Z becomes engine X/Z/Y. The entity scale converts source units to world meters: use uniform 1000 for Crown over Hollow, authored in km.
+4. A directional sun illuminates the volume. No Weather Map is needed. Disable the component to remove it. v1 renders only the first enabled instance with an assigned asset, positive strength and a Transform (lowest entity ID).
+5. Density is straight from the 3D texture, with a sub-voxel boundary fade. Overlapping background and local clouds use maximum density. Camera, sun self-shadow and ground-visibility atlas are evaluated against the same instance; local volume does not advect with Wind Global. Single-mip native volume preview; engine cooking and multi-Hero scheduling are not part of v1.
+
+Local volumes can opt in to **Follow Global Wind** (off by default). Weather-relative
+motion comes from the scene's integrated XZ cloud displacement; the cloud speed
+scale affects only new integration steps. Disabling scene wind freezes the current
+displacement. Enabling local following starts at its authored transform, and
+turning following off returns to that transform. Authoring bounds and the gizmo
+remain at the base pose. The translated world-to-volume affine is shared by camera
+rays, self-shadowing and the solar atlas; the VDB grid itself never wraps or warps.
+A NOAA region only advects as a whole when its coverage-wind option is enabled;
+painted coverage overrides and region boundaries remain fixed in world space.

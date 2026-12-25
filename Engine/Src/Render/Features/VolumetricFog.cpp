@@ -1,10 +1,13 @@
 #include "Framework/Common/Log.h"
 #include <cstring>
 #include "Render/RenderingData.h"
+#include "Render/EnvironmentRuntimeData.h"
 #include "Objects/Type.h"
 #include "Render/ShaderNameRegistry.h"
 #include "Framework/Core/FnvHash.h"
 #include "Render/Features/VolumetricFog.h"
+#include <cstdlib>
+#include <string_view>
 #include "Render/Renderer.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Material.h"
@@ -209,20 +212,54 @@ namespace Ailu
         }
         void VolumetricFogPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
         {
+            const auto *camera_data = ConstantBuffer::As<CBufferPerCameraData>(rendering_data._view._p_per_camera_cbuf);
+            const bool atmosphere = camera_data && camera_data->_atmosphere_transport_enabled > .5f;
+            if (atmosphere && _history_state) _history_state->_valid = false; // local-only injection must never seed legacy fog history
+            const auto *environment = rendering_data._scene_data._environment;
+            const auto aerosol_map = atmosphere && environment ? environment->_aerosol_weather_map : nullptr;
+            if (atmosphere && _local_fog_count == 0u && !aerosol_map &&
+                (!camera_data || camera_data->_HeightFogParams.x < .5f) && !_debug_voxel_pos && !_debug_extinction)
+                return;
             const auto shadow_handle = rendering_data._rg_handles._main_light_shadow_map;
             const auto spot_shadow_handle = rendering_data._rg_handles._addi_shadow_maps;
             const auto point_shadow_handle = rendering_data._rg_handles._point_light_shadow_maps;
             const auto environment_sh_handle = rendering_data._rg_handles._environment_sh;
             const auto volume_handle = graph.Import(_local_fog_buffer.get());
+            static const bool cloud_shadowed_fog = []
+            {
+                const char *setting = std::getenv("AILU_CLOUD_AIRLIGHT_TRIAL");
+                const std::string_view mode(setting ? setting : "");
+                return mode != "unshadowed" && mode != "reference_unshadowed";
+            }();
+            const auto aerosol_handle = aerosol_map ? graph.Import(aerosol_map.get()) : RDG::RGHandle{};
+            const auto aerosol_world = aerosol_map ? environment->_aerosol_weather_world : Vector4f::kZero;
+            const auto aerosol_decode = aerosol_map ? Vector4f(
+                std::clamp(environment->_clouds._aerosol_extinction_max, 0.f, .002f),
+                std::clamp(environment->_clouds._aerosol_center_height_range, 1.f, 10000.f),
+                std::clamp(environment->_clouds._aerosol_half_width_range, 1.f, 10000.f),
+                environment->_clouds._aerosol_height_offset) : Vector4f::kZero;
+            const f32 aerosol_albedo = aerosol_map ? std::clamp(environment->_clouds._aerosol_scattering_albedo, 0.f, 1.f) : 0.f;
+            const bool cloud_shadow = cloud_shadowed_fog && (!atmosphere || (environment && environment->_clouds._m4_air_shadow));
+            const auto atlas = cloud_shadow
+                ? rendering_data._rg_handles._fog_cloud_solar_atlas : FogCloudSolarAtlas{};
+            const auto solar_lut = rendering_data._rg_handles._environment_transmittance_lut;
+            const auto fog_shader = _volumetric_fog.Get();
+            const auto atlas_kernel = atlas._texture.IsValid() && fog_shader
+                ? fog_shader->FindKernel("LightInjectionCloudSolarAtlas") : kInvalidComputeShaderKernelId;
             graph.AddPass("VolumetricFog_LightInject", RDG::PassDesc(RDG::EPassType::kCompute),
                           [&, this, shadow_handle, spot_shadow_handle, point_shadow_handle, environment_sh_handle,
-                           volume_handle](RDG::RenderGraphBuilder &builder)
+                           volume_handle, atlas, atlas_kernel, solar_lut, atmosphere, aerosol_handle](RDG::RenderGraphBuilder &builder)
             {
                 if (shadow_handle.IsValid())
                     builder.Read(shadow_handle);
                 if (environment_sh_handle.IsValid())
                     builder.Read(environment_sh_handle);
                 builder.Read(volume_handle);
+                if (aerosol_handle.IsValid())
+                    builder.Read(aerosol_handle, EResourceUsage::kReadSRV);
+                if (solar_lut.IsValid()) builder.Read(solar_lut, EResourceUsage::kReadSRV);
+                if (atlas_kernel != kInvalidComputeShaderKernelId)
+                    builder.Read(atlas._texture, EResourceUsage::kReadSRV);
                 if (spot_shadow_handle.IsValid())
                     builder.Read(spot_shadow_handle);
                 if (point_shadow_handle.IsValid())
@@ -238,7 +275,8 @@ namespace Ailu
                 _inject_handle = builder.Write(_inject_handle,EResourceUsage::kWriteUAV);
                 graph.SetTextureDebugSemantic(_inject_handle, EVolumeTextureAlphaInterpretation::kDensity);
             }, 
-            [this, shadow_handle, spot_shadow_handle, point_shadow_handle, environment_sh_handle, volume_handle]
+            [this, shadow_handle, spot_shadow_handle, point_shadow_handle, environment_sh_handle, volume_handle, atlas, atlas_kernel, fog_shader, solar_lut, atmosphere,
+             aerosol_map, aerosol_handle, aerosol_world, aerosol_decode, aerosol_albedo]
             (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
             {
                 const auto volumetric_fog_snapshot = _volumetric_fog.Get();
@@ -259,10 +297,30 @@ namespace Ailu
                 auto blue_noise = _blue_noise_handle.ResolveMutableSnapshot();
                 if (blue_noise == nullptr || !blue_noise->IsReady())
                     return;
+                auto injection_kernel = _light_injection_kernel;
+                auto *atlas_texture = atlas_kernel != kInvalidComputeShaderKernelId && volumetric_fog_snapshot == fog_shader
+                    ? graph.Resolve<Texture>(atlas._texture) : nullptr;
+                const bool use_atlas = atlas_texture != nullptr && atlas_texture->IsReady();
+                if (use_atlas)
+                {
+                    injection_kernel = atlas_kernel;
+                    volumetric_fog_snapshot->SetTexture(injection_kernel, "_FogCloudSolarAtlas", atlas_texture);
+                    volumetric_fog_snapshot->SetVector("_FogCloudAtlasU", atlas._world_to_u);
+                    volumetric_fog_snapshot->SetVector("_FogCloudAtlasV", atlas._world_to_v);
+                    volumetric_fog_snapshot->SetVector("_FogCloudAtlasBounds", Vector4f(atlas._receiver_top, 0.f, 0.f, 0.f));
+                }
                 const auto &props = VolumetricFogPropertyIds::Get();
-                volumetric_fog_snapshot->SetTexture(_light_injection_kernel, props._blue_noise, blue_noise.get());
-                volumetric_fog_snapshot->SetBuffer(_light_injection_kernel, props._local_fog_volumes, volumes);
+                volumetric_fog_snapshot->SetTexture(injection_kernel, props._blue_noise, blue_noise.get());
+                volumetric_fog_snapshot->SetBuffer(injection_kernel, props._local_fog_volumes, volumes);
                 volumetric_fog_snapshot->SetInt(props._local_fog_count, _local_fog_count);
+                auto *aerosol = aerosol_handle.IsValid() ? graph.Resolve<Texture>(aerosol_handle) : nullptr;
+                const bool aerosol_ready = aerosol && aerosol->IsReady();
+                volumetric_fog_snapshot->SetTexture(injection_kernel, "_AerosolWeatherMap",
+                    aerosol_ready ? aerosol : Texture::s_p_default_black);
+                volumetric_fog_snapshot->SetVector("_AerosolWeatherWorld", aerosol_world);
+                volumetric_fog_snapshot->SetVector("_AerosolWeatherDecode", aerosol_decode);
+                volumetric_fog_snapshot->SetVector("_AerosolWeatherOptions",
+                    Vector4f(aerosol_ready ? 1.f : 0.f, aerosol_albedo, 0.f, 0.f));
                 const Camera *cam = data._view._camera;
                 const auto *scene_data = ConstantBuffer::As<CBufferPerSceneData>(data._view._p_per_scene_cbuf);
                 // Copy active light slices out of write-combined upload memory once so hashing and froxel bounds read cached stack memory.
@@ -290,8 +348,11 @@ namespace Ailu
                 };
                 hash_bytes(&_local_lights_enabled, sizeof(_local_lights_enabled));
                 hash_bytes(&_max_local_lights, sizeof(_max_local_lights));
+                if (use_atlas)
+                    hash_bytes(&use_atlas, sizeof(use_atlas)); // Enter/leave trial without consuming incompatible history.
                 if (scene_data != nullptr)
                 {
+                    hash_bytes(&scene_data->_atmosphere_sun_lut_plus_one, sizeof(scene_data->_atmosphere_sun_lut_plus_one));
                     hash_bytes(&point_count, sizeof(point_count));
                     hash_bytes(&spot_count, sizeof(spot_count));
                     hash_bytes(point_lights.data(), point_count * sizeof(ShaderDirectionalAndPointLightData));
@@ -321,31 +382,31 @@ namespace Ailu
                 volumetric_fog_snapshot->SetFloat(props._cam_far, fog_far);
                 volumetric_fog_snapshot->SetFloat(props._prev_cam_near, history._prev_near);
                 volumetric_fog_snapshot->SetFloat(props._prev_cam_far, history._prev_far);
-                volumetric_fog_snapshot->SetBool(props._temporal_reprojection, _temporal_reprojection && _history_valid);
+                volumetric_fog_snapshot->SetBool(props._temporal_reprojection, _temporal_reprojection && _history_valid && !use_atlas);
                 volumetric_fog_snapshot->SetBool(props._has_main_light_shadow, shadow_handle.IsValid());
                 volumetric_fog_snapshot->SetBool(props._has_spot_light_shadow, spot_shadow_handle.IsValid());
                 volumetric_fog_snapshot->SetBool(props._has_point_light_shadow, point_shadow_handle.IsValid());
                 if (point_shadow_handle.IsValid())
-                    volumetric_fog_snapshot->SetTexture(_light_injection_kernel, props._point_light_shadow_maps,
+                    volumetric_fog_snapshot->SetTexture(injection_kernel, props._point_light_shadow_maps,
                         graph.Resolve<Texture>(point_shadow_handle));
                 if (spot_shadow_handle.IsValid())
-                    volumetric_fog_snapshot->SetTexture(_light_injection_kernel, props._add_light_shadow_maps,
+                    volumetric_fog_snapshot->SetTexture(injection_kernel, props._add_light_shadow_maps,
                         graph.Resolve<Texture>(spot_shadow_handle));
                 volumetric_fog_snapshot->SetBool(props._has_environment_sh, environment_sh != nullptr);
                 volumetric_fog_snapshot->SetFloat(props._environment_intensity, _environment_intensity);
                 volumetric_fog_snapshot->SetVector(props._cam_pos, cam->Position());
                 //_volumetric_fog->SetVector("_zmax_uv_scale", maxz_sample_uv_scale);
-                volumetric_fog_snapshot->SetTexture(_light_injection_kernel, props._volumetric_light, cur_light);
-                volumetric_fog_snapshot->SetTexture(_light_injection_kernel, props._history_volumetric_light, history_light);
+                volumetric_fog_snapshot->SetTexture(injection_kernel, props._volumetric_light, cur_light);
+                volumetric_fog_snapshot->SetTexture(injection_kernel, props._history_volumetric_light, history_light);
                 if (shadow_handle.IsValid())
-                    volumetric_fog_snapshot->SetTexture(_light_injection_kernel, props._main_light_shadow_map,
+                    volumetric_fog_snapshot->SetTexture(injection_kernel, props._main_light_shadow_map,
                                                  main_light_shadow_map);
                 if (environment_sh != nullptr)
-                    volumetric_fog_snapshot->SetBuffer(_light_injection_kernel, props._environment_sh, environment_sh);
-                auto [x,y,z] = volumetric_fog_snapshot->CalculateDispatchNum(_light_injection_kernel, cur_light->Width(),
+                    volumetric_fog_snapshot->SetBuffer(injection_kernel, props._environment_sh, environment_sh);
+                auto [x,y,z] = volumetric_fog_snapshot->CalculateDispatchNum(injection_kernel, cur_light->Width(),
                                                                       cur_light->Height(), cur_light->Depth());
-                volumetric_fog_snapshot->SetTexture(_light_injection_kernel, props._fog_medium, medium_texture);
-                cmd->Dispatch(volumetric_fog_snapshot.get(), _light_injection_kernel, x, y, z);
+                volumetric_fog_snapshot->SetTexture(injection_kernel, props._fog_medium, medium_texture);
+                cmd->Dispatch(volumetric_fog_snapshot.get(), injection_kernel, x, y, z);
                 cmd->UavBarrier(medium_texture);
                 cmd->UavBarrier(cur_light);
                 volumetric_fog_snapshot->SetTexture(_local_light_kernel, props._fog_medium, medium_texture);
@@ -403,7 +464,7 @@ namespace Ailu
                     }
                 }
                 cmd->EndProfiler();
-                if (_temporal_reprojection && _history_valid)
+                if (_temporal_reprojection && _history_valid && !use_atlas && !atmosphere)
                 {
                     const auto volumetric_fog_snapshot = _volumetric_fog.Get();
                     volumetric_fog_snapshot->SetTexture(_temporal_kernel, props._volumetric_light, cur_light);
@@ -421,10 +482,15 @@ namespace Ailu
                     _history_state->_prev_forward = cam->Forward();
                     _history_state->_prev_near = cam->Near();
                     _history_state->_prev_far = fog_far;
-                    _history_state->_valid = true;
+                    _history_state->_valid = !atmosphere;
                     _history_state->_is_cur_a = !_history_state->_is_cur_a;
                 }
             });
+            if (atmosphere)
+            {
+                rendering_data._rg_handles._local_fog_source = _inject_handle;
+                return; // The RGB atmosphere integration consumes the unintegrated local source.
+            }
             const auto fog_accum = graph.Import(_accum_texture);
             graph.SetTextureDebugSemantic(fog_accum, EVolumeTextureAlphaInterpretation::kAccumulatedTransmittance);
             graph.AddPass("VolumetricFog_LightIntegration", RDG::PassDesc(RDG::EPassType::kCompute), [&, this, fog_accum](RDG::RenderGraphBuilder &builder)
@@ -491,7 +557,9 @@ namespace Ailu
 
         void VolumetricFogCompositePass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
         {
-            if (!rendering_data._rg_handles._volumetric_fog_accum.IsValid())
+            const auto *cb = ConstantBuffer::As<CBufferPerCameraData>(rendering_data._view._p_per_camera_cbuf);
+            if ((cb && cb->_atmosphere_transport_enabled > .5f) ||
+                !rendering_data._rg_handles._volumetric_fog_accum.IsValid())
                 return;
             const auto fog_handle = rendering_data._rg_handles._volumetric_fog_accum;
             const auto depth_handle = rendering_data._rg_handles._depth_tex;
@@ -499,6 +567,8 @@ namespace Ailu
             {
                 builder.Read(fog_handle);
                 builder.Read(depth_handle);
+                if (rendering_data._rg_handles._environment_transmittance_lut.IsValid())
+                    builder.Read(rendering_data._rg_handles._environment_transmittance_lut, EResourceUsage::kReadSRV);
                 if (rendering_data._rg_handles._pre_exposure_ev.IsValid())
                     builder.Read(rendering_data._rg_handles._pre_exposure_ev, EResourceUsage::kReadSRV);
                 // Keep the existing sky/opaque color as the blend destination without sampling it as an SRV.
@@ -530,12 +600,8 @@ namespace Ailu
             _local_fog_buffer = GPUBuffer::Create(volume_desc, "VolumetricFogLocalVolumes");
             _volumetric_fog_pass = MakeScope<VolumetricFogPass>();
             _composite_pass = MakeScope<VolumetricFogCompositePass>();
-            _scratch_light_a = CreateLightTexture(_voxel_num, "VolumetricLightScratchA");
-            _scratch_light_b = CreateLightTexture(_voxel_num, "VolumetricLightScratchB");
             _volumetric_fog_cs =
                     AssetSystem::Get().Load<ComputeShader>("Shaders/hlsl/Compute/volumetric_light.alasset");
-            _accum_texture = CreateAccumTexture(_voxel_num);
-            _medium_texture = CreateLightTexture(_voxel_num, "VolumetricFogMedium");
             const auto volumetric_fog_cs_snapshot = _volumetric_fog_cs.Get();
             volumetric_fog_cs_snapshot->SetFloat("_FogDensity", _fog_density);
             volumetric_fog_cs_snapshot->SetFloat("_fog_height", _fog_height);
@@ -656,31 +722,44 @@ namespace Ailu
             _volumetric_fog_pass->_local_fog_buffer = _local_fog_buffer;
         }
 
-        void VolumetricFog::UpdateFroxelResolution(u32 viewport_width, u32 viewport_height)
+        VolumetricFogHistory &VolumetricFog::UpdateFroxelResolution(u64 view_id, u64 frame_index,
+                                                                   u32 viewport_width, u32 viewport_height, u32 z_slices)
         {
             const u32 tile_size = std::clamp(_xy_tile_size, 1u, 32u);
-            const u32 slice_count = std::clamp(_z_slice_count, 16u, 256u);
-            const Vector3UInt voxel_num(
+            const u32 slice_count = std::clamp(z_slices, 16u, 256u);
+            _voxel_num = Vector3UInt(
                 std::max(1u, (viewport_width + tile_size - 1u) / tile_size),
                 std::max(1u, (viewport_height + tile_size - 1u) / tile_size),
                 slice_count);
-            if (viewport_width == _resource_viewport_width && viewport_height == _resource_viewport_height &&
-                tile_size == _resource_xy_tile_size && slice_count == _resource_z_slice_count &&
-                voxel_num.x == _voxel_num.x && voxel_num.y == _voxel_num.y && voxel_num.z == _voxel_num.z)
-                return;
-
-            _voxel_num = voxel_num;
-            _resource_viewport_width = viewport_width;
-            _resource_viewport_height = viewport_height;
-            _resource_xy_tile_size = tile_size;
-            _resource_z_slice_count = slice_count;
-            _accum_texture = CreateAccumTexture(_voxel_num);
-            _medium_texture = CreateLightTexture(_voxel_num, "VolumetricFogMedium");
-            _scratch_light_a = CreateLightTexture(_voxel_num, "VolumetricLightScratchA");
-            _scratch_light_b = CreateLightTexture(_voxel_num, "VolumetricLightScratchB");
-            _scratch_is_cur_a = true;
-            _histories.clear();
+            const std::array<u64,4> key{view_id,_voxel_num.x,_voxel_num.y,_voxel_num.z};
+            auto &entry = _histories[key];
+            entry._last_used_frame = frame_index;
+            // Retain normal + one temporary resolution; bound interactive resize memory.
+            while (std::count_if(_histories.begin(),_histories.end(),
+                [view_id](const auto &item){return item.first[0]==view_id;})>2)
+            {
+                auto oldest = _histories.end();
+                for (auto it=_histories.begin();it!=_histories.end();++it)
+                    if(it->first[0]==view_id && it->first!=key &&
+                       (oldest==_histories.end() || it->second._last_used_frame<oldest->second._last_used_frame))
+                        oldest=it;
+                if(oldest==_histories.end()) break;
+                _histories.erase(oldest);
+            }
+            if (!entry._accum || !entry._medium || !entry._light_a || !entry._light_b)
+            {
+                entry._accum = CreateAccumTexture(_voxel_num);
+                entry._medium = CreateLightTexture(_voxel_num, "VolumetricFogMedium");
+                entry._light_a = CreateLightTexture(_voxel_num, std::format("VolumetricLight_{}_A",view_id));
+                entry._light_b = CreateLightTexture(_voxel_num, std::format("VolumetricLight_{}_B",view_id));
+                entry._valid = false;
+            }
+            _accum_texture = entry._accum;
+            _medium_texture = entry._medium;
+            _scratch_light_a = entry._light_a;
+            _scratch_light_b = entry._light_b;
             _volumetric_fog_pass->_voxel_num = _voxel_num;
+            return entry;
         }
 
         bool VolumetricFog::SupportsView(const ResolvedRenderViewConfig &view_config) const
@@ -707,12 +786,54 @@ namespace Ailu
                 }
                 return;
             }
-            UpdateFroxelResolution(rendering_data._view._width, rendering_data._view._height);
+            const auto *environment = rendering_data._scene_data._environment;
+            const auto *clouds = environment ? &environment->_clouds : nullptr;
+            const bool use_hybrid_grid = clouds && clouds->_height_fog_hybrid;
+            auto &view_history = UpdateFroxelResolution(rendering_data._view._view_id, rendering_data._frame._frame_index,
+                rendering_data._view._width, rendering_data._view._height,
+                use_hybrid_grid ? clouds->_height_fog_near_z_slices : _z_slice_count);
             UpdateLocalFogVolumes(rendering_data);
-            const std::array<f32, 13> fog_settings{_fog_density, _fog_height, _height_falloff, _intensity,
-                _ambient_intensity, _g, _blend_factor, f32(_medium_debug_mode), f32(_max_local_lights),
+            const bool use_airlight_profile = clouds && std::isfinite(clouds->_cloud_airlight_distance) &&
+                clouds->_cloud_airlight_distance > 0.0f;
+            const f32 legacy_distance = use_airlight_profile ? std::clamp(clouds->_cloud_airlight_distance, 1.0f, 10000.0f) : _fog_distance;
+            const bool hybrid = clouds && clouds->_height_fog_hybrid && _medium_debug_mode != 2u;
+            const auto bounded = [](f32 value, f32 lo, f32 hi, f32 fallback)
+            { return std::isfinite(value) ? std::clamp(value, lo, hi) : fallback; };
+            const f32 global_reach = hybrid && clouds->_height_fog_far_distance > 0.f
+                ? bounded(clouds->_height_fog_far_distance, 1.f, 2000000.f, legacy_distance) : legacy_distance;
+            const f32 distance = hybrid
+                ? std::min(global_reach, bounded(clouds->_height_fog_near_distance, 1.f, 10000.f, 200.f))
+                : legacy_distance;
+            const f32 density = use_airlight_profile && std::isfinite(clouds->_cloud_airlight_density)
+                ? std::clamp(clouds->_cloud_airlight_density, 0.0f, 1.0f) : _fog_density;
+            const f32 falloff = use_airlight_profile && std::isfinite(clouds->_cloud_airlight_height_falloff)
+                ? std::clamp(clouds->_cloud_airlight_height_falloff, 0.0f, 1.0f) : _height_falloff;
+            const f32 anisotropy = use_airlight_profile && std::isfinite(clouds->_cloud_airlight_anisotropy)
+                ? std::clamp(clouds->_cloud_airlight_anisotropy, -0.95f, 0.95f) : _g;
+            const f32 layer0_density = hybrid && clouds->_height_fog_primary_density >= 0.f
+                ? bounded(clouds->_height_fog_primary_density, 0.f, 10.f, density) : density;
+            const f32 layer0_base = hybrid
+                ? bounded(clouds->_height_fog_primary_base, -100000.f, 100000.f, _fog_height) : _fog_height;
+            const f32 layer0_falloff = hybrid && clouds->_height_fog_primary_falloff >= 0.f
+                ? bounded(clouds->_height_fog_primary_falloff, 0.f, 1.f, falloff) : falloff;
+            const f32 layer1_density = hybrid ? bounded(clouds->_height_fog_second_density, 0.f, 10.f, 0.f) : 0.f;
+            const f32 layer1_base = hybrid ? bounded(clouds->_height_fog_second_base, -100000.f, 100000.f, 0.f) : 0.f;
+            const f32 layer1_falloff = hybrid ? bounded(clouds->_height_fog_second_falloff, 0.f, 1.f, .0015f) : 0.f;
+            const bool spherical = hybrid && clouds->_height_fog_spherical;
+            const f32 far_ambient = hybrid ? bounded(clouds->_height_fog_far_ambient, 0.f, 10.f, .05f) : 0.f;
+            const f32 far_sun = hybrid ? bounded(clouds->_height_fog_far_sun, 0.f, 10.f, 0.f) : 0.f;
+            const std::array<f32, 28> fog_settings{density, _fog_height, falloff, _intensity,
+                _ambient_intensity, anisotropy, _blend_factor, f32(_medium_debug_mode), f32(_max_local_lights),
                 _local_light_shadows ? 1.0f : 0.0f, _jitter_enabled ? 1.0f : 0.0f,
-                _local_light_intensity, _local_light_supersampling ? 1.0f : 0.0f};
+                _local_light_intensity, _local_light_supersampling ? 1.0f : 0.0f,
+                hybrid ? 1.f : 0.f, spherical ? 1.f : 0.f,
+                layer0_density, layer0_base, layer0_falloff, layer1_density, layer1_base,
+                layer1_falloff, far_ambient, far_sun,
+                spherical ? clouds->_planet_radius_km : 0.f,
+                spherical ? clouds->_planet_atmosphere_height_km : 0.f,
+                spherical ? clouds->_planet_anchor_x_m : 0.f,
+                spherical ? clouds->_planet_anchor_y_m : 0.f,
+                spherical ? clouds->_planet_anchor_z_m : 0.f};
             if (fog_settings != _previous_fog_settings)
             {
                 for (auto &entry : _histories)
@@ -724,28 +845,34 @@ namespace Ailu
             volumetric_fog_cs_snapshot->SetFloat(props._jitter_scale, _jitter_enabled ? .8f : 0.0f);
             volumetric_fog_cs_snapshot->SetFloat(props._local_light_intensity, _local_light_intensity);
             volumetric_fog_cs_snapshot->SetBool(props._local_light_supersampling, _local_light_supersampling);
-            volumetric_fog_cs_snapshot->SetFloat(props._fog_density, _fog_density);
+            volumetric_fog_cs_snapshot->SetFloat(props._fog_density, density);
             volumetric_fog_cs_snapshot->SetFloat(props._fog_height, _fog_height);
-            volumetric_fog_cs_snapshot->SetFloat(props._height_falloff, _height_falloff);
+            volumetric_fog_cs_snapshot->SetFloat(props._height_falloff, falloff);
             volumetric_fog_cs_snapshot->SetFloat(props._intensity, _intensity);
             volumetric_fog_cs_snapshot->SetFloat(props._ambient_intensity, _ambient_intensity);
-            volumetric_fog_cs_snapshot->SetFloat(props._g, _g);
+            volumetric_fog_cs_snapshot->SetFloat(props._g, anisotropy);
             volumetric_fog_cs_snapshot->SetFloat(props._temporal_current_weight, _blend_factor);
             volumetric_fog_cs_snapshot->SetInt(props._medium_debug_mode, _medium_debug_mode);
             volumetric_fog_cs_snapshot->SetBool(props._local_lights_enabled, _local_lights_enabled);
             volumetric_fog_cs_snapshot->SetBool(props._local_light_shadows, _local_light_shadows);
-            const u64 camera_hash = rendering_data._view._view_id;
             const u64 frame_index = rendering_data._frame._frame_index;
             std::erase_if(_histories, [frame_index](const auto &entry)
             {
                 return frame_index > entry.second._last_used_frame && frame_index - entry.second._last_used_frame > 120u;
             });
-            const f32 fog_far = std::max(camera->Near() * 1.001f, std::min(camera->Far(), _fog_distance));
+            const f32 fog_far = std::max(camera->Near() * 1.001f, std::min(camera->Far(), distance));
             if (rendering_data._view._p_per_camera_cbuf != nullptr)
             {
                 auto *camera_data = ConstantBuffer::As<CBufferPerCameraData>(rendering_data._view._p_per_camera_cbuf);
                 camera_data->_volumetric_fog_far = fog_far;
                 camera_data->_volumetric_fog_enabled = 1.0f;
+                const f32 far_reach = std::max(fog_far, std::min(camera->Far(), global_reach));
+                camera_data->_HeightFogLayer0 = Vector4f(std::max(layer0_density, 0.f)*.01f, layer0_base, layer0_falloff, 0.f);
+                camera_data->_HeightFogLayer1 = Vector4f(layer1_density*.01f, layer1_base, layer1_falloff, 0.f);
+                camera_data->_HeightFogParams = Vector4f(hybrid ? 1.f : 0.f, spherical ? 1.f : 0.f,
+                                                         far_reach, std::clamp(anisotropy, -.999f, .999f));
+                camera_data->_HeightFogFarSource = Vector4f(far_ambient, far_ambient, far_ambient,
+                                                            far_sun*std::max(_intensity, 0.f));
             }
             const bool temporal_allowed = _temporal_reprojection && !view_config._is_cubemap;
             VolumetricFogHistory *history_state = nullptr;
@@ -760,14 +887,7 @@ namespace Ailu
             }
             else
             {
-                auto &history = _histories[camera_hash];
-                history._last_used_frame = frame_index;
-                if (!history._light_a || !history._light_b)
-                {
-                    history._light_a = CreateLightTexture(_voxel_num, std::format("VolumetricLight_{}_A", camera_hash));
-                    history._light_b = CreateLightTexture(_voxel_num, std::format("VolumetricLight_{}_B", camera_hash));
-                    history._valid = false;
-                }
+                auto &history = view_history;
                 const bool projection_changed = history._valid &&
                     (!MatrixNearlyEqual(camera->GetProjNoJitter(), history._prev_proj, 1e-4f) ||
                      std::abs(camera->Near() - history._prev_near) > 1e-4f ||
@@ -843,7 +963,7 @@ namespace Ailu
             }
             _volumetric_fog_pass->_debug_voxel_pos = _debug_voxel_pos;
             _volumetric_fog_pass->_debug_extinction = _debug_extinction || _medium_debug_mode == 3u;
-            _volumetric_fog_pass->_fog_distance = _fog_distance;
+            _volumetric_fog_pass->_fog_distance = distance;
             _volumetric_fog_pass->_temporal_reprojection = temporal_allowed;
             _volumetric_fog_pass->_history_valid = history_valid;
             _volumetric_fog_pass->_history_state = history_state;
@@ -851,7 +971,7 @@ namespace Ailu
                 rendering_data._scene_data._environment != nullptr && rendering_data._scene_data._environment->_enable_ibl
                     ? rendering_data._scene_data._environment->_intensity
                     : 0.0f;
-            _composite_pass->_fog_distance = _fog_distance;
+            _composite_pass->_fog_distance = distance;
             _volumetric_fog_pass->_cur_light_texture = cur_light;
             _volumetric_fog_pass->_history_light_texture = history_light;
             _volumetric_fog_pass->_accum_texture = _accum_texture.get();

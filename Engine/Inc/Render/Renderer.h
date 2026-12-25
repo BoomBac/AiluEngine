@@ -20,7 +20,6 @@
 #include "RenderingData.h"
 #include "Render/RenderFrameContext.h"
 #include "RenderViewRequest.h"
-#include "Render/Environment.h"
 #include "Render/ShadowSystem.h"
 #include "Render/Terrain/TerrainRenderStatus.h"
 #include "generated/Renderer.gen.h"
@@ -72,6 +71,7 @@ namespace Ailu
         class RenderPipeline;
         class RenderGraphTextureDebugger;
         class SceneRenderPreparation;
+        class EnvironmentSystem;
         class RayTraceGI;
         class RTXDI;
         class DDGIFeature;
@@ -222,7 +222,7 @@ namespace Ailu
             RDG::RenderGraph* _rd_graph;
             Scope<RenderGraphTextureDebugger> _texture_debugger;
 
-            EnvironmentSystem _environment_system;
+            Scope<EnvironmentSystem> _environment_system;
             ShadowSystem _shadow_system;
             Scope<ShadowCastPass> _shadowcast_pass;
             Scope<DeferredGeometryPass> _gbuffer_pass;

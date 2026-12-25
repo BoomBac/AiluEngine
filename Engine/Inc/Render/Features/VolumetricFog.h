@@ -35,6 +35,8 @@ namespace Ailu
 
         struct VolumetricFogHistory
         {
+            Ref<Texture3D> _accum;
+            Ref<Texture3D> _medium;
             Ref<Texture3D> _light_a;
             Ref<Texture3D> _light_b;
             Matrix4x4f _prev_view = Matrix4x4f::Identity();
@@ -122,20 +124,17 @@ namespace Ailu
             Ref<GPUBuffer> _local_fog_buffer;
             bool _local_fog_overflow = false;
             Vector<LocalFogVolumeData> _previous_local_fog_volumes;
-            std::array<f32, 13> _previous_fog_settings{};
+            std::array<f32, 28> _previous_fog_settings{};
             u32 _local_fog_volume_count = 0u;
-            void UpdateFroxelResolution(u32 viewport_width, u32 viewport_height);
+            VolumetricFogHistory &UpdateFroxelResolution(u64 view_id, u64 frame_index, u32 viewport_width, u32 viewport_height, u32 z_slices);
             Scope<VolumetricFogPass> _volumetric_fog_pass;
             Scope<VolumetricFogCompositePass> _composite_pass;
             Ref<Texture3D> _accum_texture;
             Ref<Texture3D> _medium_texture;
-            u32 _resource_viewport_width = 0u;
-            u32 _resource_viewport_height = 0u;
-            u32 _resource_xy_tile_size = 0u;
-            u32 _resource_z_slice_count = 0u;
             Ref<Texture3D> _scratch_light_a;
             Ref<Texture3D> _scratch_light_b;
-            Map<u64, VolumetricFogHistory> _histories;
+            // One resource set per view and froxel extent. Temporary capture resize cannot invalidate other views.
+            Map<std::array<u64,4>, VolumetricFogHistory> _histories;
             Texture3D *_debug_light_texture = nullptr;
             bool _scratch_is_cur_a = true;
             AssetRef<ComputeShader> _volumetric_fog_cs;

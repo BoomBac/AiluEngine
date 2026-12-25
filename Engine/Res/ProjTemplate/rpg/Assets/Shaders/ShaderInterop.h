@@ -265,8 +265,13 @@ namespace Ailu::Render
         float g_IndirectLightingIntensity;
         float g_EnvironmentIntensity;
         float g_EnvironmentRotation;
-        float _environment_padding;
-        float _cbs_paddings[24];// Preserve 256-byte alignment with 32 point lights.
+        uint _atmosphere_sun_lut_plus_one; // 0 = disabled/unavailable, otherwise bindless SRV + 1
+        float4 _WindDirectionAndSpeed;
+        float4 _WindGustAndTurbulence;
+        float4 _WindAdvectionCur;
+        float4 _WindAdvectionPrev;
+        float4 _AtmospherePlanet;
+        float4 _AtmospherePlanetExtra;
         //float4x4 _JointMatrix[80];
     } AL_SHADER_INTEROP_CBUFFER_END
 
@@ -316,7 +321,12 @@ namespace Ailu::Render
         uint _pre_exposure_ev_texture_index;
         float _pre_exposure;
         float _texture_bias_padding;
-        float4 _render_view_padding[8];
+        // Hybrid height fog consumes reserved slots, without changing the camera CB size.
+        float4 _HeightFogLayer0; // extinction at base (1/m), height (m), falloff (1/m), reserved
+        float4 _HeightFogLayer1;
+        float4 _HeightFogParams; // enabled, spherical height, far view depth (m), HG g
+        float4 _HeightFogFarSource; // ambient source RGB, direct sun multiplier
+        float4 _render_view_padding[4];
     } AL_SHADER_INTEROP_CBUFFER_END
 
 #ifdef __cplusplus

@@ -271,12 +271,13 @@ namespace Ailu::Render
         float g_IndirectLightingIntensity;
         float g_EnvironmentIntensity;
         float g_EnvironmentRotation;
-        float _environment_padding;
+        uint _atmosphere_sun_lut_plus_one; // 0 = disabled/unavailable, otherwise bindless SRV + 1
         float4 _WindDirectionAndSpeed;  // xyz: normalized direction, w: base speed (m/s)
         float4 _WindGustAndTurbulence;  // x: gust_strength, y: gust_spatial_freq, z: turbulence, w: cloud_speed_scale
         float4 _WindAdvectionCur;       // xyz: current integrated advection offset, w: current gust phase
         float4 _WindAdvectionPrev;      // xyz: previous integrated advection offset, w: previous gust phase
-        float _cbs_paddings[8];// Preserve 256-byte alignment with 32 point lights.
+        float4 _AtmospherePlanet; // xyz: world surface anchor, w: ground radius (m)
+        float4 _AtmospherePlanetExtra; // x: atmosphere thickness (m), y: ground albedo
         //float4x4 _JointMatrix[80];
     } AL_SHADER_INTEROP_CBUFFER_END
 
@@ -325,8 +326,13 @@ namespace Ailu::Render
         float _TextureManualMipBias;
         uint _pre_exposure_ev_texture_index;
         float _pre_exposure;
-        float _texture_bias_padding;
-        float4 _render_view_padding[8];
+        float _atmosphere_transport_enabled; // Per-view: independent physical atmosphere transport
+        // Hybrid height fog consumes reserved slots, without changing the camera CB size.
+        float4 _HeightFogLayer0; // extinction at base (1/m), height (m), falloff (1/m), reserved
+        float4 _HeightFogLayer1;
+        float4 _HeightFogParams; // enabled, spherical height, far view depth (m), HG g
+        float4 _HeightFogFarSource; // ambient source RGB, direct sun multiplier
+        float4 _render_view_padding[4];
     } AL_SHADER_INTEROP_CBUFFER_END
 
 #ifdef __cplusplus

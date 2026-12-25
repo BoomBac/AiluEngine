@@ -38,6 +38,7 @@ namespace Ailu::Render
 {
     class Texture;
     class Texture2D;
+    class Texture3D;
     class RenderTexture;
     class ConstantBuffer;
     class GPUBuffer;
@@ -47,27 +48,7 @@ namespace Ailu::Render
     struct PrimitiveData;
     struct MaterialData;
 
-    struct EnvironmentRuntimeData
-    {
-        Texture *_source = nullptr;
-        Ref<Texture> _sky_cubemap;
-        Ref<Texture> _background_latlong;
-        Ref<Texture> _diffuse_irradiance;
-        Ref<GPUBuffer> _diffuse_sh;
-        Ref<Texture> _specular_prefilter;
-        Ref<Texture> _transmittance_lut;
-        Ref<Texture> _mult_scatter_lut;
-        Ref<Texture> _sky_view_lut;
-        Material *_debug_material = nullptr;
-        f32 _intensity = 1.0f;
-        f32 _rotation = 0.0f;
-        bool _render_sky = true;
-        bool _enable_ibl = true;
-        bool _is_texture_source = false;
-        u64 _source_revision = 0u;
-        Color _sky_color = Color(0.18f, 0.32f, 0.58f, 1.0f);
-        Color _ground_color = Color(0.08f, 0.06f, 0.04f, 1.0f);
-    };
+    struct EnvironmentRuntimeData;
 
     AENUM()
     enum class ERenderLayer : u8
@@ -310,6 +291,15 @@ struct ResolvedRenderViewConfig
     class CommandBuffer;
     class Camera;
 
+    // Optional, frame-local view publication by the cloud solar pass (no external lifetime).
+    struct FogCloudSolarAtlas
+    {
+        RDG::RGHandle _texture{};
+        Vector4f _world_to_u{};
+        Vector4f _world_to_v{};
+        f32 _receiver_top = 0.0f;
+    };
+
     struct RenderGraphResources
     {
         RDG::RGHandle _raster_area_lights;
@@ -340,7 +330,14 @@ struct ResolvedRenderViewConfig
         RDG::RGHandle         _ssr_tex;
         bool                  _ssr_active = false;
         RDG::RGHandle         _volumetric_fog_accum;
-        RDG::RGHandle         _sky_view_lut;
+        RDG::RGHandle         _local_fog_source; // source function RGB, extinction per metre
+        RDG::RGHandle         _atmosphere_l, _atmosphere_t;
+        RDG::RGHandle         _cloud_layer_color, _cloud_layer_distance;
+        bool                  _cloud_tile_history_compatible = false;
+        const bool           *_cloud_layer_ready = nullptr;
+        FogCloudSolarAtlas    _fog_cloud_solar_atlas{};
+        RDG::RGHandle         _sky_view_lut; // fixed reference for IBL/cloud ambient
+        RDG::RGHandle         _camera_sky_view_lut; // transient, per individual view
         RDG::RGHandle         _environment_sky;
         RDG::RGHandle         _environment_background;
         RDG::RGHandle         _environment_sh;

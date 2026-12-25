@@ -74,6 +74,7 @@
 #include "shadow_caster.hlsli"
 #endif
 #include "volumetric_fog_common.hlsli"
+#include "atmosphere_common.hlsli"
 Texture2D _ThinGlassSceneColor;
 
 StandardPSInput ForwardVSMain(StandardVSInput v)
@@ -133,7 +134,8 @@ float4 ForwardPSMain(StandardPSInput input, bool is_front_face : SV_IsFrontFace)
 #endif
     float dielectric_specular = ResolveDielectricSpecular(surface_data);
     float3 light = max(0.0, CalculateLightPBR(surface_data, input.world_pos, input.uv0, irradiance, irradiance,
-                                            false, 1.0 - transmission, dielectric_specular));
+                                            false, 1.0 - transmission, dielectric_specular,
+                                            0.0.xxx, 0.0, false, 1.0, AtmosphereMainSunTransmission(input.world_pos)));
     light += surface_data.emssive;
     float view_depth = mul(_MatrixV, float4(input.world_pos, 1.0f)).z;
     if (transmission > 0.0)
@@ -142,8 +144,8 @@ float4 ForwardPSMain(StandardPSInput input, bool is_front_face : SV_IsFrontFace)
         float fresnel = dielectric_specular > 0.0 ? F_Schlick(dielectric_specular.xxx, nv).r : 0.0;
         float3 throughput = transmission * (1.0 - fresnel) * saturate(surface_data.albedo.rgb);
         // The snapshot is already fogged. Only the new surface contribution needs foreground fog.
-        float4 fog = SampleVolumetricFog(screen_uv, view_depth);
-        light = light * saturate(fog.a) + (1.0 - throughput) * fog.rgb;
+        float3 L,T; QueryViewMedium(screen_uv,view_depth,L,T);
+        light = light*T+(1.0-throughput)*L;
         light += throughput * _ThinGlassSceneColor.SampleLevel(g_LinearClampSampler, screen_uv, 0).rgb;
     }
     else

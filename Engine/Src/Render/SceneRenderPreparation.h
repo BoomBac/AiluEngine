@@ -4,6 +4,7 @@
 #include "Framework/Common/LinearAllocator.h"
 #include "Framework/Core/Containers/Map.h"
 #include "Render/RenderingData.h"
+#include "Render/EnvironmentRuntimeData.h"
 #include "Render/ShaderInterop.h"
 #include "Render/ShaderFeatureInterop.h"
 #include "Render/StaticDiffuseProbeSystem.h"

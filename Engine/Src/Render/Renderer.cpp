@@ -6,6 +6,7 @@
 #include "Framework/Common/EngineRuntime.h"
 #include "Render/RenderDefaults.h"
 #include "Render/Renderer.h"
+#include "Render/Environment.h"
 #include "Render/Features/CommonPasses.h"
 #include "Render/Terrain/TerrainRenderer.h"
 #include "Render/Foliage/FoliageRenderer.h"
@@ -27,6 +28,10 @@
 #include "Render/Features/RayTraceGI.h"
 #include "Render/Features/RTXDI.h"
 #include "Render/Features/VolumetricFog.h"
+#include "Render/Features/VolumetricClouds.h"
+#include "Render/Features/AtmosphereTransport.h"
+#include <cstdlib>
+#include <string_view>
 #include "Render/Features/DDGI.h"
 #include "Scene/Components/GIComponents.h"
 #include "Render/Features/Surfel/SurfelGI.h"
@@ -89,7 +94,8 @@ namespace Ailu::Render
     }
 
     using SceneManagement::SceneMgr;
-    Renderer::Renderer() : _cur_fs(nullptr), _texture_debugger(MakeScope<RenderGraphTextureDebugger>())
+    Renderer::Renderer() : _cur_fs(nullptr), _texture_debugger(MakeScope<RenderGraphTextureDebugger>()),
+                           _environment_system(MakeScope<EnvironmentSystem>())
     {
         auto feature_begin = std::chrono::steady_clock::now();
         auto log_feature = [&](const char *name)
@@ -143,7 +149,36 @@ namespace Ailu::Render
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, SSAO));
         _raytrace_gi = register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, RayTraceGI));
         _rtxdi = register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, RTXDI), false);
-        register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, VolumetricFog));
+        auto *fog = register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, VolumetricFog));
+        // Explicit test profile; keep the default short-range fog unchanged.
+        if (const char *setting = std::getenv("AILU_CLOUD_AIRLIGHT_TRIAL"))
+        {
+            const std::string_view mode(setting);
+            const bool reference = mode == "reference" || mode == "reference_unshadowed";
+            if (reference || mode == "on" || mode == "unshadowed")
+            {
+                fog->_fog_distance = reference ? 1200.0f : 7000.0f;
+                fog->_fog_height = reference ? 0.0f : 150.0f;
+                fog->_height_falloff = reference ? 0.0015f : 0.0017f;
+                fog->_fog_density = reference ? 0.035f : 0.008f;
+                fog->_g = reference ? .55f : .6f;
+                fog->_intensity = reference ? 1.0f : 1.65f;
+                fog->_ambient_intensity = reference ? 1.0f : .55f;
+                fog->_temporal_reprojection = false;
+                fog->_jitter_enabled = false;
+            }
+        }
+        // Cloud textures and shaders are acquired lazily when a view actually needs them.
+        auto *clouds = register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, VolumetricClouds, true));
+        if (const char *setting = std::getenv("AILU_CLOUD_FOG_TRIAL"))
+        {
+            const std::string_view weather(setting);
+            const u8 preset = weather == "fair" ? 1u : weather == "broken" ? 2u : weather == "overcast" ? 3u :
+                              weather == "congestus_reference" ? 4u : 0u;
+            if (preset != 0u)
+                clouds->EnableCloudFogTrial(preset);
+        }
+        register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, AtmosphereTransport));
         _ddgi = register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, DDGIFeature));
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, SurfelGIFeature));
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, SpriteRenderFeature));
@@ -612,7 +647,7 @@ namespace Ailu::Render
                 cmd->ClearRenderTarget(kZFar, 0u);
             });
         }
-        _environment_system.RecordRenderGraph(*_rd_graph, rendering_data);
+        _environment_system->RecordRenderGraph(*_rd_graph, rendering_data);
         if (auto *animation_system = const_cast<Scene &>(s).GetRegister().GetSystem<ECS::AnimationSystem>();
             animation_system != nullptr)
             animation_system->RecordSkinningRenderGraph(*_rd_graph, rendering_data);
@@ -675,12 +710,12 @@ namespace Ailu::Render
                 return kv.first != scene_id && kv.second._last_used_frame == frame_index;
             });
         if (should_prepare || multiple_scenes_this_frame)
-            _environment_system.Update(s);
+            _environment_system->Update(s, frame_index);
         if (should_prepare)
         {
             if (RequiresSoftwareRayTracing(s))
                 const_cast<Scene &>(s).EnsureSoftwareRayTracingData();
-            entry._preparation->Prepare(s, *_cur_fs, _environment_system.Runtime(), entry._last_used_frame);
+            entry._preparation->Prepare(s, *_cur_fs, _environment_system->Runtime(), entry._last_used_frame);
             _terrain_renderer->PrepareResources(entry._preparation->Data(), frame_index);
             _foliage_renderer->PrepareResources(entry._preparation->Data(), frame_index);
         }

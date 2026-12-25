@@ -1,6 +1,7 @@
 #include "Render/Shader.h"
 #include "Framework/Common/Log.h"
 #include "Render/RenderingData.h"
+#include "Render/EnvironmentRuntimeData.h"
 #include "Render/Texture.h"
 #include "Framework/Core/FnvHash.h"
 #include "Render/Features/RayTraceGI.h"

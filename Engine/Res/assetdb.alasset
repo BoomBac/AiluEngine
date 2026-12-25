@@ -56,6 +56,11 @@
       "type": "Ailu::Render::Shader"
     },
     {
+      "guid": "a2606925-22b4-4593-a760-4854762aea54",
+      "path": "engine://Textures/cloud_congestus_reference_weather.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
       "guid": "0c23d3c1-67bc-4fbe-a617-b96e82538e6c",
       "path": "engine://Textures/weather_map.alasset",
       "type": "Ailu::Render::Texture2D"
@@ -405,12 +410,12 @@
       "path": "engine://Icons/spot_light.alasset",
       "type": "Ailu::Render::Texture2D"
     },
-      {
+    {
       "guid": "f5d84c3f-fcb5-414c-856d-102611140ec8",
       "path": "engine://Icons/script.alasset",
       "type": "Ailu::Render::Texture2D"
     },
-      {
+    {
       "guid": "f4c709d1-154b-4cc3-86b9-c055d4bf28e9",
       "path": "engine://Icons/prefab.alasset",
       "type": "Ailu::Render::Texture2D"

@@ -13,7 +13,7 @@
 #include "Render/Material.h"
 #include "Render/Mesh.h"
 #include "Render/Texture.h"
-#include "Render/RenderingData.h"
+#include "Render/EnvironmentRuntimeData.h"
 #include "Scene/Scene.h"
 #include "Scene/Components/CoreComponents.h"
 #include "Scene/Components/MeshComponents.h"

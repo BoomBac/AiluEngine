@@ -1,4 +1,5 @@
 #pragma kernel LightInjection
+#pragma kernel LightInjectionCloudSolarAtlas
 #pragma kernel LocalLightInjection
 #pragma kernel TemporalLighting
 #pragma kernel LightIntegration
@@ -7,6 +8,8 @@
 #include "../shadow.hlsli"
 #include "../froxel_common.hlsli"
 #include "../punctual_lighting.hlsli"
+#include "../atmosphere_common.hlsli"
+#include "../height_fog_common.hlsli"
 
 struct FogVolumeVoxel
 {
@@ -49,6 +52,12 @@ CBUFFER_START(VolumetricLightParams)
     uint4 _bounds_size;
     float _local_light_intensity;
     bool _local_light_supersampling;
+    float4 _FogCloudAtlasU;
+    float4 _FogCloudAtlasV;
+    float4 _AerosolWeatherWorld; // min XZ and inverse extent
+    float4 _AerosolWeatherDecode; // extinction max, center range, half-width range, height offset
+    float4 _AerosolWeatherOptions; // enabled, scattering albedo
+    float4 _FogCloudAtlasBounds; // x: cloud base above which full-column T is not valid
 CBUFFER_END
 
 struct FogMedium
@@ -68,17 +77,41 @@ struct LocalFogVolumeData
     uint _padding1;
 };
 StructuredBuffer<LocalFogVolumeData> _LocalFogVolumes;
+TEXTURE2D(_AerosolWeatherMap)
+
+float EvaluateAerosolWeather(float3 world_pos)
+{
+    float2 uv = (world_pos.xz - _AerosolWeatherWorld.xy) * _AerosolWeatherWorld.zw;
+    if (any(uv < 0.0f) || any(uv > 1.0f)) return 0.0f;
+    // Stored texels include both world bounds; sample their centers.
+    float3 field = _AerosolWeatherMap.SampleLevel(g_LinearClampSampler, (uv * 255.0f + .5f) / 256.0f, 0).rgb;
+    float peak = field.r * _AerosolWeatherDecode.x;
+    float center = field.g * _AerosolWeatherDecode.y + _AerosolWeatherDecode.w;
+    float half_width = max(field.b * _AerosolWeatherDecode.z, 1.0f);
+    float q = (world_pos.y - center) / half_width;
+    float k = 1.0f - .49f * saturate(peak / .0001f);
+    return peak * saturate((1.0f - q*q) / k);
+}
 
 FogMedium EvaluateFogMedium(float3 world_pos)
 {
     const float exponent = clamp(-(world_pos.y - _fog_height) * _height_falloff, -10.0f, 10.0f);
     FogMedium medium;
-    medium._extinction = max(_FogDensity, 0.0f) * 0.01f * exp(exponent);
-    if (_medium_debug_mode == 2u)
+    medium._extinction = HybridHeightFogEnabled()
+        ? HeightFogBaseExtinction(world_pos) : max(_FogDensity, 0.0f) * 0.01f * exp(exponent);
+    // M4 keeps the opted-in height fog in its local source, but preserves
+    // old scenes' local/aerosol-only meaning when hybrid is disabled.
+    if (_medium_debug_mode == 2u || (_atmosphere_transport_enabled > .5 && !HybridHeightFogEnabled()))
         medium._extinction = 0.0f;
     medium._scattering = medium._extinction.xxx;
     if (_medium_debug_mode != 1u)
     {
+        if (_AerosolWeatherOptions.x > .5f && _atmosphere_transport_enabled > .5f)
+        {
+            const float sigma = EvaluateAerosolWeather(world_pos);
+            medium._extinction += sigma;
+            medium._scattering += sigma * saturate(_AerosolWeatherOptions.y);
+        }
         for (uint volume_index = 0u; volume_index < _local_fog_count; ++volume_index)
         {
             const LocalFogVolumeData volume = _LocalFogVolumes[volume_index];
@@ -164,7 +197,17 @@ float3 EvaluatePointFogLighting(uint light_index, float3 world_pos, float3 sampl
     return max(light._LightColor, 0.0f.xxx) * attenuation * shadow;
 }
 
-float3 EvaluateFogLighting(float3 world_pos, float3 sample_to_camera_dir)
+#include "../cloud_solar_visibility.hlsli"
+
+Texture2D<float4> _FogCloudSolarAtlas;
+
+float CloudSolarVisibility(float3 world_pos)
+{
+    return SampleCloudSolarVisibility(_FogCloudSolarAtlas, world_pos,
+        _FogCloudAtlasU, _FogCloudAtlasV, _FogCloudAtlasBounds.x);
+}
+
+float3 EvaluateFogLighting(float3 world_pos, float3 sample_to_camera_dir, bool apply_cloud_shadow)
 {
     const bool has_main_light = _ActiveLightCount.x > 0.0f;
     // Renderer stores the directional light's travel direction here; surface BRDFs negate it to get
@@ -174,16 +217,21 @@ float3 EvaluateFogLighting(float3 world_pos, float3 sample_to_camera_dir)
     float3 light_travel_dir = mainlight_dir_len_sq > 1e-8f
                                   ? mainlight_dir * rsqrt(mainlight_dir_len_sq)
                                   : float3(0.0f, 1.0f, 0.0f);
-    float3 light_color = has_main_light ? _DirectionalLights[0]._LightColor : 0.0f.xxx;
+    const uint sun_index = has_main_light ? (uint)_ActiveLightCount.x-1u : 0u;
+    float3 light_color = has_main_light ? _DirectionalLights[sun_index]._LightColor : 0.0f.xxx;
+    if (has_main_light && mainlight_dir_len_sq > 1e-8f)
+        light_color *= AtmosphereIncidentSunTransmission(world_pos, -light_travel_dir);
     const float cos_theta = dot(light_travel_dir, sample_to_camera_dir);
     const float phase = PhaseHG(cos_theta, clamp(_g, -0.999f, 0.999f));
     float shadow = 1.0f;
-    if (has_main_light && _has_main_light_shadow)
+    if (has_main_light && sun_index == 0u && _has_main_light_shadow)
     {
         shadow = ApplyCascadeShadowHard(1.0f, _cam_pos, world_pos, _DirectionalLights[0]._ShadowDistance,
                                         _DirectionalLights[0]._constant_bias, _DirectionalLights[0]._slope_bias);
     }
     float3 directional_source = has_main_light ? light_color * shadow * phase * _intensity : 0.0f.xxx;
+    if (has_main_light && apply_cloud_shadow)
+        directional_source *= CloudSolarVisibility(world_pos);
     // SH L0 is an isotropic approximation of the environment; keep it in the source term so it
     // receives the same medium extinction and froxel integration as directional in-scattering.
     float3 environment_source = _has_environment_sh
@@ -193,8 +241,7 @@ float3 EvaluateFogLighting(float3 world_pos, float3 sample_to_camera_dir)
     return directional_source + environment_source;
 }
 
-[numthreads(16,16,4)]
-void LightInjection(CSInput input)
+void InjectFogLight(CSInput input, bool apply_cloud_shadow)
 {
     uint w, h, d;
     _VolumetricLight.GetDimensions(w, h, d);
@@ -217,11 +264,23 @@ void LightInjection(CSInput input)
     // RGB is the source function; alpha belongs exclusively to the current medium.
     const float3 scattering_albedo = medium._extinction > 0.0f
         ? medium._scattering / medium._extinction : 0.0f.xxx;
-    float3 injected = EvaluateFogLighting(world_pos, sample_to_camera_dir) * scattering_albedo;
+    float3 injected = EvaluateFogLighting(world_pos, sample_to_camera_dir, apply_cloud_shadow) * scattering_albedo;
     // NaN/Inf 绝不能进入 3D 贴图：一旦进去，采样它的每个像素都会变黑（history 打开时还会一直留着重投影下去）。
     if (any(!isfinite(injected)))
         injected = 0.0f.xxx;
     _VolumetricLight[idx] = float4(injected, medium._extinction);
+}
+
+[numthreads(16,16,4)]
+void LightInjection(CSInput input)
+{
+    InjectFogLight(input, false);
+}
+
+[numthreads(16,16,4)]
+void LightInjectionCloudSolarAtlas(CSInput input)
+{
+    InjectFogLight(input, true);
 }
 
 [numthreads(8,8,4)]

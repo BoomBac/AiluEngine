@@ -15,6 +15,8 @@ CBUFFER_START(TAA_CB)
     float _Sharpness;
     float _HistoryFactor;
     float _HistoryValid;
+    float _CloudMotionAvailable;
+    float _CloudTranslationHistory;
     float _ReactiveValid;
     float _CurrentPreExposureTextureValid;
     float _PreviousPreExposureTextureValid;
@@ -28,6 +30,8 @@ TEXTURE2D(_CurrentPreExposureEV)
 TEXTURE2D(_PreviousPreExposureEV)
 TEXTURE2D(_CameraDepthTexture)
 TEXTURE2D(_MotionVectorTexture)
+Texture2D<float4> _TAACloudColor;
+Texture2D<float> _TAACloudDistance;
 TEXTURE2D(_OpaqueColor)
 TEXTURE2D(_PreviousReactive)
 RWTEXTURE2D(_CurrentTarget,float3)
@@ -373,6 +377,54 @@ half4 SampleBicubic5TapHalf(Texture2D sourceTexture, float2 UV, float4 sourceTex
     return filteredVal;
 }
 
+// Cloud representative depth is a proxy for one dominant cloud layer, not a general deep motion field.
+// Preserve the original geometry motion and reset around all opaque silhouettes.
+bool GetCloudMotion(float2 uv, float2 curUV, out float2 mv)
+{
+    mv = 0;
+    if (_CloudMotionAvailable < .5) return false;
+    float dev = _CameraDepthTexture.SampleLevel(g_PointClampSampler, GetClosestFragment(curUV), 0).r;
+#if defined(_REVERSED_Z)
+    if (dev > 0) return false;
+#else
+    if (dev < 1) return false;
+#endif
+    uint2 dim; _TAACloudDistance.GetDimensions(dim.x, dim.y);
+    float ds = 0, dw = 0;
+    // Match CloudNeedsUpsampling/LoadCloudBlitDistance: point for native full size, coverage-weighted bilinear otherwise.
+    if (all(dim == uint2(_SourceTex_TexelSize.zw)))
+    {
+        int2 p = clamp(int2(curUV * dim), int2(0,0), int2(dim)-1);
+        float d = _TAACloudDistance.Load(int3(p,0));
+        float w = saturate(1-_TAACloudColor.Load(int3(p,0)).a);
+        if (d > 0 && isfinite(d)) { ds = w*d; dw = w; }
+    }
+    else
+    {
+        float2 loc = curUV * dim - .5; int2 lo = int2(floor(loc)); float2 f = frac(loc);
+        [unroll] for (int y = 0; y < 2; ++y) [unroll] for (int x = 0; x < 2; ++x)
+        {
+            int2 p = clamp(lo + int2(x,y), int2(0,0), int2(dim)-1);
+            float d = _TAACloudDistance.Load(int3(p,0));
+            float t = _TAACloudColor.Load(int3(p,0)).a;
+            float w = (x ? f.x : 1-f.x) * (y ? f.y : 1-f.y) * saturate(1-t);
+            if (d > 0 && isfinite(d)) { ds += w*d; dw += w; }
+        }
+    }
+    if (dw <= 1e-5) return false;
+    float d = ds/dw;
+    float2 ndc = curUV * float2(2,-2) + float2(-1,1);
+    float2 v = (ndc*_MatrixP[3][2]-float2(_MatrixP[0][2],_MatrixP[1][2])) / float2(_MatrixP[0][0],_MatrixP[1][1]);
+    float3 ray = normalize(mul(transpose((float3x3)_MatrixV), float3(v,1)));
+    float3 world = _CameraPos.xyz + ray*d;
+    float4 prevClip = mul(_MatrixVP_Pre, float4(world,1));
+    if (prevClip.w <= 0 || !all(isfinite(prevClip))) return false;
+    float2 prev = prevClip.xy / prevClip.w * float2(.5,-.5)+.5;
+    if (any(prev < 0) || any(prev > 1)) return false;
+    mv = uv-prev;
+    return true;
+}
+
 [numthreads(GROUP_SIZE,GROUP_SIZE,1)]
 void CSMain(CSInput input)
 {
@@ -392,7 +444,9 @@ void CSMain(CSInput input)
     GetCurColorSamples(cur_uv, samples, false);
     MinMax(samples, raw_min, raw_max, 0.0);
     half4 cur_color = clamp(SampleBicubic5TapHalf(_CurrentColor, cur_uv, _SourceTex_TexelSize), raw_min, raw_max);
-    if (_HistoryValid < 0.5 || _HistoryFactor <= 0.0)
+    float2 cloudMV;
+    bool cloudPixel = GetCloudMotion(uv, cur_uv, cloudMV);
+    if ((_HistoryValid < 0.5 && !(cloudPixel && _CloudTranslationHistory > .5)) || _HistoryFactor <= 0.0)
     {
         _CurrentTarget[pixel_index] = max(WorkingSpaceToScene(cur_color).xyz, 0.0.xxx);
         return;
@@ -402,6 +456,7 @@ void CSMain(CSInput input)
 #else
     float2 mv = SAMPLE_TEXTURE2D_LOD(_MotionVectorTexture, g_PointClampSampler, cur_uv, 0).xy;
 #endif//_USE_DILATION
+    if (cloudPixel) mv = cloudMV;
     float2 prev_uv = uv - mv;
     if (any(prev_uv != saturate(prev_uv)))
     {

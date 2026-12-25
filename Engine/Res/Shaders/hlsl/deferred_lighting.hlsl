@@ -19,6 +19,8 @@
 #include "input.hlsli"
 #include "cbuffer.hlsli"
 #include "lighting.hlsli"
+#include "cloud_solar_visibility.hlsli"
+#include "atmosphere_common.hlsli"
 #include "shadow.hlsli"
 #include "fullscreen_quad.hlsli"
 #include "static_diffuse_probe.hlsli"
@@ -41,6 +43,7 @@ Texture2D _DDGI_IrradianceAtlas : register(t22);
 Texture2D<float2> _DDGI_DistanceAtlas : register(t23);
 StructuredBuffer<DDGIProbeData> _DDGI_ProbeData : register(t24);
 StructuredBuffer<Surfel> _SurfelBuffer : register(t25);
+Texture2D<float4> _SurfaceCloudSolarAtlas : register(t26);
 static const float kDDGIWeightCrushThreshold = 0.2f;
 
 PerMaterialCBufferBegin
@@ -60,6 +63,9 @@ PerMaterialCBufferBegin
     uint _override_background;
     float4 _background_color;
     int _SkipSpecularIBL;
+    float4 _SurfaceCloudAtlasU;
+    float4 _SurfaceCloudAtlasV;
+    float4 _SurfaceCloudAtlasBounds; // x = cloud base; y = enabled for this view
 PerMaterialCBufferEnd
 
 bool SampleSurfelIrradiance(float3 world_position, float3 normal_ws, out float3 irradiance)
@@ -294,9 +300,18 @@ float4 DeferredLightingPSMain(FullScreenPSInput input) : SV_TARGET
             if (has_back_gi)
                 diffuse_irradiance += back_gi_irradiance * subsurface_color * (subsurface_strength * 0.35f);
         }
+        float cloud_solar_visibility = 1.0f;
+        [branch]
+        if (_SurfaceCloudAtlasBounds.y > 0.0f && depth != kZFar)
+        {
+            cloud_solar_visibility = SampleCloudSolarVisibility(_SurfaceCloudSolarAtlas, world_pos.xyz,
+                _SurfaceCloudAtlasU, _SurfaceCloudAtlasV, _SurfaceCloudAtlasBounds.x);
+        }
+        float3 solar_air=AtmosphereMainSunTransmission(world_pos.xyz);
         float3 light = max(0.0, CalculateLightPBR(surface_data, world_pos.xyz, input.uv, diffuse_irradiance,
                                                  environment_irradiance, has_diffuse_gi, 1.0, dielectric_specular,
-                                                 subsurface_color, subsurface_strength, _SkipSpecularIBL != 0));
+                                                 subsurface_color, subsurface_strength, _SkipSpecularIBL != 0,
+                                                 cloud_solar_visibility, solar_air));
 	light += surface_data.emssive;
 	//light = LinearEyeDepth(depth,_ProjectionParams.z,_ProjectionParams.y).xxxx;
     //light = Linear01Depth(depth,_ZBufferParams).xxxx;

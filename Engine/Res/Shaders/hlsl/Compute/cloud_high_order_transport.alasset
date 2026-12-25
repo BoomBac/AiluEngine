@@ -1,0 +1,11 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "f03e1195-3ccf-4bd8-a100-8be5fc60a1a8",
+        "_asset_type": "Ailu::Render::ComputeShader",
+        "_asset_name": "cloud_high_order_transport",
+        "_dependencies": []
+    },
+    "_file": "cloud_high_order_transport.hlsl",
+    "_kernel": "Noname"
+}

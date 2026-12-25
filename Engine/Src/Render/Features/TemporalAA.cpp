@@ -1,4 +1,5 @@
 #include "Render/RenderingData.h"
+#include "Render/EnvironmentRuntimeData.h"
 #include "Render/Features/TemporalAA.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
@@ -177,6 +178,12 @@ namespace Ailu::Render
              Math::DotProduct(current_up, history._previous_up) < kCameraCutOrientationDot ||
              projection_discontinuity);
 
+        // Remember only a translation-only cut for the optional sky-cloud history. Geometry still resets below.
+        _cloud_translation_cut_distance = history._history_valid && history._has_rendered && camera_cut &&
+            !changed_dimensions && !skipped_frame && !explicit_reset && !changed_exposure_mode && !projection_discontinuity &&
+            Math::DotProduct(current_forward, history._previous_forward) >= kCameraCutOrientationDot &&
+            Math::DotProduct(current_up, history._previous_up) >= kCameraCutOrientationDot
+            ? Math::Magnitude(current_position - history._previous_position) : 0.0f;
         if (changed_dimensions || skipped_frame || camera_cut || explicit_reset ||
             changed_exposure_mode)
             history._history_valid = false;
@@ -186,6 +193,7 @@ namespace Ailu::Render
              history._format != color_desc._format);
         if (!history._target_a || !history._target_b || texture_desc_mismatch)
         {
+            _cloud_translation_cut_distance = 0.0f;
             history._target_a = nullptr;
             history._target_b = nullptr;
             history._reactive_a = nullptr;
@@ -243,9 +251,28 @@ namespace Ailu::Render
             return;
 
         TAAHistoryState &history = history_it->second;
-        if (history._view_id != rendering_data._view._view_id)
-            history._history_valid = false;
+        const bool changed_view = history._view_id != rendering_data._view._view_id;
+        if (changed_view) history._history_valid = false;
         history._view_id = rendering_data._view._view_id;
+        const auto *env = rendering_data._scene_data._environment;
+        const auto cloud_color = rendering_data._rg_handles._cloud_layer_color;
+        const auto cloud_distance = rendering_data._rg_handles._cloud_layer_distance;
+        const auto &wind = rendering_data._scene_data._wind_field;
+        // Experimental scope of the validated fixture: stationary, authored single-region clouds, normal atmosphere.
+        // M4/hero/multi-region/wind/unavailable phase history fall back to the standard TAA contract.
+        const bool cloud_requested = env && env->_clouds._cloud_aware_taa && env->_clouds._cloud_tile_reprojection &&
+            env->_clouds._region_count == 1u && !env->_clouds._m4_airlight && !env->_is_texture_source &&
+            rendering_data._view._camera->Type() == ECameraType::kPerspective && !rendering_data._view._is_cubemap &&
+            (!env->_hero_cloud_density || env->_hero_cloud_strength <= 0.0f) &&
+            Math::Magnitude(wind._cloud_advection) < 1e-5f &&
+            (!wind._has_global_wind || std::abs(wind._speed * wind._cloud_speed_scale) < 1e-5f) &&
+            cloud_color.IsValid() && cloud_distance.IsValid();
+        const bool cloud_mode_changed = history._cloud_aware_active != cloud_requested;
+        if (cloud_mode_changed) history._history_valid = false;
+        const bool cloud_motion = cloud_requested && !changed_view && !cloud_mode_changed &&
+            rendering_data._rg_handles._cloud_tile_history_compatible;
+        const bool cloud_translation = cloud_motion && _cloud_translation_cut_distance > 0.0f &&
+            _cloud_translation_cut_distance <= std::max(1.0f, .25f * std::abs(env->_clouds._region1._thickness));
         const bool can_reproject = history._history_valid;
         const Vector2f previous_uv_jitter = history._previous_uv_jitter;
         const Vector2f current_uv_jitter = _current_uv_jitter;
@@ -292,13 +319,18 @@ namespace Ailu::Render
         pass_desc._type = RDG::EPassType::kCompute;
 
         graph.AddPass("TemporalAA", pass_desc,
-            [current_color, depth, motion, history_read, history_write, taa_output, opaque_color,
+            [current_color, depth, motion, history_read, history_write, taa_output, opaque_color, cloud_motion, cloud_color, cloud_distance,
              reactive_read, reactive_write, reactive_output, current_pre_exposure_ev, previous_pre_exposure_ev,
              current_pre_exposure_texture_valid, previous_pre_exposure_texture_valid](RDG::RenderGraphBuilder &builder)
             {
                 builder.Read(current_color, EResourceUsage::kReadSRV);
                 builder.Read(depth, EResourceUsage::kReadSRV);
                 builder.Read(motion, EResourceUsage::kReadSRV);
+                if (cloud_motion)
+                {
+                    builder.Read(cloud_color, EResourceUsage::kReadSRV);
+                    builder.Read(cloud_distance, EResourceUsage::kReadSRV);
+                }
                 builder.Read(history_read, EResourceUsage::kReadSRV);
                 builder.Read(reactive_read, EResourceUsage::kReadSRV);
                 if (current_pre_exposure_texture_valid)
@@ -310,7 +342,7 @@ namespace Ailu::Render
                 *taa_output = builder.Write(history_write, EResourceUsage::kWriteUAV);
                 *reactive_output = builder.Write(reactive_write, EResourceUsage::kWriteUAV);
             },
-            [this, current_color, depth, motion, history_read, taa_output, camera_hash, frame_index,
+            [this, current_color, depth, motion, history_read, taa_output, camera_hash, frame_index, cloud_requested, cloud_motion, cloud_translation, cloud_color, cloud_distance,
              current_uv_jitter, jitter, params, quality, width, height, can_reproject, camera_position,
              camera_forward, camera_up, camera_fov, camera_near, camera_far, camera_aspect, projection_type,
              opaque_color, reactive_read, reactive_output, current_pre_exposure_ev, previous_pre_exposure_ev,
@@ -345,6 +377,10 @@ namespace Ailu::Render
                 taa_gen_snapshot->SetTexture(_taa_kernel, "_CurrentReactive", current_reactive);
                 taa_gen_snapshot->SetTexture(_taa_kernel, "_CameraDepthTexture", depth_texture);
                 taa_gen_snapshot->SetTexture(_taa_kernel, "_MotionVectorTexture", motion_texture);
+                taa_gen_snapshot->SetFloat("_CloudMotionAvailable", cloud_motion ? 1.0f : 0.0f);
+                taa_gen_snapshot->SetFloat("_CloudTranslationHistory", cloud_translation ? 1.0f : 0.0f);
+                taa_gen_snapshot->SetTexture(_taa_kernel, "_TAACloudColor", cloud_motion ? pass_graph.Resolve<Texture>(cloud_color) : current_color_texture);
+                taa_gen_snapshot->SetTexture(_taa_kernel, "_TAACloudDistance", cloud_motion ? pass_graph.Resolve<Texture>(cloud_distance) : depth_texture);
                 taa_gen_snapshot->SetFloat("_ClampQuality", quality.x);
                 taa_gen_snapshot->SetFloat("_HistoryQuality", quality.y);
                 taa_gen_snapshot->SetFloat("_MotionQuality", quality.z);
@@ -371,6 +407,7 @@ namespace Ailu::Render
                     return;
                 TAAHistoryState &state = state_it->second;
                 state._history_valid = true;
+                state._cloud_aware_active = cloud_requested;
                 state._previous_pre_exposure = current_pre_exposure;
                 state._previous_exposure_mode = exposure_mode;
                 state._previous_uv_jitter = current_uv_jitter;

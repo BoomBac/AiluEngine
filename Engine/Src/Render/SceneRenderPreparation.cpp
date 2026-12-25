@@ -17,6 +17,7 @@
 #include "Render/Mesh.h"
 #include "Render/Buffer.h"
 #include "Render/Environment.h"
+#include "Render/M4AtmosphereSettings.h"
 #include "Render/FrameResource.h"
 #include "Render/Material.h"
 #include "Render/ShadowSystem.h"
@@ -713,7 +714,16 @@ namespace Ailu::Render
         scene_data->g_EnvironmentIntensity = _scene_render_data._environment != nullptr && _scene_render_data._environment->_enable_ibl
             ? _scene_render_data._environment->_intensity : 0.0f;
         scene_data->g_EnvironmentRotation = _scene_render_data._environment != nullptr ? _scene_render_data._environment->_rotation : 0.0f;
-        scene_data->_environment_padding = 0.0f;
+        const auto *environment = _scene_render_data._environment;
+        const auto atmosphere = ResolveAtmosphereMedium(environment ? environment->_clouds : ECS::EnvironmentCloudSettings{}, environment && !environment->_is_texture_source);
+        scene_data->_AtmospherePlanet = atmosphere._planet;
+        scene_data->_AtmospherePlanetExtra = atmosphere._planet_extra;
+        if (environment && !environment->_is_texture_source && environment->_clouds._unified_cloud_sun_scattering &&
+            environment->_transmittance_lut && environment->_transmittance_lut->IsReady())
+        {
+            const i32 index = environment->_transmittance_lut->GetBindlessSRVIndex();
+            if (index >= 0) scene_data->_atmosphere_sun_lut_plus_one = static_cast<u32>(index) + 1u;
+        }
         const WindFieldSnapshot &wind = _scene_render_data._wind_field;
         if (wind._has_global_wind)
         {

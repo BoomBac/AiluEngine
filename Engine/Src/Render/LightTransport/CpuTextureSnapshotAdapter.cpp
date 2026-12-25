@@ -2,7 +2,7 @@
 
 #include "Render/Texture.h"
 #include "Render/LegacySampler.h"
-#include "Render/RenderingData.h"
+#include "Render/EnvironmentRuntimeData.h"
 #include "Framework/Common/Allocator.hpp"
 
 #include <DirectXTex.h>

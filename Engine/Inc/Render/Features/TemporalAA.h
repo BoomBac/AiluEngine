@@ -51,6 +51,7 @@ namespace Ailu::Render
             bool _write_a = true;
             bool _history_valid = false;
             bool _has_rendered = false;
+            bool _cloud_aware_active = false;
         };
 
     public:
@@ -76,6 +77,7 @@ namespace Ailu::Render
         Vector4f _params = Vector4f::kZero;
         Vector4f _quality = Vector4f::kZero;
         f32 _current_pre_exposure = 1.0f;
+        f32 _cloud_translation_cut_distance = 0.0f;
         u8 _current_exposure_mode = 0u;
         AssetRef<ComputeShader> _taa_gen;
         ComputeShaderKernelId _taa_kernel = kInvalidComputeShaderKernelId;

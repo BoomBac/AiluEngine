@@ -30,15 +30,35 @@ namespace Ailu::Render
         Initialize();
     }
 
-    void SphericalHarmonicsProjector::Initialize()
+    SphericalHarmonicsProjector::SphericalHarmonicsProjector(bool exact_solid_angles)
+    {
+        InitializeImpl(exact_solid_angles);
+    }
+
+    void SphericalHarmonicsProjector::Initialize() { InitializeImpl(false); }
+
+    bool SphericalHarmonicsProjector::IsProjectionReady() const
+    {
+        if (!_initialized) return false;
+        const auto s=_shader.Get();
+        if (!s) return false;
+        const auto ready=[&](ComputeShaderKernelId k) {
+            const auto v=s->ActiveVariant(k);
+            return s->GetKernelVariantState(k,v)==EShaderVariantState::kReady &&
+                   s->GetKernelVariantCompilationState(k,v)==EShaderVariantState::kReady;
+        };
+        return ready(_project_kernel) && ready(_reduce_kernel);
+    }
+
+    void SphericalHarmonicsProjector::InitializeImpl(bool exact_solid_angles)
     {
         if (_initialized)
             return;
 
         _shader = AssetSystem::Get().Load<ComputeShader>("Shaders/hlsl/Compute/environment_sh_project.alasset");
         const auto shader_snapshot = _shader.Get();
-        _project_kernel = _shader != nullptr ? shader_snapshot->FindKernel("SHProject") : kInvalidComputeShaderKernelId;
-        _reduce_kernel = _shader != nullptr ? shader_snapshot->FindKernel("SHReduce") : kInvalidComputeShaderKernelId;
+        _project_kernel = _shader != nullptr ? shader_snapshot->FindKernel(exact_solid_angles ? "SHProjectExact" : "SHProject") : kInvalidComputeShaderKernelId;
+        _reduce_kernel = _shader != nullptr ? shader_snapshot->FindKernel(exact_solid_angles ? "SHReduceExact" : "SHReduce") : kInvalidComputeShaderKernelId;
         BufferDesc partial_desc;
         partial_desc._target = EGPUBufferTarget::kStructured;
         partial_desc._element_size = sizeof(Vector4f);

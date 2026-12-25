@@ -1,0 +1,19 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "a2606925-22b4-4593-a760-4854762aea54",
+        "_asset_type": "Ailu::Render::Texture2D",
+        "_asset_name": "cloud_congestus_reference_weather",
+        "_dependencies": []
+    },
+    "_file": "cloud_congestus_reference_weather.png",
+    "_import_setting": {
+        "_content": "kColor",
+        "_is_srgb": false,
+        "_generate_mipmap": false,
+        "_is_readable": false,
+        "_max_size": "k2048x2048",
+        "_compression": "kNone",
+        "_compression_quality": "kFast"
+    }
+}

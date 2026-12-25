@@ -5,6 +5,7 @@
 #include "Framework/Common/EngineRuntime.h"
 #include "Render/RenderDefaults.h"
 #include "Render/Features/CommonPasses.h"
+#include "Render/EnvironmentRuntimeData.h"
 #include "Scene/Scene.h"
 #include "Scene/Components/CoreComponents.h"
 #include "Scene/Components/CameraComponents.h"
@@ -38,9 +39,11 @@
 #include "Render/RenderGraph/RenderGraph.h"
 
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <ranges>
 #include <stdexcept>
+#include <string_view>
 
 /* 模版说明
 0 = 天空，大气和体积云绘制时会与其进行相等判断
@@ -198,8 +201,14 @@ namespace Ailu::Render
                               builder.Read(rendering_data._rg_handles._pre_exposure_ev, EResourceUsage::kReadSRV);
                           if (glass_color.IsValid())
                               builder.Read(glass_color);
+                          if (rendering_data._rg_handles._environment_transmittance_lut.IsValid())
+                              builder.Read(rendering_data._rg_handles._environment_transmittance_lut, EResourceUsage::kReadSRV);
                           if (use_volumetric_fog)
                               builder.Read(fog_handle);
+                if (rendering_data._rg_handles._atmosphere_l.IsValid()) {
+                    builder.Read(rendering_data._rg_handles._atmosphere_l);
+                    builder.Read(rendering_data._rg_handles._atmosphere_t);
+                }
                           if (use_shadow_maps)
                           {
                               builder.Read(rendering_data._rg_handles._main_light_shadow_map);
@@ -255,6 +264,10 @@ namespace Ailu::Render
         cmd->SetGlobalTexture("_OcclusionTex", occlusion_tex ? occlusion_tex : Texture::s_p_default_white);
         if (use_volumetric_fog)
             cmd->SetGlobalTexture("_VolumetricFogAccum", graph.Resolve<Texture>(fog_handle));
+                if (rendering_data._rg_handles._atmosphere_l.IsValid()) {
+                    cmd->SetGlobalTexture("_AtmosphereL",graph.Resolve<Texture>(rendering_data._rg_handles._atmosphere_l));
+                    cmd->SetGlobalTexture("_AtmosphereT",graph.Resolve<Texture>(rendering_data._rg_handles._atmosphere_t));
+                }
         cmd->SetGlobalTexture(RenderResourceName::kMainLightShadowMap, main_light_shadow_map);
         cmd->SetGlobalTexture(RenderResourceName::kAddLightShadowMap, add_light_shadow_maps);
         cmd->SetGlobalTexture(RenderResourceName::kPointLightShadowMap, point_light_shadow_maps);
@@ -591,6 +604,9 @@ namespace Ailu::Render
                       },
                       [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &rendering_data)
                       {
+                          const auto *env=rendering_data._scene_data._environment;
+                          if(env && env->_clouds._cloud_aware_diffuse_sh && rendering_data._rg_handles._environment_sh.IsValid())
+                              cmd->SetGlobalBuffer("g_environment_sh",graph.Resolve<GPUBuffer>(rendering_data._rg_handles._environment_sh));
                           auto targets = rendering_data._rg_handles._gbuffers;
                           targets.push_back(rendering_data._rg_handles._surface_primitive);
                           cmd->SetRenderTarget(rendering_data._rg_handles._surface_primitive);
@@ -654,6 +670,15 @@ namespace Ailu::Render
 
     void Ailu::Render::DeferredLightingPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
+        static const bool surface_cloud_shadows_enabled = []
+        {
+            const char *setting = std::getenv("AILU_CLOUD_SURFACE_SHADOWS");
+            return setting == nullptr || std::string_view(setting) != "0";
+        }();
+        const auto *env = rendering_data._scene_data._environment;
+        const bool m4_surface_enabled = !env || env->_is_texture_source || env->_clouds._m4_surface_shadow;
+        const auto cloud_solar_atlas = surface_cloud_shadows_enabled && m4_surface_enabled
+            ? rendering_data._rg_handles._fog_cloud_solar_atlas : FogCloudSolarAtlas{};
         const bool use_shadow_maps = rendering_data._view._shadow_set != nullptr;
         const auto &surfel_lighting = rendering_data._rg_handles._surfel_lighting;
         Ref<GPUBuffer> surfel_buffer = surfel_lighting._buffer;
@@ -673,6 +698,10 @@ namespace Ailu::Render
                           builder.Read(rendering_data._rg_handles._gbuffers[2]);
                           builder.Read(rendering_data._rg_handles._gbuffers[3]);
                           builder.Read(rendering_data._rg_handles._depth_target);
+                          if (cloud_solar_atlas._texture.IsValid())
+                              builder.Read(cloud_solar_atlas._texture, EResourceUsage::kReadSRV);
+                          if (rendering_data._rg_handles._environment_transmittance_lut.IsValid())
+                              builder.Read(rendering_data._rg_handles._environment_transmittance_lut);
                           if (rendering_data._rg_handles._pre_exposure_ev.IsValid())
                               builder.Read(rendering_data._rg_handles._pre_exposure_ev, EResourceUsage::kReadSRV);
                           if (use_shadow_maps)
@@ -696,7 +725,7 @@ namespace Ailu::Render
                               builder.Read(surfel_buffer_handle, EResourceUsage::kReadSRV);
                           rendering_data._rg_handles._color_target = builder.Write(rendering_data._rg_handles._color_target);
                       },
-                          [this, surfel_buffer_handle, surfel_count](RDG::RenderGraph &graph,
+                          [this, surfel_buffer_handle, surfel_count, cloud_solar_atlas](RDG::RenderGraph &graph,
                                  CommandBuffer *cmd,
                                  const RenderPassContext &data)
                       {
@@ -708,6 +737,15 @@ namespace Ailu::Render
                             _p_lighting_material->SetTexture("_GBuffer2", graph.Resolve<Texture>(data._rg_handles._gbuffers[2]));
                             _p_lighting_material->SetTexture("_GBuffer3", graph.Resolve<Texture>(data._rg_handles._gbuffers[3]));
                             _p_lighting_material->SetTexture("_CameraDepthTexture", graph.Resolve<Texture>(data._rg_handles._depth_target));
+                            auto *cloud_atlas_texture = cloud_solar_atlas._texture.IsValid()
+                                ? graph.Resolve<Texture>(cloud_solar_atlas._texture) : nullptr;
+                            const bool use_cloud_atlas = cloud_atlas_texture && cloud_atlas_texture->IsReady();
+                            _p_lighting_material->SetTexture("_SurfaceCloudSolarAtlas",
+                                                             use_cloud_atlas ? cloud_atlas_texture : Texture::s_p_default_white);
+                            _p_lighting_material->SetVector("_SurfaceCloudAtlasU", cloud_solar_atlas._world_to_u);
+                            _p_lighting_material->SetVector("_SurfaceCloudAtlasV", cloud_solar_atlas._world_to_v);
+                            _p_lighting_material->SetVector("_SurfaceCloudAtlasBounds",
+                                Vector4f(cloud_solar_atlas._receiver_top, use_cloud_atlas ? 1.0f : 0.0f, 0.0f, 0.0f));
                             if (data._view._shadow_set != nullptr)
                             {
                                 _p_lighting_material->SetTexture("_MainLightShadowMap",
@@ -815,7 +853,7 @@ namespace Ailu::Render
         }
         graph.AddPass("DrawSkyBox", RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
                       { 
-                          builder.Read(rendering_data._rg_handles._sky_view_lut);
+                          builder.Read(rendering_data._rg_handles._camera_sky_view_lut);
                           builder.Read(rendering_data._rg_handles._environment_transmittance_lut);
                           if (rendering_data._rg_handles._pre_exposure_ev.IsValid())
                               builder.Read(rendering_data._rg_handles._pre_exposure_ev, EResourceUsage::kReadSRV);
@@ -829,7 +867,7 @@ namespace Ailu::Render
                       }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &rendering_data)
                       {
                         _p_skybox_material->SetTexture(
-                            "_TexSkyViewLUT", graph.Resolve<RenderTexture>(rendering_data._rg_handles._sky_view_lut));
+                            "_TexSkyViewLUT", graph.Resolve<RenderTexture>(rendering_data._rg_handles._camera_sky_view_lut));
                         _p_skybox_material->SetTexture("_TexTransmittanceLUT",
                                                        graph.Resolve<Texture>(rendering_data._rg_handles._environment_transmittance_lut));
                         _p_skybox_material->SetFloat("_EnvironmentIntensity", rendering_data._scene_data._environment->_intensity);
@@ -931,7 +969,15 @@ namespace Ailu::Render
                 { 
                     // Gizmo 叠加在后处理结果之上，不再读写场景颜色。
                     if (rendering_data._rg_handles._volumetric_fog_accum.IsValid())
+                    {
                         builder.Read(rendering_data._rg_handles._volumetric_fog_accum, EResourceUsage::kReadSRV);
+                        if (rendering_data._rg_handles._environment_transmittance_lut.IsValid())
+                            builder.Read(rendering_data._rg_handles._environment_transmittance_lut, EResourceUsage::kReadSRV);
+                    }
+                if (rendering_data._rg_handles._atmosphere_l.IsValid()) {
+                    builder.Read(rendering_data._rg_handles._atmosphere_l);
+                    builder.Read(rendering_data._rg_handles._atmosphere_t);
+                }
                     RDG::RGHandle &color_target = rendering_data.FinalColorHandle();
                     builder.Read(color_target, EResourceUsage::kWriteRTV);
                     builder.Read(rendering_data.FinalDepthHandle(), EResourceUsage::kDSV);
@@ -943,6 +989,10 @@ namespace Ailu::Render
                     Vector4f axis[3];
                     if (rendering_data._rg_handles._volumetric_fog_accum.IsValid())
                         cmd->SetGlobalTexture("_VolumetricFogAccum", graph.Resolve<Texture>(rendering_data._rg_handles._volumetric_fog_accum));
+                if (rendering_data._rg_handles._atmosphere_l.IsValid()) {
+                    cmd->SetGlobalTexture("_AtmosphereL",graph.Resolve<Texture>(rendering_data._rg_handles._atmosphere_l));
+                    cmd->SetGlobalTexture("_AtmosphereT",graph.Resolve<Texture>(rendering_data._rg_handles._atmosphere_t));
+                }
                     GetScreenAxis(rendering_data, axis);
                     Gizmo::DrawLine(axis[0].xy, axis[0].zw, Colors::kGreen);
                     Gizmo::DrawLine(axis[1].xy, axis[1].zw, Colors::kRed);
