@@ -47,6 +47,158 @@ namespace
 #include "VfxParameterCodecSmoke.h"
 #include "VfxChildCodecSmoke.h"
 
+    void TestGpuCodec()
+    {
+        VfxEffectDesc effect;
+        auto &emitter = effect._emitters.front();
+        emitter._backend = EVfxBackend::kGpu;
+        emitter._space = EVfxSimulationSpace::kWorld;
+        emitter._bounds = VfxEmitterBounds{Vector3f(-10.0f), Vector3f(10.0f)};
+        emitter._renderers.front()._sort = EVfxSortMode::kNone;
+        emitter._renderers.front()._blend = EVfxBlendMode::kAdditive;
+        emitter._emission._bursts = {{0.0f, 10000u}};
+        VfxCodecResult result;
+        VFX_CHECK(ValidateVfxEffect(effect, &result));
+        const String encoded = EncodeVfxEffect(effect);
+        VFX_CHECK(encoded.find("\"backend\":\"gpu\"") != String::npos);
+        VfxEffectDesc decoded;
+        VFX_CHECK(DecodeVfxEffect(encoded, decoded, &result));
+        VFX_CHECK(EncodeVfxEffect(decoded) == encoded);
+        VFX_CHECK(decoded._emitters.front()._backend == EVfxBackend::kGpu && decoded._emitters.front()._bounds.has_value());
+        VFX_CHECK(decoded._emitters.front()._emission._bursts.front()._count == 10000u);
+        const auto reject = [&](auto change)
+        {
+            auto invalid = effect;
+            change(invalid);
+            VFX_CHECK(!ValidateVfxEffect(invalid, &result));
+            VFX_CHECK(!result._error_code.empty() && EncodeVfxEffect(invalid).empty());
+        };
+        reject([](auto &d) { d._emitters.emplace_back(); });
+        reject([](auto &d) { d._emitters.front()._bounds.reset(); });
+        reject([](auto &d) { d._emitters.front()._bounds->_bounds_min = Vector3f(11.0f); });
+        reject([](auto &d) { d._emitters.front()._bounds->_bounds_max.x = std::numeric_limits<f32>::infinity(); });
+        reject([](auto &d) { d._emitters.front()._space = static_cast<EVfxSimulationSpace>(255); });
+        reject([](auto &d) { d._emitters.front()._initialize._shape._type = static_cast<EVfxShape>(255); });
+        reject([](auto &d) { d._emitters.front()._renderers.front()._type = EVfxRendererType::kTrail; });
+        reject([](auto &d) { d._emitters.front()._renderers.front()._type = EVfxRendererType::kMesh; });
+        reject([](auto &d) { d._emitters.front()._renderers.front()._flipbook_columns = 2u; });
+        reject([](auto &d) { d._emitters.front()._renderers.front()._sort = EVfxSortMode::kFrontToBack; });
+        reject([](auto &d) { d._emitters.front()._renderers.front()._apply_medium_fog = true; });
+        reject([](auto &d) { d._emitters.front()._update._size_over_lifetime._keys.back()._value = -0.5f; });
+        reject([](auto &d) { d._emitters.front()._update._color_over_lifetime._keys.back()._color.a = 1.5f; });
+        reject([](auto &d) { d._parameters.emplace_back(); });
+        reject([](auto &d) { d._events.emplace_back(); });
+        VFX_CHECK(Rejects(ReplaceFirst(encoded, "\"space\":\"world\"", "\"space\":\"unknown\""), decoded, encoded));
+        VFX_CHECK(Rejects(ReplaceFirst(encoded, "\"backend\":\"gpu\"", "\"backend\":\"unknown\""), decoded, encoded));
+        emitter._initialize._shape._type = EVfxShape::kBox;
+        emitter._initialize._shape._size = Vector3f(2.0f);
+        emitter._renderers.front()._blend = EVfxBlendMode::kPremultiplied;
+        emitter._update._size_over_lifetime._keys = {{0.0f, 2.0f}, {1.0f, 2.0f}};
+        VFX_CHECK(ValidateVfxEffect(effect, &result));
+        VFX_CHECK(DecodeVfxEffect(EncodeVfxEffect(effect), decoded, &result));
+        VFX_CHECK(decoded._emitters.front()._renderers.front()._blend == EVfxBlendMode::kPremultiplied);
+        emitter._update._size_over_lifetime._keys = {{0.0f, 2.0f}, {0.25f, 0.6f}, {1.0f, 0.1f}};
+        emitter._update._color_over_lifetime._keys = {{0.0f, Vector4f(1.0f)}, {1.0f, Vector4f(0.0f)}};
+        const auto add_parameter = [&](const char *name, EVfxParameterType type, EVfxParameterTarget target)
+        {
+            VfxParameterDesc parameter;
+            parameter._name = name;
+            parameter._type = type;
+            parameter._default_value._type = type;
+            if (type == EVfxParameterType::kVector)
+                parameter._minimum = -64.0f;
+            if (type == EVfxParameterType::kBool)
+                parameter._maximum = 1.0f;
+            parameter._bindings.push_back({emitter._id, target});
+            effect._parameters.push_back(parameter);
+        };
+        add_parameter("Rate", EVfxParameterType::kFloat, EVfxParameterTarget::kEmissionRateMultiplier);
+        add_parameter("Size", EVfxParameterType::kFloat, EVfxParameterTarget::kSizeMultiplier);
+        add_parameter("Tint", EVfxParameterType::kColor, EVfxParameterTarget::kColorMultiplier);
+        add_parameter("Launch", EVfxParameterType::kVector, EVfxParameterTarget::kBirthVelocity);
+        add_parameter("Acceleration", EVfxParameterType::kVector, EVfxParameterTarget::kAcceleration);
+        add_parameter("Enabled", EVfxParameterType::kBool, EVfxParameterTarget::kEmissionEnabled);
+        add_parameter("Intensity", EVfxParameterType::kFloat, EVfxParameterTarget::kRendererIntensity);
+        for (auto space : {EVfxSimulationSpace::kLocal, EVfxSimulationSpace::kWorld})
+        {
+            emitter._space = space;
+            for (auto shape : {EVfxShape::kPoint, EVfxShape::kSphere, EVfxShape::kBox, EVfxShape::kCone, EVfxShape::kCircle})
+            {
+                emitter._initialize._shape._type = shape;
+                for (auto distribution : {EVfxDistribution::kVolume, EVfxDistribution::kSurface})
+                {
+                    emitter._initialize._shape._distribution = distribution;
+                    for (auto renderer : {EVfxRendererType::kBillboard, EVfxRendererType::kStretchedBillboard, EVfxRendererType::kFlipbook})
+                    {
+                        auto &output = emitter._renderers.front();
+                        output._type = renderer;
+                        output._flipbook_rows = renderer == EVfxRendererType::kFlipbook ? 4u : 1u;
+                        output._flipbook_columns = renderer == EVfxRendererType::kFlipbook ? 4u : 1u;
+                        VFX_CHECK(ValidateVfxEffect(effect, &result));
+                        const auto body = EncodeVfxEffect(effect);
+                        VFX_CHECK(DecodeVfxEffect(body, decoded, &result));
+                        VFX_CHECK(EncodeVfxEffect(decoded) == body);
+                    }
+                }
+            }
+        }
+        VFX_CHECK(decoded._parameters.size() == 7u);
+        emitter._space = EVfxSimulationSpace::kWorld;
+        auto &output = emitter._renderers.front();
+        output._type = EVfxRendererType::kMesh;
+        output._mesh_guid = Guid::Generate();
+        output._mesh_submesh = 1u;
+        output._mesh_scale = Vector3f(0.2f, 1.0f, 2.0f);
+        output._mesh_rotation_degrees = Vector3f(30.0f, 90.0f, 0.0f);
+        output._mesh_alignment = EVfxMeshAlignment::kVelocity;
+        output._flipbook_columns = output._flipbook_rows = 1u;
+        output._blend = EVfxBlendMode::kAlpha;
+        output._sort = EVfxSortMode::kBackToFront;
+        emitter._update._wind_strength = 2.0f;
+        emitter._update._collision_plane = VfxPlaneCollisionDesc{0.25f, 0.4f};
+        VFX_CHECK(ValidateVfxEffect(effect, &result));
+        const String mesh_body = EncodeVfxEffect(effect);
+        VFX_CHECK(DecodeVfxEffect(mesh_body, decoded, &result) && EncodeVfxEffect(decoded) == mesh_body);
+        VFX_CHECK(decoded._emitters.front()._update._wind_strength == 2.0f &&
+                  decoded._emitters.front()._update._collision_plane->_restitution == 0.4f);
+        reject([](auto &d) { d._emitters.front()._update._wind_strength = -1.0f; });
+        reject([](auto &d) { d._emitters.front()._update._collision_plane->_height = std::numeric_limits<f32>::infinity(); });
+        reject([](auto &d) { d._emitters.front()._update._collision_plane->_restitution = 1.1f; });
+        reject([](auto &d) { d._emitters.front()._space = EVfxSimulationSpace::kLocal; });
+        reject([](auto &d) { d._emitters.front()._renderers.front()._apply_medium_fog = true; });
+        output = VfxRendererDesc{};
+        output._blend = EVfxBlendMode::kPremultiplied;
+        output._sort = EVfxSortMode::kBackToFront;
+        output._apply_medium_fog = true;
+        VFX_CHECK(ValidateVfxEffect(effect, &result));
+        const auto fog_body = EncodeVfxEffect(effect);
+        VFX_CHECK(DecodeVfxEffect(fog_body, decoded, &result) && EncodeVfxEffect(decoded) == fog_body &&
+                  decoded._emitters.front()._renderers.front()._apply_medium_fog);
+        reject([](auto &d) { d._emitters.front()._backend = EVfxBackend::kCpu; });
+        reject([](auto &d) { d._emitters.front()._renderers.front()._blend = EVfxBlendMode::kAdditive; });
+        reject([](auto &d) { d._parameters.front()._bindings.front()._target = EVfxParameterTarget::kBirthVelocity; });
+        reject([](auto &d) { d._parameters.front()._bindings.front()._emitter_id = Guid::Generate(); });
+        const Guid parent_guid = Guid::Generate(), child_guid = Guid::Generate();
+        VfxEffectDesc parent;
+        parent._events.push_back(ChildEvent(child_guid));
+        const VfxDescriptionResolver resolver = [&](const Guid &guid, VfxEffectDesc &output, String &)
+        {
+            if (guid != child_guid)
+                return false;
+            output = effect;
+            return true;
+        };
+        VFX_CHECK(ValidateVfxChildGraph(child_guid, effect, resolver, &result));
+        VFX_CHECK(!ValidateVfxChildGraph(parent_guid, parent, resolver, &result) && result._error_code == "unsupported_backend");
+        VfxEffectDesc legacy;
+        VFX_CHECK(DecodeVfxEffect(R"({"emitters":[{}]})", legacy, &result));
+        VFX_CHECK(legacy._emitters.front()._backend == EVfxBackend::kCpu && !legacy._emitters.front()._bounds);
+        const auto legacy_body = EncodeVfxEffect(legacy);
+        VFX_CHECK(legacy_body.find("\"bounds\"") == String::npos);
+        VFX_CHECK(legacy_body.find("\"wind_strength\"") == String::npos && legacy_body.find("\"collision_plane\"") == String::npos &&
+                  legacy_body.find("\"medium_fog\"") == String::npos);
+    }
+
     void TestTrailCodec()
     {
         VfxEffectDesc legacy;
@@ -202,7 +354,10 @@ int main(int argc, char **argv)
         return 0;
     }
     if (!trail_only)
+    {
+        TestGpuCodec();
         TestChildCodec();
+    }
     if (!trail_only)
         TestParameterCodec();
     TestTrailCodec();

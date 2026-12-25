@@ -36,8 +36,13 @@ namespace Ailu::Tests::VfxComponentEditorSmoke
         const auto project = std::filesystem::weakly_canonical(ProjectManager::Get().CurrentProject().RootDirectory());
         const auto allowed = std::filesystem::weakly_canonical(L"F:/AiluEngine/TestArtifacts/VFX/M4-20261207");
         const auto relative = project.lexically_relative(allowed);
-        require(project.filename() == L"project" && !relative.empty() && !relative.is_absolute() && *relative.begin() != L"..",
-                "only the dedicated M4 artifact project may be mutated");
+        const auto m0_fixture = std::filesystem::weakly_canonical(L"F:/AiluEngine/TestArtifacts/AiluEngine_GPU_VFX_ExecPlan/m0/editor-lifecycle/project");
+        const auto m1_fixture = std::filesystem::weakly_canonical(L"F:/AiluEngine/TestArtifacts/AiluEngine_GPU_VFX_ExecPlan/m1/editor-lifecycle/project");
+        const auto m2_fixture = std::filesystem::weakly_canonical(L"F:/AiluEngine/TestArtifacts/AiluEngine_GPU_VFX_ExecPlan/m2/editor-lifecycle/project");
+        const auto m2_followup_fixture = std::filesystem::weakly_canonical(L"F:/AiluEngine/TestArtifacts/AiluEngine_GPU_VFX_ExecPlan/m2/editor-lifecycle-followup/project");
+        const bool m4_fixture = !relative.empty() && !relative.is_absolute() && *relative.begin() != L"..";
+        require(project.filename() == L"project" && (m4_fixture || project == m0_fixture || project == m1_fixture || project == m2_fixture || project == m2_followup_fixture),
+                "only the dedicated M4 or GPU VFX M0/M1/M2 artifact project may be mutated");
         auto &history = EditorCommandManager::Get();
         require(history.UndoCount() == 0u && history.RedoCount() == 0u, "test must own an initially empty shared command history");
         require(manager->GetPopupWidget() == nullptr, "test must not dismiss a preexisting popup");

@@ -745,9 +745,9 @@ namespace Ailu::Tests::VfxEditorLifecycleSmoke
             receipt->_phase = "templates";
             const auto described = Invoke(*service, *receipt, "vfx.describe", {});
             const auto names = VfxAuthoring::TemplateNames();
-            receipt->Check(described._success && described._data.AsObject().contains("templates") && names.size() == 5u &&
+            receipt->Check(described._success && described._data.AsObject().contains("templates") && names.size() == 6u &&
                                    described._data.AsObject().at("templates").AsArray().size() == names.size(),
-                           "vfx.describe exposes the same five shared templates as the GUI");
+                           "vfx.describe exposes the same six shared templates as the GUI");
             for (const auto &name: names)
             {
                 VfxEffectDesc first, second;
@@ -925,6 +925,38 @@ namespace Ailu::Tests::VfxEditorLifecycleSmoke
                 reopened->Close();
             }
             reopened.reset();
+            // M2 GPU asset authoring uses the same real native editor command stack.
+            // Keep this after the original CPU history-count assertions and only in the
+            // disposable M2 project explicitly selected by the harness.
+            const auto m2_project=fs::weakly_canonical(L"F:/AiluEngine/TestArtifacts/AiluEngine_GPU_VFX_ExecPlan/m2/editor-lifecycle-followup/project");
+            if (!HoldRequested() && project==m2_project)
+            {
+                receipt->_phase="m2-gpu-asset-undo-redo";
+                VfxEffectDesc gpu;
+                receipt->Check(VfxAuthoring::CreateTemplate("gpu_fountain",gpu) &&
+                               gpu._emitters.front()._backend==EVfxBackend::kGpu,"M2 GPU template remains a GPU asset");
+                const String gpu_uri="project://VfxEditorLifecycle/M2GpuUndo-"+Guid::Generate().ToString()+".alasset";
+                const auto gpu_path=fs::weakly_canonical(fs::path(AssetSystem::GetResSysPath(gpu_uri)));
+                const auto relative=gpu_path.lexically_relative(m2_project/"Assets");
+                receipt->Check(!relative.empty()&&!relative.is_absolute()&&*relative.begin()!=L"..","GPU Undo fixture asset confined to the isolated F: project");
+                auto created_gpu=Invoke(*service,*receipt,"asset.create",
+                       {{"kind",Value("vfx")},{"asset_path",Value(gpu_uri)},{"vfx",Json(EncodeVfxEffect(gpu))}});
+                auto gpu_record=resources.Database().Find(gpu_uri);
+                receipt->Check(created_gpu._success && gpu_record.has_value(),"GPU asset.create publishes canonical snapshot");
+                auto gpu_editor=std::dynamic_pointer_cast<VfxAssetEditor>(AssetEditorRegistry::Get().CreateEditor(gpu_record->_guid));
+                receipt->Check(gpu_editor!=nullptr,"GPU asset opens in production VFX editor");
+                const auto old_gpu=resources.GetHandle<VfxAsset>(gpu_record->_guid).Resolve();
+                receipt->Check(old_gpu!=nullptr,"GPU asset immutable snapshot available");
+                const String before_gpu=EncodeVfxEffect(old_gpu->GetDescription());
+                gpu._emitters.front()._capacity+=16u;
+                gpu._emitters.front()._space=EVfxSimulationSpace::kLocal;
+                gpu._emitters.front()._renderers.front()._type=EVfxRendererType::kStretchedBillboard;
+                gpu._emitters.front()._update._size_over_lifetime._keys={{0.0f,0.5f},{0.4f,1.3f},{1.0f,0.8f}};
+                CheckEmitterEdit(*receipt,*gpu_editor,gpu_record->_guid,gpu,"GPU capacity/local/stretch/curve edit");
+                receipt->Check(EncodeVfxEffect(old_gpu->GetDescription())==before_gpu,"GPU Undo/Redo preserves the prior immutable snapshot");
+                gpu_editor->Close();
+                EditorCommandManager::Get().Clear();
+            }
             receipt->Check(SceneManagement::SceneMgr::Get().ActiveScene() == active_scene &&
                                    (active_scene == nullptr || active_scene->EditRevision() == scene_revision),
                            "independent GUI previews never replace or author the active Scene");

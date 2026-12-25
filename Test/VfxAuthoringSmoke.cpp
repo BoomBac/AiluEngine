@@ -331,7 +331,7 @@ int main(int argc, char **argv)
                 "vfx.describe did not filter the canonical schema by stage");
         const auto &templates = describe._data.AsObject().at("templates").AsArray();
         const Vector<String> template_names = VfxAuthoring::TemplateNames();
-        Require(templates.size() == template_names.size() && templates.size() == 5u, "vfx.describe did not discover all shared templates");
+        Require(templates.size() == template_names.size() && templates.size() == 6u, "vfx.describe did not discover all shared templates");
         std::unordered_set<String> template_ids;
         for (size_t index = 0u; index < template_names.size(); ++index)
         {

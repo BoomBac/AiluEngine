@@ -929,6 +929,48 @@ namespace
                       EncodeVfxEffect(*description) == authored, "old Trail packets stay immutable while new output values use the current parameter snapshot");
     }
 
+    void TestWorldWindAndPlane()
+    {
+        VfxEmitterDesc emitter = MakeEmitter();
+        emitter._space = EVfxSimulationSpace::kWorld;
+        emitter._emission._bursts = {{0.0f, 1u}};
+        emitter._update._wind_strength = 2.0f;
+        WindFieldSnapshot wind;
+        wind._has_global_wind = true;
+        wind._direction = Vector3f(1.0f, 0.0f, 0.0f);
+        wind._speed = 3.0f;
+        wind._cloud_speed_scale = 999.0f; // Particle wind must not use cloud advection scale.
+        VfxInstance following(MakeEffect(emitter));
+        following.SetWindSnapshot(wind);
+        Check(following.Play() && following.Advance(0.0f), "wind fixture initial birth");
+        for (u32 tick = 0u; tick < 60u; ++tick)
+            Check(following.Advance(1.0f / 60.0f), "wind fixed step");
+        Vector<VfxParticleSample> samples;
+        following.CopySamples(samples, true);
+        Check(samples.size() == 1u && Near(samples.front()._velocity.x, 3.0f * (1.0f - std::exp(-2.0f)), 1e-4f),
+              "exponential wind response matches the analytic constant-velocity field");
+        Check(std::abs(samples.front()._position.y) < 1e-5f, "wind is in world units");
+        emitter._update._wind_strength = 0.0f;
+        VfxInstance disabled(MakeEffect(emitter));
+        disabled.SetWindSnapshot(wind);
+        Check(disabled.Play() && disabled.Advance(1.0f / 60.0f), "disabled wind starts");
+        disabled.CopySamples(samples, true);
+        Check(samples.size() == 1u && Length(samples.front()._velocity) == 0.0f, "zero response never changes default trajectory");
+
+        emitter._initialize._direction = Vector3f(0.0f, -1.0f, 0.0f);
+        emitter._initialize._speed = {2.0f, 2.0f};
+        emitter._update._collision_plane = VfxPlaneCollisionDesc{0.25f, 0.5f};
+        VfxInstance bounce(MakeEffect(emitter));
+        Check(bounce.Play() && bounce.Advance(0.0f), "plane fixture initial birth");
+        bounce.CopySamples(samples, true);
+        Check(samples.size() == 1u && Near(samples.front()._position.y, 0.25f, 1e-6f) &&
+              Near(samples.front()._velocity.y, 1.0f, 1e-6f), "zero-time birth below a plane clamps and reflects the negative Y component");
+        Check(bounce.Advance(1.0f / 60.0f), "plane bounce fixed step");
+        bounce.CopySamples(samples, true);
+        Check(Near(samples.front()._position.y, 0.25f + 1.0f / 60.0f, 1e-6f) &&
+              Near(samples.front()._velocity.y, 1.0f, 1e-6f), "upward motion is not reflected");
+    }
+
     void TestSpawnRequestBudget()
     {
         VfxEmitterDesc emitter = MakeEmitter();
@@ -969,6 +1011,7 @@ int main(int argc, char **argv)
             TestOtherShapesAndEmitterIsolation();
             TestPressureAndDeathAccounting();
             TestSpawnRequestBudget();
+            TestWorldWindAndPlane();
         }
         if (!trail_only && !parameters_only && !children_only)
         {

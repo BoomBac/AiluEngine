@@ -49,13 +49,15 @@ namespace Ailu::Editor
         if (config._vfx_editor_lifecycle_output)
         {
             _impl->_app = &app;
-            _impl->_vfx_editor_handle = app._after_update.Subscribe([this, &app]
+            _impl->_vfx_editor_handle = app._before_update.Subscribe([this, &app]
             {
-                if (_impl->_vfx_editor_finished)
+                // Let the first native frame initialize controls, then test destructive asset reload before admission of the next frame.
+                if (_impl->_vfx_editor_finished || app.GetFrameCount() == 0u)
                 {
                     return;
                 }
                 _impl->_vfx_editor_finished = true;
+                app.WaitForPendingRenderFrame();
                 try
                 {
                     _impl->_vfx_editor_passed = Tests::VfxEditorLifecycleSmoke::Run(
@@ -148,7 +150,7 @@ namespace Ailu::Editor
     {
         if (_impl->_app != nullptr && _impl->_vfx_editor_handle != Delegate<>::kInvalidHandle)
         {
-            _impl->_app->_after_update.Unsubscribe(_impl->_vfx_editor_handle);
+            _impl->_app->_before_update.Unsubscribe(_impl->_vfx_editor_handle);
         }
         if (_impl->_app != nullptr && _impl->_animation_editor_handle != Delegate<>::kInvalidHandle)
             _impl->_app->_after_update.Unsubscribe(_impl->_animation_editor_handle);
@@ -160,7 +162,7 @@ namespace Ailu::Editor
     {
         if (_impl->_app != nullptr && _impl->_vfx_editor_handle != Delegate<>::kInvalidHandle)
         {
-            _impl->_app->_after_update.Unsubscribe(_impl->_vfx_editor_handle);
+            _impl->_app->_before_update.Unsubscribe(_impl->_vfx_editor_handle);
             _impl->_vfx_editor_handle = Delegate<>::kInvalidHandle;
         }
         if (_impl->_app != nullptr && _impl->_widget_editor_handle != Delegate<>::kInvalidHandle)

@@ -2095,7 +2095,7 @@ foreach(source IN ITEMS
     Automation/AutomationService Automation/AutomationAdapter Automation/AutomationReadModel Automation/AutomationCommand
     Automation/AutomationTransaction Automation/AutomationSceneCommands Assets/VfxAuthoring Assets/WidgetAuthoring
     Automation/AutomationPhysicsService Common/EditorProgressService Common/Undo
-    Inspector/ComponentEditorRegistry Inspector/MultiComponentEditor Inspector/ComponentInspectorFields
+    Inspector/ComponentEditorRegistry Inspector/MultiComponentEditor Inspector/ComponentInspectorFields Inspector/ComponentEditorHelpers
     Inspector/Physics3DInspectorFields Inspector/ReflectedInspectorFields Inspector/ScriptInspectorFields
     Inspector/Collider2DInspectorFields Inspector/MeshInspectorFields Inspector/TransformPropertyCommand)
     target_sources(VfxAuthoringSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Editor/Src/${source}.cpp")
@@ -2168,6 +2168,23 @@ endforeach()
 add_test(NAME VfxSimulationSmoke COMMAND VfxSimulationSmoke)
 # VfxAuthoringSmoke requires an explicit, fresh test-artifact directory and is run by the milestone procedure.
 
+add_executable(VfxGpuAbiSmoke EXCLUDE_FROM_ALL VfxGpuAbiSmoke.cpp)
+ailu_configure_test_target(VfxGpuAbiSmoke)
+target_link_libraries(VfxGpuAbiSmoke PRIVATE d3d12)
+add_custom_command(TARGET VfxGpuAbiSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:VfxGpuAbiSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets VfxGpuAbiSmoke)
+add_test(NAME VfxGpuAbiSmoke COMMAND VfxGpuAbiSmoke)
+
+add_executable(VfxGpuPlannerSmoke EXCLUDE_FROM_ALL VfxGpuPlannerSmoke.cpp)
+ailu_configure_test_target(VfxGpuPlannerSmoke)
+add_custom_command(TARGET VfxGpuPlannerSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:VfxGpuPlannerSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets VfxGpuPlannerSmoke)
+add_test(NAME VfxGpuPlannerSmoke COMMAND VfxGpuPlannerSmoke)
+
 add_executable(VfxCodecSmoke EXCLUDE_FROM_ALL VfxCodecSmoke.cpp)
 ailu_configure_test_target(VfxCodecSmoke)
 add_custom_command(TARGET VfxCodecSmoke POST_BUILD
@@ -2176,7 +2193,7 @@ add_custom_command(TARGET VfxCodecSmoke POST_BUILD
 add_dependencies(ailu_test_targets VfxCodecSmoke)
 add_test(NAME VfxCodecSmoke COMMAND VfxCodecSmoke)
 
-foreach(target IN ITEMS VfxSimulationSmoke VfxCodecSmoke VfxAuthoringSmoke)
+foreach(target IN ITEMS VfxSimulationSmoke VfxCodecSmoke VfxGpuAbiSmoke VfxGpuPlannerSmoke VfxAuthoringSmoke)
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND ${CMAKE_COMMAND}
             "-Dpackages_directory=${AILU_EXT_PACKAGES_DIR}"
@@ -2254,10 +2271,30 @@ add_custom_command(TARGET MeshPlacementAutomationSmoke POST_BUILD
 add_dependencies(ailu_test_targets MeshPlacementAutomationSmoke)
 
 add_executable(VfxRenderSmoke EXCLUDE_FROM_ALL VfxRenderSmoke.cpp)
+add_executable(VfxGpuRenderSmoke EXCLUDE_FROM_ALL VfxGpuRenderSmoke.cpp)
+target_link_libraries(VfxGpuRenderSmoke PRIVATE d3d12 dxgi dxguid)
+add_executable(VfxGpuPipelineSmoke EXCLUDE_FROM_ALL VfxGpuPipelineSmoke.cpp)
+target_link_libraries(VfxGpuPipelineSmoke PRIVATE d3d12 dxgi dxguid)
+add_executable(VfxGpuPerfSmoke EXCLUDE_FROM_ALL VfxGpuPerfSmoke.cpp)
+target_link_libraries(VfxGpuPerfSmoke PRIVATE d3d12 dxgi dxguid)
+add_executable(VfxGpuM2Smoke EXCLUDE_FROM_ALL VfxGpuM2Smoke.cpp)
+target_link_libraries(VfxGpuM2Smoke PRIVATE d3d12 dxgi dxguid)
+add_executable(VfxGpuM2LifecycleSmoke EXCLUDE_FROM_ALL VfxGpuM2LifecycleSmoke.cpp)
+target_link_libraries(VfxGpuM2LifecycleSmoke PRIVATE d3d12 dxgi dxguid)
+add_executable(VfxGpuM3Smoke EXCLUDE_FROM_ALL VfxGpuM3Smoke.cpp)
+target_link_libraries(VfxGpuM3Smoke PRIVATE d3d12 dxgi dxguid)
+add_executable(VfxGpuM3PerfSmoke EXCLUDE_FROM_ALL VfxGpuM3PerfSmoke.cpp)
+target_link_libraries(VfxGpuM3PerfSmoke PRIVATE d3d12 dxgi dxguid)
+add_executable(VfxGpuM4PerfSmoke EXCLUDE_FROM_ALL VfxGpuM4PerfSmoke.cpp)
+target_link_libraries(VfxGpuM4PerfSmoke PRIVATE d3d12 dxgi dxguid)
+add_executable(VfxGpuSparseDispatchSmoke EXCLUDE_FROM_ALL VfxGpuSparseDispatchSmoke.cpp)
+target_link_libraries(VfxGpuSparseDispatchSmoke PRIVATE d3d12 dxgi dxguid)
+add_executable(VfxGpuWorldCellSmoke EXCLUDE_FROM_ALL VfxGpuWorldCellSmoke.cpp)
+target_link_libraries(VfxGpuWorldCellSmoke PRIVATE d3d12 dxgi dxguid)
 add_executable(VfxPipelineSmoke EXCLUDE_FROM_ALL VfxPipelineSmoke.cpp)
 target_link_libraries(VfxPipelineSmoke PRIVATE d3d12 dxgi dxguid)
 target_link_libraries(VfxRenderSmoke PRIVATE d3d12 dxgi dxguid)
-foreach(target IN ITEMS VfxSceneSmoke VfxRenderDataSmoke VfxRuntimeAutomationSmoke VfxRenderSmoke VfxPipelineSmoke)
+foreach(target IN ITEMS VfxSceneSmoke VfxRenderDataSmoke VfxRuntimeAutomationSmoke VfxRenderSmoke VfxPipelineSmoke VfxGpuRenderSmoke VfxGpuPipelineSmoke VfxGpuPerfSmoke VfxGpuM2Smoke VfxGpuM2LifecycleSmoke VfxGpuM3Smoke VfxGpuM3PerfSmoke VfxGpuM4PerfSmoke VfxGpuSparseDispatchSmoke VfxGpuWorldCellSmoke)
     ailu_configure_test_target(${target})
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:${target}>"
