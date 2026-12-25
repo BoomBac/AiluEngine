@@ -45,6 +45,25 @@ namespace Ailu::LiveLinkReuse
         return true;
     }
 
+    inline bool ReadBaseColorMultiplyRoughnessR(const rapidjson::Value &document, bool &enabled)
+    {
+        enabled = false;
+        if (!document.IsObject())
+            return false;
+        const auto field = document.FindMember("base_color_multiply_roughness_r");
+        if (field == document.MemberEnd())
+            return true;
+        if (!field->value.IsBool())
+            return false;
+        enabled = field->value.GetBool();
+        if (!enabled)
+            return true;
+        const auto roughness = document.FindMember("roughness_path");
+        const auto color = document.FindMember("base_color_path");
+        return roughness != document.MemberEnd() && roughness->value.IsString() && roughness->value.GetStringLength() != 0u
+            && color != document.MemberEnd() && color->value.IsString() && color->value.GetStringLength() != 0u;
+    }
+
     struct PreviewDustRecipe
     {
         bool _enabled = false;

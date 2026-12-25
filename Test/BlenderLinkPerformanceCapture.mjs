@@ -25,6 +25,18 @@ function VerifyFingerprintOwner() {
     throw Error('Mesh fingerprint owner/session/project changed');
 }
 VerifyFingerprintOwner();
+if (process.env.AILU_BLENDER_CAPTURE_REQUIRE_PREVIEW_READY === '1') {
+  const deadline = Date.now() + 120000;
+  let status;
+  do {
+    status = await Rpc('blender_link.status');
+    if (status.preview_texture_failures > 0) throw Error('Preview texture failures before visual capture');
+    if (status.preview_ready === true) break;
+    await Delay(100);
+  } while (Date.now() < deadline);
+  Write('preview_readiness_gate.json', status);
+  if (status.preview_ready !== true) throw Error('Preview readiness deadline before visual capture');
+}
 const queried = [];
 for (let offset = 0;;) {
   VerifyFingerprintOwner();
@@ -193,10 +205,15 @@ try {
   const pose = JSON.parse(fs.readFileSync(path.join(output, 'camera.json'), 'utf8'));
   await Rpc('editor.set_scene_camera', pose);
   await Delay(2500);
+  Write('link_status_at_capture.json', await Rpc('blender_link.status'));
   Write('test_camera.json', await Rpc('editor.get_scene_camera'));
   await Capture('geometry', 'DeferedGeometryPass', 3,
     {resource_name: '_GBuffer1', access_index: 1, camera_ordinal: 0, output_format: 'png'});
   await Capture('final', 'FinalBlit', 3, {access_index: 0, capture_output: true, camera_ordinal: 0, output_format: 'png'});
+  if (process.env.AILU_BLENDER_SHADING_VARIANTS === '1') {
+    const {RunShadingVariants} = await import('./BlenderLinkValidation/shed_shading_variants.mjs');
+    await RunShadingVariants({Rpc, Write, Capture, Delay, queried, editor_pid: session.pid});
+  }
   if (process.env.AILU_BLENDER_CAPTURE_VISIBILITY_PLAN) {
     const plan = JSON.parse(fs.readFileSync(process.env.AILU_BLENDER_CAPTURE_VISIBILITY_PLAN, 'utf8'));
     const views = [];
@@ -233,7 +250,8 @@ try {
   throw error;
 } finally {
   await Rpc('editor.set_scene_camera', {position: camera.target_position, pitch_degrees: camera.pitch_degrees,
-    yaw_degrees: camera.yaw_degrees, fov_degrees: camera.fov_degrees, aa_mode: camera.aa_mode, snap: true});
+    yaw_degrees: camera.yaw_degrees, fov_degrees: camera.fov_degrees, aa_mode: camera.aa_mode,
+    ...(typeof camera.reverse_projection_x === 'boolean' ? {reverse_projection_x: camera.reverse_projection_x} : {}), snap: true});
   Write('restored_camera.json', await Rpc('editor.get_scene_camera'));
   Write('capture_result.json', {status: failure ? 'FAIL' : 'CAPTURED', failure, editor_pid: session.pid,
     entity_count: queried.length, inspected_entities: inspections.length, inspected_meshes: meshes.length,

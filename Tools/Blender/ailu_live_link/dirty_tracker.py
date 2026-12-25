@@ -106,9 +106,13 @@ def _tree_signature(tree, visited):
         inputs = tuple((socket.identifier, _value_signature(socket.default_value), socket.is_linked)
                        for socket in node.inputs if hasattr(socket, "default_value"))
         image = getattr(node, "image", None)
+        control = getattr(node, "object", None)
+        # Object-coordinate overrides are frozen into preview emission recipes. Poll their world transforms too,
+        # so missed depsgraph notifications and inherited parent motion cannot retain stale spatial emission.
+        control_signature = ((control.as_pointer(), tuple(_value_signature(row) for row in control.matrix_world)) if control else ())
         group = getattr(node, "node_tree", None) if node.type == "GROUP" else None
         nodes.append((node.bl_idname, node.name, inputs, image.as_pointer() if image else 0,
-                      _tree_signature(group, visited)))
+                      control_signature, _tree_signature(group, visited)))
     links = tuple((link.from_node.name, link.from_socket.identifier,
                    link.to_node.name, link.to_socket.identifier) for link in tree.links)
     return tuple(nodes), links
@@ -116,6 +120,7 @@ def _tree_signature(tree, visited):
 
 def _object_material_signature(obj, cache):
     from . import material_bake
+    from . import preview_udim
     signatures = []
     for slot in obj.material_slots:
         material = slot.material
@@ -128,6 +133,7 @@ def _object_material_signature(obj, cache):
                               round(float(material.roughness), 7), round(float(material.metallic), 7),
                               material.use_nodes,
                               _tree_signature(material.node_tree, set()) if material.use_nodes else (),
+                              preview_udim.Signature(material),
                               str(material.get("ailu_export_mode", "AUTO")).upper(), material_bake._uses_spatial_coordinates(material))
         signatures.append(cache[pointer])
     return tuple(signatures)
@@ -136,7 +142,9 @@ def _object_material_signature(obj, cache):
 def _material_uv_layout(signature):
     # Reuse the observed material snapshot; mode or independent-atlas changes can replace transport UV0.
     return (any(value and (value[-1] or value[-2] == "BAKE") for value in signature),
-            tuple(value[-2] if value else None for value in signature))
+            tuple(value[-2] if value else None for value in signature),
+            # UDIM material slot layouts can change when images/links change, including addition/removal of tiling.
+            tuple(value[6] if value else None for value in signature))
 
 
 @bpy.app.handlers.persistent

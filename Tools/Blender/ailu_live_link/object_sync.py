@@ -14,7 +14,7 @@ kStaticMergeInstanceThreshold = 4096
 _last_static_merge_summary = {}
 
 
-def _object_value(obj, objects, affine_helpers=None):
+def _object_value(obj, objects, affine_helpers=None, material_guids_override=None):
     from . import material_bake
     parent = obj.parent if obj.parent in objects else None
     matrix = ObjectLocalMatrix(obj, parent)
@@ -26,7 +26,11 @@ def _object_value(obj, objects, affine_helpers=None):
             affine_helpers.append(helper)
             parent_guid = helper["guid"]
     position, rotation, scale = blender_to_ailu_transform(matrix)
-    materials = [material_bake.material_guid(material, obj) if material else "" for material in material_bake.EvaluatedMaterials(obj)]
+    materials = material_guids_override
+    if materials is None:
+        source_materials = material_bake.EvaluatedMaterials(obj)
+        from . import preview_udim
+        materials = preview_udim.MaterialGuids(source_materials, preview_udim.ObjectPlan(obj, source_materials), obj)
     return {
         "guid": identity.get_guid(obj),
         "name": obj.name_full,
@@ -49,7 +53,7 @@ def AffineParentValue(guid, matrix, parent_guid=""):
 
 @diagnostics.Timed("instance_static_merge")
 def _emit_static_merge_batches(records, prototype_materials, prototype_objects, generated_prototypes,
-                               session_guid, link, sent_materials, update_materials):
+                               session_guid, link, sent_materials, update_materials, prototype_plans=None):
     start_time = time.perf_counter()
     grouped_records = {}
     prototype_guids = set()
@@ -68,6 +72,11 @@ def _emit_static_merge_batches(records, prototype_materials, prototype_objects, 
                 source_obj = prototype_objects.get(prototype_guid)
                 if source_obj is not None:
                     material_sync.send_object_materials(source_obj, link, sent_materials)
+                continue
+            plan = (prototype_plans or {}).get(prototype_guid)
+            if plan is not None:
+                from . import preview_udim
+                preview_udim.SendSlots(plan["slots"], None, link, sent_materials, plan["uv_info"])
                 continue
             for material in prototype_materials.get(prototype_guid, ()):
                 if material:
@@ -290,6 +299,7 @@ def sync_instances(context, link, sent_materials=None, changed_objects=(), full=
         prototype_source_guids = {}
         instance_prototype_payloads = {}
         instance_prototype_materials = {}
+        instance_prototype_plans = {}
         generated_prototypes = set()
         mesh_changed_guids = set()
         current = {}
@@ -311,8 +321,6 @@ def sync_instances(context, link, sent_materials=None, changed_objects=(), full=
             prototype_source_guids[prototype_guid] = source_guid
             if is_generated_component and prototype_guid not in instance_prototype_payloads:
                 generated_prototypes.add(prototype_guid)
-                instance_prototype_payloads[prototype_guid] = mesh_sync.encode_mesh(
-                    obj, depsgraph, mesh_override=instance.object.data, guid_override=prototype_guid)
                 instance_prototype_materials[prototype_guid] = [
                     (instance.object.material_slots[index].material.original
                      if index < len(instance.object.material_slots)
@@ -321,6 +329,12 @@ def sync_instances(context, link, sent_materials=None, changed_objects=(), full=
                      material.original if material else None)
                     for index, material in enumerate(instance.object.data.materials)
                 ]
+                from . import preview_udim
+                instance_prototype_plans[prototype_guid] = preview_udim.PlanMesh(
+                    instance.object.data, instance_prototype_materials[prototype_guid])
+                instance_prototype_payloads[prototype_guid] = mesh_sync.encode_mesh(
+                    obj, depsgraph, mesh_override=instance.object.data, guid_override=prototype_guid,
+                    materials_override=instance_prototype_materials[prototype_guid])
             parent_guid = identity.get_guid(parent) if parent else ""
             instance_key = session_guid + ":" + parent_guid + ":" + source_guid + ":" + str(tuple(instance.persistent_id))
             guid = str(uuid.uuid5(uuid.NAMESPACE_URL, instance_key))
@@ -332,7 +346,12 @@ def sync_instances(context, link, sent_materials=None, changed_objects=(), full=
                 helper_position, helper_rotation, helper_scale = blender_to_ailu_transform(helper_matrix)
                 helper_state = (tuple(helper_position), tuple(helper_rotation), tuple(helper_scale))
                 affine_helpers[guid] = AffineParentValue(guid, helper_matrix)
-            value = _object_value(obj, set())
+            component_guids = None
+            if is_generated_component:
+                from . import preview_udim
+                component_guids = preview_udim.MaterialGuids(instance_prototype_materials[prototype_guid],
+                                                            instance_prototype_plans[prototype_guid])
+            value = _object_value(obj, set(), material_guids_override=component_guids)
             value.update(
                 guid=guid,
                 name=obj.name_full + " [Instance]",
@@ -343,8 +362,7 @@ def sync_instances(context, link, sent_materials=None, changed_objects=(), full=
                 scale=list(scale),
             )
             if is_generated_component:
-                value["material_guids"] = [material_bake.material_guid(material, None) if material else ""
-                                           for material in instance_prototype_materials[prototype_guid]]
+                value["material_guids"] = component_guids
             state = (
                 tuple(value["position"]),
                 tuple(value["rotation"]),
@@ -399,7 +417,7 @@ def sync_instances(context, link, sent_materials=None, changed_objects=(), full=
                 merge_records = [record for record in instance_records if record["prototype_guid"] not in oversized]
                 batch_states, merge_ms = _emit_static_merge_batches(
                     merge_records, instance_prototype_materials, prototype_objects, generated_prototypes,
-                    session_guid, link, sent_materials, update_materials)
+                    session_guid, link, sent_materials, update_materials, instance_prototype_plans)
                 _merged_batch_states.clear()
                 _merged_batch_states.update(batch_states)
                 material_ms += merge_ms
@@ -436,7 +454,11 @@ def sync_instances(context, link, sent_materials=None, changed_objects=(), full=
                 if payload is not None:
                     link.send(protocol.MESH_PROTOTYPE_UPSERT, payload)
                 if update_materials:
-                    for material in instance_prototype_materials[prototype_guid]:
+                    plan = instance_prototype_plans.get(prototype_guid)
+                    if plan is not None:
+                        from . import preview_udim
+                        preview_udim.SendSlots(plan["slots"], None, link, sent_materials, plan["uv_info"])
+                    for material in (() if plan is not None else instance_prototype_materials[prototype_guid]):
                         if not material:
                             continue
                         material_guid = material_bake.material_guid(material, None)

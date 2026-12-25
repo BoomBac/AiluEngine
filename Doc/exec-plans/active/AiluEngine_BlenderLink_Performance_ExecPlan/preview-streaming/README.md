@@ -32,6 +32,11 @@ Engine Assets TextureImporter/AssetLoader/AssetSystem；Plugins/BlenderLiveLink�
 M4-P1（已通过受控 fixture 门槛）：CPU预览解码、有界external prepare、Live Link逐阶段绑定和保存门禁，定向CPU/原生小场景验收。
 M4-P2（当前）：复测The Shed、真实首帧与原图升级、按实测剩余瓶颈推进20秒。仅加载本README、progress和当前milestone。
 
+最新小步（2026-12-24）已完成通道/UV 与限定 dust 透明发光修复、安装副本更新及 Shot_01 同投影对照：
+runtime/capture 220 checks 通过，白色悬浮实体颗粒消除；完整画面仍有亮度/墙面差异，Filmic、首UDIM tile及其他预览近似保持开放。
+独立新进程计时 SHP24-t01=20.802427s、SHP24-t02=17.980918s，失败0/待绑定0、原图378项未等待。
+最新一次达到20s数值门槛，首轮超标保留，不声称稳定20s。完整M4/全源视觉仍OPEN；以progress最后记录和m2顶部为当前状态，以下为历史过程。
+
 当前用户关注点已收窄为预览就绪速度：不重采完整录制对照，不等待后台原图完成。整数RGBA8区域过滤已通过CPU与原生小步验证，
 本机单次预览观测由`PS16-04/light`的198.461s降至`PS16-05/shed`的144.243s，20s目标仍未达到。
 后续继续处理预览临界路径，后台机制维持现状；本次区域核与原TRIANGLE权重不同，具体语义和证据见 progress、m2和性能笔记。

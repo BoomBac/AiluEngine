@@ -1368,9 +1368,11 @@ namespace Ailu
         std::array<Vector4f, 5u> transforms;
         std::array<u32, 2u> scalar_channels;
         LiveLinkReuse::PreviewDustRecipe dust_recipe;
+        bool multiply_roughness_r = false;
         if (!document.IsObject() || !ReadString(document, "material_guid", material_guid) || !IsSourceGuid(material_guid)
             || !LiveLinkReuse::ReadMaterialUVTransforms(document, transforms) || !LiveLinkReuse::ReadScalarTextureChannels(document, scalar_channels)
-            || !LiveLinkReuse::ReadPreviewDustRecipe(document, dust_recipe))
+            || !LiveLinkReuse::ReadPreviewDustRecipe(document, dust_recipe)
+            || !LiveLinkReuse::ReadBaseColorMultiplyRoughnessR(document, multiply_roughness_r))
             return false;
         if (_preview_material_payloads.size() >= 4096u && !_preview_material_payloads.contains(material_guid))
             return false;
@@ -1445,8 +1447,10 @@ namespace Ailu
         std::array<Vector4f, 5u> uv_transforms;
         std::array<u32, 2u> scalar_channels;
         LiveLinkReuse::PreviewDustRecipe dust_recipe;
+        bool multiply_roughness_r = false;
         if (!LiveLinkReuse::ReadMaterialUVTransforms(document, uv_transforms) || !LiveLinkReuse::ReadScalarTextureChannels(document, scalar_channels)
-            || !LiveLinkReuse::ReadPreviewDustRecipe(document, dust_recipe))
+            || !LiveLinkReuse::ReadPreviewDustRecipe(document, dust_recipe)
+            || !LiveLinkReuse::ReadBaseColorMultiplyRoughnessR(document, multiply_roughness_r))
             return false;
         // These are command-local borrows; persistent reuse facts remain weak and bounded.
         _textures.clear();
@@ -1612,6 +1616,7 @@ namespace Ailu
         material->SetFloat("_MetallicValue", std::clamp(metallic, 0.f, 1.f));
         material->SetInt("_RoughnessChannel", static_cast<i32>(scalar_channels[0]));
         material->SetInt("_MetallicChannel", static_cast<i32>(scalar_channels[1]));
+        material->SetInt("_AlbedoMultiplyRoughnessR", multiply_roughness_r ? 1 : 0);
         material->SetFloat("_Transmission", std::clamp(transmission, 0.f, 1.f));
         material->SetFloat("_IOR", std::max(ior, 1.f));
         f32 specular_level = 0.5f;
@@ -1795,6 +1800,17 @@ namespace Ailu
         load_texture("emission_path", Render::ETextureUsage::kEmission);
         load_texture("roughness_path", Render::ETextureUsage::kRoughness);
         load_texture("metallic_path", Render::ETextureUsage::kMetallic);
+        if (multiply_roughness_r)
+        {
+            const auto prepared = [&material, &pending_bindings](Render::ETextureUsage usage, const char *property)
+            {
+                const auto found = material->BoundTextures().find(Render::ShaderPropertyRegistry::Get().Intern(property));
+                return (found != material->BoundTextures().end() && found->second)
+                    || std::any_of(pending_bindings.begin(), pending_bindings.end(), [usage](const auto &binding) { return binding.first == usage; });
+            };
+            if (!prepared(Render::ETextureUsage::kRoughness, "_RoughnessTex") || !prepared(Render::ETextureUsage::kAlbedo, "_AlbedoTex"))
+                return false;
+        }
         if (!RegisterTextures(pending_textures))
             return false;
         for (const auto &[usage, index] : pending_bindings)
@@ -2206,7 +2222,7 @@ namespace Ailu
         auto &registry = _scene->GetRegister();
         auto *volume = registry.GetComponent<ECS::PostprocessVolumeComponent>(_root_entity);
         if (display_device != "sRGB" || look != "None" ||
-            (view_transform != "Standard" && view_transform != "AgX"))
+            (view_transform != "Standard" && view_transform != "AgX" && view_transform != "Filmic"))
         {
             if (volume != nullptr && volume->_is_global)
             {
@@ -2218,7 +2234,8 @@ namespace Ailu
             return true;
         }
         constexpr i32 kSourceDisplayPriority = 100;
-        const auto mode = view_transform == "Standard" ? Render::EToneMappingMode::kStandard : Render::EToneMappingMode::kAgx;
+        const auto mode = view_transform == "Standard" ? Render::EToneMappingMode::kStandard :
+            view_transform == "Filmic" ? Render::EToneMappingMode::kFilmic : Render::EToneMappingMode::kAgx;
         const f32 linear_exposure = std::exp2(exposure_ev);
         if (volume != nullptr && volume->_is_global && volume->_priority == kSourceDisplayPriority && !volume->_settings._bloom._enabled
             && volume->_settings._tone_mapping._mode == mode && volume->_settings._tone_mapping._exposure == linear_exposure

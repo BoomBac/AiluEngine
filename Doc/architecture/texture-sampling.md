@@ -93,6 +93,18 @@ and `emission_uv_transform` fields in Engine UV coordinates. Present fields requ
 numbers; absent fields and Specular remain identity. The complete authored input and current material transforms qualify
 reuse proofs. The server advertises `material_uv_transform_v1` so producers can retain baking for older peers.
 
+Standard Lit raster materials also support `_RoughnessChannel` and `_MetallicChannel`: 0..3 select RGBA and 4 selects RGB luminance.
+Both fields occupy existing constant-buffer padding; absent values retain the legacy R channel and the buffer remains 256 bytes.
+Live Link validates optional `roughness_channel` / `metallic_channel` integer fields and advertises `material_scalar_channel_v1`.
+Preview export can retain original images for proven multiplicative 2D expressions and publish channel, factor and per-slot UV parameters;
+this does not add arbitrary expression evaluation to the standard shader or establish equivalent routing in CPU/DXR material evaluators.
+
+Live Link additionally advertises `preview_emission_v1` for a restricted white-Transparent plus Emission recipe. Its independent
+`blender_dust` shader uses additive RGB with destination alpha preserved, no depth write, and no surface-scattering/shadow pass.
+It evaluates the authored finite Fresnel/ramp/spatial controls and adds emitted radiance attenuated by the current RGB medium transmission.
+The material owns copied control matrices; producer dependency tracking resends the material when referenced controls change.
+This route does not implement general Blender transparent closures or alter Standard Lit's buffer layout.
+
 ## Bias policy
 
 - `Renderer::SetTextureMipBias` / `GetTextureMipBias`: atomic manual offset, default zero, snapshotted into view constants.

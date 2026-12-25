@@ -586,7 +586,9 @@ namespace Ailu
     {
         constexpr size_t kMaxNodes = 4096u, kMaxDepth = 64u, kMaxVisits = 4096u;
         constexpr size_t kMaxMeshes = 4096u, kMaxAccessors = 16384u, kMaxPrimitives = 16384u;
-        constexpr u64 kMaxElements = 1000000u;
+        // Counts every attribute and index element per primitive; match the 1M vertex / 333,333 triangle
+        // mesh preparation ceiling (3 attribute streams plus at most 999,999 indices).
+        constexpr u64 kMaxElements = 4000000u;
         const auto fail = [&](const char *message)
         {
             error = message;

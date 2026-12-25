@@ -137,7 +137,7 @@ def _Transform(recipe, scale, bias, scalar=None):
     return result if _Unit(result) else None
 
 
-def Plan(socket, uv_info, groups=(), scalar=False):
+def Plan(socket, uv_info, groups=(), scalar=False, runtime_supported=None):
     """Return image/channel + RGBA scale/bias, scalar and processed; None means the complete expression is unproven.
 
     source_channel=None uses independent source RGB (and source alpha for color). For scalar=True it denotes RGB luminance
@@ -178,7 +178,7 @@ def Plan(socket, uv_info, groups=(), scalar=False):
                 image = node.image
                 if image is None or image.colorspace_settings.name not in {"sRGB", "Non-Color"} or image.alpha_mode not in {"STRAIGHT", "CHANNEL_PACKED"}:
                     return None
-                transform = sync.ImageUvTransform(sync.ImageCoordinateMetadata(node, context), uv_info)
+                transform = sync.ImageUvTransform(sync.ImageCoordinateMetadata(node, context), uv_info, runtime_supported=runtime_supported)
                 if transform is None:
                     return None
                 facts = _ImageSize(image, with_alpha=True)

@@ -45,6 +45,7 @@ PerMaterialCBufferBegin
     float4 _MetallicTexUV;
     float4 _SpecularTexUV;
     float4 _EmissionTexUV;
+    uint _AlbedoMultiplyRoughnessR; // Preview source Base Color multiply, not ambient occlusion. Legacy zero disables.
 PerMaterialCBufferEnd
 
 
@@ -117,8 +118,12 @@ void InitSurfaceData(StandardPSInput input,out SurfaceData surface)
     surface.roughness = _RoughnessValue;
     surface.metallic = _MetallicValue;
     if (_SamplerMask & 8)
-        surface.roughness *= ScalarTextureChannel(_RoughnessTex.SampleBias(g_material_samplers[_RoughnessTexSamplerIndex], roughness_uv,
-            MaterialViewMipBias(2u)), _RoughnessChannel);
+    {
+        const float4 roughness_sample = _RoughnessTex.SampleBias(g_material_samplers[_RoughnessTexSamplerIndex], roughness_uv, MaterialViewMipBias(2u));
+        surface.roughness *= ScalarTextureChannel(roughness_sample, _RoughnessChannel);
+        if (_AlbedoMultiplyRoughnessR != 0u)
+            surface.albedo.rgb *= roughness_sample.r;
+    }
     if (_SamplerMask & 64)
         surface.metallic *= ScalarTextureChannel(_MetallicTex.SampleBias(g_material_samplers[_MetallicTexSamplerIndex], metallic_uv,
             MaterialViewMipBias(3u)), _MetallicChannel);

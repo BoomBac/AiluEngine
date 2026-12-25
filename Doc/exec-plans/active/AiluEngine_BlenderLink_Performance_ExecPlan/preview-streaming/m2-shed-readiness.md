@@ -2,6 +2,21 @@
 
 ## Implementation / Scope
 
+最新指定小步（2026-12-24）实施及验收完成：preview 保留原图并发 per-slot UV / roughness、metallic 通道和有限乘法因子；
+受限白色 Transparent + Emission 图使用专用加法 pass，保留 alpha/不写深度，运行时求 Fresnel/ramp/控制空间；控制对象变化重发材质。
+能力不匹配显式拒绝，Math-only 图与旧peer UV策略回归通过；不做R8/通用节点编译/完整UDIM/普通normal强度。
+当前源为 I:/Downloads/the_shed/the_shed.blend，SHA fe6294a8 开头；旧 D:/Downloads 路径仅为下文历史记录。
+
+构建、receiver174 / helper117 / 真实producer38 / Sampler GPU与五组数值分析通过；安装副本25模块逐文件一致、5项偏好不变。
+Shot_01 before/after同最终Editor/Engine/LiveLink、1536×768/FOV53.701626/ReverseProjectionX=true，220项runtime/capture检查通过。
+先等待preview_ready再捕获，GBuffer/FinalBlit各3连续实际帧且恢复相机。源Eevee参考有效；旧原生包通过replay重采正确投影基线。
+大块悬浮白色实体颗粒已消除；整体亮度、墙面与残余高亮不判完整视觉通过，Filmic与首tile/其他近似留待后续。
+
+SHP24-t01 / t02独立纯计时为20.802427s（超过门槛）/17.980918s（达到），失败0、待绑定0，原图378项未等。
+首GPU像素计时与稳定多轮性能保持OPEN，不只挑选第二次。恢复/provenance审计19项通过；本次指定材质修复已完成，完整M4仍OPEN。
+报告 `F:/AiluEngine/TestArtifacts/ShedPreviewFix_20261216_02/visual-report.md`；性能机制与边界见 `Doc/performance/2026/2026-12-24-blender-preview-material-routing.md`。
+以下为历史指定小步，冲突时以此段及progress最后记录为准。
+
 最新指定小步（2026-12-16）已完成：基于独立CPU峰值收窄大EXR工作集，并限制最多四次后发preview绕过，ordinary originals不受屏障阻断。
 EX16-n02真实preview_ready17.916394s、纹理失败0、待绑定0；原图378项未等待。最长准入9.878→2.120s，预算/并发上限不变。
 独立四图批次中位1.406→0.841s，同时private峰值增加，详细机制和证据见progress末尾及exr-workspace-admission笔记。

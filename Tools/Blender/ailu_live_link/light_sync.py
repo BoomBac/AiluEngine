@@ -1,6 +1,15 @@
 from mathutils import Vector
+import math
 
 from . import coordinate, identity, protocol
+
+
+def SunAngularRadiusDegrees(light):
+    """Blender Sun angle is a full diameter in radians; Engine stores an angular radius in degrees."""
+    angle = float(light.angle)
+    if not math.isfinite(angle) or not 0.0 <= angle <= math.pi:
+        raise ValueError("Sun angular diameter must be finite and between zero and pi radians")
+    return math.degrees(angle * 0.5)
 
 
 def export_light(obj, link):
@@ -18,7 +27,7 @@ def export_light(obj, link):
         "energy": float(light.energy) * (2.0 ** float(getattr(light, "exposure", 0.0))),
         "range": float(getattr(light, "cutoff_distance", 0.0))
                  if getattr(light, "use_custom_distance", False) else 0.0,
-        "radius": float(getattr(light, "shadow_soft_size", 0.05)),
+        "radius": SunAngularRadiusDegrees(light) if light.type == "SUN" else float(getattr(light, "shadow_soft_size", 0.05)),
         "inner_angle_degrees": float(getattr(light, "spot_size", 0.785398) * 57.2957795 *
                                      (1.0 - getattr(light, "spot_blend", 0.0))),
         "outer_angle_degrees": float(getattr(light, "spot_size", 0.785398) * 57.2957795),

@@ -387,7 +387,7 @@ def ImageCoordinatesCompatible(metadata, info):
                mapping["inputs"][name].get("constant") == value for name, value in defaults.items())
 
 
-def ImageUvTransform(metadata, info):
+def ImageUvTransform(metadata, info, runtime_supported=None):
     """Prove a source-UV scale/offset; do not enable old callers that cannot publish a per-slot transform."""
     if (not info or info.get("independent_atlas") or not info.get("active_uv") or info["active_uv"] != info.get("render_uv")
             or metadata.get("projection") != "FLAT" or metadata.get("extension") != "REPEAT" or metadata.get("interpolation") != "Linear"
@@ -422,7 +422,8 @@ def ImageUvTransform(metadata, info):
         ox, oy = 0.0, 0.0
     result = (sx, sy, ox, oy)
     from . import material_bake
-    if not material_bake._uv_transform_supported and result != (1.0, 1.0, 0.0, 0.0):
+    supported = material_bake._uv_transform_supported if runtime_supported is None else runtime_supported
+    if not supported and result != (1.0, 1.0, 0.0, 0.0):
         return None
     return result if all(abs(value) <= np.finfo(np.float32).max for value in result) else None
 
@@ -1042,18 +1043,19 @@ def export_material(material, link, obj=None):
         _export_material(material, link, obj)
 
 
-def _PreviewImagePath(image):
+def _PreviewImagePath(image, tile=None):
     """Prefer original files; extraction is reserved for images without a usable external source."""
     if image is None:
         return ""
     path = bpy.path.abspath(image.filepath, library=image.library) if image.filepath else ""
     if image.source == "TILED":
-        # The material packet has no UDIM contract. Preview deliberately uses the first existing tile.
-        for tile in image.tiles:
-            candidate = path.replace("<UDIM>", str(tile.number)).replace("<UVTILE>", f"u{(tile.number - 1001) % 10 + 1}_v{(tile.number - 1001) // 10 + 1}")
-            if os.path.isfile(candidate):
-                return candidate
-        return ""
+        from . import preview_udim
+        numbers = tuple(value.number for value in image.tiles)
+        if tile is None and numbers != (1001,):
+            raise RuntimeError("Unsupported UDIM: multi-tile image requires a proven mesh/material alias")
+        if (1001 if tile is None else tile) not in numbers:
+            raise RuntimeError("Unsupported UDIM: requested tile is missing")
+        return preview_udim.TilePath(image, 1001 if tile is None else tile)
     if path and os.path.isfile(path) and not image.packed_file:
         return path
     if image.packed_file or image.source == "GENERATED":
@@ -1061,23 +1063,87 @@ def _PreviewImagePath(image):
     return ""
 
 
+def _PreviewBaseColorMultiplyRoughnessR(socket, roughness_socket, groups, uv_info):
+    """Prove only diffuse Color * the same roughness image's raw Red, with independently proven slot UVs."""
+    source = _shader_source(socket, groups, with_socket=True)
+    if not source:
+        return None
+    node, context, _ = source
+    if (node.type not in {"MIX", "MIX_RGB"} or node.mute or node.blend_type != "MULTIPLY"
+            or getattr(node, "clamp_result", False) or getattr(node, "use_clamp", False)):
+        return None
+    if node.type == "MIX":
+        if node.data_type != "RGBA" or getattr(node, "factor_mode", "UNIFORM") != "UNIFORM":
+            return None
+        factor, left, right = node.inputs[0], node.inputs[6], node.inputs[7]
+    else:
+        factor, left, right = node.inputs[:3]
+    if _constant_input(factor, context) != 1.0:
+        return None
+
+    def image_route(value, current_groups):
+        resolved = _shader_source(value, current_groups, with_socket=True)
+        if not resolved:
+            return None
+        image_node, image_groups, output = resolved
+        selected = None
+        if image_node.type in {"SEPRGB", "SEPARATE_COLOR"}:
+            if image_node.type == "SEPARATE_COLOR" and image_node.mode != "RGB":
+                return None
+            selected = {"R": 0, "Red": 0, "G": 1, "Green": 1, "B": 2, "Blue": 2}.get(output.name)
+            resolved = _shader_source(image_node.inputs[0], image_groups, with_socket=True)
+            if selected is None or not resolved:
+                return None
+            image_node, image_groups, output = resolved
+            if output.name != "Color":
+                return None
+        elif output.name == "Alpha":
+            selected = 3
+        elif output.name != "Color":
+            return None
+        image = getattr(image_node, "image", None)
+        if (image_node.type != "TEX_IMAGE" or image_node.mute or image is None or image.source not in {"FILE", "TILED"}
+                or image.packed_file or not image.filepath or image_node.interpolation != "Linear"):
+            return None
+        metadata = ImageCoordinateMetadata(image_node, image_groups)
+        if image.source == "TILED":
+            metadata = dict(metadata, image_source="FILE", image_available=True)
+        transform = ImageUvTransform(metadata, uv_info, runtime_supported=True)
+        return (image, selected, transform) if transform is not None else None
+
+    roughness = image_route(roughness_socket, groups)
+    if roughness is None or roughness[0].colorspace_settings.name != "Non-Color":
+        return None
+    for color_socket, red_socket in ((left, right), (right, left)):
+        color, red = image_route(color_socket, context), image_route(red_socket, context)
+        if (color and red and color[1] is None and color[0].colorspace_settings.name == "sRGB" and red[1] == 0
+                and red[0] == roughness[0] and red[2] == roughness[2]):
+            return {"color_socket": color_socket, "groups": context, "roughness_image": roughness[0], "roughness_uv": roughness[2]}
+    return None
+
+
 def _PreviewTextureBinding(socket, prefix, groups, uv_info, link, approximations, normal=False):
     """Keep original pixels; publish proven UV/channel/factor operations for the existing runtime sampler."""
     from . import texture_processing
     image_nodes = []
+    scalar = prefix in {"roughness", "metallic"}
+    recipe = texture_processing.Plan(socket, uv_info, groups, scalar=scalar, runtime_supported=True) if not normal else None
 
     def record(event, target, context):
         if event == "VISITED_NODE" and target.is_linked and target.links[0].from_node.type == "TEX_IMAGE":
             image_nodes.append((target.links[0].from_node, context))
 
     source = _image_source(socket, normal_map=normal, groups=groups, approximations=approximations, recorder=record, uv_info=uv_info)
+    if source is None and recipe is not None:
+        source = recipe["image"], recipe["source_channel"]
     if source is None:
         return {prefix + "_path": ""}
     image, selected = source
-    path = _PreviewImagePath(image)
+    path = _PreviewImagePath(image, getattr(link, "preview_udim_tile", None))
     result = {prefix + "_path": path}
     if not path:
         return result
+    transform = recipe["uv_transform"] if recipe is not None and recipe["image"] == image else None
     for image_node, context in reversed(image_nodes):
         if image_node.image != image:
             continue
@@ -1087,13 +1153,15 @@ def _PreviewTextureBinding(socket, prefix, groups, uv_info, link, approximations
             # this does not claim a full UDIM sampler or change which tile the preview exports.
             metadata = dict(metadata, image_source="FILE", image_available=True)
             approximations.add("preview: first UDIM tile only")
-        transform = ImageUvTransform(metadata, uv_info)
-        if transform is not None:
-            sx, sy, ox, oy = transform
-            result[prefix + "_uv_transform"] = [sx, sy, ox, 1.0 - sy - oy]
+        transform = ImageUvTransform(metadata, uv_info, runtime_supported=True)
         break
-    scalar = prefix in {"roughness", "metallic"}
-    recipe = texture_processing.Plan(socket, uv_info, groups, scalar=scalar) if not normal else None
+    if transform is not None:
+        if transform != (1.0, 1.0, 0.0, 0.0) and not getattr(link, "uv_transforms_supported", False):
+            raise RuntimeError("Preview texture UV transforms require an updated Engine and Blender add-on.")
+        sx, sy, ox, oy = transform
+        result[prefix + "_uv_transform"] = [sx, sy, ox, 1.0 - sy - oy]
+    if scalar and image.colorspace_settings.name != "Non-Color":
+        approximations.add("preview: scalar color-managed image sampled as data; color conversion omitted")
     factor = [1.0] * (4 if prefix == "base_color" else 3) if prefix in {"base_color", "emission"} else 1.0
     selector = selected if selected is not None else 0
     if recipe is not None and recipe["image"] == image:
@@ -1154,7 +1222,7 @@ def _ExportPreviewMaterial(material, link, obj):
         closures = [_shader_source(socket, active[1]) for socket in active[0].inputs]
         if {entry[0].type for entry in closures if entry} == {"EMISSION", "BSDF_TRANSPARENT"}:
             raise RuntimeError("Unsupported transparent emission expression; preview will not replace it with opaque default strength.")
-    uv_info = material_bake.EvaluatedMeshInfo(obj) if obj is not None else None
+    uv_info = getattr(link, "preview_udim_uv_info", None) or (material_bake.EvaluatedMeshInfo(obj) if obj is not None else None)
     if source:
         node, groups = source
         def get_value(name, default):
@@ -1171,11 +1239,25 @@ def _ExportPreviewMaterial(material, link, obj):
                                   get_value("Emission Color", get_value("Emission", (0.0, 0.0, 0.0, 1.0)))))[:3]
         value["emission_strength"] = float(get_value("Strength", 1.0) if is_emission else get_value("Emission Strength", 0.0))
         if not is_emission:
-            bind(node.inputs.get("Base Color", node.inputs.get("Color")), "base_color")
+            base_socket = node.inputs.get("Base Color", node.inputs.get("Color"))
+            multiply = _PreviewBaseColorMultiplyRoughnessR(base_socket, node.inputs.get("Roughness"), groups, uv_info)
+            if multiply:
+                if not getattr(link, "base_color_multiply_roughness_r_supported", False):
+                    raise RuntimeError("Base Color diffuse * roughness Red requires an updated Engine and Blender add-on.")
+                value.update(_PreviewTextureBinding(multiply["color_socket"], "base_color", multiply["groups"], uv_info, link, approximations))
+                value["base_color_multiply_roughness_r"] = True
+            else:
+                bind(base_socket, "base_color")
         bind(node.inputs.get("Normal"), "normal", True)
         bind(node.inputs.get("Color") if is_emission else node.inputs.get("Emission Color", node.inputs.get("Emission")), "emission")
         for channel in ("roughness", "metallic"):
             bind(node.inputs.get(channel.title()), channel)
+        if value.get("base_color_multiply_roughness_r"):
+            sx, sy, ox, oy = multiply["roughness_uv"]
+            if (not value.get("base_color_path") or value.get("roughness_path") != _PreviewImagePath(multiply["roughness_image"])
+                    or value.get("roughness_uv_transform") != [sx, sy, ox, 1.0 - sy - oy]):
+                raise RuntimeError("Proven Base Color multiply lost its matching roughness source/UV binding.")
+            diagnostics.Count("preview_base_color_multiply_roughness_r_routes")
         if is_emission:
             value["base_color"] = [0.0, 0.0, 0.0, 1.0]
         alpha = node.inputs.get("Alpha")
@@ -1383,6 +1465,10 @@ def _SendObjectMaterials(obj, link, sent_materials=None):
     from . import material_bake
     if sent_materials is None:
         sent_materials = set()
+    if material_bake.IsPreview():
+        from . import preview_udim
+        preview_udim.SendObjectMaterials(obj, link, sent_materials)
+        return
     with temporary_image_buffers():
         material_bake.prepare_object_materials(obj, sent_materials)
     for material in material_bake.EvaluatedMaterials(obj):

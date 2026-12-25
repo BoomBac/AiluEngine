@@ -370,3 +370,49 @@ installation.json、runtime-check.json与verification.json保存安装和行为�
 证据 `F:/AiluEngine/TestArtifacts/ShedVisual_20261216_01/`：source-inspection.json、arm-channel-analysis.json、assertions.json、
 summary.json（材质保真FAIL，diagnosis完成）、run.json、restoration.json、用户截图及CPU参考PNG。
 后续优先让preview复用二维处理/逐通道路由与UV变换，再处理透明发光dust，之后匹配显示管线并做相同Shot_01的受控GPU对照。
+
+### Shot_01 材质修复继续执行（2026-12-24，验收进行中）
+
+用户授权修复 preview 通道/UV、灰尘透明发光，并保持 20s 目标；已确认保存关闭原会话。恢复时 HEAD 为 cc73183d，用户说明其他模块变动不影响本任务。
+此前 producer/receiver/shader 实现已在当前源码；本机旧 SHP16-b01、ShedVisual_20261216_01 产物缺失，不能当成本轮可复核图像。
+原场景仍为 I:/Downloads/the_shed/the_shed.blend，SHA fe6294a8 开头；D:/blender5.0/blender.exe 5.0.1 可用。
+
+本轮补修：preview 二维规划成功时保留 Math 乘法链的图片来源；UV metadata proof 与 peer capability 分离后显式拒绝旧 peer；
+TexCoord override 控制对象的 matrix_world 进入 dirty 轮询；专用 dust pass 显式保留目标 alpha，并适配当前 RGB medium transmission 接口。
+不增加 R8、逐 mip streaming 或一般节点编译，不覆盖用户原源/偏好/无关 dirty work。
+
+定向 build-debug 的 Editor、AiluBlenderLiveLink、BlenderLiveLinkReuseSmoke、SamplerSmoke 已通过；CPU receiver 174 checks、dust helper 117 checks 通过。
+当前 Editor B00C9976、Engine 95803EDF、LiveLink 13D13029 开头，完整 hash 在 ShedPreviewFix_20261216_02/build-provenance.json。
+实际 producer 专项、Sampler GPU、安装副本更新、独立 timing-only 与 Shot_01 捕获/参考对照仍在执行；不得把源码或构建通过写成视觉/20s PASS。
+由于旧基线丢失，在替换现有安装副本之前以当前同一引擎重新采集旧 producer 基线，产物 SHP24-b01。
+性能机制与证据等级见 Doc/performance/2026/2026-12-24-blender-preview-material-routing.md。
+
+### Shot_01 指定修复 Validation / Outcomes（2026-12-24）
+
+指定实现完成：先前通道/UV/dust路径保留，本轮窄修 Math-only 来源、旧peer UV错误、控制对象dirty轮询、dust alpha和当前RGB介质透射。
+Debug Editor/Plugin/直接测试目标构建通过，接收174、表达式117、真实bpy producer38通过，Sampler实际GPU及五组栅格数值分析通过。
+早期producer01真实找图失败和02测试隔离失败保留，修复后producer05通过；glTF及无关测试未重跑。
+
+安装副本从24更新到25模块，源码/zip/安装逐文件一致；旧完整副本备份在ShedPreviewFix_20261216_02/installed-addon-before.zip。
+发行zip SHA e22e503f开头；5项偏好和原源/依赖不变。最终 Editor 04445FFE、Engine95803EDF、LiveLink13D13029、dust shader0166EB4B开头。
+相机API增加已有ReverseProjectionX的可选布尔get/set并恢复，未改渲染坐标或源相机。其定向Editor重编通过。
+
+旧记录SHP24-b01原生录制成功，原SceneView投影镜像不用于AB；SHP24-b02用该完整记录在最终引擎重放并捕获正确投影。
+SHP24-a01由更新的实际安装副本重新原生同步。实际1536×768、vertical FOV53.701626°、相同pose/VP及X翻转；
+220项运行时材质/包/捕获检查全通过、基线26项已知错误保留；GBuffer和FinalBlit各三连续实际帧，manifest/selector/session/尺寸与相机恢复通过。
+两组均先等preview_ready、失败0/待绑定0；捕获时before/after仍待331/289项原图，混有升级后纹理，不是严格固定512像素benchmark。
+
+Eevee参考04有效：1536×768，实际投影与Engine绝对尺度误差<3e-7，保留Filmic，399 FILE最大512；16个UDIM图像26tile原生分辨率且路径验证。
+退出0、纹理创建错误0；原blend/副本未保存且SHA不变。参考01媒体模式、02未重定位UDIM导致缺图、03过严TILED预检的失败产物保留。
+实际目视：原大块悬浮白色不透明颗粒消失；整体仍偏亮，墙面与残余高亮有差异。当前log明确Filmic unsupported，首tile和其他节点/normal近似仍在，
+不能将剩余像素差异全部归因到某一项；完整源视觉保持FAIL/OPEN。
+
+独立纯计时：SHP24-t01首次owner preview_ready20.802427s（20s门槛FAIL），SHP24-t02为17.980918s（门槛PASS）。
+均installed-addon/gated/visible/timing-only/lightweight/preview-only，纹理失败0/待绑定0、原图378项未等待；源码/场景/当前二进制/配置一致，OS cache未控制。
+首轮render_frame累计8.827s/max2.234s，第二轮6.977s/max.109s；material_parse_bind累计1.483/.537s，worker累计34.774/34.885s。
+仅表明首次使用/渲染及主线程停顿差异，不能据此给具体shader归因或相加成wall；保留首轮超标，不声称稳定20s或整体性能提升。
+首GPU显示帧仍未用相同同步时钟测量。当前20s数值最新达到，稳定性能门槛保持OPEN。
+
+最终19项provenance/恢复审计通过：五轮runner均PASS（完成/退出/恢复，不含另列性能与视觉门槛）、全部自有进程退出0、共享状态恢复、原生日志D3D error0。
+报告及四张实际图：F:/AiluEngine/TestArtifacts/ShedPreviewFix_20261216_02/visual-report.md；verification.json与material-assertions/assertions.json保留原始判据。
+性能笔记已更新实际机制、证据等级和边界。本指定修复与对照小步收尾；下一步为显示管线/UDIM等剩余差异的分通道定位，稳定20s与完整M4/持久化另验，不自动扩展本轮范围。

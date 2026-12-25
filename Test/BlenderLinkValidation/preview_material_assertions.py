@@ -27,7 +27,20 @@ def Near(actual, expected, tolerance=1e-5):
 
 def Wire(stage):
     header, active, runs, materials, previous = struct.Struct('<IHHIQ'), None, [], {}, -1
-    with (stage / 'export/packets.bin').open('rb') as source:
+    wire_path = stage / 'export/packets.bin'
+    if not wire_path.is_file():
+        summary = Read(stage / 'summary.json')
+        if summary.get('mode') != 'replay':
+            raise AssertionError('Native wire recording is missing')
+        recording = summary['recording']
+        wire_path = Path(recording['path']).resolve()
+        digest = hashlib.sha256()
+        with wire_path.open('rb') as recorded:
+            for chunk in iter(lambda: recorded.read(1024 * 1024), b''):
+                digest.update(chunk)
+        if digest.hexdigest() != recording.get('sha256'):
+            raise AssertionError('Replay wire SHA differs from the actual runner provenance')
+    with wire_path.open('rb') as source:
         while raw := source.read(header.size):
             if len(raw) != header.size:
                 raise AssertionError('Truncated wire header')
@@ -115,13 +128,17 @@ def CaptureProof(stage):
     for key in ('target_position', 'forward', 'fov_degrees', 'pitch_degrees', 'yaw_degrees', 'aa_mode'):
         if not Near(restored.get(key), before.get(key), 1e-4):
             raise AssertionError('Capture did not restore controlled camera property: ' + key)
+    if type(before.get('reverse_projection_x')) is not bool or type(restored.get('reverse_projection_x')) is not bool \
+            or restored['reverse_projection_x'] != before['reverse_projection_x']:
+        raise AssertionError('Capture did not record/restore the exact reverse_projection_x boolean')
     output['camera'] = camera
     output['reference_spec'] = {'width': dimensions[0], 'height': dimensions[1], 'pixel_aspect': [1, 1],
         'vertical_fov_degrees': fovy, 'aspect': aspect, 'p00': p[0], 'p11': p[5],
         'temporary_vertical_sensor_fit_lens_per_sensor_height': abs(p[5]) / 2,
         'instruction': 'On an unsaved Shot_01 copy, set matching output dimensions and solve camera projection to these actual P00/P11. '
             'For zero shift and square pixels, sensor_fit=VERTICAL and lens_mm=sensor_height_mm*abs(P11)/2 reproduces this projection. '
-            'Use Blender calc_matrix_camera to verify both axes; changing resolution alone with AUTO sensor fit does not preserve vertical FOV. '
+            'Use Blender calc_matrix_camera to verify absolute projection scales on both axes; handedness/reverse_projection_x is recorded separately. '
+            'Changing resolution alone with AUTO sensor fit does not preserve vertical FOV. '
             'Render Eevee separately with recorded display settings. Existing 960x540 Cycles image is a diagnostic reference.'}
     return output
 
@@ -204,6 +221,8 @@ def Main():
         report['after'] = Evaluate(args.after.resolve(), True)
         before, after = report['baseline']['capture']['camera'], report['after']['capture']['camera']
         match = all(Near(before.get(k), after.get(k), 1e-4) for k in ('position', 'forward', 'fov_degrees', 'width', 'height', 'projection_stable'))
+        match = match and type(before.get('reverse_projection_x')) is bool and type(after.get('reverse_projection_x')) is bool \
+            and before['reverse_projection_x'] == after['reverse_projection_x']
         report.update(status=report['after']['status'] if match else 'FAIL', matched_camera_and_projection=match)
     except Exception as error:
         report['error'] = repr(error)

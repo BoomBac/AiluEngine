@@ -47,7 +47,7 @@ def _temp_dir():
 
 
 @diagnostics.Timed("mesh_encode")
-def encode_mesh(obj, depsgraph, mesh_override=None, guid_override=None):
+def encode_mesh(obj, depsgraph, mesh_override=None, guid_override=None, materials_override=None):
     import bpy
     from . import material_bake
     with diagnostics.Measure("depsgraph_acquire"):
@@ -112,6 +112,14 @@ def encode_mesh(obj, depsgraph, mesh_override=None, guid_override=None):
         material_indices = np.empty(len(mesh.loop_triangles), dtype=np.int32)
         mesh.loop_triangles.foreach_get("material_index", material_indices)
         np.maximum(material_indices, 0, out=material_indices)
+        if material_bake.IsPreview():
+            from . import preview_udim
+            materials = material_bake.EvaluatedMaterials(obj) if materials_override is None else materials_override
+            plan = preview_udim.PlanMesh(mesh, materials)
+            if plan is not None:
+                polygon_indices = np.empty(len(mesh.loop_triangles), dtype=np.int32)
+                mesh.loop_triangles.foreach_get("polygon_index", polygon_indices)
+                material_indices = np.asarray(plan["polygon_slots"], dtype=np.int32)[polygon_indices]
         slots = np.unique(material_indices)
         minima, maxima = positions.min(axis=0), positions.max(axis=0)
         guid = (guid_override or identity.get_guid(obj)).encode("ascii")
