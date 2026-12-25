@@ -187,7 +187,7 @@ namespace Ailu::Render
             });
             glass_color = *output;
         }
-        const bool use_shadow_maps = rendering_data._view._shadow_set != nullptr && rendering_data._view._shadow_set->_valid;
+        const bool use_shadow_maps = rendering_data._view._shadow_set != nullptr;
         const bool use_volumetric_fog = rendering_data._rg_handles._volumetric_fog_accum.IsValid();
         const auto fog_handle = rendering_data._rg_handles._volumetric_fog_accum;
         graph.AddPass(_name, RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
@@ -295,8 +295,7 @@ namespace Ailu::Render
     {
         graph.AddPass(_name, RDG::PassDesc(), [&, this](RDG::RenderGraphBuilder &builder)
         {
-            if (rendering_data._view._render_shadow_maps && rendering_data._view._shadow_set != nullptr &&
-                rendering_data._view._shadow_set->_valid)
+            if (rendering_data._view._render_shadow_maps && rendering_data._view._shadow_set != nullptr)
             {
                 rendering_data._rg_handles._main_light_shadow_map =
                     builder.Write(rendering_data._rg_handles._main_light_shadow_map, EResourceUsage::kDSV);
@@ -313,12 +312,35 @@ namespace Ailu::Render
             }
         }, [this](RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &data)
         {
-            if (!data._view._render_shadow_maps || data._view._shadow_set == nullptr || !data._view._shadow_set->_valid)
+            if (!data._view._render_shadow_maps || data._view._shadow_set == nullptr)
                 return;
             auto *directional_map = graph.Resolve<RenderTexture>(data._rg_handles._main_light_shadow_map);
             auto *additional_map = graph.Resolve<RenderTexture>(data._rg_handles._addi_shadow_maps);
             auto *point_map = graph.Resolve<RenderTexture>(data._rg_handles._point_light_shadow_maps);
-            for (const ShadowView &view : data._view._shadow_set->_views)
+            // Even unused depth arrays retain the shader's Texture2DArray/TextureCubeArray
+            // contract. Initialize the tiny fallback faces before any consumer can sample.
+            const auto clear_empty = [cmd](RenderTexture *texture, bool cube)
+            {
+                if (!texture)
+                    return;
+                for (u16 face = 0u; face < (cube ? 6u : 1u); ++face)
+                {
+                    const u16 view = cube
+                        ? texture->CalculateViewIndex(Texture::ETextureViewType::kDSV,
+                            static_cast<ECubemapFace>(face + 1u), 0u, 0u)
+                        : texture->CalculateViewIndex(Texture::ETextureViewType::kDSV, 0u, 0u);
+                    cmd->SetRenderTarget(nullptr, texture, 0u, view);
+                    cmd->ClearRenderTarget(kZFar, 0u);
+                }
+            };
+            const auto &shadows = *data._view._shadow_set;
+            if (shadows._directional._view_count == 0u)
+                clear_empty(directional_map, false);
+            if (shadows._additional_shadow_num == 0u)
+                clear_empty(additional_map, false);
+            if (shadows._point_shadow_num == 0u)
+                clear_empty(point_map, true);
+            for (const ShadowView &view : shadows._views)
             {
                 RenderTexture *target = view._type == EShadowViewType::kDirectional ? directional_map
                     : view._type == EShadowViewType::kPoint ? point_map : additional_map;
@@ -632,7 +654,7 @@ namespace Ailu::Render
 
     void Ailu::Render::DeferredLightingPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
-        const bool use_shadow_maps = rendering_data._view._shadow_set != nullptr && rendering_data._view._shadow_set->_valid;
+        const bool use_shadow_maps = rendering_data._view._shadow_set != nullptr;
         const auto &surfel_lighting = rendering_data._rg_handles._surfel_lighting;
         Ref<GPUBuffer> surfel_buffer = surfel_lighting._buffer;
         u32 surfel_count = surfel_lighting._surfel_count;
@@ -686,7 +708,7 @@ namespace Ailu::Render
                             _p_lighting_material->SetTexture("_GBuffer2", graph.Resolve<Texture>(data._rg_handles._gbuffers[2]));
                             _p_lighting_material->SetTexture("_GBuffer3", graph.Resolve<Texture>(data._rg_handles._gbuffers[3]));
                             _p_lighting_material->SetTexture("_CameraDepthTexture", graph.Resolve<Texture>(data._rg_handles._depth_target));
-                            if (data._view._shadow_set != nullptr && data._view._shadow_set->_valid)
+                            if (data._view._shadow_set != nullptr)
                             {
                                 _p_lighting_material->SetTexture("_MainLightShadowMap",
                                                                   graph.Resolve<Texture>(data._rg_handles._main_light_shadow_map));

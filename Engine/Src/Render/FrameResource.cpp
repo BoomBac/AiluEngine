@@ -164,68 +164,65 @@ namespace Ailu::Render
         return entry._materials.get();
     }
 
-    GPUBuffer *FrameResource::GetScenePrimitiveBuffer(u64 hash)
+    namespace
     {
-        auto &entry = _scene_buffers[hash];
-        entry._last_used_frame = _frame_index;
-        if (entry._primitives == nullptr)
+        template <typename T>
+        GPUBuffer *EnsureSceneBuffer(FrameResource &frame, Ref<GPUBuffer> &buffer,
+                                     u32 required_count, u32 max_count, const String &name)
         {
-            BufferDesc desc{};
-            desc._element_num = RenderConstants::kMaxScenePrimitiveCount;
-            desc._element_size = sizeof(PrimitiveData);
-            desc._size = desc._element_num * desc._element_size;
-            desc._target = EGPUBufferTarget::kStructured;
-            entry._primitives = GPUBuffer::CreateSync(desc, std::format("GetScenePrimitiveBuffer_{}_Frame{}", hash, _frame_slot));
+            const u32 required = std::max(1u, required_count);
+            if (required > max_count)
+                throw std::length_error("Scene structured buffer exceeds its supported element count");
+            const u32 previous = buffer ? static_cast<u32>(buffer->GetRequestedSize() / sizeof(T)) : 0u;
+            if (previous < required)
+            {
+                u32 capacity = std::max(1u, previous);
+                while (capacity < required)
+                    capacity = std::min(capacity * 2u, max_count);
+                BufferDesc desc{};
+                desc._element_num = capacity;
+                desc._element_size = sizeof(T);
+                desc._size = desc._element_num * desc._element_size;
+                desc._target = EGPUBufferTarget::kStructured;
+                auto replacement = GPUBuffer::CreateSync(desc, name);
+                // Work in this slot may already reference the old owner.
+                frame.RetainAssetSnapshot(buffer);
+                buffer = std::move(replacement);
+            }
+            return buffer.get();
         }
-        return entry._primitives.get();
     }
 
-    GPUBuffer *FrameResource::GetScenePrimitiveGIDataBuffer(u64 hash)
+    GPUBuffer *FrameResource::GetScenePrimitiveBuffer(u64 hash, u32 required_count)
     {
         auto &entry = _scene_buffers[hash];
         entry._last_used_frame = _frame_index;
-        if (entry._primitive_gi == nullptr)
-        {
-            BufferDesc desc{};
-            desc._element_num = RenderConstants::kMaxScenePrimitiveCount;
-            desc._element_size = sizeof(PrimitiveGIData);
-            desc._size = desc._element_num * desc._element_size;
-            desc._target = EGPUBufferTarget::kStructured;
-            entry._primitive_gi = GPUBuffer::CreateSync(desc, std::format("GetScenePrimitiveGIDataBuffer_{}_Frame{}", hash, _frame_slot));
-        }
-        return entry._primitive_gi.get();
+        return EnsureSceneBuffer<PrimitiveData>(*this, entry._primitives, required_count,
+            RenderConstants::kMaxScenePrimitiveCount, std::format("GetScenePrimitiveBuffer_{}_Frame{}", hash, _frame_slot));
     }
 
-    GPUBuffer *FrameResource::GetStaticDiffuseProbeGroupBuffer(u64 hash)
+    GPUBuffer *FrameResource::GetScenePrimitiveGIDataBuffer(u64 hash, u32 required_count)
     {
         auto &entry = _scene_buffers[hash];
         entry._last_used_frame = _frame_index;
-        if (entry._probe_groups == nullptr)
-        {
-            BufferDesc desc{};
-            desc._element_num = RenderConstants::kMaxStaticDiffuseProbeGroupCount;
-            desc._element_size = sizeof(StaticDiffuseProbeGroupData);
-            desc._size = desc._element_num * desc._element_size;
-            desc._target = EGPUBufferTarget::kStructured;
-            entry._probe_groups = GPUBuffer::CreateSync(desc, std::format("GetStaticDiffuseProbeGroupBuffer_{}_Frame{}", hash, _frame_slot));
-        }
-        return entry._probe_groups.get();
+        return EnsureSceneBuffer<PrimitiveGIData>(*this, entry._primitive_gi, required_count,
+            RenderConstants::kMaxScenePrimitiveCount, std::format("GetScenePrimitiveGIDataBuffer_{}_Frame{}", hash, _frame_slot));
     }
 
-    GPUBuffer *FrameResource::GetStaticDiffuseProbeDataBuffer(u64 hash)
+    GPUBuffer *FrameResource::GetStaticDiffuseProbeGroupBuffer(u64 hash, u32 required_count)
     {
         auto &entry = _scene_buffers[hash];
         entry._last_used_frame = _frame_index;
-        if (entry._probe_data == nullptr)
-        {
-            BufferDesc desc{};
-            desc._element_num = RenderConstants::kMaxStaticDiffuseProbeCount;
-            desc._element_size = sizeof(StaticDiffuseProbeSHData);
-            desc._size = desc._element_num * desc._element_size;
-            desc._target = EGPUBufferTarget::kStructured;
-            entry._probe_data = GPUBuffer::CreateSync(desc, std::format("GetStaticDiffuseProbeDataBuffer_{}_Frame{}", hash, _frame_slot));
-        }
-        return entry._probe_data.get();
+        return EnsureSceneBuffer<StaticDiffuseProbeGroupData>(*this, entry._probe_groups, required_count,
+            RenderConstants::kMaxStaticDiffuseProbeGroupCount, std::format("GetStaticDiffuseProbeGroupBuffer_{}_Frame{}", hash, _frame_slot));
+    }
+
+    GPUBuffer *FrameResource::GetStaticDiffuseProbeDataBuffer(u64 hash, u32 required_count)
+    {
+        auto &entry = _scene_buffers[hash];
+        entry._last_used_frame = _frame_index;
+        return EnsureSceneBuffer<StaticDiffuseProbeSHData>(*this, entry._probe_data, required_count,
+            RenderConstants::kMaxStaticDiffuseProbeCount, std::format("GetStaticDiffuseProbeDataBuffer_{}_Frame{}", hash, _frame_slot));
     }
 
     PrimitiveIndexAllocation FrameResource::AllocatePrimitiveIndices(u32 count)

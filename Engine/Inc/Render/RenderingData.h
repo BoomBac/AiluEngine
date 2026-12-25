@@ -80,7 +80,7 @@ namespace Ailu::Render
     {
         //m
         inline static f32 s_main_light_shaodw_distance = 80.0f;
-        inline static u16 s_cascade_shadow_map_count = 4;
+        inline static u16 s_cascade_shadow_map_count = 2;
         inline static f32 s_cascade_shadow_map_split[4] = {0.10f, 0.25f, 0.50f, 1.0f};
         inline static f32 s_shadow_fade_out_factor = 0.1f;
         inline static u32 s_cascade_shaodw_map_resolution = 2048u;

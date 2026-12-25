@@ -573,17 +573,44 @@ namespace Ailu::Render
             primitive._geometry_id = DrawSubmissionRegistry::Get().InternGeometry(geometry_key);
         }
         AL_ASSERT(_primitive_data.size() <= RenderConstants::kMaxScenePrimitiveCount);
-        auto *primitive_buffer = frame_resource.GetScenePrimitiveBuffer(s.ID());
-        auto *primitive_gi_buffer = frame_resource.GetScenePrimitiveGIDataBuffer(s.ID());
-        auto *static_probe_group_buffer = frame_resource.GetStaticDiffuseProbeGroupBuffer(s.ID());
-        auto *static_probe_data_buffer = frame_resource.GetStaticDiffuseProbeDataBuffer(s.ID());
-        primitive_buffer->SetData(_primitive_data);
-        if (!_primitive_gi_data.empty())
-            primitive_gi_buffer->SetData(_primitive_gi_data);
-        if (!_static_diffuse_probe_groups.empty())
-            static_probe_group_buffer->SetData(_static_diffuse_probe_groups);
-        if (!_static_diffuse_probe_data.empty())
-            static_probe_data_buffer->SetData(_static_diffuse_probe_data);
+        auto *primitive_buffer = frame_resource.GetScenePrimitiveBuffer(s.ID(), static_cast<u32>(_primitive_data.size()));
+        auto *primitive_gi_buffer = frame_resource.GetScenePrimitiveGIDataBuffer(s.ID(), static_cast<u32>(_primitive_gi_data.size()));
+        auto *static_probe_group_buffer = frame_resource.GetStaticDiffuseProbeGroupBuffer(s.ID(), static_cast<u32>(_static_diffuse_probe_groups.size()));
+        auto *static_probe_data_buffer = frame_resource.GetStaticDiffuseProbeDataBuffer(s.ID(), static_cast<u32>(_static_diffuse_probe_data.size()));
+        // Empty StructuredBuffer bindings still need a valid initialized element.
+        const auto upload = [](auto *buffer, const auto &data)
+        {
+            if (data.empty())
+            {
+                using Element = typename std::decay_t<decltype(data)>::value_type;
+                const Element dummy{};
+                buffer->SetData(reinterpret_cast<const u8 *>(&dummy), sizeof(dummy));
+            }
+            else
+                buffer->SetData(data);
+        };
+        if (_primitive_data.empty())
+        {
+            PrimitiveData dummy{};
+            dummy._gi_data_index = UINT32_MAX;
+            primitive_buffer->SetData(reinterpret_cast<const u8 *>(&dummy), sizeof(dummy));
+        }
+        else
+            upload(primitive_buffer, _primitive_data);
+        upload(primitive_gi_buffer, _primitive_gi_data);
+        // The shader enumerates GetDimensions(), i.e. allocated capacity rather
+        // than actual group count. Clear unused entries after a grow or deletion.
+        const auto group_capacity = static_cast<size_t>(static_probe_group_buffer->GetRequestedSize() /
+                                                        sizeof(StaticDiffuseProbeGroupData));
+        if (group_capacity == _static_diffuse_probe_groups.size())
+            upload(static_probe_group_buffer, _static_diffuse_probe_groups);
+        else
+        {
+            auto groups = _static_diffuse_probe_groups;
+            groups.resize(group_capacity, StaticDiffuseProbeGroupData{});
+            static_probe_group_buffer->SetData(groups);
+        }
+        upload(static_probe_data_buffer, _static_diffuse_probe_data);
         _scene_render_data._scene_primitive_buffer = primitive_buffer;
         _scene_render_data._material_buffer = frame_resource.GetMaterialBuffer(s.ID());
         _scene_render_data._primitive_data = &_primitive_data;
@@ -605,11 +632,11 @@ namespace Ailu::Render
         const auto &s = *_scene_render_data._scene;
         Shader::SetGlobalBuffer("g_primitive_data", _scene_render_data._scene_primitive_buffer);
         ComputeShader::SetGlobalBuffer("g_primitive_data", _scene_render_data._scene_primitive_buffer);
-        auto *primitive_gi = frame_resource.GetScenePrimitiveGIDataBuffer(s.ID());
+        auto *primitive_gi = frame_resource.GetScenePrimitiveGIDataBuffer(s.ID(), static_cast<u32>(_primitive_gi_data.size()));
         Shader::SetGlobalBuffer("g_primitive_gi_data", primitive_gi);
         ComputeShader::SetGlobalBuffer("g_primitive_gi_data", primitive_gi);
-        auto *probe_groups = frame_resource.GetStaticDiffuseProbeGroupBuffer(s.ID());
-        auto *probe_data = frame_resource.GetStaticDiffuseProbeDataBuffer(s.ID());
+        auto *probe_groups = frame_resource.GetStaticDiffuseProbeGroupBuffer(s.ID(), static_cast<u32>(_static_diffuse_probe_groups.size()));
+        auto *probe_data = frame_resource.GetStaticDiffuseProbeDataBuffer(s.ID(), static_cast<u32>(_static_diffuse_probe_data.size()));
         Shader::SetGlobalBuffer("g_static_diffuse_probe_groups", probe_groups);
         Shader::SetGlobalBuffer("g_static_diffuse_probe_data", probe_data);
         ComputeShader::SetGlobalBuffer("g_static_diffuse_probe_groups", probe_groups);

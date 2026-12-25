@@ -3,6 +3,7 @@
 #define __SHADOW_SYSTEM_H__
 
 #include "Framework/Common/NonCopyable.h"
+#include "Render/RenderConstants.h"
 #include "Render/RenderingData.h"
 #include "Render/Camera.h"
 
@@ -58,6 +59,10 @@ namespace Ailu::Render
         u8 _additional_shadow_num = 0u;
         u8 _point_shadow_num = 0u;
         bool _valid = false;
+        // Captured by this set, including the shared cubemap-face path.
+        Ref<RenderTexture> _directional_map;
+        Ref<RenderTexture> _additional_map;
+        Ref<RenderTexture> _point_map;
     };
 
     class ShadowSystem final : public NonCopyable
@@ -68,10 +73,6 @@ namespace Ailu::Render
 
         void Prepare(const Camera &consumer_camera, const SceneManagement::Scene &scene,
                      const RenderRequest &request, ShadowSet &out_shadow_set);
-
-        RenderTexture *GetDirectionalShadowMap(EDirectionalShadowMode mode) const;
-        RenderTexture *GetAdditionalShadowMap() const { return _additional_shadow_map.get(); }
-        RenderTexture *GetPointShadowMap() const { return _point_shadow_map.get(); }
 
     private:
         void PrepareDirectional(const Camera &consumer_camera, const SceneManagement::Scene &scene,
@@ -89,6 +90,9 @@ namespace Ailu::Render
         Ref<RenderTexture> _probe_directional_shadow_map;
         Ref<RenderTexture> _additional_shadow_map;
         Ref<RenderTexture> _point_shadow_map;
+        Ref<RenderTexture> _empty_directional_shadow_map;
+        Ref<RenderTexture> _empty_additional_shadow_map;
+        Ref<RenderTexture> _empty_point_shadow_map;
     };
 }
 

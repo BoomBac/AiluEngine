@@ -141,42 +141,42 @@ namespace
 
 namespace Ailu::Render
 {
-    ShadowSystem::ShadowSystem()
+    namespace
     {
-        const u32 camera_shadow_resolution = QuailtySetting::s_cascade_shaodw_map_resolution;
-        _camera_directional_shadow_map = RenderTexture::Create(
-            static_cast<u16>(camera_shadow_resolution), static_cast<u16>(camera_shadow_resolution),
-            RenderConstants::kMaxCascadeShadowMapSplitNum, "_CameraDirectionalShadowMap",
-            ERenderTargetFormat::kShadowMap);
-        _probe_directional_shadow_map = RenderTexture::Create(
-            static_cast<u16>(QuailtySetting::s_probe_directional_shadow_map_resolution),
-            static_cast<u16>(QuailtySetting::s_probe_directional_shadow_map_resolution), 1u,
-            "_ProbeDirectionalShadowMap", ERenderTargetFormat::kShadowMap);
+        Ref<RenderTexture> CreateShadowAtlas(u16 resolution, u16 count, const String &name, bool cube)
+        {
+            auto texture = cube
+                ? RenderTexture::Create(resolution, name, ERenderTargetFormat::kShadowMap, count)
+                : RenderTexture::Create(resolution, resolution, count, name, ERenderTargetFormat::kShadowMap);
+            if (texture)
+                texture->_store_action = ELoadStoreAction::kClear;
+            return texture;
+        }
 
-        const u16 additional_shadow_resolution = static_cast<u16>(camera_shadow_resolution >> 1u);
-        _additional_shadow_map = RenderTexture::Create(
-            additional_shadow_resolution, additional_shadow_resolution,
-            kMaxSpotLight + kMaxAreaLight,
-            "_AdditionalShadowMap", ERenderTargetFormat::kShadowMap);
-        _point_shadow_map = RenderTexture::Create(
-            additional_shadow_resolution, "_PointShadowMap", ERenderTargetFormat::kShadowMap,
-            RenderConstants::kMaxPointShadowLightNum);
-
-        if (_camera_directional_shadow_map != nullptr)
-            _camera_directional_shadow_map->_store_action = ELoadStoreAction::kClear;
-        if (_probe_directional_shadow_map != nullptr)
-            _probe_directional_shadow_map->_store_action = ELoadStoreAction::kClear;
-        if (_additional_shadow_map != nullptr)
-            _additional_shadow_map->_store_action = ELoadStoreAction::kClear;
-        if (_point_shadow_map != nullptr)
-            _point_shadow_map->_store_action = ELoadStoreAction::kClear;
+        Ref<RenderTexture> SelectShadowAtlas(Ref<RenderTexture> &cached, const Ref<RenderTexture> &empty,
+                                             u16 resolution, u16 count, const String &name, bool cube = false)
+        {
+            if (count == 0u)
+            {
+                cached.reset();
+                return empty;
+            }
+            const u32 layers = cube ? 6u * count : count;
+            if (!cached || cached->Width() != resolution ||
+                cached->GetPhysicalTextureDesc()._array_layers != layers)
+            {
+                // Replace the owner, never resize a texture referenced by recorded commands.
+                cached = CreateShadowAtlas(resolution, count, name, cube);
+            }
+            return cached;
+        }
     }
 
-    RenderTexture *ShadowSystem::GetDirectionalShadowMap(EDirectionalShadowMode mode) const
+    ShadowSystem::ShadowSystem()
     {
-        return mode == EDirectionalShadowMode::kSingleOrthographic
-            ? _probe_directional_shadow_map.get()
-            : _camera_directional_shadow_map.get();
+        _empty_directional_shadow_map = CreateShadowAtlas(1u, 1u, "_EmptyDirectionalShadowMap", false);
+        _empty_additional_shadow_map = CreateShadowAtlas(1u, 1u, "_EmptyAdditionalShadowMap", false);
+        _empty_point_shadow_map = CreateShadowAtlas(1u, 1u, "_EmptyPointShadowMap", true);
     }
 
     void ShadowSystem::Prepare(const Camera &consumer_camera, const SceneManagement::Scene &scene,
@@ -191,6 +191,22 @@ namespace Ailu::Render
         PrepareArea(scene, out_shadow_set);
         PreparePoint(scene, out_shadow_set);
         out_shadow_set._valid = !out_shadow_set._views.empty();
+
+        const auto camera_resolution = static_cast<u16>(QuailtySetting::s_cascade_shaodw_map_resolution);
+        const auto probe_resolution = static_cast<u16>(QuailtySetting::s_probe_directional_shadow_map_resolution);
+        const auto additional_resolution = static_cast<u16>(std::max<u32>(1u, camera_resolution >> 1u));
+        if (request._purpose == ERenderPurpose::kCamera)
+            out_shadow_set._directional_map = SelectShadowAtlas(_camera_directional_shadow_map,
+                _empty_directional_shadow_map, camera_resolution, out_shadow_set._directional._view_count,
+                "_CameraDirectionalShadowMap");
+        else
+            out_shadow_set._directional_map = SelectShadowAtlas(_probe_directional_shadow_map,
+                _empty_directional_shadow_map, probe_resolution, out_shadow_set._directional._view_count,
+                "_ProbeDirectionalShadowMap");
+        out_shadow_set._additional_map = SelectShadowAtlas(_additional_shadow_map, _empty_additional_shadow_map,
+            additional_resolution, out_shadow_set._additional_shadow_num, "_AdditionalShadowMap");
+        out_shadow_set._point_map = SelectShadowAtlas(_point_shadow_map, _empty_point_shadow_map,
+            additional_resolution, out_shadow_set._point_shadow_num, "_PointShadowMap", true);
     }
 
     void ShadowSystem::PrepareDirectional(const Camera &consumer_camera, const SceneManagement::Scene &scene,
@@ -327,6 +343,8 @@ namespace Ailu::Render
     {
         const u16 cascade_count = std::min<u16>(QuailtySetting::s_cascade_shadow_map_count,
                                                  RenderConstants::kMaxCascadeShadowMapSplitNum);
+        if (cascade_count == 0u)
+            return;
         shadow_set._directional._mode = EDirectionalShadowMode::kCsm;
         shadow_set._directional._view_begin = static_cast<u16>(shadow_set._views.size());
         shadow_set._directional._view_count = cascade_count;
@@ -335,8 +353,12 @@ namespace Ailu::Render
         const u32 shadow_layer = ShadowCasterLayer();
         for (u16 cascade_index = 0u; cascade_index < cascade_count; ++cascade_index)
         {
-            const f32 cascade_end = QuailtySetting::s_main_light_shaodw_distance *
-                                    QuailtySetting::s_cascade_shadow_map_split[cascade_index];
+            // With fewer cascades, redistribute the existing split table over the full distance.
+            const u16 split_index = static_cast<u16>(((cascade_index + 1u) *
+                RenderConstants::kMaxCascadeShadowMapSplitNum) / cascade_count - 1u);
+            const f32 split = cascade_index + 1u == cascade_count ? 1.0f
+                : QuailtySetting::s_cascade_shadow_map_split[split_index];
+            const f32 cascade_end = QuailtySetting::s_main_light_shaodw_distance * split;
             const CascadeShadowInfo shadow = BuildCascadeShadow(camera, light._light._light_dir.xyz, cascade_start,
                                                                 cascade_end, QuailtySetting::s_cascade_shaodw_map_resolution);
             ShadowView view;

@@ -343,13 +343,17 @@ namespace Ailu::Render
                 _rd_graph->Import(rendering_data._view._raster_area_light_buffer);
             if (rendering_data._view._shadow_set != nullptr)
             {
-                const auto directional_mode = rendering_data._view._shadow_set->_directional._mode;
+                const auto &shadows = *rendering_data._view._shadow_set;
+                // Keep every concrete atlas version alive until this slot's terminal fence.
+                _cur_fs->RetainAssetSnapshot(shadows._directional_map);
+                _cur_fs->RetainAssetSnapshot(shadows._additional_map);
+                _cur_fs->RetainAssetSnapshot(shadows._point_map);
                 rendering_data._rg_handles._main_light_shadow_map =
-                    _rd_graph->Import(_shadow_system.GetDirectionalShadowMap(directional_mode));
+                    _rd_graph->Import(shadows._directional_map.get());
                 rendering_data._rg_handles._addi_shadow_maps =
-                    _rd_graph->Import(_shadow_system.GetAdditionalShadowMap());
+                    _rd_graph->Import(shadows._additional_map.get());
                 rendering_data._rg_handles._point_light_shadow_maps =
-                    _rd_graph->Import(_shadow_system.GetPointShadowMap());
+                    _rd_graph->Import(shadows._point_map.get());
             }
             else
             {

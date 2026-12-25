@@ -46,11 +46,11 @@ namespace Ailu::Render
         ConstantBuffer * GetCameraCB(u64 hash);
         ConstantBuffer * GetSceneCB(u64 hash);
         ConstantBuffer *GetViewSceneCB(u64 scene_hash, u64 view_hash);
-        GPUBuffer *GetScenePrimitiveBuffer(u64 hash);
+        GPUBuffer *GetScenePrimitiveBuffer(u64 hash, u32 required_count);
         GPUBuffer *GetAreaLightBuffer(u64 scene_hash, u64 view_hash, u32 count);
-        GPUBuffer *GetScenePrimitiveGIDataBuffer(u64 hash);
-        GPUBuffer *GetStaticDiffuseProbeGroupBuffer(u64 hash);
-        GPUBuffer *GetStaticDiffuseProbeDataBuffer(u64 hash);
+        GPUBuffer *GetScenePrimitiveGIDataBuffer(u64 hash, u32 required_count);
+        GPUBuffer *GetStaticDiffuseProbeGroupBuffer(u64 hash, u32 required_count);
+        GPUBuffer *GetStaticDiffuseProbeDataBuffer(u64 hash, u32 required_count);
         PrimitiveIndexAllocation AllocatePrimitiveIndices(u32 count);
         void ResetPrimitiveIndices();
         void UploadPrimitiveIndices();
