@@ -98,6 +98,8 @@ namespace Ailu::SceneManagement
             if (component_name == ECS::CCamera::StaticTypeName()) return entity_doc._has_camera_component;
             if (component_name == ECS::PostprocessVolumeComponent::StaticTypeName()) return entity_doc._has_postprocess_volume_component;
             if (component_name == ECS::CLightProbe::StaticTypeName()) return entity_doc._has_lightprobe_component;
+            if (component_name == ECS::LocalVolumetricCloudComponent::StaticTypeName())
+                return entity_doc._has_local_volumetric_cloud_component;
             if (component_name == ECS::LocalFogVolumeComponent::StaticTypeName())
                 return entity_doc._has_local_fog_volume_component;
             if (component_name == ECS::DDGIVolumeComponent::StaticTypeName()) return entity_doc._has_ddgi_volume_component;
@@ -604,6 +606,28 @@ namespace Ailu::SceneManagement
                 reverted = true;
             }
         }
+        else if (component == ECS::LocalVolumetricCloudComponent::StaticTypeName() &&
+                 entity_doc._has_local_volumetric_cloud_component)
+        {
+            auto *cloud = scene.GetRegister().GetComponent<ECS::LocalVolumetricCloudComponent>(entity);
+            if (!cloud)
+                return false;
+            if (property == "_density_texture")
+            {
+                cloud->_density_texture = entity_doc._local_volumetric_cloud_component._density_texture;
+                reverted = true;
+            }
+            if (property == "_density_multiplier")
+            {
+                cloud->_density_multiplier = entity_doc._local_volumetric_cloud_component._density_multiplier;
+                reverted = true;
+            }
+            if (property == "_follow_global_wind")
+            {
+                cloud->_follow_global_wind = entity_doc._local_volumetric_cloud_component._follow_global_wind;
+                reverted = true;
+            }
+        }
         else if (component == ECS::LocalFogVolumeComponent::StaticTypeName() &&
                  entity_doc._has_local_fog_volume_component)
         {
@@ -1016,6 +1040,13 @@ namespace Ailu::SceneManagement
                     entity, !IsComponentDisabled(entity_doc, "CLightProbeGroup"));
                 refreshed = true;
             }
+            if (entity_doc._has_local_volumetric_cloud_component &&
+                registry.GetComponent<ECS::LocalVolumetricCloudComponent>(entity) == nullptr)
+            {
+                registry.AddComponent<ECS::LocalVolumetricCloudComponent>(entity) = entity_doc._local_volumetric_cloud_component;
+                registry.SetComponentEnabled<ECS::LocalVolumetricCloudComponent>(
+                    entity, !IsComponentDisabled(entity_doc, "LocalVolumetricCloudComponent"));
+            }
             if (entity_doc._has_local_fog_volume_component &&
                 registry.GetComponent<ECS::LocalFogVolumeComponent>(entity) == nullptr)
             {
@@ -1102,6 +1133,18 @@ namespace Ailu::SceneManagement
                     ? Guid::EmptyGuid() : Guid(document._background_texture_guid);
                 component->_procedural_sky._sky_color = document._sky_color;
                 component->_procedural_sky._ground_color = document._ground_color;
+                component->_clouds = document._clouds;
+                component->_aerosol_weather_texture = document._aerosol_weather_texture_guid.empty()
+                    ? Guid::EmptyGuid() : Guid(document._aerosol_weather_texture_guid);
+                component->_cloud_coverage_mode = document._cloud_coverage_mode == 2u ? 2u : 1u;
+                component->_cloud_coverage_texture = document._cloud_coverage_texture_guid.empty()
+                    ? Guid::EmptyGuid() : Guid(document._cloud_coverage_texture_guid);
+                component->_cloud_coverage_origin = document._cloud_coverage_origin;
+                component->_cloud_coverage_size = document._cloud_coverage_size;
+                component->_cloud_coverage_paint = document._cloud_coverage_paint;
+                component->_cloud_structure_curves = document._cloud_structure_curves;
+                component->_cloud_structure_atlas = document._cloud_structure_atlas_guid.empty()
+                    ? Guid::EmptyGuid() : Guid(document._cloud_structure_atlas_guid);
                 component->_intensity = document._intensity;
                 component->_rotation = document._rotation;
                 component->_render_sky = document._render_sky;
@@ -1272,6 +1315,18 @@ namespace Ailu::SceneManagement
                 }
             }
 
+            if (entity_doc._has_local_volumetric_cloud_component)
+            {
+                if (auto *cloud = registry.GetComponent<ECS::LocalVolumetricCloudComponent>(entity))
+                {
+                    if (!has_override(ECS::LocalVolumetricCloudComponent::StaticTypeName(), "_density_texture"))
+                        cloud->_density_texture = entity_doc._local_volumetric_cloud_component._density_texture;
+                    if (!has_override(ECS::LocalVolumetricCloudComponent::StaticTypeName(), "_density_multiplier"))
+                        cloud->_density_multiplier = entity_doc._local_volumetric_cloud_component._density_multiplier;
+                    if (!has_override(ECS::LocalVolumetricCloudComponent::StaticTypeName(), "_follow_global_wind"))
+                        cloud->_follow_global_wind = entity_doc._local_volumetric_cloud_component._follow_global_wind;
+                }
+            }
             if (entity_doc._has_local_fog_volume_component)
             {
                 if (auto *volume = registry.GetComponent<ECS::LocalFogVolumeComponent>(entity))

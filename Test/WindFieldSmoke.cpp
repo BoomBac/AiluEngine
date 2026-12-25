@@ -1,4 +1,5 @@
 #include "Assets/Documents/SceneDocuments.h"
+#include "Assets/AssetReferences.h"
 #include "Framework/Common/Allocator.hpp"
 #include "Framework/Common/AssetSystem.h"
 #include "Framework/Common/Log.h"
@@ -7,6 +8,7 @@
 #include "Objects/JsonArchive.h"
 #include "Objects/Type.h"
 #include "Render/RenderingData.h"
+#include "Render/M4AtmosphereSettings.h"
 #include "Render/ShaderInterop.h"
 #include "Scene/Components/CoreComponents.h"
 #include "Scene/Components/EnvironmentComponents.h"
@@ -175,7 +177,136 @@ namespace
                     Near(loaded._wind_global_component._cloud_speed_scale, 1.5f),
                 "global wind component must round-trip through JSON");
 
+        auto &environment = registry.AddComponent<EnvironmentComponent>(entity);
+        Require(environment._clouds._region_count == 0u, "legacy scenes default to no authored cloud regions");
+        Require(!environment._clouds._cloud_coverage_wind_advection,
+                "legacy cloud coverage advection defaults off");
+        Require(!environment._clouds._aerosol_weather_enabled &&
+                environment._aerosol_weather_texture.IsEmpty(), "legacy aerosol default disabled");
+        environment._clouds._aerosol_weather_enabled = true;
+        environment._aerosol_weather_texture = Guid("ba286213-1a5a-4714-8f81-683dc4abcc98");
+        environment._clouds._aerosol_world_min_x = -9123.f;
+        environment._clouds._aerosol_world_min_z = -321.f;
+        environment._clouds._aerosol_world_size_x = 31234.f;
+        environment._clouds._aerosol_world_size_z = 29012.f;
+        environment._clouds._aerosol_extinction_max = .00031f;
+        environment._clouds._aerosol_height_offset = 42.f;
+        environment._clouds._aerosol_center_height_range = 1234.f;
+        environment._clouds._aerosol_half_width_range = 2345.f;
+        environment._clouds._aerosol_scattering_albedo = .91f;
+        environment._clouds._region_count = 2u;
+        const auto stock_medium = Render::ResolveAtmosphereMedium(environment._clouds,true);
+        Require(Near(stock_medium._mie.x,3.996f) && Near(stock_medium._mie.y,4.4f), "legacy atmospheric default coefficients");
+        environment._clouds._m4_airlight = true;
+        Require(Render::ResolveAtmosphereMedium(environment._clouds,true) == stock_medium,
+                "M4 transport does not alter physical atmosphere coefficients");
+        environment._clouds._m4_air_shadow = false;
+        environment._clouds._m4_surface_shadow = false;
+        environment._clouds._m4_mie_scattering_scale = 3.25f;
+        environment._clouds._m4_mie_ssa = 0.73f;
+        environment._clouds._atmosphere_rayleigh_scale = 1.4f;
+        environment._clouds._atmosphere_rayleigh_height_km = 9.0f;
+        environment._clouds._atmosphere_mie_height_km = 1.6f;
+        environment._clouds._atmosphere_mie_g = 0.7f;
+        environment._clouds._atmosphere_ozone_scale = 0.8f;
+        environment._clouds._atmosphere_ozone_center_km = 22.0f;
+        environment._clouds._atmosphere_ozone_half_width_km = 10.0f;
+        environment._clouds._atmosphere_ground_albedo = 0.46f;
+        environment._clouds._cloud_high_quality = true;
+        environment._clouds._low_sun_cloud_self_shadow = true;
+        environment._clouds._unified_cloud_sun_scattering = true;
+        environment._clouds._cloud_underside_fill = 0.42f;
+        environment._clouds._cloud_airlight_distance = 4567.0f;
+        environment._clouds._cloud_airlight_density = 0.0123f;
+        environment._clouds._cloud_airlight_height_falloff = 0.0031f;
+        environment._clouds._cloud_airlight_anisotropy = 0.31f;
+        environment._clouds._coverage_remap_mode = 2u;
+        environment._clouds._coverage_remap_min = 0.19f;
+        environment._clouds._coverage_remap_max = 0.83f;
+        environment._clouds._cloud_coverage_wind_advection = true;
+        environment._clouds.Region(0)._center_xz = Vector2f(2100.0f, -2200.0f);
+        environment._clouds.Region(0)._half_extent_xz = Vector2f(1500.0f, 900.0f);
+        environment._clouds.Region(1)._base = 2200.0f;
+        environment._clouds.Region(1)._thickness = 780.0f;
+        environment._clouds.Region(1)._coverage = 0.72f;
+        environment._clouds.Region(1)._type = 0.8f;
+        environment._clouds.Region(1)._density = 0.18f;
+        document = EntitySerializer::BuildEntityDocument(scene, entity);
+        JsonArchive cloud_writer;
+        SerializerWrapper<SceneEntityDocument>::Serialize(&document, cloud_writer, &name);
+        JsonArchive cloud_reader;
+        Require(cloud_reader.LoadFromString(cloud_writer.SaveToString()), "cloud region entity JSON must load");
+        SceneEntityDocument loaded_cloud;
+        SerializerWrapper<SceneEntityDocument>::Deserialize(&loaded_cloud, cloud_reader, &name);
+        const auto &clouds = loaded_cloud._environment_component._clouds;
+        Require(clouds._aerosol_weather_enabled &&
+                loaded_cloud._environment_component._aerosol_weather_texture_guid == environment._aerosol_weather_texture.ToString(),
+                "roundtrip aerosol enable and texture reference");
+        Require(Near(clouds._aerosol_world_min_x, -9123.f) && Near(clouds._aerosol_world_min_z, -321.f) &&
+                Near(clouds._aerosol_world_size_x, 31234.f) && Near(clouds._aerosol_world_size_z, 29012.f) &&
+                std::abs(clouds._aerosol_extinction_max - .00031f) < 1e-8f &&
+                Near(clouds._aerosol_height_offset, 42.f) &&
+                Near(clouds._aerosol_center_height_range, 1234.f) && Near(clouds._aerosol_half_width_range, 2345.f) &&
+                Near(clouds._aerosol_scattering_albedo, .91f), "roundtrip aerosol world and profile");
+        SceneAssetDocument aerosol_doc;
+        aerosol_doc._entities.push_back(loaded_cloud);
+        const auto aerosol_guid = environment._aerosol_weather_texture;
+        aerosol_doc._header._dependencies.emplace_back(aerosol_guid, EAssetDependencyType::kRuntime);
+        bool saw_aerosol = false;
+        for (const auto &reference : ExtractSceneAssetReferences(aerosol_doc))
+            if (reference._guid == aerosol_guid)
+            {
+                saw_aerosol = true;
+                Require(reference._kind == EAssetReferenceKind::kOptionalRuntime,
+                        "cached aerosol dependency must stay optional on typed extraction");
+            }
+        Require(saw_aerosol, "aerosol reference must remain in dependency graph");
+        aerosol_doc._entities[0]._environment_component._cloud_coverage_texture_guid = aerosol_guid.ToString();
+        bool saw_required = false;
+        for (const auto &reference : ExtractSceneAssetReferences(aerosol_doc))
+            if (reference._guid == aerosol_guid && reference._kind == EAssetReferenceKind::kRuntimeRequired)
+                saw_required = true;
+        Require(saw_required, "other required use of same GUID must not be weakened");
+        Require(clouds._m4_airlight == true, "roundtrip _m4_airlight");
+        Require(clouds._m4_air_shadow == false, "roundtrip _m4_air_shadow");
+        Require(clouds._m4_surface_shadow == false, "roundtrip _m4_surface_shadow");
+        Require(Near(clouds._m4_mie_scattering_scale, 3.25f), "roundtrip _m4_mie_scattering_scale");
+        Require(Near(clouds._m4_mie_ssa, 0.73f), "roundtrip _m4_mie_ssa");
+        Require(Near(clouds._atmosphere_rayleigh_scale, 1.4f), "roundtrip _atmosphere_rayleigh_scale");
+        Require(Near(clouds._atmosphere_rayleigh_height_km, 9.0f), "roundtrip _atmosphere_rayleigh_height_km");
+        Require(Near(clouds._atmosphere_mie_height_km, 1.6f), "roundtrip _atmosphere_mie_height_km");
+        Require(Near(clouds._atmosphere_mie_g, 0.7f), "roundtrip _atmosphere_mie_g");
+        Require(Near(clouds._atmosphere_ozone_scale, 0.8f), "roundtrip _atmosphere_ozone_scale");
+        Require(Near(clouds._atmosphere_ozone_center_km, 22.0f), "roundtrip _atmosphere_ozone_center_km");
+        Require(Near(clouds._atmosphere_ozone_half_width_km, 10.0f), "roundtrip _atmosphere_ozone_half_width_km");
+        Require(Near(clouds._atmosphere_ground_albedo, 0.46f), "roundtrip _atmosphere_ground_albedo");
+        Require(clouds._cloud_high_quality == true, "roundtrip _cloud_high_quality");
+        Require(clouds._low_sun_cloud_self_shadow == true, "roundtrip _low_sun_cloud_self_shadow");
+        Require(clouds._unified_cloud_sun_scattering == true, "roundtrip _unified_cloud_sun_scattering");
+        Require(Near(clouds._cloud_underside_fill, 0.42f), "roundtrip _cloud_underside_fill");
+        Require(Near(clouds._cloud_airlight_distance, 4567.0f), "roundtrip _cloud_airlight_distance");
+        Require(Near(clouds._cloud_airlight_density, 0.0123f), "roundtrip _cloud_airlight_density");
+        Require(Near(clouds._cloud_airlight_height_falloff, 0.0031f), "roundtrip _cloud_airlight_height_falloff");
+        Require(Near(clouds._cloud_airlight_anisotropy, 0.31f), "roundtrip _cloud_airlight_anisotropy");
+        Require(clouds._coverage_remap_mode == 2u, "roundtrip _coverage_remap_mode");
+        Require(Near(clouds._coverage_remap_min, 0.19f), "roundtrip _coverage_remap_min");
+        Require(Near(clouds._coverage_remap_max, 0.83f), "roundtrip _coverage_remap_max");
+        Require(clouds._cloud_coverage_wind_advection == true, "roundtrip _cloud_coverage_wind_advection");
+        Require(loaded_cloud._has_environment_component && clouds._region_count == 2u &&
+                    clouds.Region(0)._center_xz == Vector2f(2100.0f, -2200.0f) &&
+                    clouds.Region(0)._half_extent_xz == Vector2f(1500.0f, 900.0f) &&
+                    Near(clouds.Region(1)._base, 2200.0f) && Near(clouds.Region(1)._thickness, 780.0f) &&
+                    Near(clouds.Region(1)._coverage, 0.72f) && Near(clouds.Region(1)._type, 0.8f) &&
+                    Near(clouds.Region(1)._density, 0.18f) && clouds._cloud_coverage_wind_advection &&
+                    loaded_cloud._has_wind_global_component,
+                "authored cloud settings and shared wind must round-trip in the same scene entity");
+
         const ECS::Entity clone = EntitySerializer::CloneEntity(scene, entity);
+        const auto *cloned_environment = registry.GetComponent<EnvironmentComponent>(clone);
+        Require(cloned_environment != nullptr && cloned_environment->_clouds._region_count == 2u &&
+                    cloned_environment->_clouds._cloud_coverage_wind_advection &&
+                    Near(cloned_environment->_clouds.Region(1)._density, 0.18f),
+                "entity clone must retain authored clouds");
         const auto *cloned_wind = registry.GetComponent<WindGlobalComponent>(clone);
         Require(cloned_wind != nullptr && Near(cloned_wind->_speed, 8.0f),
                 "entity clone must copy global wind component");

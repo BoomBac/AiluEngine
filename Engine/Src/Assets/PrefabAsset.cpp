@@ -42,6 +42,11 @@ namespace Ailu
             usage.AddString(entity._light_probe_group_component._baked_data_guid);
             usage.AddString(entity._environment_component._texture_guid);
             usage.AddString(entity._environment_component._background_texture_guid);
+            usage.AddString(entity._environment_component._cloud_coverage_texture_guid);
+            usage.AddString(entity._environment_component._cloud_structure_atlas_guid);
+            usage.AddString(entity._environment_component._aerosol_weather_texture_guid);
+            usage.AddString(entity._environment_component._cloud_coverage_paint);
+            usage.AddString(entity._environment_component._cloud_structure_curves);
             usage.AddString(entity._rigidbody_component._motion);
             usage.AddString(entity._collider_component._type);
             usage.AddVector(entity._collider_2d_component._shapes);

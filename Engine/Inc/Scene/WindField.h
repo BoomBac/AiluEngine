@@ -24,9 +24,39 @@ namespace Ailu
         f32 _cloud_speed_scale = 0.0f;
         Vector3f _cur_advection = Vector3f::kZero;
         Vector3f _prev_advection = Vector3f::kZero;
+        // Integrated with the step's cloud speed scale, not rescaled retroactively.
+        Vector3f _cloud_advection = Vector3f::kZero;
         f32 _cur_gust_phase = 0.0f;
         f32 _prev_gust_phase = 0.0f;
     };
+
+    // The instance starts at its authored pose when following becomes active.
+    struct CloudWindFollowState
+    {
+        bool _active = false;
+        Vector3f _anchor = Vector3f::kZero;
+
+        Vector3f Resolve(const WindFieldSnapshot &wind, bool follow)
+        {
+            if (!follow)
+            {
+                _active = false;
+                return Vector3f::kZero;
+            }
+            if (!_active)
+            {
+                _anchor = wind._cloud_advection;
+                _active = true;
+            }
+            return wind._cloud_advection - _anchor;
+        }
+    };
+
+    inline void AdvanceCloudWind(WindFieldSnapshot &wind, const Vector3f &step)
+    {
+        wind._cloud_advection.x += step.x * wind._cloud_speed_scale;
+        wind._cloud_advection.z += step.z * wind._cloud_speed_scale;
+    }
 
     struct WindFieldSample
     {

@@ -52,6 +52,35 @@ namespace Ailu
             }
         }
 
+        // Save may cache an optional aerosol binding in Header.Dependencies. Mirror the JSON
+        // extractor's typed-field precedence for this field without weakening other required uses.
+        void ApplyAerosolHeaderFallback(Vector<AssetReference> &references)
+        {
+            for (auto &header : references)
+            {
+                if (header._origin_field != "Header.Dependencies" ||
+                    header._kind != EAssetReferenceKind::kRuntimeRequired ||
+                    header._dependency_type != EAssetDependencyType::kRuntime)
+                    continue;
+                bool aerosol = false;
+                bool another_required = false;
+                for (const auto &typed : references)
+                {
+                    if (typed._guid != header._guid || typed._origin_field == "Header.Dependencies")
+                        continue;
+                    if (typed._origin_field.ends_with(".Environment.AerosolWeatherTexture"))
+                        aerosol = true;
+                    else if (typed._kind == EAssetReferenceKind::kRuntimeRequired && !typed._allow_unresolved)
+                        another_required = true;
+                }
+                if (aerosol && !another_required)
+                {
+                    header._kind = EAssetReferenceKind::kOptionalRuntime;
+                    header._allow_unresolved = true;
+                }
+            }
+        }
+
         void CollectSceneEntityReferences(Vector<AssetReference> &references, const SceneEntityDocument &entity, u32 entity_index)
         {
             const String prefix = std::format("Entities[{}]", entity_index);
@@ -122,10 +151,18 @@ namespace Ailu
                 AddReference(references, entity._sprite_renderer_component._sprite_guid, prefix + ".Sprite.Sprite");
                 AddReference(references, entity._sprite_renderer_component._material_guid, prefix + ".Sprite.Material");
             }
+            if (entity._has_local_volumetric_cloud_component)
+                AddReference(references, entity._local_volumetric_cloud_component._density_texture, prefix + ".LocalVolumetricCloud.Density");
             if (entity._has_environment_component)
             {
                 AddReference(references, entity._environment_component._texture_guid, prefix + ".Environment.Texture");
                 AddReference(references, entity._environment_component._background_texture_guid, prefix + ".Environment.BackgroundTexture");
+                AddReference(references, entity._environment_component._cloud_coverage_texture_guid, prefix + ".Environment.CloudCoverageTexture");
+                AddReference(references, entity._environment_component._cloud_structure_atlas_guid, prefix + ".Environment.CloudStructureAtlas");
+                const Guid aerosol_guid(entity._environment_component._aerosol_weather_texture_guid);
+                if (!aerosol_guid.IsEmpty())
+                    references.push_back({aerosol_guid, Guid::EmptyGuid(), EAssetReferenceKind::kOptionalRuntime,
+                        prefix + ".Environment.AerosolWeatherTexture", EAssetDependencyType::kRuntime, {}, "Texture2D", true});
             }
             if (entity._has_light_probe_group_component)
             {
@@ -147,6 +184,7 @@ namespace Ailu
             AddReference(references, document._prefab_instances[index]._prefab_asset, std::format("PrefabInstances[{}].Prefab", index));
         }
         AddReference(references, document._game_ui_asset_guid, "GameUIAsset");
+        ApplyAerosolHeaderFallback(references);
         return references;
     }
 
@@ -158,6 +196,7 @@ namespace Ailu
         {
             CollectSceneEntityReferences(references, document._entities[index]._entity, index);
         }
+        ApplyAerosolHeaderFallback(references);
         return references;
     }
 
@@ -314,10 +353,16 @@ namespace Ailu
                 collect(sprite, "_sprite_guid", ".Sprite.Sprite", "Sprite");
                 collect(sprite, "_material_guid", ".Sprite.Material", "Material");
             }
+            if (const auto *cloud = component("_local_volumetric_cloud_component", "_has_local_volumetric_cloud_component"))
+                collect(cloud, "_density_texture", ".LocalVolumetricCloud.Density", "Texture3D");
             if (const auto *environment = component("_environment_component", "_has_environment_component"))
             {
                 collect(environment, "_texture_guid", ".Environment.Texture", "Texture2D");
                 collect(environment, "_background_texture_guid", ".Environment.BackgroundTexture", "Texture2D");
+                collect(environment, "_cloud_coverage_texture_guid", ".Environment.CloudCoverageTexture", "Texture2D");
+                collect(environment, "_cloud_structure_atlas_guid", ".Environment.CloudStructureAtlas", "Texture2D");
+                AddJsonReference(result, ReferenceField(*environment, "_aerosol_weather_texture_guid"),
+                    prefix + ".Environment.AerosolWeatherTexture", EAssetReferenceKind::kOptionalRuntime, "Texture2D", true);
             }
             collect(component("_light_probe_group_component", "_has_light_probe_group_component"),
                       "_baked_data_guid", ".LightProbeGroup.BakedData", "StaticDiffuseProbeData");

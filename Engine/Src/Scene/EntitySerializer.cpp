@@ -22,6 +22,7 @@
 #include "Scene/Components/ScriptComponents.h"
 #include "Scene/Components/AudioComponents.h"
 #include "Scene/Components/TerrainComponents.h"
+#include "Scene/Components/WaterComponents.h"
 #include "Scene/Components/FoliageComponents.h"
 #include "Scene/FoliageAuthoring.h"
 #include "Scene/Components/VfxComponents.h"
@@ -136,6 +137,12 @@ namespace Ailu::SceneManagement
                 reg.SetComponentEnabled<ECS::CCamera>(entity, !is_component_disabled(entity_doc, "CCamera"));
                 entity_doc._camera_component.ApplyTo(component);
             }
+            if (entity_doc._has_local_volumetric_cloud_component)
+            {
+                reg.AddComponent<ECS::LocalVolumetricCloudComponent>(entity) = entity_doc._local_volumetric_cloud_component;
+                reg.SetComponentEnabled<ECS::LocalVolumetricCloudComponent>(
+                    entity, !is_component_disabled(entity_doc, "LocalVolumetricCloudComponent"));
+            }
             if (entity_doc._has_local_fog_volume_component)
             {
                 reg.AddComponent<ECS::LocalFogVolumeComponent>(entity) = entity_doc._local_fog_volume_component;
@@ -231,6 +238,18 @@ namespace Ailu::SceneManagement
                     ? Guid::EmptyGuid() : Guid(document._background_texture_guid);
                 component._procedural_sky._sky_color = document._sky_color;
                 component._procedural_sky._ground_color = document._ground_color;
+                component._clouds = document._clouds;
+                component._aerosol_weather_texture = document._aerosol_weather_texture_guid.empty()
+                    ? Guid::EmptyGuid() : Guid(document._aerosol_weather_texture_guid);
+                component._cloud_coverage_mode = document._cloud_coverage_mode == 2u ? 2u : 1u;
+                component._cloud_coverage_texture = document._cloud_coverage_texture_guid.empty()
+                    ? Guid::EmptyGuid() : Guid(document._cloud_coverage_texture_guid);
+                component._cloud_coverage_origin = document._cloud_coverage_origin;
+                component._cloud_coverage_size = document._cloud_coverage_size;
+                component._cloud_coverage_paint = document._cloud_coverage_paint;
+                component._cloud_structure_curves = document._cloud_structure_curves;
+                component._cloud_structure_atlas = document._cloud_structure_atlas_guid.empty()
+                    ? Guid::EmptyGuid() : Guid(document._cloud_structure_atlas_guid);
                 component._intensity = document._intensity;
                 component._rotation = document._rotation;
                 component._render_sky = document._render_sky;
@@ -242,6 +261,13 @@ namespace Ailu::SceneManagement
                 component = entity_doc._wind_global_component;
                 reg.SetComponentEnabled<ECS::WindGlobalComponent>(entity,
                                                                   !is_component_disabled(entity_doc, "WindGlobalComponent"));
+            }
+            if (entity_doc._has_water_surface_component)
+            {
+                auto &component = reg.AddComponent<ECS::WaterSurfaceComponent>(entity);
+                component = entity_doc._water_surface_component;
+                reg.SetComponentEnabled<ECS::WaterSurfaceComponent>(entity,
+                                                                    !is_component_disabled(entity_doc, "WaterSurfaceComponent"));
             }
             if (entity_doc._has_character_controller_3d_component)
             {
@@ -1172,6 +1198,12 @@ namespace Ailu::SceneManagement
             entity_doc._camera_component._auto_texture_mip_bias = camera->_camera.IsAutoTextureMipBiasEnabled();
             mark_disabled.template operator()<ECS::CCamera>("CCamera");
         }
+        if (const auto *cloud = registry.GetComponent<ECS::LocalVolumetricCloudComponent>(entity))
+        {
+            entity_doc._has_local_volumetric_cloud_component = true;
+            entity_doc._local_volumetric_cloud_component = *cloud;
+            mark_disabled.template operator()<ECS::LocalVolumetricCloudComponent>("LocalVolumetricCloudComponent");
+        }
         if (const auto *volume = registry.GetComponent<ECS::LocalFogVolumeComponent>(entity); volume != nullptr)
         {
             entity_doc._has_local_fog_volume_component = true;
@@ -1269,6 +1301,18 @@ namespace Ailu::SceneManagement
                 ? String{} : environment->_background_texture.ToString();
             document._sky_color = environment->_procedural_sky._sky_color;
             document._ground_color = environment->_procedural_sky._ground_color;
+            document._clouds = environment->_clouds;
+            document._aerosol_weather_texture_guid = environment->_aerosol_weather_texture.IsEmpty()
+                ? String{} : environment->_aerosol_weather_texture.ToString();
+            document._cloud_coverage_mode = environment->_cloud_coverage_mode == 2u ? 2u : 1u;
+            document._cloud_coverage_texture_guid = environment->_cloud_coverage_texture.IsEmpty()
+                ? String{} : environment->_cloud_coverage_texture.ToString();
+            document._cloud_coverage_origin = environment->_cloud_coverage_origin;
+            document._cloud_coverage_size = environment->_cloud_coverage_size;
+            document._cloud_coverage_paint = environment->_cloud_coverage_paint;
+            document._cloud_structure_curves = environment->_cloud_structure_curves;
+            document._cloud_structure_atlas_guid = environment->_cloud_structure_atlas.IsEmpty()
+                ? String{} : environment->_cloud_structure_atlas.ToString();
             document._intensity = environment->_intensity;
             document._rotation = environment->_rotation;
             document._render_sky = environment->_render_sky;
@@ -1280,6 +1324,12 @@ namespace Ailu::SceneManagement
             entity_doc._has_wind_global_component = true;
             entity_doc._wind_global_component = *wind;
             mark_disabled.template operator()<ECS::WindGlobalComponent>("WindGlobalComponent");
+        }
+        if (const auto *water = registry.GetComponent<ECS::WaterSurfaceComponent>(entity); water != nullptr)
+        {
+            entity_doc._has_water_surface_component = true;
+            entity_doc._water_surface_component = *water;
+            mark_disabled.template operator()<ECS::WaterSurfaceComponent>("WaterSurfaceComponent");
         }
         if (const auto *character = registry.GetComponent<ECS::CCharacterController3D>(entity); character != nullptr)
         {
@@ -1474,6 +1524,7 @@ namespace Ailu::SceneManagement
             ECS::LightComponent::StaticComponentTypeId(),
             ECS::CCamera::StaticComponentTypeId(),
             ECS::PostprocessVolumeComponent::StaticComponentTypeId(),
+            ECS::LocalVolumetricCloudComponent::StaticComponentTypeId(),
             ECS::LocalFogVolumeComponent::StaticComponentTypeId(),
             ECS::CLightProbe::StaticComponentTypeId(),
             ECS::CLightProbeGroup::StaticComponentTypeId(),
@@ -1492,6 +1543,7 @@ namespace Ailu::SceneManagement
             ECS::SpriteRendererComponent::StaticComponentTypeId(),
             ECS::VfxComponent::StaticComponentTypeId(),
             ECS::TerrainComponent::StaticComponentTypeId(),
+            ECS::WaterSurfaceComponent::StaticComponentTypeId(),
             ECS::FoliageComponent::StaticComponentTypeId()};
         for (const ECS::ComponentTypeId component_type : registry.GetEntityComponentTypes(entity))
         {
@@ -1707,7 +1759,9 @@ namespace Ailu::SceneManagement
                 if (!entity_doc._has_environment_component)
                     continue;
                 for (const auto &guid_text : {entity_doc._environment_component._texture_guid,
-                                              entity_doc._environment_component._background_texture_guid})
+                                              entity_doc._environment_component._background_texture_guid,
+                                              entity_doc._environment_component._cloud_coverage_texture_guid,
+                                              entity_doc._environment_component._cloud_structure_atlas_guid})
                 {
                     if (guid_text.empty())
                         continue;

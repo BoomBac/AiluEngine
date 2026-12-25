@@ -14,6 +14,7 @@
 #include "Scene/Components/ScriptComponents.h"
 #include "Scene/Components/AudioComponents.h"
 #include "Scene/Components/TerrainComponents.h"
+#include "Scene/Components/WaterComponents.h"
 #include "Scene/Components/FoliageComponents.h"
 #include "Scene/Components/VfxComponents.h"
 #include "Scene/Components/SpriteComponents.h"
@@ -213,6 +214,7 @@ namespace Ailu::SceneManagement
         _register.RegisterComponent<ECS::EnvironmentComponent>();
         _register.RegisterComponent<ECS::WindGlobalComponent>();
         _register.RegisterComponent<ECS::PostprocessVolumeComponent>();
+        _register.RegisterComponent<ECS::LocalVolumetricCloudComponent>();
         _register.RegisterComponent<ECS::LocalFogVolumeComponent>();
         _register.RegisterComponent<ECS::CHierarchy>();
         _register.RegisterComponent<ECS::CLightProbe>();
@@ -230,6 +232,7 @@ namespace Ailu::SceneManagement
         _register.RegisterComponent<ECS::SpriteRendererComponent>();
         _register.RegisterComponent<ECS::VfxComponent>();
         _register.RegisterComponent<ECS::TerrainComponent>();
+        _register.RegisterComponent<ECS::WaterSurfaceComponent>();
         _register.RegisterComponent<ECS::FoliageComponent>();
         _register.RegisterComponent<ECS::AudioSourceComponent>();
         _register.RegisterComponent<ECS::AudioListenerComponent>();
@@ -2168,7 +2171,10 @@ namespace Ailu::SceneManagement
         }
         if (active_component == nullptr)
         {
+            // Removing/disabling wind stops cloud motion at the current displacement.
+            const auto cloud_offset = _wind_field_snapshot._cloud_advection;
             _wind_field_snapshot = {};
+            _wind_field_snapshot._cloud_advection = cloud_offset;
             return;
         }
         const auto non_negative = [](f32 value)
@@ -2178,8 +2184,6 @@ namespace Ailu::SceneManagement
         const Vector3f direction = NormalizeWindDirection(active_component->_direction);
         const f32 speed = non_negative(active_component->_speed);
         const f32 gust_frequency = non_negative(active_component->_gust_frequency);
-        if (!_wind_field_snapshot._has_global_wind)
-            _wind_field_snapshot = {};
         _wind_field_snapshot._has_global_wind = true;
         _wind_field_snapshot._direction = direction;
         _wind_field_snapshot._speed = speed;
@@ -2194,7 +2198,9 @@ namespace Ailu::SceneManagement
             _wind_field_snapshot._prev_gust_phase = _wind_field_snapshot._cur_gust_phase;
             if (std::isfinite(delta_time) && delta_time > 0.0f)
             {
-                _wind_field_snapshot._cur_advection += direction * (speed * delta_time);
+                const auto wind_step = direction * (speed * delta_time);
+                _wind_field_snapshot._cur_advection += wind_step;
+                AdvanceCloudWind(_wind_field_snapshot, wind_step);
                 _wind_field_snapshot._cur_gust_phase += gust_frequency * delta_time;
             }
         }

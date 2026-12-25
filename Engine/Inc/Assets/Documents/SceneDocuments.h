@@ -11,6 +11,7 @@
 #include "Scene/Components/LightComponents.h"
 #include "Scene/Components/ScriptComponents.h"
 #include "Scene/Components/EnvironmentComponents.h"
+#include "Scene/Components/WaterComponents.h"
 #include "Scene/Components/GIComponents.h"
 #include "Scene/PrefabTypes.h"
 #include "Scene/SceneStreamingTypes.h"
@@ -29,6 +30,7 @@ namespace Ailu
     }
 }
 
+#include "Scene/Components/LocalVolumetricCloudComponent.h"
 #include "generated/SceneDocuments.gen.h"
 
 namespace Ailu
@@ -370,6 +372,24 @@ namespace Ailu
         bool _render_sky = true;
         APROPERTY()
         bool _enable_ibl = true;
+        APROPERTY()
+        ECS::EnvironmentCloudSettings _clouds;
+        APROPERTY()
+        String _aerosol_weather_texture_guid;
+        APROPERTY()
+        u32 _cloud_coverage_mode = 1u;
+        APROPERTY()
+        String _cloud_coverage_texture_guid;
+        APROPERTY()
+        String _cloud_structure_atlas_guid;
+        APROPERTY()
+        String _cloud_structure_curves;
+        APROPERTY()
+        Vector2f _cloud_coverage_origin = Vector2f::kZero;
+        APROPERTY()
+        f32 _cloud_coverage_size = 33333.333f;
+        APROPERTY()
+        String _cloud_coverage_paint;
     };
 
     ASTRUCT()
@@ -791,10 +811,14 @@ namespace Ailu
         inline static const String kVfxComponent = "_vfx_component";
         inline static const String kHasTerrainComponent = "_has_terrain_component";
         inline static const String kTerrainComponent = "_terrain_component";
+        inline static const String kHasWaterSurfaceComponent = "_has_water_surface_component";
+        inline static const String kWaterSurfaceComponent = "_water_surface_component";
         inline static const String kHasFoliageComponent = "_has_foliage_component";
         inline static const String kFoliageComponent = "_foliage_component";
         inline static const String kHasVxgiComponent = "_has_vxgi_component";
         inline static const String kVxgiComponent = "_vxgi_component";
+        inline static const String kLocalVolumetricCloudComponent = "_local_volumetric_cloud_component";
+        inline static const String kHasLocalVolumetricCloudComponent = "_has_local_volumetric_cloud_component";
         inline static const String kLocalFogVolumeComponent = "_local_fog_volume_component";
         inline static const String kHasLocalFogVolumeComponent = "_has_local_fog_volume_component";
         inline static const String kHasPostprocessVolumeComponent = "_has_postprocess_volume_component";
@@ -865,6 +889,10 @@ namespace Ailu
         APROPERTY()
         ECS::WindGlobalComponent _wind_global_component;
         APROPERTY()
+        bool _has_water_surface_component = false;
+        APROPERTY()
+        ECS::WaterSurfaceComponent _water_surface_component;
+        APROPERTY()
         bool _has_character_controller_3d_component = false;
         APROPERTY()
         SceneCharacterController3DComponentDocument _character_controller_3d_component;
@@ -896,6 +924,10 @@ namespace Ailu
         bool _has_vxgi_component = false;
         APROPERTY()
         SceneVXGIComponentDocument _vxgi_component;
+        APROPERTY()
+        bool _has_local_volumetric_cloud_component = false;
+        APROPERTY()
+        ECS::LocalVolumetricCloudComponent _local_volumetric_cloud_component;
         APROPERTY()
         bool _has_local_fog_volume_component = false;
         APROPERTY()

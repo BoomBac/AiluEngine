@@ -529,6 +529,9 @@ namespace Ailu
             SerializerWrapper<SceneAnimatorComponentDocument>::Serialize(&_animator_component, ar, &kAnimatorComponent);
         if (_has_vxgi_component)
             SerializerWrapper<SceneVXGIComponentDocument>::Serialize(&_vxgi_component, ar, &kVxgiComponent);
+        if (_has_local_volumetric_cloud_component)
+            SerializerWrapper<ECS::LocalVolumetricCloudComponent>::Serialize(
+                &_local_volumetric_cloud_component, ar, &kLocalVolumetricCloudComponent);
         if (_has_local_fog_volume_component)
             SerializerWrapper<ECS::LocalFogVolumeComponent>::Serialize(
                 &_local_fog_volume_component, ar, &kLocalFogVolumeComponent);
@@ -541,6 +544,8 @@ namespace Ailu
             SerializerWrapper<SceneVfxComponentDocument>::Serialize(&_vfx_component, ar, &kVfxComponent);
         if (_has_terrain_component)
             SerializerWrapper<SceneTerrainComponentDocument>::Serialize(&_terrain_component, ar, &kTerrainComponent);
+        if (_has_water_surface_component)
+            SerializerWrapper<ECS::WaterSurfaceComponent>::Serialize(&_water_surface_component, ar, &kWaterSurfaceComponent);
         if (_has_foliage_component)
             SerializerWrapper<SceneFoliageComponentDocument>::Serialize(&_foliage_component, ar, &kFoliageComponent);
     }
@@ -557,8 +562,9 @@ namespace Ailu
                 "_ddgi_volume_component", "_surfel_gi_component", "_environment_component", "_wind_global_component",
                 "_character_controller_3d_component", "_rigidbody_component", "_collider_component",
                 "_rigidbody_2d_component", "_collider_2d_component", "_skeleton_mesh_component", "_animator_component",
+                "_local_volumetric_cloud_component",
                 "_vxgi_component", "_local_fog_volume_component", "_postprocess_volume_component",
-                "_sprite_renderer_component", "_vfx_component", "_terrain_component", "_foliage_component"};
+                "_sprite_renderer_component", "_vfx_component", "_terrain_component", "_water_surface_component", "_foliage_component"};
             for (const String &key : json_ar->GetCurrentObjectKeys())
             {
                 const bool component_payload = key.size() > 10u && key.ends_with("_component") && !key.starts_with("_has_");
@@ -635,8 +641,11 @@ namespace Ailu
         deserialize_component(_has_sprite_renderer_component, _sprite_renderer_component, kHasSpriteRendererComponent, kSpriteRendererComponent);
         deserialize_component(_has_vfx_component, _vfx_component, kHasVfxComponent, kVfxComponent);
         deserialize_component(_has_terrain_component, _terrain_component, kHasTerrainComponent, kTerrainComponent);
+        deserialize_component(_has_water_surface_component, _water_surface_component, kHasWaterSurfaceComponent, kWaterSurfaceComponent);
         deserialize_component(_has_foliage_component, _foliage_component, kHasFoliageComponent, kFoliageComponent);
         deserialize_component(_has_vxgi_component, _vxgi_component, kHasVxgiComponent, kVxgiComponent);
+        deserialize_component(_has_local_volumetric_cloud_component, _local_volumetric_cloud_component,
+                              kHasLocalVolumetricCloudComponent, kLocalVolumetricCloudComponent);
         deserialize_component(_has_local_fog_volume_component, _local_fog_volume_component,
                               kHasLocalFogVolumeComponent, kLocalFogVolumeComponent);
         deserialize_component(_has_postprocess_volume_component, _postprocess_volume_component,
