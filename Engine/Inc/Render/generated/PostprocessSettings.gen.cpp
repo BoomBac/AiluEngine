@@ -1393,6 +1393,7 @@ initializer._str_to_enum_lut["kNone"] = 0;
 initializer._str_to_enum_lut["kAces"] = 1;
 initializer._str_to_enum_lut["kAgx"] = 2;
 initializer._str_to_enum_lut["kStandard"] = 3;
+initializer._str_to_enum_lut["kFilmic"] = 4;
 s_enum_type_EToneMappingMode = std::make_unique<Ailu::Enum>(initializer);
 Ailu::Enum::RegisterEnum(s_enum_type_EToneMappingMode.get());
 }

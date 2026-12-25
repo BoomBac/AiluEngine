@@ -24,7 +24,8 @@ namespace Render
         kNone = 0,
         kAces = 1,
         kAgx = 2,
-        kStandard = 3
+        kStandard = 3,
+        kFilmic = 4
     };
 
     AENUM()

@@ -1,0 +1,19 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "AC40A1D1-AB10-49EF-A648-0C60D43C8002",
+        "_asset_type": "Ailu::Render::Texture2D",
+        "_asset_name": "filmic_curve",
+        "_dependencies": []
+    },
+    "_file": "filmic_curve.dds",
+    "_import_setting": {
+        "_content": "kHdr",
+        "_is_srgb": false,
+        "_generate_mipmap": false,
+        "_is_readable": false,
+        "_max_size": "k4096x4096",
+        "_compression": "kNone",
+        "_compression_quality": "kFast"
+    }
+}

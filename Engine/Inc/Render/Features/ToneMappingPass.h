@@ -11,6 +11,7 @@ namespace Ailu::Render
     struct RenderPassContext;
     class Shader;
     class Material;
+    class Texture2D;
 
     class ToneMappingPass
     {
@@ -24,6 +25,8 @@ namespace Ailu::Render
     private:
         AssetRef<Shader> _shader;
         Ref<Material> _material;
+        AssetRef<Texture2D> _filmic_desat;
+        AssetRef<Texture2D> _filmic_curve;
     };
 }
 

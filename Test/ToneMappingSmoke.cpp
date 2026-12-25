@@ -1,6 +1,7 @@
 #include "Framework/Common/Application.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/CrashHandler.h"
+#include "Framework/Common/AssetSystem.h"
 #include "Platform/WinWindow.h"
 #include "Render/GraphicsContext.h"
 #include "Render/Texture.h"
@@ -17,6 +18,7 @@
 #include "Objects/JsonArchive.h"
 #include "Objects/SerializeSpecializations.h"
 #include <chrono>
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -66,6 +68,20 @@ public:
     }
 };
 
+static std::array<Ref<Texture2D>, 2u> BindFilmicLuts(Material &material)
+{
+    auto &resources = AssetSystem::Get();
+    std::array<Ref<Texture2D>, 2u> textures{
+        resources.LoadSnapshot<Texture2D>("engine://Textures/Filmic/filmic_desat.alasset"),
+        resources.LoadSnapshot<Texture2D>("engine://Textures/Filmic/filmic_curve.alasset")};
+    Require(textures[0] && textures[1], "Filmic floating-point LUT assets must load");
+    Require(textures[0]->Width() == 1089u && textures[0]->Height() == 33u && textures[1]->Width() == 4096u && textures[1]->Height() == 2u,
+        "Filmic LUT dimensions must match the flattened OCIO contract");
+    material.SetTexture("_FilmicDesat", textures[0].get());
+    material.SetTexture("_FilmicCurve", textures[1].get());
+    return textures;
+}
+
 static void CheckPreExposure(ToneMappingApplication &app, const std::filesystem::path &directory)
 {
     TextureDesc history_desc(1u, 1u, ERenderTargetFormat::kRFloat);
@@ -79,6 +95,7 @@ static void CheckPreExposure(ToneMappingApplication &app, const std::filesystem:
                                  "Engine/Res/Shaders/hlsl/PostProcess/tone_mapping.hlsl").wstring());
     Require(shader->Compile(EShaderCompilePolicy::kForceCompile), "PreExposure shader compile failed");
     auto material = MakeRef<Material>(shader.get(), "PreExposureSmoke");
+    const auto filmic_luts = BindFilmicLuts(*material);
     auto bloom_shader = Shader::Create((std::filesystem::path(AILU_REPO_ROOT) /
                                        "Engine/Res/Shaders/hlsl/PostProcess/bloom.hlsl").wstring());
     Require(bloom_shader->Compile(EShaderCompilePolicy::kForceCompile), "Bloom bindless shader compile failed");
@@ -173,18 +190,19 @@ static void CheckToneMapping(ToneMappingApplication &app, const std::filesystem:
     Require(shader != nullptr && shader->Compile(EShaderCompilePolicy::kForceCompile),
             "ToneMapping shader compile failed");
     auto material = MakeRef<Material>(shader.get(), "ToneMappingSmoke");
+    const auto filmic_luts = BindFilmicLuts(*material);
     material->SetTexture("_SourceTex", input.get());
     std::cerr << "Input uploaded, shader compiled; flushing\n" << std::flush;
     app.Flush();
     std::cerr << "Initial flush completed\n" << std::flush;
-    for (i32 mode = 0; mode < 4; ++mode)
+    for (i32 mode = 0; mode < 5; ++mode)
     {
         for (const f32 exposure : {0.0f, 0.5f, 1.0f, 2.0f})
         {
             for (const f32 gamma : {1.0f, 0.4100580513f})
             for (const bool packed : {false, true})
             {
-                if (mode != 3 && gamma != 1.0f)
+                if (mode != 3 && mode != 4 && gamma != 1.0f)
                     continue;
                 std::cerr << "Capture " << mode << ":" << exposure << ":" << packed << "\n" << std::flush;
                 TextureDesc desc(8u, 1u, packed ? ERenderTargetFormat::kDefaultHDR : ERenderTargetFormat::kRGBAFloat);

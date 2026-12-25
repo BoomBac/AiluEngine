@@ -1,0 +1,30 @@
+{
+  "source": "Blender 5.0.1 color management / Filmic by Troy James Sobotka and contributors",
+  "ocio": "2.4.2",
+  "processor_cache_id": "6ff59dc8a1fd7781daea70afe8e6a78d",
+  "display": "sRGB",
+  "view": "Filmic",
+  "look": "None",
+  "files": [
+    {
+      "name": "config.ocio",
+      "sha256": "caf3f5c7f43d1c73290ab9405bbfb561dfb76e00adc4ac214e9d58290b56a60d"
+    },
+    {
+      "name": "filmic_desat_33.cube",
+      "sha256": "2fb9d80eb2a7a9087035f2cead3633243ef56bae9fe224460353b5126f367669"
+    },
+    {
+      "name": "filmic_to_0-70_1-03.spi1d",
+      "sha256": "d207e13e9e7349fa760a1276a2da2758d839d4d3e5cf4719095d3d67ceb30c12"
+    },
+    {
+      "name": "OpenColorIO.txt",
+      "sha256": "8254c1ade41a075e5cb434971dc751937d9cd4352a80a2d3422d4fa3c0731079"
+    }
+  ],
+  "textures": {
+    "filmic_curve.dds": "2d4775ae7d0d7dab615fd4f83611656c408751dfc81283b4b4addba91f52d10d",
+    "filmic_desat.dds": "ace9375eaf7889b8c6481363e88622f141f686ed41a881a52dfeb1e498c775db"
+  }
+}

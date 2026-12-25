@@ -27,6 +27,12 @@ def Decode(path, manifest):
 
 
 def Reference(values, mode):
+    if mode == 4:
+        fixture = Path(__file__).resolve().parent / 'Fixtures/Filmic/ocio_oracle.json'
+        rows = json.loads(fixture.read_text())['rows']
+        reference = {tuple(round(float(v), 12) for v in row['scene_linear']): row['display_srgb'] for row in rows}
+        encoded = np.array([reference[tuple(round(float(v), 12) for v in pixel)] for pixel in values])
+        return np.where(encoded <= .04045, encoded / 12.92, ((encoded + .055) / 1.055)**2.4)
     if mode == 3:
         return np.clip(values, 0, 1)
     if mode == 0:
@@ -85,8 +91,8 @@ def main():
         checks.append(record)
         if not valid:
             failures.append(record)
-    if len(checks) != 40:
-        failures.append(dict(expected_capture_count=40, actual=len(checks)))
+    if len(checks) != 56:
+        failures.append(dict(expected_capture_count=56, actual=len(checks)))
     result = dict(status='FAIL' if failures else 'PASS', capture_count=len(checks),
                   max_abs_error=max((c['max_abs_error'] for c in checks), default=None),
                   float_max_abs_error=max((c['max_abs_error'] for c in checks if c['format']==2), default=None),

@@ -18,6 +18,7 @@ Texture2D<float> _AutoExposureEVTex : register(t1);
 #include "../fullscreen_quad.hlsli"
 #include "../color_space_utils.hlsli"
 #include "color_grading.hlsli"
+#include "filmic_blender.hlsli"
 
 FullScreenPSInput FullscreenVSMain(FullScreenVSInput i);
 
@@ -79,6 +80,8 @@ float4 ToneMappingPS(FullScreenPSInput input) : SV_TARGET
         color = AgxToneMap(color);
     else if (_ToneMappingMode == 3)
         color = saturate(color);
+    else if (_ToneMappingMode == 4)
+        color = RemoveSRGBCurve(BlenderFilmicDisplay(color));
     // Blender applies artist gamma after the display transform. Return to display-linear for the output contract.
     if (_Gamma > 0.0 && abs(_Gamma - 1.0) > 1e-6)
     {

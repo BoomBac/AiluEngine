@@ -4,11 +4,13 @@
 #include "Render/CommandBuffer.h"
 #include "Render/Material.h"
 #include "Render/Shader.h"
+#include "Render/Texture.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/RenderingData.h"
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 namespace Ailu::Render
 {
@@ -69,6 +71,14 @@ namespace Ailu::Render
                                           const ToneMappingSettings &settings, const ColorGradingSettings &color_grading, RDG::RGHandle exposure_ev,
                                           f32 scalar_exposure)
     {
+        if (settings._mode == EToneMappingMode::kFilmic && (!_filmic_desat || !_filmic_curve))
+        {
+            // Fixed Blender OCIO data; no runtime OCIO dependency or per-source texture processing.
+            _filmic_desat = AssetSystem::Get().Load<Texture2D>("engine://Textures/Filmic/filmic_desat.alasset");
+            _filmic_curve = AssetSystem::Get().Load<Texture2D>("engine://Textures/Filmic/filmic_curve.alasset");
+            if (!_filmic_desat || !_filmic_curve)
+                throw std::runtime_error("Filmic display LUT assets are unavailable");
+        }
         const auto source_request = graph.GetTextureCreateDesc(source);
         const auto &source_desc = source_request._key._resource;
         const RDG::RGHandle pre_exposure_ev = rendering_data._rg_handles._pre_exposure_ev;
@@ -81,7 +91,11 @@ namespace Ailu::Render
         desc._lease._is_srgb = RHI::GetFormatInfo(physical._format)._is_srgb;
         desc._lease._attachment._load = ELoadStoreAction::kNotCare;
         const RDG::RGHandle output = graph.CreateResource(desc, "ToneMappedColor");
-        graph.AddPass("ToneMapping", RDG::PassDesc(), [source, output, exposure_ev, pre_exposure_ev]
+        const auto filmic_desat = _filmic_desat.Get();
+        const auto filmic_curve = _filmic_curve.Get();
+        const auto desat_handle = filmic_desat ? graph.Import(filmic_desat.get()) : RDG::RGHandle{};
+        const auto curve_handle = filmic_curve ? graph.Import(filmic_curve.get()) : RDG::RGHandle{};
+        graph.AddPass("ToneMapping", RDG::PassDesc(), [source, output, exposure_ev, pre_exposure_ev, desat_handle, curve_handle]
                       (RDG::RenderGraphBuilder &builder)
         {
             builder.Read(source, EResourceUsage::kReadSRV);
@@ -89,8 +103,12 @@ namespace Ailu::Render
                 builder.Read(exposure_ev, EResourceUsage::kReadSRV);
             if (pre_exposure_ev.IsValid())
                 builder.Read(pre_exposure_ev, EResourceUsage::kReadSRV);
+            if (desat_handle.IsValid())
+                builder.Read(desat_handle);
+            if (curve_handle.IsValid())
+                builder.Read(curve_handle);
             (void) builder.Write(output);
-        }, [this, source, output, exposure_ev, settings, color_grading, scalar_exposure]
+        }, [this, source, output, exposure_ev, settings, color_grading, scalar_exposure, filmic_desat, filmic_curve]
            (RDG::RenderGraph &graph, CommandBuffer *cmd, const RenderPassContext &)
         {
             cmd->SetRenderTarget(graph.GetTexture("ToneMappedColor"));
@@ -107,6 +125,8 @@ namespace Ailu::Render
             _material->SetVector("_GradingGamma", GradingVector(color_grading._gamma, 1.0f, 0.2f, 3.0f));
             _material->SetVector("_GradingGain", GradingVector(color_grading._gain, 1.0f, 0.0f, 4.0f));
             _material->SetTexture("_SourceTex", graph.Resolve<Texture>(source));
+            _material->SetTexture("_FilmicDesat", filmic_desat.get());
+            _material->SetTexture("_FilmicCurve", filmic_curve.get());
             _material->SetTexture("_AutoExposureEVTex", exposure_ev.IsValid()
                 ? graph.Resolve<Texture>(exposure_ev) : graph.Resolve<Texture>(source));
             cmd->DrawFullScreenQuad(_material.get(), 0);
