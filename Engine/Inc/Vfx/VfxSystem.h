@@ -5,6 +5,8 @@
 #include "Framework/Core/SmartPtr.h"
 #include "Scene/Entity.h"
 #include "Vfx/VfxSimulator.h"
+#include "Render/Vfx/VfxGpuRenderData.h"
+#include <mutex>
 
 #include <memory>
 #include <unordered_map>
@@ -63,6 +65,9 @@ namespace Ailu
 
         struct VfxRuntimeSnapshot
         {
+            bool _gpu_backend = false;
+            bool _gpu_counts_available = false;
+            Vector<VfxGpuTelemetry> _gpu_emitters;
             EVfxInstanceState _state = EVfxInstanceState::kStopped;
             VfxSimulationDiagnostics _diagnostics;
             Vector<VfxEmitterRuntimeStats> _emitters;
@@ -146,6 +151,8 @@ namespace Ailu
                              const Vector3f &emitter_velocity = Vector3f(0.0f));
             bool SetPreviewRendererFilter(Entity entity, Vector<Guid> emitter_ids, String &error);
             Ref<const VfxRenderSnapshotList> RenderSnapshots() const;
+            Vector<Render::VfxGpuEmitterPacket> ConsumeGpuRenderPackets() const;
+            Vector<VfxGpuEmitterPlan> ConsumeGpuPlans() const;
 
         private:
             struct ChildInstance
@@ -186,6 +193,11 @@ namespace Ailu
             {
                 Ref<const VfxAsset> _asset_snapshot;
                 AssetResidencyPin _asset_residency_pin;
+                Scope<VfxGpuTimeline> _gpu;
+                u64 _gpu_epoch = 0;
+                Matrix4x4f _gpu_transform = Matrix4x4f::Identity();
+                Vector<Render::VfxGpuEmitterPacket> _gpu_packets;
+                Vector<VfxGpuTelemetry> _gpu_retired_telemetry;
                 Scope<VfxInstance> _instance;
                 Ref<const Render::VfxCpuRenderSnapshot> _render_snapshot;
                 AssetHandle<VfxAsset> _asset_handle;
@@ -266,8 +278,15 @@ namespace Ailu
             void ResolveRendererResources(RuntimeEntry &entry, Render::VfxCpuRenderSnapshot &snapshot, const VfxEffectDesc &description,
                                           AssetSystem &resources) const;
             void PublishRenderSnapshots();
+            bool ControlGpu(RuntimeEntry &entry, EVfxPlaybackAction action);
+            void BuildGpuPackets(RuntimeEntry &entry, Entity entity, bool visible, AssetSystem &resources);
+            void RefreshGpuLifecycle(RuntimeEntry &entry);
+            bool CanScheduleGpuTicks(const RuntimeEntry &entry, Entity entity, size_t additional) const;
 
             std::unordered_map<Entity, RuntimeEntry> _runtime_entries;
+            mutable std::mutex _gpu_plan_mutex;
+            mutable Vector<Render::VfxGpuEmitterPacket> _published_gpu_packets;
+            u64 _next_gpu_epoch = 0;
             std::shared_ptr<const VfxRenderSnapshotList> _published_render_snapshots = std::make_shared<VfxRenderSnapshotList>();
             u32 _reserved_particle_budget = 262144u;
             u32 _reserved_particle_count = 0u;

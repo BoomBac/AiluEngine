@@ -492,7 +492,7 @@ namespace Ailu::Editor
                                       [this](f32 value) { QueuePreviewControl("seek", Guid::EmptyGuid(), value); });
         KeepHistoryFocusOnSubmit(seek, _content_root);
         seek->Name("Vfx.Seek");
-        seek->SetTooltip("Bounded fixed-step seek, 0..30 seconds. Status shows actual tick/time.");
+        seek->SetTooltip("CPU-only bounded fixed-step seek, 0..30 seconds. GPU M3 does not support seek; status shows actual tick/time.");
         auto *preview_speed = AddFloatInputRow(time, "Preview speed", "1",
                          [this](f32 value)
                          {
@@ -581,7 +581,7 @@ namespace Ailu::Editor
                    _settings._isolate_emitter_ids = _settings._isolate_emitter_ids.empty() ? Vector<Guid>{_selected} : Vector<Guid>{};
                    QueuePreviewControl("filter");
                });
-        _message = root->AddChild<EditorText>("Draft edits: Apply once to publish / Undo. Escape cancels. CPU backend; Linear curves.");
+        _message = root->AddChild<EditorText>("Draft edits: Apply once to publish / Undo. Escape cancels. CPU default; GPU M3 is opt-in; Linear curves.");
         _message->Name("Vfx.Message");
         _message->SetAutoWrap(true);
         _message->FontSize(11);
@@ -1009,7 +1009,38 @@ namespace Ailu::Editor
         const auto &diagnostics = status._runtime._diagnostics;
         const bool composition = diagnostics._event_requests > 0u || status._runtime._children_spawned > 0u;
         String summary;
-        if (composition)
+        if (status._runtime._gpu_backend)
+        {
+            summary = std::format("GPU | Owner tick {} {:.3f}s | Capacity {}", status._tick, status._actual_time, root_capacity);
+            const auto &gpu_emitters = status._runtime._gpu_emitters;
+            if (gpu_emitters.empty())
+                summary += "\nNo GPU receipt";
+            for (const auto &gpu : gpu_emitters)
+            {
+                const String scheduled = gpu._scheduled_valid ? std::to_string(gpu._scheduled_tick) : "pending";
+                const String submitted = gpu._submitted_valid ? std::to_string(gpu._submitted_tick) : "pending";
+                const String completed = gpu._completed_valid ? std::to_string(gpu._completed_tick) : "pending";
+                summary += std::format("\n{} | scheduled {} / submitted {} / complete {}", gpu._emitter_id.ToString().substr(0, 8), scheduled, submitted, completed);
+                if (gpu._completed_valid && gpu._actual_counts_available)
+                    summary += std::format(" | Alive {}/{} Free {} Drop {}", gpu._alive, gpu._capacity, gpu._free_count, gpu._dropped);
+                else
+                    summary += " | Live counts pending";
+                if (!gpu._fallback_reason.empty())
+                    summary += " | " + gpu._fallback_reason;
+                if (!gpu._last_lifecycle_event.empty())
+                    summary += " | " + gpu._last_lifecycle_event;
+                const String compute_revision = gpu._compute_shader_revision != 0u ? std::to_string(gpu._compute_shader_revision) : "unknown";
+                const String graphics_revision = gpu._graphics_shader_revision != 0u ? std::to_string(gpu._graphics_shader_revision) : "unknown";
+                summary += std::format("\n  Asset rev {}/{} | Shader compute {} / graphics {}", gpu._asset_revision, gpu._snapshot_revision,
+                                       compute_revision, graphics_revision);
+                for (const auto &view : gpu._views)
+                {
+                    if (view._counts_available)
+                        summary += std::format("\n  View {} @{} | visible {} / args {}", view._view_id, view._completed_tick, view._visible, view._args_count);
+                }
+            }
+        }
+        else if (composition)
         {
             summary = std::format("Tick {} {:.3f}s | Alive {} (root {}/{}) Child {} | Trail {}/{} | Drop {}", status._tick, status._actual_time,
                     diagnostics._alive, root_alive, root_capacity, status._runtime._children.size(), diagnostics._trail_points,
@@ -1022,7 +1053,10 @@ namespace Ailu::Editor
         }
         _status->SetText(summary + std::format("\n{}{}{}", status._render_pending ? "Render pending " : "", _draft_dirty ? "Draft " : "",
                                               status._runtime._error_message));
-        _status->SetTooltip(summary + std::format("\nEvents pending {} / dropped {}: {}", status._runtime._pending_events,
+        if (status._runtime._gpu_backend)
+            _status->SetTooltip(summary);
+        else
+            _status->SetTooltip(summary + std::format("\nEvents pending {} / dropped {}: {}", status._runtime._pending_events,
                                                 status._runtime._dropped_events, status._runtime._last_event_error_code));
         std::lock_guard lock(_render_state->_mutex);
         if (_render_state->_available)
@@ -1032,9 +1066,13 @@ namespace Ailu::Editor
             {
                 _settle_frames = std::max(_settle_frames, 2u);
             }
-            _status->SetText(_status->GetText() + std::format("\nDraws {} / particles {} | Resources pending {} / invalid {} / missing {}", render._draws,
-                                                              render._particles, render._pending_materials, render._invalid_materials,
-                                                              render._missing_resources));
+            if (status._runtime._gpu_backend)
+                _status->SetText(_status->GetText() + std::format("\nCPU packet draws {} / particles {} | GPU visible in completed receipts | Resources pending {} / invalid {} / missing {}",
+                        render._draws, render._particles, render._pending_materials, render._invalid_materials, render._missing_resources));
+            else
+                _status->SetText(_status->GetText() + std::format("\nDraws {} / particles {} | Resources pending {} / invalid {} / missing {}", render._draws,
+                                                                  render._particles, render._pending_materials, render._invalid_materials,
+                                                                  render._missing_resources));
         }
     }
     void VfxAssetEditor::CancelCapture()
@@ -1439,6 +1477,30 @@ namespace Ailu::Editor
             {
                 BuildField(_modules, key, prefix + key, emitter.AsObject().at(key));
             }
+            const auto bounds = emitter.AsObject().find("bounds");
+            if (bounds != emitter.AsObject().end())
+            {
+                BuildField(_modules, "bounds", prefix + "bounds", bounds->second);
+                Action(_modules, "Remove bounds", [this, index]
+                {
+                    _draft.Object().at("emitters").Array()[index].Object().erase("bounds");
+                    _draft_dirty = true;
+                    _rebuild = true;
+                }, 128);
+            }
+            else
+            {
+                Action(_modules, "Add bounds", [this, index]
+                {
+                    _draft.Object().at("emitters").Array()[index].Object().emplace("bounds", AutomationValue(AutomationObject{
+                        {"bounds_min", AutomationValue(AutomationArray{AutomationValue(-1.0f), AutomationValue(-1.0f), AutomationValue(-1.0f)})},
+                        {"bounds_max", AutomationValue(AutomationArray{AutomationValue(1.0f), AutomationValue(1.0f), AutomationValue(1.0f)})}}));
+                    _draft_dirty = true;
+                    _rebuild = true;
+                }, 128);
+            }
+            if (emitter.AsObject().at("backend").AsString() == "gpu")
+                AddSectionTitle(_modules, "GPU M3: local/world / all shapes / alpha, additive, premultiplied / per-view sort / billboard, stretch, flipbook, mesh / bounds required");
             for (const auto &[key, title]: Vector<std::pair<String, String>>{{"emission", "Spawn"},
                                                                              {"initialize", "Initialize / Shape"},
                                                                              {"update", "Update / Over Lifetime"},
@@ -1449,6 +1511,39 @@ namespace Ailu::Editor
                 auto *content = section->GetContent()->AddChild<UI::VerticalBox>();
                 content->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
                 BuildField(content, key, prefix + key, emitter.AsObject().at(key));
+                if (key == "update")
+                {
+                    const auto &update = emitter.AsObject().at("update").AsObject();
+                    if (!update.contains("wind_strength"))
+                    {
+                        Action(content, "Enable world wind", [this, index]
+                        {
+                            _draft.Object().at("emitters").Array()[index].Object().at("update").Object().emplace("wind_strength", AutomationValue(1.0f));
+                            _draft_dirty = true;
+                            _rebuild = true;
+                        }, 148);
+                    }
+                    if (update.contains("collision_plane"))
+                    {
+                        Action(content, "Remove collision plane", [this, index]
+                        {
+                            _draft.Object().at("emitters").Array()[index].Object().at("update").Object().erase("collision_plane");
+                            _draft_dirty = true;
+                            _rebuild = true;
+                        }, 148);
+                    }
+                    else
+                    {
+                        Action(content, "Add world collision plane", [this, index]
+                        {
+                            _draft.Object().at("emitters").Array()[index].Object().at("update").Object().emplace("collision_plane", AutomationValue(AutomationObject{
+                                {"height", AutomationValue(0.0f)}, {"restitution", AutomationValue(0.0f)}}));
+                            _draft_dirty = true;
+                            _rebuild = true;
+                        }, 168);
+                    }
+                    AddSectionTitle(content, "Wind response and collision plane require world space. Set wind strength to zero to disable.");
+                }
             }
             const auto &description = emitter.AsObject();
             AddSectionTitle(_modules, std::format("Emission {:.2f}..{:.2f}s; {}", description.at("start_delay").AsFloat(),
@@ -1507,6 +1602,23 @@ namespace Ailu::Editor
             for (const auto &key: keys)
             {
                 BuildField(box, key, path + "/" + key, value.AsObject().at(key));
+            }
+            const auto renderer_segment = path.find("/renderers/");
+            const auto *owner = renderer_segment == String::npos ? nullptr : At(_draft, path.substr(0, renderer_segment));
+            if (owner && owner->IsObject() && owner->AsObject().at("backend").AsString() == "gpu" &&
+                value.AsObject().contains("type") && value.AsObject().contains("blend") &&
+                value.AsObject().at("type").AsString() != "mesh" && value.AsObject().at("type").AsString() != "trail" &&
+                value.AsObject().at("blend").AsString() == "premultiplied" && !value.AsObject().contains("medium_fog"))
+            {
+                Action(box, "Enable shared medium fog (GPU premultiplied)", [this, path]
+                {
+                    if (auto *renderer = At(_draft, path))
+                    {
+                        renderer->Object().emplace("medium_fog", AutomationValue(true));
+                        _draft_dirty = true;
+                        _rebuild = true;
+                    }
+                }, 240);
             }
             return;
         }
@@ -1798,10 +1910,7 @@ namespace Ailu::Editor
                 {
                     for (const auto &entry: enumeration->second.AsArray())
                     {
-                        if (entry.AsString() != "gpu")
-                        {
-                            choices.push_back(entry.AsString());
-                        }
+                        choices.push_back(entry.AsString());
                     }
                 }
             }
@@ -1816,6 +1925,9 @@ namespace Ailu::Editor
                     if (index >= 0 && index < choices.size())
                     {
                         SetDraftValue(path, AutomationValue(choices[index]));
+                        if (path.ends_with("/backend") || (path.find("/renderers/") != String::npos &&
+                            (path.ends_with("/blend") || path.ends_with("/type"))))
+                            _rebuild = true;
                         if (path.starts_with("events/") && path.ends_with("/trigger"))
                         {
                             auto *event = At(_draft, path.substr(0, path.size() - 8u));

@@ -17,6 +17,7 @@ namespace Ailu::Render
     using SceneManagement::Scene;
     class Camera;
     class Renderer;
+    class VfxGpuRuntime;
     class RenderPass;
     class RenderTexture;
     class AILU_API RenderPipeline : public NonCopyable
@@ -46,6 +47,7 @@ namespace Ailu::Render
         void SetPreviewCamera(const Camera *camera, RenderTexture *target);
         bool HasPreviewCamera() const { return _preview_camera != nullptr && _preview_target != nullptr; }
         Renderer *GetRenderer() { return _renderer.get(); }
+        VfxGpuRuntime *GetVfxGpuRuntime() { return _gpu_vfx.get(); }
         RenderTexture *GetTarget(u16 index = 0);
         struct ProducedGameViewOutput
         {
@@ -86,6 +88,7 @@ namespace Ailu::Render
         u64 _preview_edit_revision = 0u;
         bool _is_preview_dirty = true;
         Scope<Renderer> _renderer;
+        Scope<VfxGpuRuntime> _gpu_vfx;
         Vector<CaptureJob> _capture_jobs;
         u64 _next_request_sequence = 0u;
         Vector<Ref<RenderPass>> _output_passes;

@@ -60,6 +60,7 @@
 #include "Render/ShaderInterop.h"//lbvh
 #include "Render/Gizmo.h"
 #include "Render/RenderPipeline.h"
+#include "Render/Vfx/VfxGpuRuntime.h"
 #include "Scene/SceneCommand.h"
 
 using namespace Ailu::Render;
@@ -300,6 +301,9 @@ namespace Ailu::SceneManagement
         _lifetime_stopped = true;
         if (_lifetime_reference && _lifetime_reference->_scene == this) _lifetime_reference->_scene = nullptr;
         _register.WaitForSystems();
+        if (auto *pipeline = RenderPipeline::Instance())
+            if (auto *gpu_vfx = pipeline->GetVfxGpuRuntime())
+                gpu_vfx->ReleaseSceneGpuVfx(ID());
         if (auto *vfx = _register.GetSystem<ECS::VfxSystem>())
         {
             vfx->Reset();

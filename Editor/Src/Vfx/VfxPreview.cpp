@@ -611,6 +611,12 @@ namespace Ailu::Editor
 
     bool VfxPreview::Seek(f64 requested_time, String &error)
     {
+        if (_asset && std::any_of(_asset->GetDescription()._emitters.begin(), _asset->GetDescription()._emitters.end(),
+            [](const auto &emitter) { return emitter._backend == EVfxBackend::kGpu; }))
+        {
+            error = "gpu_preview_seek_unsupported";
+            return false;
+        }
         if (_closed || !std::isfinite(requested_time) || requested_time < 0.0 || requested_time > _settings._max_seek_time)
         {
             error = "invalid_seek_time";

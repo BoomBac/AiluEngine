@@ -1,6 +1,8 @@
 #include "Render/Shader.h"
 #include "Render/ShaderBindingLayout.h"
 #include "Render/Vfx/VfxRenderPass.h"
+#include "Render/Vfx/VfxGpuRuntime.h"
+#include "Render/RenderPipeline.h"
 
 #include "Framework/Common/AssetSystem.h"
 #include "Framework/Math/TransformMath.h"
@@ -345,6 +347,8 @@ namespace Ailu::Render
                     break;
                 }
         Record(graph, data, snapshots != nullptr ? *snapshots : Vector<Ref<const VfxCpuRenderSnapshot>>{});
+        if (auto *pipeline = RenderPipeline::Instance(); pipeline && pipeline->GetVfxGpuRuntime())
+            pipeline->GetVfxGpuRuntime()->RecordView(graph, data);
     }
 
     void VfxRenderPass::Record(RDG::RenderGraph &graph, RenderPassContext &data, const Vector<Ref<const VfxCpuRenderSnapshot>> &snapshots)

@@ -1,0 +1,11 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "e2a0f9c0-abe3-4dd8-8de8-5ac8640ea9c7",
+        "_asset_type": "Ailu::Render::ComputeShader",
+        "_asset_name": "vfx_gpu_sim_sparse",
+        "_dependencies": []
+    },
+    "_file": "vfx_gpu_sim_sparse.hlsl",
+    "_kernel": "Noname"
+}

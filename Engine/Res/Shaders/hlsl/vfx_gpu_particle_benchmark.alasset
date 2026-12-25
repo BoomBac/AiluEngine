@@ -1,0 +1,12 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "01a2ac4f-0382-7f0f-8414-17a2667d9bed",
+    "_asset_type": "Ailu::Render::Shader",
+    "_asset_name": "vfx_gpu_particle_benchmark",
+    "_dependencies": []
+  },
+  "_file": "vfx_gpu_particle_benchmark.hlsl",
+  "_vs_entry": "VfxGpuParticleVS",
+  "_ps_entry": "VfxGpuNoSoftStraightPS"
+}

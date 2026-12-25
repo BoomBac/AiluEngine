@@ -21,6 +21,7 @@
 #include "Vfx/VfxPreview.h"
 #include "Vfx/VfxParameterAutomation.h"
 #include "Vfx/VfxCompositionAutomation.h"
+#include "Vfx/VfxGpuTelemetryAutomation.h"
 
 #include <algorithm>
 #include <array>
@@ -284,6 +285,8 @@ namespace Ailu::Editor
                                                     {"view_id", value(diagnostics._view_id)},
                                                     {"draw_count", value(diagnostics._draws)},
                                                     {"particles", value(diagnostics._particles)},
+                                                    {"particles_count_scope", AutomationValue("cpu_packets_only")},
+                                                    {"gpu_counts_available", AutomationValue(false)},
                                                     {"upload_bytes", value(diagnostics._upload_bytes)},
                                                     {"trail_points", value(diagnostics._trail_points)},
                                                     {"trail_vertices", value(diagnostics._trail_vertices)},
@@ -331,17 +334,19 @@ namespace Ailu::Editor
 
         AutomationObject LegacyDiagnosticsObject(const ECS::VfxRuntimeSnapshot &runtime)
         {
+            const bool counts_available = !runtime._gpu_backend || runtime._gpu_counts_available;
+            const auto count = [&](auto value) { return counts_available ? AutomationValue(value) : AutomationValue(nullptr); };
             AutomationArray emitters;
             for (const ECS::VfxEmitterRuntimeStats &emitter : runtime._emitters)
             {
                 emitters.emplace_back(AutomationObject{{"emitter_id", AutomationValue(emitter._emitter_id.ToString())},
-                                                       {"alive", AutomationValue(emitter._alive)},
+                                                       {"alive", count(emitter._alive)},
                                                        {"capacity", AutomationValue(emitter._capacity)},
-                                                       {"peak_alive", AutomationValue(emitter._peak_alive)},
-                                                       {"spawned", AutomationValue(emitter._spawned)},
-                                                       {"died", AutomationValue(emitter._died)},
-                                                       {"dropped_spawn", AutomationValue(emitter._dropped_spawn)},
-                                                       {"allocated_bytes", AutomationValue(emitter._allocated_bytes)},
+                                                       {"peak_alive", count(emitter._peak_alive)},
+                                                       {"spawned", count(emitter._spawned)},
+                                                       {"died", count(emitter._died)},
+                                                       {"dropped_spawn", count(emitter._dropped_spawn)},
+                                                       {"allocated_bytes", count(emitter._allocated_bytes)},
                                                        {"emission_elapsed", AutomationValue(emitter._emission_elapsed)},
                                                        {"emitting", AutomationValue(emitter._emitting)}});
             }
@@ -349,7 +354,7 @@ namespace Ailu::Editor
             return {{"parameters", VfxParameterValues(runtime._parameters)},
                     {"parameter_scope", AutomationValue("ephemeral_instance_step_boundary")},
                     {"available", AutomationValue(runtime._available)},
-                    {"source", AutomationValue("cpu")},
+                    {"source", AutomationValue(runtime._gpu_backend ? "gpu" : "cpu")}, {"counts_available", AutomationValue(counts_available)},
                     {"component_enabled", AutomationValue(runtime._component_enabled)},
                     {"error_code", AutomationValue(runtime._error_code)},
                     {"error_message", AutomationValue(runtime._error_message)},
@@ -360,20 +365,20 @@ namespace Ailu::Editor
                     {"asset_revision", AutomationValue(runtime._asset_revision)},
                     {"snapshot_revision", AutomationValue(runtime._snapshot_revision)},
                     {"playback_speed", AutomationValue(runtime._playback_speed)},
-                    {"alive", AutomationValue(diagnostics._alive)},
-                    {"spawn_requested", AutomationValue(diagnostics._spawned + diagnostics._dropped_spawn)},
+                    {"alive", count(diagnostics._alive)},
+                    {"spawn_requested", count(diagnostics._spawned + diagnostics._dropped_spawn)},
                     {"spawn_scope", AutomationValue("cumulative")},
-                    {"spawned", AutomationValue(diagnostics._spawned)},
-                    {"died", AutomationValue(diagnostics._died)},
-                    {"dropped_spawn", AutomationValue(diagnostics._dropped_spawn)},
-                    {"peak_alive", AutomationValue(diagnostics._peak_alive)},
-                    {"allocated_bytes", AutomationValue(diagnostics._allocated_bytes)},
-                    {"particle_stride", AutomationValue(diagnostics._particle_stride)},
-                    {"trail_points", AutomationValue(diagnostics._trail_points)},
-                    {"trail_capacity", AutomationValue(diagnostics._trail_capacity)},
-                    {"trail_allocated_bytes", AutomationValue(diagnostics._trail_allocated_bytes)},
-                    {"trail_dropped_points", AutomationValue(diagnostics._trail_dropped_points)},
-                    {"invalid_particles", AutomationValue(diagnostics._invalid_particles)},
+                    {"spawned", count(diagnostics._spawned)},
+                    {"died", count(diagnostics._died)},
+                    {"dropped_spawn", count(diagnostics._dropped_spawn)},
+                    {"peak_alive", count(diagnostics._peak_alive)},
+                    {"allocated_bytes", count(diagnostics._allocated_bytes)},
+                    {"particle_stride", count(diagnostics._particle_stride)},
+                    {"trail_points", count(diagnostics._trail_points)},
+                    {"trail_capacity", count(diagnostics._trail_capacity)},
+                    {"trail_allocated_bytes", count(diagnostics._trail_allocated_bytes)},
+                    {"trail_dropped_points", count(diagnostics._trail_dropped_points)},
+                    {"invalid_particles", count(diagnostics._invalid_particles)},
                     {"invalid_inputs", AutomationValue(diagnostics._invalid_inputs)},
                     {"budget_dropped_steps", AutomationValue(diagnostics._budget_dropped_steps)},
                     {"dropped_time", AutomationValue(diagnostics._dropped_time)},
@@ -384,7 +389,10 @@ namespace Ailu::Editor
         AutomationObject DiagnosticsObject(const ECS::VfxRuntimeSnapshot &runtime)
         {
             auto output = LegacyDiagnosticsObject(runtime);
-            AppendVfxCompositionFields(output, runtime);
+            if (runtime._gpu_backend)
+                AppendVfxGpuTelemetry(output, runtime);
+            else
+                AppendVfxCompositionFields(output, runtime);
             return output;
         }
     } // namespace
@@ -440,6 +448,7 @@ namespace Ailu::Editor
         u32 _frame_index = 0u;
         u64 _request_frame = 0u;
         bool _resume_after_capture = false;
+        bool _gpu_current_capture = false;
         bool _render_submitted = false;
         std::shared_ptr<std::atomic<u8>> _capture_result = std::make_shared<std::atomic<u8>>(0u);
         std::shared_ptr<std::atomic<u64>> _render_frame = std::make_shared<std::atomic<u64>>(0u);
@@ -552,10 +561,10 @@ namespace Ailu::Editor
             AutomationMethodDesc desc;
             desc._requires_frontend_upload = true;
             desc._name = "vfx.capture";
-            desc._description = "Capture up to 16 times through the production VFX renderer. Requires both safe_write and external_effect grants.";
+            desc._description = "Capture up to 16 CPU times or one GPU current preview time through the production VFX renderer. Requires safe_write and external_effect grants.";
             desc._permission = EAutomationPermission::kSafeWrite;
             desc._input_schema.AddParam("session_id", "Preview session id.", EAutomationValueType::kInteger, true);
-            desc._input_schema.AddParam("times", "Ordered sample times in [0,30] seconds, maximum 16.", EAutomationValueType::kFloat, true, true);
+            desc._input_schema.AddParam("times", "CPU: ordered sample times in [0,30]s, maximum 16. GPU: a single current actual_time only (no seek).", EAutomationValueType::kFloat, true, true);
             registry.Register("vfx.capture", std::move(desc),
                               [this](EditorAutomationContext &context, const AutomationObject &arguments)
                               {
@@ -938,9 +947,11 @@ namespace Ailu::Editor
             times_it->second.AsArray().size() > kMaxCaptureSamples)
             return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "times must contain between one and sixteen values");
         const auto &times = times_it->second.AsArray();
+        const auto preview_status = preview_it->second._preview->GetStatus();
         for (const AutomationValue &time : times)
-            if (!time.IsNumber() || !std::isfinite(time.AsFloat()) || time.AsFloat() < 0.0 || time.AsFloat() > 30.0)
-                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "capture times must be finite and in [0,30] seconds");
+            if (!time.IsNumber() || !std::isfinite(time.AsFloat()) || time.AsFloat() < 0.0 ||
+                (!preview_status._runtime._gpu_backend && time.AsFloat() > 30.0))
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "capture time must be finite, nonnegative; CPU seek range is [0,30] seconds");
         for (const auto &[id, job] : _state->_captures)
         {
             (void)id;
@@ -954,7 +965,10 @@ namespace Ailu::Editor
         job._id = _state->_next_capture_id++;
         job._preview_id = preview_id;
         job._preview = preview_it->second._preview;
-        job._resume_after_capture = job._preview->GetStatus()._playback_state == EVfxInstanceState::kPlaying;
+        job._gpu_current_capture = preview_status._runtime._gpu_backend;
+        if (job._gpu_current_capture && (times.size() != 1u || std::abs(times.front().AsFloat() - preview_status._actual_time) > 1e-6))
+            return AutomationResult::Fail("gpu_preview_seek_unsupported", "GPU capture accepts exactly one current actual_time; arbitrary seek is unsupported");
+        job._resume_after_capture = preview_status._playback_state == EVfxInstanceState::kPlaying;
         job._request_frame = Application::Get().GetFrameCount();
         for (const AutomationValue &time : times)
             job._requested_times.push_back(time.AsFloat());
@@ -962,7 +976,7 @@ namespace Ailu::Editor
         job._project_root = PathUtils::FromUtf8(_state->_project_root);
         if (!IsOwnedCaptureDirectory(job._project_root, job._output_directory, job._id))
             return AutomationResult::Fail(AutomationErrors::kPathNotAllowed, "VFX capture path is outside the project Automation directory");
-        if (!job._preview->Seek(job._requested_times.front(), error))
+        if (!job._gpu_current_capture && !job._preview->Seek(job._requested_times.front(), error))
             return AutomationResult::Fail("preview_seek_failed", error.empty() ? "failed to seek preview for capture" : std::move(error));
         const EVfxInstanceState initial_state = job._preview->GetStatus()._playback_state;
         if ((initial_state == EVfxInstanceState::kPlaying || initial_state == EVfxInstanceState::kDraining) && !job._preview->Pause(error))
@@ -1026,13 +1040,16 @@ namespace Ailu::Editor
             if (job._state == CaptureState::kSeeking)
             {
                 const VfxPreviewStatus preview_status = job._preview->GetStatus();
-                if (preview_status._seek_state == EVfxPreviewSeekState::kFailed || preview_status._seek_state == EVfxPreviewSeekState::kCancelled)
+                if (!job._gpu_current_capture)
                 {
-                    FailCapture(job, "preview_seek_failed", preview_status._error.empty() ? "preview seek failed" : preview_status._error, true);
-                    continue;
+                    if (preview_status._seek_state == EVfxPreviewSeekState::kFailed || preview_status._seek_state == EVfxPreviewSeekState::kCancelled)
+                    {
+                        FailCapture(job, "preview_seek_failed", preview_status._error.empty() ? "preview seek failed" : preview_status._error, true);
+                        continue;
+                    }
+                    if (preview_status._seek_state != EVfxPreviewSeekState::kCompleted)
+                        continue;
                 }
-                if (preview_status._seek_state != EVfxPreviewSeekState::kCompleted)
-                    continue;
                 String pause_error;
                 if ((preview_status._playback_state == EVfxInstanceState::kPlaying || preview_status._playback_state == EVfxInstanceState::kDraining) &&
                     !job._preview->Pause(pause_error))
@@ -1286,6 +1303,7 @@ namespace Ailu::Editor
                                   {"requested_time", AutomationValue(frame._requested_time)},
                                   {"actual_time", AutomationValue(frame._actual_time)},
                                   {"tick", AutomationValue(frame._tick)},
+                                  {"tick_scope", AutomationValue(job._gpu_current_capture ? "owner_timeline_at_capture" : "cpu_simulation")},
                                   {"render_frame", AutomationValue(frame._render_frame)},
                                   {"width", AutomationValue(frame._width)},
                                   {"height", AutomationValue(frame._height)},
@@ -1643,6 +1661,7 @@ namespace Ailu::Editor
                              {"state", AutomationValue(PlaybackStateName(status._runtime._state))},
                              {"seek_state", AutomationValue(SeekStateName(status._seek_state))},
                              {"tick", AutomationValue(status._tick)},
+                             {"tick_scope", AutomationValue(status._runtime._gpu_backend ? "owner_timeline" : "cpu_simulation")},
                              {"requested_time", AutomationValue(status._requested_time)},
                              {"actual_time", AutomationValue(status._actual_time)},
                              {"fixed_step", AutomationValue(session._settings._fixed_step)},
@@ -1720,6 +1739,7 @@ namespace Ailu::Editor
                                  {"requested_time", AutomationValue(frame._requested_time)},
                                  {"actual_time", AutomationValue(frame._actual_time)},
                                  {"tick", AutomationValue(frame._tick)},
+                                  {"tick_scope", AutomationValue(job._gpu_current_capture ? "owner_timeline_at_capture" : "cpu_simulation")},
                                  {"render_frame", AutomationValue(frame._render_frame)},
                                  {"capture_stage", AutomationValue("final_postprocess_output")},
                                  {"resolution", AutomationValue(AutomationArray{AutomationValue(frame._width), AutomationValue(frame._height)})},

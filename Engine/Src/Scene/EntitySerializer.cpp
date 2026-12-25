@@ -1585,7 +1585,9 @@ namespace Ailu::SceneManagement
                 }
                 for (const auto type : reg.GetEntityComponentTypes(entity))
                 {
-                    if (std::find(std::begin(safe_component_types), std::end(safe_component_types), type) == std::end(safe_component_types))
+                    const bool manual_vfx = group._policy == EEntityStreamingPolicy::kManual &&
+                                            type == ECS::VfxComponent::StaticComponentTypeId();
+                    if (!manual_vfx && std::find(std::begin(safe_component_types), std::end(safe_component_types), type) == std::end(safe_component_types))
                         return SetEntityLoadError(error, std::format("Streaming group {} contains unsupported runtime component {} on entity {}",
                             group._root_guid.ToString(), ECS::GetComponentStableName(type), entity_guid.ToString()));
                 }

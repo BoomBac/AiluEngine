@@ -5,6 +5,7 @@
 #include "Framework/Core/SmartPtr.h"
 #include "Framework/Math/ALMath.hpp"
 #include "Vfx/VfxTypes.h"
+#include "Scene/WindField.h"
 #include <array>
 #include <span>
 
@@ -156,6 +157,7 @@ namespace Ailu
         void StopAndClear();
         bool Restart();
         bool Advance(f32 delta_time, const Matrix4x4f &emitter_to_world = Matrix4x4f::Identity());
+        void SetWindSnapshot(const WindFieldSnapshot &snapshot) { _wind = snapshot; }
         bool Prewarm(f32 duration, const Matrix4x4f &emitter_to_world = Matrix4x4f::Identity());
         void CopySamples(Vector<VfxParticleSample> &out_samples, bool world_space = true) const;
         bool CopySamples(Vector<VfxParticleSample> &out_samples, u32 max_samples, Guid emitter_id, bool world_space = true) const;
@@ -260,6 +262,7 @@ namespace Ailu
 
         Ref<const VfxEffectDesc> _description;
         VfxSimulationConfig _config;
+        WindFieldSnapshot _wind;
         Matrix4x4f _emitter_to_world = Matrix4x4f::Identity();
         HeapVector<EmitterState, EMemoryTag::kScene> _emitters;
         HeapVector<ParameterState, EMemoryTag::kScene> _parameters;

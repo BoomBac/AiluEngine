@@ -559,7 +559,7 @@ namespace Ailu
         bool ParseEmitter(const Value &v, VfxEmitterDesc &e, const String &p, VfxCodecResult *r)
         {
             if (!Object(v,
-                        {"id", "name", "enabled", "backend", "space", "capacity", "start_delay", "duration", "loop", "emission", "initialize", "update",
+                        {"id", "name", "enabled", "backend", "space", "capacity", "start_delay", "duration", "loop", "bounds", "emission", "initialize", "update",
                          "renderers"},
                         p, r))
                 return false;
@@ -569,13 +569,30 @@ namespace Ailu
                 return false;
             String backend = "cpu", space = "local";
             if (!GetString(v, "backend", backend, p, r) || !GetString(v, "space", space, p, r)) return false;
-            if (backend == "gpu") return Error(r, "unsupported_backend", p + ".backend", "GPU simulation is not implemented", "cpu", backend);
-            if (backend != "cpu") return Error(r, "invalid_enum", p + ".backend", "Unknown backend", "cpu", backend);
+            if (backend == "gpu")
+                e._backend = EVfxBackend::kGpu;
+            else if (backend == "cpu")
+                e._backend = EVfxBackend::kCpu;
+            else
+                return Error(r, "invalid_enum", p + ".backend", "Unknown backend", "cpu/gpu", backend);
             if (space == "local") e._space = EVfxSimulationSpace::kLocal;
             else if (space == "world")
                 e._space = EVfxSimulationSpace::kWorld;
             else
                 return Error(r, "invalid_enum", p + ".space", "Unknown space", "local/world", space);
+            if (const Value *bounds = Get(v, "bounds"))
+            {
+                const String path = p + ".bounds";
+                if (!Object(*bounds, {"bounds_min", "bounds_max"}, path, r))
+                    return false;
+                const auto *minimum = Get(*bounds, "bounds_min"), *maximum = Get(*bounds, "bounds_max");
+                if (!minimum || !maximum)
+                    return Error(r, "missing_field", path, "Bounds require both bounds_min and bounds_max");
+                f32 lo[3]{}, hi[3]{};
+                if (!Vec(*minimum, lo, path + ".bounds_min", r) || !Vec(*maximum, hi, path + ".bounds_max", r))
+                    return false;
+                e._bounds = VfxEmitterBounds{{lo[0], lo[1], lo[2]}, {hi[0], hi[1], hi[2]}};
+            }
             if (const Value *em = Get(v, "emission"))
             {
                 if (!Object(*em, {"rate", "bursts"}, p + ".emission", r) || !GetFloat(*em, "rate", e._emission._rate, p + ".emission", r)) return false;
@@ -658,11 +675,22 @@ namespace Ailu
             }
             if (const Value *u = Get(v, "update"))
             {
-                if (!Object(*u, {"gravity", "acceleration", "drag", "angular_velocity_degrees", "size_over_lifetime", "color_over_lifetime"}, p + ".update",
-                            r) ||
+                if (!Object(*u, {"gravity", "acceleration", "drag", "angular_velocity_degrees", "size_over_lifetime", "color_over_lifetime",
+                                  "wind_strength", "collision_plane"}, p + ".update", r) ||
                     !GetFloat(*u, "drag", e._update._drag, p + ".update", r) ||
-                    !GetFloat(*u, "angular_velocity_degrees", e._update._angular_velocity_degrees, p + ".update", r))
+                    !GetFloat(*u, "angular_velocity_degrees", e._update._angular_velocity_degrees, p + ".update", r) ||
+                    !GetFloat(*u, "wind_strength", e._update._wind_strength, p + ".update", r))
                     return false;
+                if (const Value *plane = Get(*u, "collision_plane"))
+                {
+                    const String path = p + ".update.collision_plane";
+                    VfxPlaneCollisionDesc collision;
+                    if (!Object(*plane, {"height", "restitution"}, path, r) ||
+                        !GetFloat(*plane, "height", collision._height, path, r) ||
+                        !GetFloat(*plane, "restitution", collision._restitution, path, r))
+                        return false;
+                    e._update._collision_plane = collision;
+                }
                 if (const Value *g = Get(*u, "gravity"))
                 {
                     f32 x[3]{};
@@ -691,7 +719,7 @@ namespace Ailu
                     if (!Object(x,
                                 {"id", "type", "blend", "sort", "material_guid", "texture_guid", "mesh_guid", "mesh_submesh",
                                  "mesh_scale", "mesh_rotation_degrees", "mesh_alignment",
-                                 "flipbook_columns", "flipbook_rows", "soft_particle_distance", "trail"},
+                                 "flipbook_columns", "flipbook_rows", "soft_particle_distance", "medium_fog", "trail"},
                                 q, r))
                         return false;
                     VfxRendererDesc d;
@@ -700,7 +728,8 @@ namespace Ailu
                         !GetString(x, "sort", s, q, r) || !GuidField(x, "material_guid", d._material_guid, q, r) ||
                         !GuidField(x, "mesh_guid", d._mesh_guid, q, r) || !GetUInt(x, "mesh_submesh", d._mesh_submesh, q, r) ||
                         !GuidField(x, "texture_guid", d._texture_guid, q, r) || !GetUInt(x, "flipbook_columns", d._flipbook_columns, q, r) ||
-                        !GetUInt(x, "flipbook_rows", d._flipbook_rows, q, r) || !GetFloat(x, "soft_particle_distance", d._soft_particle_distance, q, r))
+                        !GetUInt(x, "flipbook_rows", d._flipbook_rows, q, r) || !GetFloat(x, "soft_particle_distance", d._soft_particle_distance, q, r) ||
+                        !GetBool(x, "medium_fog", d._apply_medium_fog, q, r))
                         return false;
                     if (const Value *trail = Get(x, "trail"))
                     {
@@ -765,6 +794,9 @@ namespace Ailu
     {
         if (result) *result = {};
         if (desc._emitters.size() > kMaxEmitters) return Error(result, "emitter_limit", "emitters", "Emitter count exceeds 256");
+        const bool gpu_effect = std::any_of(desc._emitters.begin(), desc._emitters.end(), [](const VfxEmitterDesc &e) { return e._backend == EVfxBackend::kGpu; });
+        if (gpu_effect && !desc._events.empty())
+            return Error(result, "unsupported_backend", "events", "GPU M3 does not support events");
         u64 total = 0u, total_trail_points = 0u;
         std::set<Guid> ids;
         for (size_t i = 0; i < desc._emitters.size(); ++i)
@@ -773,9 +805,30 @@ namespace Ailu
             String p = "emitters[" + std::to_string(i) + "]";
             if (!GuidTextValid(e._id) || !ids.insert(e._id).second)
                 return Error(result, "invalid_emitter_id", p + ".id", "Emitter ID must be valid and unique");
-            if (e._backend != EVfxBackend::kCpu)
-                return Error(result, "unsupported_backend", p + ".backend", "Only CPU simulation is implemented", "cpu", "gpu");
+            if (e._backend != EVfxBackend::kCpu && e._backend != EVfxBackend::kGpu)
+                return Error(result, "invalid_enum", p + ".backend", "Unknown simulation backend");
+            if (gpu_effect && e._backend != EVfxBackend::kGpu)
+                return Error(result, "unsupported_backend", p + ".backend", "GPU M3 does not support mixed CPU/GPU effects");
+            if (gpu_effect && !e._bounds)
+                return Error(result, "unsupported_backend", p + ".bounds", "GPU M3 requires explicit conservative bounds");
             if (!e._capacity || e._capacity > kMaxCapacity) return Error(result, "capacity_limit", p + ".capacity", "Capacity must be in [1,65536]");
+            if (!std::isfinite(e._update._wind_strength) || e._update._wind_strength < 0.0f || e._update._wind_strength > kMaxScalarMagnitude)
+                return Error(result, "invalid_wind", p + ".update.wind_strength", "Wind response must be finite and nonnegative");
+            if (const auto &plane = e._update._collision_plane; plane &&
+                (!std::isfinite(plane->_height) || std::abs(plane->_height) > kMaxScalarMagnitude ||
+                 !std::isfinite(plane->_restitution) || plane->_restitution < 0.0f || plane->_restitution > 1.0f))
+                return Error(result, "invalid_collision", p + ".update.collision_plane", "Plane height must be finite and restitution in [0,1]");
+            if ((e._update._wind_strength > 0.0f || e._update._collision_plane) && e._space != EVfxSimulationSpace::kWorld)
+                return Error(result, "unsupported_world_module", p + ".update", "Wind response and collision plane require world simulation space");
+            if (e._bounds)
+            {
+                for (u32 axis = 0; axis != 3; ++axis)
+                {
+                    const f32 lo = e._bounds->_bounds_min[axis], hi = e._bounds->_bounds_max[axis];
+                    if (!std::isfinite(lo) || !std::isfinite(hi) || lo > hi)
+                        return Error(result, "invalid_bounds", p + ".bounds", "Bounds must have finite ordered corners");
+                }
+            }
             total += e._capacity;
             if (total > kMaxEffectCapacity) return Error(result, "effect_capacity_limit", p + ".capacity", "Effect capacity exceeds 262144");
             const f32 nums[] = {e._start_delay,
@@ -857,6 +910,19 @@ namespace Ailu
                     return Error(result, "invalid_renderer_id", p + ".renderers.id", "Renderer IDs must be valid and unique within emitter");
                 if (r._type > EVfxRendererType::kTrail || r._blend > EVfxBlendMode::kPremultiplied || r._sort > EVfxSortMode::kFrontToBack)
                     return Error(result, "invalid_enum", p + ".renderers", "Unknown renderer, blend, or sort enum");
+                if (gpu_effect)
+                {
+                    if (r._type != EVfxRendererType::kBillboard && r._type != EVfxRendererType::kStretchedBillboard &&
+                        r._type != EVfxRendererType::kFlipbook && r._type != EVfxRendererType::kMesh)
+                        return Error(result, "unsupported_backend", p + ".renderers.type", "GPU M3 supports billboard, stretch, flipbook and mesh outputs");
+                    if (r._sort != EVfxSortMode::kNone && r._sort != EVfxSortMode::kBackToFront)
+                        return Error(result, "unsupported_backend", p + ".renderers.sort", "GPU M3 supports none and back-to-front sorting");
+                    if (r._type != EVfxRendererType::kFlipbook && (r._flipbook_columns != 1u || r._flipbook_rows != 1u))
+                        return Error(result, "unsupported_backend", p + ".renderers", "GPU flipbook fields require a flipbook output");
+                }
+                if (r._apply_medium_fog && (!gpu_effect || r._blend != EVfxBlendMode::kPremultiplied ||
+                    (r._type != EVfxRendererType::kBillboard && r._type != EVfxRendererType::kStretchedBillboard && r._type != EVfxRendererType::kFlipbook)))
+                    return Error(result, "unsupported_medium_fog", p + ".renderers.medium_fog", "Medium fog is available only for GPU premultiplied billboard family");
                 if (!ValidateTrail(r._trail, p + ".renderers.trail", result))
                     return false;
                 if (r._type != EVfxRendererType::kTrail && !IsDefaultTrail(r._trail))
@@ -1204,9 +1270,19 @@ namespace Ailu
             w.Key("enabled");
             w.Bool(e._enabled);
             w.Key("backend");
-            w.String("cpu");
+            w.String(e._backend == EVfxBackend::kGpu ? "gpu" : "cpu");
             w.Key("space");
             w.String(e._space == EVfxSimulationSpace::kLocal ? "local" : "world");
+            if (e._bounds)
+            {
+                w.Key("bounds");
+                w.StartObject();
+                w.Key("bounds_min");
+                VecOut(w, e._bounds->_bounds_min.Data(), 3);
+                w.Key("bounds_max");
+                VecOut(w, e._bounds->_bounds_max.Data(), 3);
+                w.EndObject();
+            }
             w.Key("capacity");
             w.Uint(e._capacity);
             w.Key("start_delay");
@@ -1272,6 +1348,21 @@ namespace Ailu
             w.Double(u._drag);
             w.Key("angular_velocity_degrees");
             w.Double(u._angular_velocity_degrees);
+            if (u._wind_strength != 0.0f)
+            {
+                w.Key("wind_strength");
+                w.Double(u._wind_strength);
+            }
+            if (u._collision_plane)
+            {
+                w.Key("collision_plane");
+                w.StartObject();
+                w.Key("height");
+                w.Double(u._collision_plane->_height);
+                w.Key("restitution");
+                w.Double(u._collision_plane->_restitution);
+                w.EndObject();
+            }
             w.Key("size_over_lifetime");
             w.StartArray();
             for (const auto &k: u._size_over_lifetime._keys)
@@ -1326,6 +1417,11 @@ namespace Ailu
                 w.Uint(r._flipbook_rows);
                 w.Key("soft_particle_distance");
                 w.Double(r._soft_particle_distance);
+                if (r._apply_medium_fog)
+                {
+                    w.Key("medium_fog");
+                    w.Bool(true);
+                }
                 w.Key("trail");
                 w.StartObject();
                 w.Key("mode");
@@ -1397,8 +1493,32 @@ namespace Ailu
     "color": "linear RGBA, HDR RGB, alpha [0,1]"
   },
   "supported_backends": [
-    "cpu"
+    "cpu",
+    "gpu"
   ],
+  "gpu_m3": {
+    "space": ["local", "world"],
+    "shape": ["point", "sphere", "box", "cone", "circle"],
+    "distribution": ["volume", "surface"],
+    "renderer": ["billboard", "stretched_billboard", "flipbook", "mesh"],
+    "blend": ["alpha", "additive", "premultiplied"],
+    "sort": ["none", "back_to_front"],
+    "world_modules": ["wind_strength", "collision_plane"],
+    "medium_fog": "GPU premultiplied billboard/stretch/flipbook only; opt-in, requires valid shared medium resources",
+    "wind_response": "world only, exponential velocity response to scene wind, default disabled",
+    "collision": "world only, optional horizontal Y plane with restitution [0,1]",
+    "sorting_scope": "per-view per-emitter, stable serial ties; not globally sorted across emitters or transparent mesh triangles",
+    "bounds_required": true,
+    "lifetime_curves": "linear curve and gradient with constant endpoints",
+    "mixed_backends": false,
+    "parameter_bindings": true,
+    "parameter_targets": ["emission_rate_multiplier", "size_multiplier", "color_multiplier", "birth_velocity", "acceleration", "emission_enabled", "renderer_intensity"],
+    "seed_override": true,
+    "events": false,
+    "prewarm": false,
+    "preview_seek": false,
+    "runtime_capability_check_required": true
+  },
   "authorable_renderers": [
     "billboard",
     "stretched_billboard",
@@ -1575,7 +1695,7 @@ namespace Ailu
                 "gpu"
               ],
               "default": "cpu",
-              "description": "gpu is rejected as unsupported_backend."
+              "description": "cpu remains the default; gpu is opt-in and restricted to the gpu_m3 feature matrix and runtime capability checks."
             },
             "space": {
               "type": "string",
@@ -1584,6 +1704,13 @@ namespace Ailu
                 "world"
               ],
               "default": "local"
+            },
+            "bounds": {
+              "type": "object", "additionalProperties": false, "required": ["bounds_min", "bounds_max"],
+              "properties": {
+                "bounds_min": {"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}},
+                "bounds_max": {"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}}
+              }
             },
             "capacity": {
               "type": "integer",
@@ -1846,6 +1973,18 @@ namespace Ailu
                   "default": 0,
                   "maximum": 1000000
                 },
+                "wind_strength": {
+                  "type": "number", "minimum": 0, "maximum": 1000000, "default": 0,
+                  "unit": "1/second", "description": "World-only velocity response to scene wind; zero disables"
+                },
+                "collision_plane": {
+                  "type": "object", "additionalProperties": false,
+                  "properties": {
+                    "height": {"type":"number","minimum":-1000000,"maximum":1000000,"default":0},
+                    "restitution": {"type":"number","minimum":0,"maximum":1,"default":0}
+                  },
+                  "description": "Optional world Y collision plane, absent disables"
+                },
                 "angular_velocity_degrees": {
                   "type": "number",
                   "unit": "degrees/second",
@@ -1981,6 +2120,7 @@ namespace Ailu
                     "default": 1,
                     "maximum": 4096
                   },
+                  "medium_fog": {"type":"boolean","default":false,"description":"GPU premultiplied billboard family shared medium; absent disables"},
                   "soft_particle_distance": {
                     "type": "number",
                     "minimum": 0,

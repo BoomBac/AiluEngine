@@ -114,14 +114,18 @@ namespace Ailu::Editor::VfxAuthoring
             {
                 const size_t dot = path.find('.', start);
                 const String key = path.substr(start, dot == String::npos ? dot : dot - start);
-                if (key.empty() || key == "id" || key == "backend" || key == "runtime" || key == "renderers")
+                if (key.empty() || key == "id" || key == "runtime" || key == "renderers")
                 {
                     error = "path is not an editable VFX field";
                     return false;
                 }
                 if (dot == String::npos)
                 {
-                    if (!target->IsObject() || !target->HasMember(key.c_str()))
+                    const bool optional_bounds = start == 0u && key == "bounds" && renderer_it == operation.end();
+                    const bool optional_world_module = renderer_it == operation.end() && (path == "update.wind_strength" || path == "update.collision_plane");
+                    const bool optional_medium = renderer_it != operation.end() && path == "medium_fog";
+                    const bool optional_field = optional_bounds || optional_world_module || optional_medium;
+                    if (!target->IsObject() || (!target->HasMember(key.c_str()) && !optional_field))
                     {
                         error = "path does not name a supported field";
                         return false;
@@ -136,7 +140,21 @@ namespace Ailu::Editor::VfxAuthoring
                         return false;
                     }
                     auto member = target->FindMember(key.c_str());
-                    member->value.CopyFrom(replacement, allocator);
+                    if (optional_field && replacement.IsNull())
+                    {
+                        if (member != target->MemberEnd())
+                            target->RemoveMember(member);
+                    }
+                    else if (member == target->MemberEnd())
+                    {
+                        JsonValue name;
+                        name.SetString(key.c_str(), static_cast<rapidjson::SizeType>(key.size()), allocator);
+                        JsonValue bounds;
+                        bounds.CopyFrom(replacement, allocator);
+                        target->AddMember(name, bounds, allocator);
+                    }
+                    else
+                        member->value.CopyFrom(replacement, allocator);
                     return true;
                 }
                 if (!target->IsObject() || !target->HasMember(key.c_str()))
@@ -669,9 +687,8 @@ namespace Ailu::Editor::VfxAuthoring
         usage.emplace("set_paths", AutomationValue(
             "Without renderer_id, path is relative to emitter_id (e.g. emission.rate, initialize.speed, update.gravity). "
             "With renderer_id, path is relative to that renderer (e.g. blend, trail.width). "
-            "Only existing object members are traversed; no JSON Pointer, slash paths or array index syntax. Replace an array/object as a whole."));
-        usage.emplace("set_forbidden_segments", AutomationValue(AutomationArray{AutomationValue("id"), AutomationValue("backend"),
-            AutomationValue("runtime"), AutomationValue("renderers")}));
+            "Only existing object members are traversed; set bounds, update.collision_plane as objects or update.wind_strength as a number to opt in; renderer medium_fog may be set to true for GPU premultiplied billboard-family; null removes optional fields. Backend conversion is validated atomically with other fields. No JSON Pointer, slash paths or array index syntax."));
+        usage.emplace("set_forbidden_segments", AutomationValue(AutomationArray{AutomationValue("id"), AutomationValue("runtime"), AutomationValue("renderers")}));
         usage.emplace("identity", AutomationValue(
             "Asset GUID is not patchable. set cannot change stable id fields; replace_parameter/event select by the unchanged embedded id. "
             "Use add/remove for a new identity; duplicate creates a fresh top-level emitter/renderer id."));
@@ -691,18 +708,31 @@ namespace Ailu::Editor::VfxAuthoring
 
     Vector<String> TemplateNames()
     {
-        return {"blank", "fountain", "fire", "smoke", "explosion"};
+        return {"blank", "fountain", "fire", "smoke", "gpu_fountain", "explosion"};
     }
 
     bool CreateTemplate(StringView name, VfxEffectDesc &description)
     {
-        if (name != "blank" && name != "fountain" && name != "fire" && name != "smoke" && name != "explosion")
+        if (name != "blank" && name != "fountain" && name != "fire" && name != "smoke" && name != "gpu_fountain" && name != "explosion")
         {
             return false;
         }
         VfxEffectDesc candidate;
         auto &emitter = candidate._emitters.front();
         emitter._name = "Emitter";
+        if (name == "gpu_fountain")
+        {
+            // Shared CPU fountain modules, explicitly switched to the supported GPU M2 path.
+            CreateTemplate("fountain", description);
+            auto &gpu_emitter = description._emitters.front();
+            gpu_emitter._name = "GPU Fountain";
+            gpu_emitter._backend = EVfxBackend::kGpu;
+            gpu_emitter._space = EVfxSimulationSpace::kLocal;
+            gpu_emitter._bounds = VfxEmitterBounds{Vector3f(-5.0f), Vector3f(5.0f)};
+            gpu_emitter._renderers.front()._sort = EVfxSortMode::kNone;
+            gpu_emitter._renderers.front()._blend = EVfxBlendMode::kPremultiplied;
+            return true;
+        }
         if (name == "fountain")
         {
             // Same semantic settings as the M2/M3 Fountain pipeline fixture.

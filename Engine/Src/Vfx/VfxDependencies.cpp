@@ -126,6 +126,9 @@ namespace Ailu
                 descriptions.emplace(guid, std::move(description));
             }
             const auto &description = descriptions.at(guid);
+            if (depth != 0u && std::any_of(description._emitters.begin(), description._emitters.end(),
+                                           [](const VfxEmitterDesc &emitter) { return emitter._backend == EVfxBackend::kGpu; }))
+                return Fail(result, "unsupported_backend", "events", "GPU M2 effects cannot be child event targets");
             if (description._events.size() > limits._max_edges - edges)
                 return Fail(result, "child_edge_limit", "events", "Child asset graph exceeds event edge budget");
             edges += static_cast<u32>(description._events.size());

@@ -5,6 +5,7 @@
 #include "Framework/Core/String.h"
 #include "Framework/Math/ALMath.hpp"
 #include "Framework/Math/Guid.h"
+#include <optional>
 
 namespace Ailu
 {
@@ -125,12 +126,20 @@ namespace Ailu
         Vector3f _direction = Vector3f(0.0f, 1.0f, 0.0f);
     };
 
+    struct VfxPlaneCollisionDesc
+    {
+        f32 _height = 0.0f; // World Y.
+        f32 _restitution = 0.0f;
+    };
+
     struct VfxUpdateDesc
     {
         Vector3f _gravity = Vector3f(0.0f, 0.0f, 0.0f);
         Vector3f _acceleration = Vector3f(0.0f, 0.0f, 0.0f);
         f32 _drag = 0.0f;
         f32 _angular_velocity_degrees = 0.0f;
+        f32 _wind_strength = 0.0f; // Velocity response rate (s^-1), zero disables.
+        std::optional<VfxPlaneCollisionDesc> _collision_plane;
         VfxCurve _size_over_lifetime;
         VfxGradient _color_over_lifetime;
     };
@@ -173,7 +182,14 @@ namespace Ailu
         u32 _flipbook_columns = 1;
         u32 _flipbook_rows = 1;
         f32 _soft_particle_distance = 0.0f;
+        bool _apply_medium_fog = false; // GPU premultiplied billboard family only.
         VfxTrailDesc _trail;
+    };
+
+    struct VfxEmitterBounds
+    {
+        Vector3f _bounds_min{};
+        Vector3f _bounds_max{};
     };
 
     struct VfxEmitterDesc
@@ -191,6 +207,9 @@ namespace Ailu
         VfxInitializeDesc _initialize;
         VfxUpdateDesc _update;
         Vector<VfxRendererDesc> _renderers = {VfxRendererDesc{}};
+        // Local: transform all eight corners. World: offsets relative to emitter origin, not absolute world positions.
+        // Absent by default: CPU simulation keeps its existing conservative bounds.
+        std::optional<VfxEmitterBounds> _bounds;
     };
 
     enum class EVfxParameterType : u8

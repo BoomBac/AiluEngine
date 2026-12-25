@@ -843,7 +843,19 @@ namespace Ailu
     {
         particle._velocity += (description._update._gravity + description._update._acceleration + modifiers._acceleration) * delta_time;
         particle._velocity *= std::exp(-description._update._drag * delta_time);
+        if (description._update._wind_strength > 0.0f && _wind._has_global_wind)
+        {
+            const auto wind_velocity = EvaluateGlobalWind(_wind, particle._position)._velocity;
+            const f32 weight = 1.0f - std::exp(-description._update._wind_strength * delta_time);
+            particle._velocity += (wind_velocity - particle._velocity) * weight;
+        }
         particle._position += particle._velocity * delta_time;
+        if (const auto &plane = description._update._collision_plane; plane && particle._position.y < plane->_height)
+        {
+            particle._position.y = plane->_height;
+            if (particle._velocity.y < 0.0f)
+                particle._velocity.y = -particle._velocity.y * plane->_restitution;
+        }
         particle._rotation += description._update._angular_velocity_degrees * Math::kDegToRad * delta_time;
         particle._age += delta_time;
     }

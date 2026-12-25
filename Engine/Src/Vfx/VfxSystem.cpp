@@ -1,5 +1,6 @@
 #include "Vfx/VfxSystem.h"
 #include "Vfx/VfxAsset.h"
+#include "Vfx/VfxCodec.h"
 #include "Vfx/VfxDependencies.h"
 
 #include "Assets/AssetEditor.h"
@@ -43,6 +44,11 @@ namespace Ailu::ECS
         constexpr const char *kWrongThread = "wrong_thread";
         constexpr const char *kSceneMismatch = "scene_mismatch";
 
+        bool IsGpuDescription(const VfxEffectDesc &desc)
+        {
+            return std::any_of(desc._emitters.begin(), desc._emitters.end(),
+                [](const auto &emitter) { return emitter._backend == EVfxBackend::kGpu; });
+        }
         constexpr u32 kMaxChildInstances = 64u;
         constexpr u32 kMaxChildDepth = 4u;
         constexpr u32 kMaxEventsPerStep = 256u;
@@ -114,6 +120,10 @@ namespace Ailu::ECS
             ReleaseEntry(entry);
         }
         _runtime_entries.clear();
+        {
+            std::lock_guard lock(_gpu_plan_mutex);
+            _published_gpu_packets.clear();
+        }
         _reserved_particle_count = 0u;
         _reserved_trail_point_count = 0u;
         _runtime_scene = false;
@@ -236,7 +246,7 @@ namespace Ailu::ECS
             entry._failed_renderer_resource_loads.clear();
             if (!BuildInstance(entry, component, preserve_play_state, resources)) return false;
         }
-        else if (entry._instance == nullptr)
+        else if (entry._instance == nullptr && !entry._gpu)
         {
             if (!BuildInstance(entry, component, false, resources)) return false;
         }
@@ -248,7 +258,7 @@ namespace Ailu::ECS
     bool VfxSystem::BuildInstance(RuntimeEntry &entry, const VfxComponent &component, bool preserve_play_state, AssetSystem &resources)
     {
         EVfxInstanceState previous_state = EVfxInstanceState::kStopped;
-        if (entry._instance != nullptr)
+        if (entry._instance != nullptr || entry._gpu)
             previous_state = ComposeState(entry);
         const bool manual_play = entry._manual_play;
         const bool awake_started = entry._awake_started;
@@ -268,6 +278,9 @@ namespace Ailu::ECS
         _reserved_trail_point_count -= std::min(_reserved_trail_point_count, entry._reserved_trail_capacity);
         entry._reserved_trail_capacity = 0u;
         entry._instance.reset();
+        entry._gpu.reset();
+        entry._gpu_packets.clear();
+        entry._gpu_retired_telemetry.clear();
         entry._render_snapshot.reset();
 
         if (entry._asset_snapshot == nullptr)
@@ -301,6 +314,47 @@ namespace Ailu::ECS
         if (component._has_seed_override) description->_seed = component._seed_override;
         entry._composition_config = {};
         entry._effective_seed = description->_seed;
+        if (IsGpuDescription(*description))
+        {
+            VfxCodecResult validation;
+            if (!ValidateVfxEffect(*description, &validation))
+            {
+                entry._error_code = validation._error_code;
+                entry._error_message = validation._message;
+                return false;
+            }
+            String graph_error;
+            if (!PinChildAssets(entry, resources, graph_error))
+            {
+                entry._error_code = graph_error;
+                entry._error_message = "GPU VFX root asset could not be pinned";
+                return false;
+            }
+            entry._gpu = MakeScope<VfxGpuTimeline>(*description, entry._composition_config);
+            if (!entry._gpu->IsValid())
+            {
+                entry._gpu.reset();
+                entry._error_code = "gpu_vfx_invalid_timeline";
+                entry._error_message = "GPU VFX emission cycle exceeds step budget";
+                return false;
+            }
+            entry._gpu_epoch = ++_next_gpu_epoch;
+            entry._reserved_capacity = requested_capacity;
+            _reserved_particle_count += requested_capacity;
+            entry._manual_play = manual_play;
+            entry._awake_started = awake_started;
+            entry._playback_speed = playback_speed;
+            entry._authored_playback_speed = authored_playback_speed;
+            if (preserve_play_state)
+            {
+                entry._gpu->Play();
+                if (previous_state == EVfxInstanceState::kPaused)
+                    entry._gpu->Pause();
+                else if (previous_state == EVfxInstanceState::kDraining)
+                    entry._gpu->StopEmitting();
+            }
+            return true;
+        }
         entry._instance = MakeScope<VfxInstance>(std::static_pointer_cast<const VfxEffectDesc>(description), entry._composition_config);
         if (!entry._instance->IsValid())
         {
@@ -372,6 +426,9 @@ namespace Ailu::ECS
         entry._reserved_trail_capacity = 0u;
         entry._asset_snapshot.reset();
         entry._instance.reset();
+        entry._gpu.reset();
+        entry._gpu_packets.clear();
+        entry._gpu_retired_telemetry.clear();
         entry._render_snapshot.reset();
         entry._asset_residency_pin.Reset();
         entry._asset_handle = {};
@@ -387,6 +444,8 @@ namespace Ailu::ECS
 
     EVfxInstanceState VfxSystem::ComposeState(const RuntimeEntry &entry) const
     {
+        if (entry._gpu)
+            return entry._gpu->State();
         return entry._composite ? entry._composition_state : entry._instance ? entry._instance->State() : EVfxInstanceState::kStopped;
     }
 
@@ -757,6 +816,7 @@ namespace Ailu::ECS
         CollectEvents(entry, *entry._instance, 0u, tick + 1u);
         for (auto &child: entry._children)
         {
+            child._instance->SetWindSnapshot(_scene ? _scene->GetWindFieldSnapshot() : WindFieldSnapshot{});
             if (!child._instance->Advance(entry._composition_config._fixed_step, child._emitter_to_world))
                 return false;
             CollectEvents(entry, *child._instance, child._serial, tick + 1u);
@@ -789,6 +849,11 @@ namespace Ailu::ECS
 
     bool VfxSystem::AdvanceEntry(RuntimeEntry &entry, f32 delta_time, const Matrix4x4f &emitter_to_world)
     {
+        const WindFieldSnapshot wind = _scene ? _scene->GetWindFieldSnapshot() : WindFieldSnapshot{};
+        if (entry._gpu)
+            return entry._gpu->Advance(delta_time, emitter_to_world, wind);
+        if (entry._instance)
+            entry._instance->SetWindSnapshot(wind);
         if (!entry._composite)
             return entry._instance->Advance(delta_time, emitter_to_world);
         // Active boundaries share the simulator input validation; pre-initial Pause performs no simulator work.
@@ -943,6 +1008,11 @@ namespace Ailu::ECS
 
     void VfxSystem::BuildEntryRenderSnapshots(RuntimeEntry &entry, Entity entity, bool visible, AssetSystem &resources)
     {
+        if (entry._gpu)
+        {
+            BuildGpuPackets(entry, entity, visible, resources);
+            return;
+        }
         const auto build = [&](VfxInstance &instance, const VfxAsset &asset, u64 serial,
                                const Guid &root_source) -> Ref<const Render::VfxCpuRenderSnapshot>
         {
@@ -1029,11 +1099,41 @@ namespace Ailu::ECS
                 entry._error_code = kInvalidSpeed;
                 entry._error_message = "VFX playback speed must be finite and in [0,64]";
                 entry._render_snapshot.reset();
+                for (auto &packet: entry._gpu_packets)
+                    packet._plan._visible = false;
                 for (auto &child: entry._children)
                     child._render_snapshot.reset();
                 continue;
             }
             if (!entry._preview_pinned && !ResolveAsset(entry, component, resources)) continue;
+            if (entry._gpu)
+            {
+                if (start_on_awake && entry._gpu->Play())
+                {
+                    entry._awake_started = true;
+                    entry._manual_play = false;
+                }
+                const auto &matrix = entry._preview_pinned ? entry._preview_emitter_to_world :
+                    registry.GetComponent<TransformComponent>(entity)->GetWorldMatrix();
+                RefreshGpuLifecycle(entry);
+                if (delta_time > 0.0f && !CanScheduleGpuTicks(entry, entity, 9u))
+                {
+                    entry._error_code = "gpu_vfx_tick_backpressure";
+                    entry._error_message = "GPU VFX pending queue reached its bounded capacity; retained existing ticks";
+                    continue;
+                }
+                if (!entry._gpu->Advance(delta_time * entry._playback_speed, matrix, _scene ? _scene->GetWindFieldSnapshot() : WindFieldSnapshot{}))
+                {
+                    entry._error_code = "invalid_gpu_vfx_input";
+                    entry._error_message = "GPU VFX timeline rejected delta or transform";
+                    continue;
+                }
+                entry._gpu_transform = matrix;
+                BuildGpuPackets(entry, entity, component._visible, resources);
+                if (ComposeState(entry) == EVfxInstanceState::kFinished)
+                    QueueAutoDestroy(entity, entry, component._auto_destroy);
+                continue;
+            }
             if (start_on_awake)
             {
                 String start_error;
@@ -1208,6 +1308,208 @@ namespace Ailu::ECS
         }
     }
 
+    bool VfxSystem::CanScheduleGpuTicks(const RuntimeEntry &entry, Entity entity, size_t additional) const
+    {
+        size_t maximum = 0;
+        std::lock_guard lock(_gpu_plan_mutex);
+        for (const auto &packet: _published_gpu_packets)
+            if (packet._plan._entity_identity == entity && packet._plan._epoch == entry._gpu_epoch)
+                maximum = std::max(maximum, packet._plan._ticks.size());
+        size_t local = 0;
+        for (const auto &packet: entry._gpu_packets)
+            local = std::max(local, packet._plan._ticks.size());
+        return maximum + local + entry._gpu->PendingTickCount() + additional <= VfxGpuTimeline::kMaxPendingTicks;
+    }
+
+    void VfxSystem::RefreshGpuLifecycle(RuntimeEntry &entry)
+    {
+        if (!entry._gpu || !IsActiveState(entry._gpu->State()))
+            return;
+        bool complete = !entry._gpu_packets.empty();
+        bool restart = false;
+        Vector<VfxGpuTelemetry> telemetry;
+        for (const auto &packet: entry._gpu_packets)
+        {
+            if (!packet._telemetry)
+            {
+                complete = false;
+                continue;
+            }
+            auto value = packet._telemetry->Read();
+            restart |= value._epoch == entry._gpu_epoch && value._restart_required;
+            complete &= value._epoch == entry._gpu_epoch && value._completed_valid && value._actual_counts_available &&
+                        value._completed_tick >= entry._gpu->DrainTick() && value._alive == 0;
+            telemetry.push_back(std::move(value));
+        }
+        if (restart)
+        {
+            // Device recovery starts a new epoch from seed, not a false replay of missing GPU history.
+            const auto old_state = entry._gpu->State();
+            const bool draining = entry._gpu->IsDraining();
+            entry._gpu->Clear();
+            entry._gpu_epoch = ++_next_gpu_epoch;
+            entry._gpu_packets.clear();
+            entry._gpu_retired_telemetry.clear();
+            entry._gpu->Play();
+            if (draining)
+                entry._gpu->StopEmitting();
+            if (old_state == EVfxInstanceState::kPaused)
+                entry._gpu->Pause();
+            entry._error_code = "gpu_vfx_device_invalidated";
+            entry._error_message = "GPU particle history was lost; restarting from seed";
+            return;
+        }
+        if (complete && entry._gpu->State() == EVfxInstanceState::kDraining)
+        {
+            entry._gpu->ConfirmDrained();
+            entry._gpu_retired_telemetry = std::move(telemetry);
+            entry._gpu_packets.clear();
+        }
+    }
+
+    void VfxSystem::BuildGpuPackets(RuntimeEntry &entry, Entity entity, bool visible, AssetSystem &resources)
+    {
+        auto previous = std::move(entry._gpu_packets);
+        entry._gpu_packets.clear();
+        if (!entry._gpu || !IsActiveState(entry._gpu->State()))
+            return;
+        const auto &desc = entry._gpu->Description();
+        for (size_t i = 0; i < desc._emitters.size(); ++i)
+        {
+            const auto &emitter = desc._emitters[i];
+            if (!emitter._enabled)
+                continue;
+            Render::VfxGpuEmitterPacket packet;
+            auto &plan = packet._plan;
+            plan._entity_identity = entity;
+            plan._epoch = entry._gpu_epoch;
+            plan._seed = desc._seed;
+            plan._description = emitter;
+            plan._visible = visible && (!entry._preview_renderer_filter_enabled || entry._preview_renderer_filter.empty() ||
+                std::find(entry._preview_renderer_filter.begin(), entry._preview_renderer_filter.end(), emitter._id) != entry._preview_renderer_filter.end());
+            plan._emitter_to_world = entry._gpu_transform;
+            plan._lossy_scale = entry._gpu_transform.LossyScale();
+            plan._parameters = entry._gpu->Parameters(i);
+            plan._has_parameters = !desc._parameters.empty();
+            plan._draining = entry._gpu->IsDraining();
+            plan._scheduled_tick = entry._gpu->Tick();
+            plan._asset_revision = entry._asset_revision;
+            plan._snapshot_revision = entry._snapshot_revision;
+            plan._ticks = entry._gpu->Consume(i);
+            for (auto &old: previous)
+                if (old._plan._description._id == emitter._id && old._plan._epoch == plan._epoch)
+                {
+                    plan._ticks.insert(plan._ticks.begin(), old._plan._ticks.begin(), old._plan._ticks.end());
+                    packet._telemetry = old._telemetry;
+                    break;
+                }
+            if (!packet._telemetry)
+                packet._telemetry = MakeRef<VfxGpuTelemetryMailbox>();
+            packet._telemetry->Update([&](VfxGpuTelemetry &value)
+            {
+                value._scene_id = _scene ? _scene->ID() : 0u;
+                value._entity_identity = entity;
+                value._emitter_id = emitter._id;
+                value._epoch = plan._epoch;
+                value._capacity = emitter._capacity;
+                value._asset_revision = plan._asset_revision;
+                value._snapshot_revision = plan._snapshot_revision;
+                value._scheduled_tick = value._requested_tick = plan._scheduled_tick;
+                value._scheduled_valid = value._requested_valid = true;
+                if (resources.IsCpuOnly())
+                    value._fallback_reason = "gpu_vfx_cpu_only";
+            });
+            for (const auto &renderer: emitter._renderers)
+            {
+                Ref<const Render::Material> material;
+                Ref<const Render::Texture2D> texture;
+                if (!resources.IsCpuOnly() && !renderer._material_guid.IsEmpty())
+                {
+                    material = resources.GetHandle<Render::Material>(renderer._material_guid).Resolve();
+                    if (!material && !entry._failed_renderer_resource_loads.contains(renderer._material_guid))
+                        material = resources.LoadSnapshot<Render::Material>(renderer._material_guid);
+                    if (!material)
+                        entry._failed_renderer_resource_loads.insert(renderer._material_guid);
+                }
+                if (!resources.IsCpuOnly() && !renderer._texture_guid.IsEmpty())
+                {
+                    texture = resources.GetHandle<Render::Texture2D>(renderer._texture_guid).Resolve();
+                    if (!texture && !entry._failed_renderer_resource_loads.contains(renderer._texture_guid))
+                        texture = resources.LoadSnapshot<Render::Texture2D>(renderer._texture_guid);
+                    if (!texture)
+                        entry._failed_renderer_resource_loads.insert(renderer._texture_guid);
+                }
+                Ref<const Render::Mesh> mesh;
+                if (!resources.IsCpuOnly() && !renderer._mesh_guid.IsEmpty())
+                {
+                    mesh = resources.GetHandle<Render::Mesh>(renderer._mesh_guid).Resolve();
+                    if (!mesh && !entry._failed_renderer_resource_loads.contains(renderer._mesh_guid))
+                        mesh = resources.LoadSnapshot<Render::Mesh>(renderer._mesh_guid);
+                    if (!mesh)
+                        entry._failed_renderer_resource_loads.insert(renderer._mesh_guid);
+                }
+                packet._material_snapshots.push_back(std::move(material));
+                packet._texture_snapshots.push_back(std::move(texture));
+                packet._mesh_snapshots.push_back(std::move(mesh));
+            }
+            entry._gpu_packets.push_back(std::move(packet));
+        }
+    }
+
+    Vector<Render::VfxGpuEmitterPacket> VfxSystem::ConsumeGpuRenderPackets() const
+    {
+        std::lock_guard lock(_gpu_plan_mutex);
+        auto result = _published_gpu_packets;
+        for (auto &packet: _published_gpu_packets)
+            packet._plan._ticks.clear();
+        return result;
+    }
+
+    Vector<VfxGpuEmitterPlan> VfxSystem::ConsumeGpuPlans() const
+    {
+        Vector<VfxGpuEmitterPlan> result;
+        for (auto &packet: ConsumeGpuRenderPackets())
+            result.push_back(std::move(packet._plan));
+        return result;
+    }
+
+    bool VfxSystem::ControlGpu(RuntimeEntry &entry, EVfxPlaybackAction action)
+    {
+        auto &gpu = *entry._gpu;
+        const auto state = gpu.State();
+        switch (action)
+        {
+            case EVfxPlaybackAction::kPlay:
+                if (state == EVfxInstanceState::kStopped || state == EVfxInstanceState::kFinished)
+                {
+                    gpu.Clear();
+                    entry._gpu_epoch = ++_next_gpu_epoch;
+                    entry._gpu_packets.clear();
+                    entry._gpu_retired_telemetry.clear();
+                }
+                return gpu.Play();
+            case EVfxPlaybackAction::kRestart:
+                gpu.Clear();
+                entry._gpu_epoch = ++_next_gpu_epoch;
+                entry._gpu_packets.clear();
+                entry._gpu_retired_telemetry.clear();
+                return gpu.Play();
+            case EVfxPlaybackAction::kPause:
+                return gpu.Pause();
+            case EVfxPlaybackAction::kResume:
+                return gpu.Resume();
+            case EVfxPlaybackAction::kStopEmitting:
+                return gpu.StopEmitting();
+            case EVfxPlaybackAction::kStopAndClear:
+                gpu.Clear();
+                entry._gpu_packets.clear();
+                entry._gpu_retired_telemetry.clear();
+                entry._gpu_epoch = ++_next_gpu_epoch;
+                return true;
+        }
+        return false;
+    }
+
     void VfxSystem::PublishRenderSnapshots()
     {
         auto snapshots = std::make_shared<VfxRenderSnapshotList>();
@@ -1223,6 +1525,26 @@ namespace Ailu::ECS
         }
         std::shared_ptr<const VfxRenderSnapshotList> immutable_snapshots = std::move(snapshots);
         std::atomic_store_explicit(&_published_render_snapshots, std::move(immutable_snapshots), std::memory_order_release);
+        std::lock_guard lock(_gpu_plan_mutex);
+        Vector<Render::VfxGpuEmitterPacket> next;
+        for (auto &[entity, entry]: _runtime_entries)
+        {
+            (void) entity;
+            for (auto &packet: entry._gpu_packets)
+            {
+                auto copy = packet;
+                for (auto &old: _published_gpu_packets)
+                    if (old._plan._entity_identity == copy._plan._entity_identity &&
+                        old._plan._epoch == copy._plan._epoch && old._plan._description._id == copy._plan._description._id)
+                    {
+                        copy._plan._ticks.insert(copy._plan._ticks.begin(), old._plan._ticks.begin(), old._plan._ticks.end());
+                        break;
+                    }
+                packet._plan._ticks.clear();
+                next.push_back(std::move(copy));
+            }
+        }
+        _published_gpu_packets = std::move(next);
     }
 
     Ref<const VfxRenderSnapshotList> VfxSystem::RenderSnapshots() const
@@ -1298,10 +1620,23 @@ namespace Ailu::ECS
                 error = entry->_error_code;
                 return false;
             }
-            if (entry->_instance == nullptr && !BuildInstance(*entry, *component, false, *resources))
+            if (entry->_instance == nullptr && !entry->_gpu && !BuildInstance(*entry, *component, false, *resources))
             {
                 error = entry->_error_code;
                 return false;
+            }
+            if (entry->_gpu)
+            {
+                if (!ControlGpu(*entry, action))
+                {
+                    error = kInvalidTransition;
+                    return false;
+                }
+                entry->_manual_play = true;
+                entry->_awake_started = true;
+                entry->_auto_destroy_queued = false;
+                PublishRenderSnapshots();
+                return true;
             }
             if (entry->_composite)
             {
@@ -1335,6 +1670,18 @@ namespace Ailu::ECS
             return true;
         }
 
+        if (entry->_gpu)
+        {
+            if (!ControlGpu(*entry, action))
+            {
+                error = kInvalidTransition;
+                return false;
+            }
+            if (action == EVfxPlaybackAction::kStopEmitting || action == EVfxPlaybackAction::kStopAndClear)
+                entry->_manual_play = false;
+            PublishRenderSnapshots();
+            return true;
+        }
         if (entry->_instance == nullptr)
         {
             error = kInvalidTransition;
@@ -1436,7 +1783,7 @@ namespace Ailu::ECS
             error = entry._error_code;
             return nullptr;
         }
-        if (entry._instance == nullptr)
+        if (entry._instance == nullptr && !entry._gpu)
         {
             error = kInstanceUnavailable;
             return nullptr;
@@ -1447,13 +1794,15 @@ namespace Ailu::ECS
     bool VfxSystem::SetParameter(Register &registry, Entity entity, Guid parameter_id, const VfxParameterValue &value, String &error)
     {
         auto *entry = ResolveParameterTarget(registry, entity, error);
-        return entry != nullptr && entry->_instance->SetParameter(parameter_id, value, error);
+        return entry != nullptr && (entry->_gpu ? entry->_gpu->SetParameter(parameter_id, value, error) :
+                                 entry->_instance->SetParameter(parameter_id, value, error));
     }
 
     bool VfxSystem::ClearParameter(Register &registry, Entity entity, Guid parameter_id, String &error)
     {
         auto *entry = ResolveParameterTarget(registry, entity, error);
-        return entry != nullptr && entry->_instance->ClearParameter(parameter_id, error);
+        return entry != nullptr && (entry->_gpu ? entry->_gpu->ClearParameter(parameter_id, error) :
+                                 entry->_instance->ClearParameter(parameter_id, error));
     }
 
     bool VfxSystem::Trigger(Register &registry, Entity entity, Guid event_id, String &error)
@@ -1461,6 +1810,11 @@ namespace Ailu::ECS
         RuntimeEntry *entry = ResolveParameterTarget(registry, entity, error);
         if (!entry)
             return false;
+        if (entry->_gpu)
+        {
+            error = "gpu_vfx_events_unsupported";
+            return false;
+        }
         const auto &events = entry->_asset_snapshot->GetDescription()._events;
         const auto binding = std::find_if(events.begin(), events.end(), [&](const auto &event) { return event._id == event_id; });
         if (binding == events.end() || binding->_trigger != EVfxEventTrigger::kGameplay)
@@ -1610,6 +1964,56 @@ namespace Ailu::ECS
         out_snapshot._snapshot_revision = entry._snapshot_revision;
         out_snapshot._error_code = entry._error_code;
         out_snapshot._error_message = entry._error_message;
+        if (entry._gpu)
+        {
+            out_snapshot._gpu_backend = true;
+            out_snapshot._gpu_counts_available = false;
+            out_snapshot._available = true;
+            entry._gpu->CopyParameterValues(out_snapshot._parameters);
+            out_snapshot._gpu_emitters = entry._gpu_retired_telemetry;
+            for (const auto &packet: entry._gpu_packets)
+                if (packet._telemetry)
+                    out_snapshot._gpu_emitters.push_back(packet._telemetry->Read());
+            out_snapshot._asset_guid = entry._asset_guid;
+            out_snapshot._state = out_snapshot._root_state = entry._gpu->State();
+            out_snapshot._simulation_time = out_snapshot._root_simulation_time = entry._gpu->Elapsed();
+            out_snapshot._diagnostics._tick = out_snapshot._root_diagnostics._tick = entry._gpu->Tick();
+            out_snapshot._composition_tick = entry._gpu->Tick();
+            out_snapshot._composition_time = entry._gpu->Elapsed();
+            bool all_counts = !out_snapshot._gpu_emitters.empty();
+            for (const auto &emitter: entry._gpu->Description()._emitters)
+            {
+                VfxEmitterRuntimeStats stats;
+                stats._emitter_id = emitter._id;
+                stats._capacity = emitter._capacity;
+                stats._emitting = emitter._enabled && entry._gpu->State() == EVfxInstanceState::kPlaying;
+                if (emitter._enabled)
+                {
+                    const auto found = std::find_if(out_snapshot._gpu_emitters.begin(), out_snapshot._gpu_emitters.end(),
+                        [&](const auto &value) { return value._emitter_id == emitter._id && value._epoch == entry._gpu_epoch; });
+                    if (found != out_snapshot._gpu_emitters.end() && found->_actual_counts_available && found->_completed_valid)
+                    {
+                        stats._alive = found->_alive;
+                        stats._spawned = found->_spawned;
+                        stats._died = found->_died;
+                        stats._dropped_spawn = found->_dropped;
+                        stats._allocated_bytes = found->_logical_bytes;
+                        out_snapshot._diagnostics._alive += stats._alive;
+                        out_snapshot._diagnostics._spawned += stats._spawned;
+                        out_snapshot._diagnostics._died += stats._died;
+                        out_snapshot._diagnostics._dropped_spawn += stats._dropped_spawn;
+                        out_snapshot._diagnostics._allocated_bytes += stats._allocated_bytes;
+                        out_snapshot._diagnostics._invalid_particles += found->_invalid;
+                    }
+                    else
+                        all_counts = false;
+                }
+                out_snapshot._emitters.push_back(stats);
+            }
+            out_snapshot._gpu_counts_available = all_counts;
+            out_snapshot._root_diagnostics = out_snapshot._diagnostics;
+            return true;
+        }
         if (entry._instance != nullptr)
         {
             // These revisions and counters describe the bound instance, including before the next owner tick applies a new component GUID.
@@ -1674,6 +2078,11 @@ namespace Ailu::ECS
             return false;
         }
         const auto found = _runtime_entries.find(entity);
+        if (found != _runtime_entries.end() && found->second._gpu)
+        {
+            error = "gpu_vfx_readback_unavailable";
+            return false;
+        }
         if (found == _runtime_entries.end() || found->second._instance == nullptr || !found->second._instance->IsValid())
         {
             error = "vfx_instance_unavailable";
@@ -1731,6 +2140,11 @@ namespace Ailu::ECS
             return false;
         }
         const auto found = _runtime_entries.find(entity);
+        if (found != _runtime_entries.end() && found->second._gpu)
+        {
+            error = "gpu_vfx_readback_unavailable";
+            return false;
+        }
         if (!registry.IsAlive(entity) || found == _runtime_entries.end() || found->second._instance == nullptr ||
             !found->second._instance->IsValid())
         {
@@ -1797,6 +2211,43 @@ namespace Ailu::ECS
         entry._snapshot_revision = snapshot_revision;
         entry._composition_config = config;
         entry._effective_seed = description->_seed;
+        if (IsGpuDescription(*description))
+        {
+            VfxCodecResult validation;
+            AssetSystem *resources = AssetSystem::TryGet();
+            const TransformComponent *transform = registry.GetComponent<TransformComponent>(entity);
+            if (!ValidateVfxEffect(*description, &validation) || !resources || !transform)
+            {
+                ReleaseEntry(entry);
+                error = "invalid_gpu_preview_binding";
+                return false;
+            }
+            String graph_error;
+            if (!PinChildAssets(entry, *resources, graph_error))
+            {
+                ReleaseEntry(entry);
+                error = graph_error;
+                return false;
+            }
+            entry._gpu = MakeScope<VfxGpuTimeline>(*description, config);
+            entry._gpu_epoch = ++_next_gpu_epoch;
+            entry._reserved_capacity = capacity;
+            _reserved_particle_count += capacity;
+            entry._preview_pinned = true;
+            entry._preview_fixed_step = config._fixed_step;
+            entry._preview_emitter_to_world = entry._gpu_transform = transform->GetWorldMatrix();
+            if (!entry._gpu->Play() || !entry._gpu->Advance(0.0f, entry._gpu_transform, _scene ? _scene->GetWindFieldSnapshot() : WindFieldSnapshot{}) ||
+                (entry._gpu->State() != EVfxInstanceState::kFinished && !entry._gpu->Pause()))
+            {
+                ReleaseEntry(entry);
+                error = "gpu_preview_initialization_failed";
+                return false;
+            }
+            BuildGpuPackets(entry, entity, true, *resources);
+            PublishRenderSnapshots();
+            error.clear();
+            return true;
+        }
         entry._instance = MakeScope<VfxInstance>(std::static_pointer_cast<const VfxEffectDesc>(description), config);
         if (!entry._instance->IsValid())
         {
@@ -1843,12 +2294,28 @@ namespace Ailu::ECS
     {
         const auto found = _runtime_entries.find(entity);
         AssetSystem *resources = AssetSystem::TryGet();
-        if (found == _runtime_entries.end() || !found->second._preview_pinned || found->second._instance == nullptr || !resources)
+        if (found == _runtime_entries.end() || !found->second._preview_pinned || (found->second._instance == nullptr && !found->second._gpu) || !resources)
         {
             error = kInstanceUnavailable;
             return false;
         }
         auto &entry = found->second;
+        if (entry._gpu)
+        {
+            const auto *transform = registry.GetComponent<TransformComponent>(entity);
+            if (!transform || !ControlGpu(entry, EVfxPlaybackAction::kRestart) ||
+                !entry._gpu->Advance(0.0f, transform->GetWorldMatrix(), _scene ? _scene->GetWindFieldSnapshot() : WindFieldSnapshot{}) ||
+                (entry._gpu->State() != EVfxInstanceState::kFinished && !entry._gpu->Pause()))
+            {
+                error = "gpu_preview_initialization_failed";
+                return false;
+            }
+            entry._preview_emitter_to_world = entry._gpu_transform = transform->GetWorldMatrix();
+            BuildGpuPackets(entry, entity, true, *resources);
+            PublishRenderSnapshots();
+            error.clear();
+            return true;
+        }
         const bool restarted = entry._composite ? ControlComposition(entry, EVfxPlaybackAction::kRestart, resources, error) : entry._instance->Restart();
         if (!restarted)
             return false;
@@ -1873,12 +2340,49 @@ namespace Ailu::ECS
                                 const Matrix4x4f &emitter_to_world, const Vector3f &emitter_velocity)
     {
         const auto found = _runtime_entries.find(entity);
-        if (found == _runtime_entries.end() || !found->second._preview_pinned || found->second._instance == nullptr || step_count > max_steps)
+        if (found == _runtime_entries.end() || !found->second._preview_pinned || (found->second._instance == nullptr && !found->second._gpu) || step_count > max_steps)
         {
             error = step_count > max_steps ? "preview_step_budget_exceeded" : kInstanceUnavailable;
             return false;
         }
         auto &entry = found->second;
+        if (entry._gpu)
+        {
+            RefreshGpuLifecycle(entry);
+            auto &gpu = *entry._gpu;
+            if (gpu.State() == EVfxInstanceState::kFinished)
+                return true;
+            if (!CanScheduleGpuTicks(entry, entity, size_t(step_count) + 1u))
+            {
+                error = "gpu_vfx_tick_backpressure";
+                return false;
+            }
+            const bool restore_paused = gpu.State() == EVfxInstanceState::kPaused;
+            if (restore_paused)
+                gpu.Resume();
+            if (gpu.State() == EVfxInstanceState::kStopped)
+                ControlGpu(entry, EVfxPlaybackAction::kPlay);
+            for (u32 i = 0; i < step_count; ++i)
+            {
+                auto matrix = emitter_to_world;
+                for (u32 axis = 0; axis < 3; ++axis)
+                    matrix[3][axis] += static_cast<f32>(emitter_velocity[axis] * (gpu.Elapsed() + entry._preview_fixed_step));
+                if (!gpu.Advance(entry._preview_fixed_step, matrix, _scene ? _scene->GetWindFieldSnapshot() : WindFieldSnapshot{}))
+                {
+                    if (restore_paused)
+                        gpu.Pause();
+                    error = "invalid_gpu_vfx_input";
+                    return false;
+                }
+                entry._preview_emitter_to_world = entry._gpu_transform = matrix;
+                if (gpu.State() == EVfxInstanceState::kFinished)
+                    break;
+            }
+            if (restore_paused && gpu.State() != EVfxInstanceState::kFinished)
+                gpu.Pause();
+            error.clear();
+            return true;
+        }
         if (ComposeState(entry) == EVfxInstanceState::kFinished)
         {
             error.clear();

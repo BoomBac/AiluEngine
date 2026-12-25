@@ -1,11 +1,13 @@
 #include "Render/Features/RenderFeature.h"
 #include "Framework/Common/Log.h"
 #include <algorithm>
+#include <unordered_set>
 #include "Render/RenderingData.h"
 #include "Render/RenderFrameContext.h"
 #include "Render/RenderingStates.h"
 #include "Render/RenderPipeline.h"
 #include "Render/Renderer.h"
+#include "Render/Vfx/VfxGpuRuntime.h"
 #include "Scene/Scene.h"
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/GraphicsPipelineStateObject.h"
@@ -122,6 +124,7 @@ namespace Ailu::Render
     {
         TIMER_BLOCK("RenderPipeline::Initialize()");
         _renderer = MakeScope<Renderer>();
+        _gpu_vfx = MakeScope<VfxGpuRuntime>();
         _output_graph = MakeScope<RDG::RenderGraph>();
         Camera *current_camera = Camera::sCurrent != nullptr ? Camera::sCurrent : Camera::GetDefaultCamera();
         _cameras.emplace_back(current_camera);
@@ -324,6 +327,16 @@ namespace Ailu::Render
         } ui_cleanup{ui_cmd, ui_job, ui_submitted};
         if (render_ui)
             UI::UIRenderer::Get()->Prepare();
+        // Scene GPU simulation records once before any view, including independent previews.
+        _gpu_vfx->BeginFrame();
+        _gpu_vfx->PrepareScene(scene);
+        std::unordered_set<ObjectId> prepared_gpu_scenes{scene.ID()};
+        for (const auto &job : _capture_jobs)
+        {
+            if (job._scene_owner && job._scene_identity == job._scene_owner->ID() &&
+                (!job._is_current || job._is_current()) && prepared_gpu_scenes.insert(job._scene_identity).second)
+                _gpu_vfx->PrepareScene(*job._scene_owner);
+        }
         auto record_ui = [this, ui_cmd, frame_index]() mutable
         {
             SubmissionTraceScope ui_trace(frame_index, ESubmissionTracePhase::kUI);

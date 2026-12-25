@@ -1,0 +1,11 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "ef59f982-294d-4953-85d2-294cda94b706",
+        "_asset_type": "Ailu::Render::ComputeShader",
+        "_asset_name": "vfx_world_cell_generate",
+        "_dependencies": []
+    },
+    "_file": "vfx_world_cell_generate.hlsl",
+    "_kernel": "Noname"
+}

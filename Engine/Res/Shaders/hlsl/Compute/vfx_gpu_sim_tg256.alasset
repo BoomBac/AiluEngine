@@ -1,0 +1,11 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "01a2ac3e-ac7d-7886-88fc-7a4ed4a5a421",
+    "_asset_type": "Ailu::Render::ComputeShader",
+    "_asset_name": "vfx_gpu_sim_tg256",
+    "_dependencies": []
+  },
+  "_file": "vfx_gpu_sim_tg256.hlsl",
+  "_kernel": "Noname"
+}

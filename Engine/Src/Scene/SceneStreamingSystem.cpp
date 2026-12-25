@@ -1030,7 +1030,10 @@ namespace Ailu::SceneManagement
             return result.ec == std::errc{} && result.ptr == end;
         }
 
-        bool HasUnsupportedComponents(const SceneEntityDocument &entity, String &component_name)
+        // Explicit Manual VFX group support is safe with entity-document VfxAsset
+        // dependency pins and owner-thread VfxSystem reconciliation. Preserve the
+        // legacy inherited residency rule and distance-bound policy.
+        bool HasUnsupportedComponents(const SceneEntityDocument &entity, String &component_name, bool allow_manual_vfx = false)
         {
             if (!entity._unknown_component_fields.empty())
             {
@@ -1041,7 +1044,8 @@ namespace Ailu::SceneManagement
             {
                 if (disabled_component != "StaticMeshComponent" && disabled_component != "TransformComponent" &&
                     disabled_component != "CHierarchy" && disabled_component != "HierarchyComponent" &&
-                    disabled_component != "TagComponent" && disabled_component != "PersistentIdComponent")
+                    disabled_component != "TagComponent" && disabled_component != "PersistentIdComponent" &&
+                    !(allow_manual_vfx && disabled_component == "VfxComponent"))
                 {
                     component_name = disabled_component;
                     return true;
@@ -1087,7 +1091,7 @@ namespace Ailu::SceneManagement
                 component_name = "PostprocessVolumeComponent";
             else if (entity._has_sprite_renderer_component)
                 component_name = "SpriteRendererComponent";
-            else if (entity._has_vfx_component)
+            else if (entity._has_vfx_component && !allow_manual_vfx)
                 component_name = "VfxComponent";
             else
                 return false;
@@ -1348,7 +1352,7 @@ namespace Ailu::SceneManagement
             {
                 const auto &entity = document._entities[index];
                 String component_name;
-                if (HasUnsupportedComponents(entity, component_name))
+                if (HasUnsupportedComponents(entity, component_name, group._policy == EEntityStreamingPolicy::kManual))
                     return SetError(error, std::format("Streaming group {} contains unsupported component {} on entity {}",
                                                         group._root_guid.ToString(), component_name, entity._entity_guid.ToString()));
             }

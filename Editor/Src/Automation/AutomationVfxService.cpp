@@ -23,6 +23,7 @@
 #include "Vfx/VfxSystem.h"
 #include "Vfx/VfxParameterAutomation.h"
 #include "Vfx/VfxCompositionAutomation.h"
+#include "Vfx/VfxGpuTelemetryAutomation.h"
 
 
 namespace Ailu::Editor
@@ -219,26 +220,28 @@ namespace Ailu::Editor
 
         AutomationValue LegacyRuntimeSnapshotValue(const ECS::VfxRuntimeSnapshot &snapshot)
         {
+            const bool counts_available = !snapshot._gpu_backend || snapshot._gpu_counts_available;
+            const auto count = [&](auto value) { return counts_available ? AutomationValue(value) : AutomationValue(nullptr); };
             AutomationArray emitters;
             for (const ECS::VfxEmitterRuntimeStats &emitter: snapshot._emitters)
                 emitters.emplace_back(AutomationValue(AutomationObject{{"emitter_id", AutomationValue(emitter._emitter_id.ToString())},
-                                                                       {"alive", AutomationValue(emitter._alive)},
+                                                                       {"alive", count(emitter._alive)},
                                                                        {"capacity", AutomationValue(emitter._capacity)},
-                                                                       {"peak_alive", AutomationValue(emitter._peak_alive)},
-                                                                       {"spawned", AutomationValue(emitter._spawned)},
-                                                                       {"died", AutomationValue(emitter._died)},
-                                                                       {"dropped_spawn", AutomationValue(emitter._dropped_spawn)},
-                                                                       {"allocated_bytes", AutomationValue(emitter._allocated_bytes)},
+                                                                       {"peak_alive", count(emitter._peak_alive)},
+                                                                       {"spawned", count(emitter._spawned)},
+                                                                       {"died", count(emitter._died)},
+                                                                       {"dropped_spawn", count(emitter._dropped_spawn)},
+                                                                       {"allocated_bytes", count(emitter._allocated_bytes)},
                                                                        {"emission_elapsed", AutomationValue(emitter._emission_elapsed)},
                                                                        {"emitting", AutomationValue(emitter._emitting)}}));
             const VfxSimulationDiagnostics &diagnostics = snapshot._diagnostics;
-            return AutomationValue(AutomationObject{{"source", AutomationValue("cpu")},
+            return AutomationValue(AutomationObject{{"source", AutomationValue(snapshot._gpu_backend ? "gpu" : "cpu")}, {"counts_available", AutomationValue(counts_available)},
                                                     {"count_scope", AutomationValue("cumulative_instance")},
                                                     {"step_count", AutomationValue(diagnostics._steps)},
-                                                    {"spawn_requested", AutomationValue(diagnostics._spawned + diagnostics._dropped_spawn)},
-                                                    {"allocated_capacity_bytes", AutomationValue(diagnostics._allocated_bytes)},
+                                                    {"spawn_requested", count(diagnostics._spawned + diagnostics._dropped_spawn)},
+                                                    {"allocated_capacity_bytes", count(diagnostics._allocated_bytes)},
                                                     {"used_payload_bytes",
-                                                     AutomationValue(static_cast<u64>(diagnostics._alive) * diagnostics._particle_stride)},
+                                                     count(static_cast<u64>(diagnostics._alive) * diagnostics._particle_stride)},
                                                     {"cpu_sim_time", AutomationValue{}},
                                                     {"cpu_sort_time", AutomationValue{}},
                                                     {"gpu_render_time", AutomationValue{}},
@@ -254,18 +257,18 @@ namespace Ailu::Editor
                                                     {"asset_revision", AutomationValue(snapshot._asset_revision)},
                                                     {"snapshot_revision", AutomationValue(snapshot._snapshot_revision)},
                                                     {"playback_speed", AutomationValue(snapshot._playback_speed)},
-                                                    {"alive", AutomationValue(diagnostics._alive)},
-                                                    {"spawned", AutomationValue(diagnostics._spawned)},
-                                                    {"died", AutomationValue(diagnostics._died)},
-                                                    {"dropped_spawn", AutomationValue(diagnostics._dropped_spawn)},
-                                                    {"peak_alive", AutomationValue(diagnostics._peak_alive)},
-                                                    {"allocated_bytes", AutomationValue(diagnostics._allocated_bytes)},
-                                                    {"particle_stride", AutomationValue(diagnostics._particle_stride)},
-                    {"trail_points", AutomationValue(diagnostics._trail_points)},
-                    {"trail_capacity", AutomationValue(diagnostics._trail_capacity)},
-                    {"trail_allocated_bytes", AutomationValue(diagnostics._trail_allocated_bytes)},
-                    {"trail_dropped_points", AutomationValue(diagnostics._trail_dropped_points)},
-                                                    {"invalid_particles", AutomationValue(diagnostics._invalid_particles)},
+                                                    {"alive", count(diagnostics._alive)},
+                                                    {"spawned", count(diagnostics._spawned)},
+                                                    {"died", count(diagnostics._died)},
+                                                    {"dropped_spawn", count(diagnostics._dropped_spawn)},
+                                                    {"peak_alive", count(diagnostics._peak_alive)},
+                                                    {"allocated_bytes", count(diagnostics._allocated_bytes)},
+                                                    {"particle_stride", count(diagnostics._particle_stride)},
+                    {"trail_points", count(diagnostics._trail_points)},
+                    {"trail_capacity", count(diagnostics._trail_capacity)},
+                    {"trail_allocated_bytes", count(diagnostics._trail_allocated_bytes)},
+                    {"trail_dropped_points", count(diagnostics._trail_dropped_points)},
+                                                    {"invalid_particles", count(diagnostics._invalid_particles)},
                                                     {"invalid_inputs", AutomationValue(diagnostics._invalid_inputs)},
                                                     {"budget_dropped_steps", AutomationValue(diagnostics._budget_dropped_steps)},
                                                     {"dropped_time", AutomationValue(diagnostics._dropped_time)},
@@ -279,7 +282,10 @@ namespace Ailu::Editor
         AutomationValue RuntimeSnapshotValue(const ECS::VfxRuntimeSnapshot &snapshot)
         {
             auto value = LegacyRuntimeSnapshotValue(snapshot);
-            AppendVfxCompositionFields(value.Object(), snapshot);
+            if (snapshot._gpu_backend)
+                AppendVfxGpuTelemetry(value.Object(), snapshot);
+            else
+                AppendVfxCompositionFields(value.Object(), snapshot);
             return value;
         }
         bool ReadRuntimeSnapshot(SceneManagement::Scene &scene, ECS::Entity entity, ECS::VfxRuntimeSnapshot &snapshot, String &error)
@@ -433,7 +439,7 @@ namespace Ailu::Editor
             AutomationParamDesc &stage = desc._input_schema.AddParam("stage", "Filter canonical fields by simulation stage.", EAutomationValueType::kString);
             stage._enum_values = {"spawn", "initialize", "update", "output", "composition"};
             AutomationParamDesc &module = desc._input_schema.AddParam("module", "Filter canonical fields by module.", EAutomationValueType::kString);
-            module._enum_values = {"rate",
+            module._enum_values = {"backend", "bounds", "rate",
                                    "bursts",
                                    "start_delay",
                                    "duration",
@@ -448,13 +454,13 @@ namespace Ailu::Editor
                                    "gravity",
                                    "acceleration",
                                    "drag",
-                                   "angular_velocity_degrees",
+                                   "angular_velocity_degrees", "wind_strength", "collision_plane",
                                    "size_over_lifetime",
                                    "color_over_lifetime",
-                                   "renderer", "events", "parameters"};
+                                   "renderer", "medium_fog", "events", "parameters"};
             AutomationParamDesc &type =
                     desc._input_schema.AddParam("type", "Filter canonical fields by value or renderer type.", EAutomationValueType::kString);
-            type._enum_values = {"cpu",      "point", "sphere", "box",    "cone",  "circle",  "billboard", "stretched_billboard",
+            type._enum_values = {"cpu", "gpu",      "point", "sphere", "box",    "cone",  "circle",  "billboard", "stretched_billboard",
                                  "flipbook", "mesh",  "trail",  "scalar", "curve", "gradient"};
             registry.Register("vfx.describe", std::move(desc), HandleDescribe);
         }
@@ -510,7 +516,7 @@ namespace Ailu::Editor
         {
             AutomationMethodDesc desc;
             desc._name = "vfx.inspect_runtime";
-            desc._description = "Inspect VFX playback state and per-emitter CPU diagnostics for one component or an independent preview session.";
+            desc._description = "Inspect VFX playback state and per-emitter CPU or completed GPU diagnostics for one component or an independent preview session.";
             desc._permission = EAutomationPermission::kReadOnly;
             desc._run_mode = EAutomationRunMode::kAny;
             desc._input_schema.AddParam("scene_guid", "Persistent GUID of the active Scene asset.", EAutomationValueType::kGuid);
@@ -600,7 +606,7 @@ namespace Ailu::Editor
         if (schema.IsObject())
         {
             const AutomationObject &metadata = schema.AsObject();
-            for (StringView field: {"supported_backends", "authorable_renderers", "executable_renderers"})
+            for (StringView field: {"supported_backends", "authorable_renderers", "executable_renderers", "gpu_m3"})
             {
                 const auto capability = metadata.find(String(field));
                 if (capability != metadata.end()) result.emplace(String(field), capability->second);
@@ -624,10 +630,10 @@ namespace Ailu::Editor
             (module_it != arguments.end() && (!module_it->second.IsString() || stage_it != arguments.end() || type_it != arguments.end())) ||
             (type_it != arguments.end() && (!type_it->second.IsString() || stage_it != arguments.end() || module_it != arguments.end())))
             return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "provide at most one valid stage, module or type filter");
-        const Vector<String> spawn{"rate", "bursts", "start_delay", "duration", "loop"};
+        const Vector<String> spawn{"backend", "bounds", "rate", "bursts", "start_delay", "duration", "loop"};
         const Vector<String> initialize{"shape", "lifetime", "speed", "size", "rotation", "color", "direction"};
-        const Vector<String> update{"gravity", "acceleration", "drag", "angular_velocity_degrees", "size_over_lifetime", "color_over_lifetime"};
-        const Vector<String> output{"renderer"};
+        const Vector<String> update{"gravity", "acceleration", "drag", "angular_velocity_degrees", "wind_strength", "collision_plane", "size_over_lifetime", "color_over_lifetime"};
+        const Vector<String> output{"renderer", "medium_fog"};
         const Vector<String> composition{"events", "parameters"};
         String filter_stage;
         Vector<String> filtered_fields;
@@ -661,7 +667,7 @@ namespace Ailu::Editor
         else if (type_it != arguments.end())
         {
             const String type_name = type_it->second.AsString();
-            if (type_name == "cpu")
+            if (type_name == "cpu" || type_name == "gpu")
             {
                 filter_stage = "spawn";
                 filtered_fields = {"backend"};
@@ -716,7 +722,7 @@ namespace Ailu::Editor
         if (schema_value.IsObject())
         {
             const AutomationObject &metadata = schema_value.AsObject();
-            for (StringView field: {"supported_backends", "authorable_renderers", "executable_renderers"})
+            for (StringView field: {"supported_backends", "authorable_renderers", "executable_renderers", "gpu_m3"})
             {
                 const auto capability = metadata.find(String(field));
                 if (capability != metadata.end()) capabilities.emplace(String(field), capability->second);
