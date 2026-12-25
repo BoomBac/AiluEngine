@@ -27,6 +27,9 @@ namespace Ailu::RHI
         bool _supports_acceleration_structure = false;
         bool _supports_ray_tracing_pipeline = false;
         bool _supports_inline_ray_tracing = false;
+        // Highest queried HLSL Shader Model; (0,0) means unknown, not an implicit baseline.
+        std::uint8_t _shader_model_major = 0;
+        std::uint8_t _shader_model_minor = 0;
     };
 
     inline bool SupportsDeviceFeature(const DeviceCaps &caps, EDeviceFeature feature) noexcept

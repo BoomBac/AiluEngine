@@ -16,6 +16,7 @@
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/Containers/Vector.h"
 #include "RHI/DX12/D3DShaderCompiler.h"
+#include "Render/ShaderDependencyPath.h"
 #include "RHI/DX12/DxcCompilerContext.h"
 #include "RHI/DX12/dxhelper.h"
 
@@ -389,16 +390,7 @@ namespace Ailu
 
     Vector<WString> RHI::DX12::GetEngineShaderIncludePaths(const Path &engine_root)
     {
-        Vector<WString> paths;
-        if (!engine_root.empty())
-        {
-            const Path root = std::filesystem::absolute(engine_root).lexically_normal();
-            for (const auto *relative : {L"Shaders/", L"Shaders/hlsl/", L"Shaders/hlsl/Compute/", L"Shaders/hlsl/PostProcess/"})
-            {
-                paths.push_back((root / relative).wstring());
-            }
-        }
-        return paths;
+        return Render::GetEngineShaderIncludePaths(engine_root);
     }
 
     bool RHI::DX12::ParseIncludeDependencies(const WString &source_file_path,

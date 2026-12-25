@@ -25,6 +25,7 @@
 #include "Framework/Math/Guid.h"
 #include "Render/Mesh.h"
 #include "Render/Shader.h"
+#include "Render/ShaderNameRegistry.h"
 #include "Scene/Scene.h"
 #include "Scene/Components/CoreComponents.h"
 #include "Scene/Components/MeshComponents.h"

@@ -18,7 +18,6 @@
 #include "Render/Material.h"
 #include "Framework/Common/SystemInfo.h"
 #include "RHI/DX12/D3DShader.h"
-#include "RHI/DX12/D3DShaderCompiler.h"
 #include "Render/CommandBuffer.h"
 #include "Render/GraphicsContext.h"
 #include "Render/GraphicsPipelineStateObject.h"
@@ -367,7 +366,7 @@ namespace Ailu::Render
             case RendererAPI::ERenderAPI::kDirectX12:
             {
                 auto shader = PublishGpuResource(AdoptGpuResource(new RHI::DX12::D3DShader(sys_path, nullptr,
-                    RHI::DX12::GetEngineShaderIncludePaths(AssetSystem::Get().Storage().Root(EAssetDomain::kEngine)), String(asset_uri))));
+                    GetEngineShaderIncludePaths(AssetSystem::Get().Storage().Root(EAssetDomain::kEngine)), String(asset_uri))));
                 // Constructor-time compilation has no registry owner yet. Queue only after full construction/publication.
                 for (u16 pass_index = 0u; pass_index < shader->_variant_state.size(); ++pass_index)
                 {
@@ -1316,7 +1315,7 @@ namespace Ailu::Render
             case RendererAPI::ERenderAPI::kDirectX12:
             {
                 auto shader = AdoptGpuResource(new RHI::DX12::D3DComputeShader(sys_path, nullptr, defer_compile,
-                    RHI::DX12::GetEngineShaderIncludePaths(AssetSystem::Get().Storage().Root(EAssetDomain::kEngine)), String(asset_uri)));
+                    GetEngineShaderIncludePaths(AssetSystem::Get().Storage().Root(EAssetDomain::kEngine)), String(asset_uri)));
                 s_global_variant_update_map[shader->ID()] = true;
                 return PublishGpuResource(shader);
             }

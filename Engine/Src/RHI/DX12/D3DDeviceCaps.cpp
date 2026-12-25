@@ -38,6 +38,21 @@ namespace Ailu::RHI::DX12
         queried._supports_acceleration_structure = SUCCEEDED(result) && options5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_0;
         queried._supports_ray_tracing_pipeline = queried._supports_acceleration_structure;
         queried._supports_inline_ray_tracing = SUCCEEDED(result) && options5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1;
+        // Older runtimes reject newer input enums; only E_INVALIDARG permits a lower probe.
+        // D3D shader model enums are packed major/minor nibbles; no entries between 5.1 and 6.0.
+        for (UINT request = D3D_HIGHEST_SHADER_MODEL; request >= D3D_SHADER_MODEL_5_1;
+             request = request == D3D_SHADER_MODEL_6_0 ? D3D_SHADER_MODEL_5_1 : request - 1)
+        {
+            D3D12_FEATURE_DATA_SHADER_MODEL sm{static_cast<D3D_SHADER_MODEL>(request)};
+            const HRESULT hr = device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &sm, sizeof(sm));
+            if (hr == E_INVALIDARG)
+                continue;
+            if (FAILED(hr))
+                return hr;
+            queried._shader_model_major = static_cast<std::uint8_t>(sm.HighestShaderModel >> 4);
+            queried._shader_model_minor = static_cast<std::uint8_t>(sm.HighestShaderModel & 0xf);
+            break;
+        }
         capabilities = queried;
         return S_OK;
     }

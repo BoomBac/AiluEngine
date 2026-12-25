@@ -2,6 +2,7 @@
 
 #include "Framework/Common/Path.h"
 #include "Framework/Core/String.h"
+#include "Framework/Core/Containers/Vector.h"
 #include <algorithm>
 #include <cwctype>
 #include <filesystem>
@@ -9,6 +10,20 @@
 
 namespace Ailu::Render
 {
+    inline Vector<WString> GetEngineShaderIncludePaths(const Path &engine_root)
+    {
+        Vector<WString> paths;
+        if (!engine_root.empty())
+        {
+            const Path root = std::filesystem::absolute(engine_root).lexically_normal();
+            for (const auto *relative : {L"Shaders/", L"Shaders/hlsl/", L"Shaders/hlsl/Compute/", L"Shaders/hlsl/PostProcess/"})
+            {
+                paths.push_back((root / relative).wstring());
+            }
+        }
+        return paths;
+    }
+
     inline WString NormalizeShaderDependencyPath(const Path &path)
     {
         if (path.empty())
