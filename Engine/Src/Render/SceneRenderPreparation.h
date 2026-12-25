@@ -32,6 +32,7 @@ namespace Ailu::Render
     private:
         void BuildScenePrimitives(const Scene &s, FrameResource &frame_resource);
         void PrepareTerrains(const Scene &scene, FrameResource &frame_resource, u64 frame_index);
+        void PrepareWaters(const Scene &scene);
         void PrepareFoliages(const Scene &scene, FrameResource &frame_resource, u64 frame_index);
         void PrepareScene(const Scene &s, FrameResource &frame_resource, u64 frame_index);
         void PrepareLight(const Scene &s, FrameResource &frame_resource);
@@ -43,6 +44,7 @@ namespace Ailu::Render
         LinearAllocator _primitive_build_scratch{256u * 1024u};
         Vector<ScenePrimitive> _scene_primitives;
         Vector<TerrainRenderInstance> _terrains;
+        Vector<WaterRenderInstance> _waters;
         Vector<FoliageRenderInstance> _foliages;
         struct FoliagePayloadCache
         {

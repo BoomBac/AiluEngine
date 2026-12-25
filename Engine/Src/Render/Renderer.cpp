@@ -37,6 +37,7 @@
 #include "Render/Features/Surfel/SurfelGI.h"
 #include "Render/2D/SpriteRenderFeature.h"
 #include "Render/Vfx/VfxRenderFeature.h"
+#include "Render/Water/WaterRenderFeature.h"
 #include "Render/Features/StreamlineSrPass.h"
 #include "Render/Features/SSR.h"
 #include "Render/RenderPipeline.h"
@@ -183,6 +184,7 @@ namespace Ailu::Render
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, SurfelGIFeature));
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, SpriteRenderFeature));
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, VfxRenderFeature));
+        register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, WaterRenderFeature));
         _terrain_renderer = register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, TerrainRenderer));
         _foliage_renderer = register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, FoliageRenderer));
         register_builtin(AL_NEW_TAG(EMemoryTag::kRenderer, StreamlineSrFeature));

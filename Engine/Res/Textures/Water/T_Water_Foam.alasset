@@ -1,0 +1,18 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "ad703979-48c6-4ac6-803c-5da26409c730",
+        "_asset_type": "Ailu::Render::Texture2D",
+        "_asset_name": "T_Water_Foam"
+    },
+    "_file": "T_Water_Foam.png",
+    "_import_setting": {
+        "_content": "kData",
+        "_is_srgb": false,
+        "_generate_mipmap": true,
+        "_is_readable": false,
+        "_max_size": "k512x512",
+        "_compression": "kAuto",
+        "_compression_quality": "kNormal"
+    }
+}

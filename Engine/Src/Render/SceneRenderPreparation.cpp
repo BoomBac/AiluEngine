@@ -29,6 +29,7 @@
 #include "Scene/Components/LightComponents.h"
 #include "Scene/Components/GIComponents.h"
 #include "Scene/Components/TerrainComponents.h"
+#include "Scene/Components/WaterComponents.h"
 #include "Scene/Components/FoliageComponents.h"
 #include "Terrain/TerrainAuthoring.h"
 #include "Terrain/TerrainInstanceQuery.h"
@@ -100,6 +101,7 @@ namespace Ailu::Render
             _foliage_scene_identity = s.ID();
         }
         PrepareTerrains(s, frame_resource, frame_index);
+        PrepareWaters(s);
         PrepareFoliages(s, frame_resource, frame_index);
         PrepareScene(s, frame_resource, frame_index);
         PrepareLight(s, frame_resource);
@@ -255,6 +257,72 @@ namespace Ailu::Render
         }
         std::erase_if(_terrain_bounds, [](const auto &entry) { return entry.second._asset.expired(); });
         _scene_render_data._terrains = &_terrains;
+    }
+
+    void SceneRenderPreparation::PrepareWaters(const Scene &scene)
+    {
+        _waters.clear();
+        const auto &registry = scene.GetRegister();
+        const auto &components = registry.View<ECS::WaterSurfaceComponent>();
+        _waters.reserve(components.size());
+        for (u64 index = 0u; index < components.size(); ++index)
+        {
+            const auto &component = components[index];
+            const auto entity = registry.GetEntity<ECS::WaterSurfaceComponent>(index);
+            if (scene.IsEntityPendingDelete(entity) || !scene.IsEntityEnabled(entity) ||
+                !registry.IsComponentEnabled<ECS::WaterSurfaceComponent>(entity) || !component._visible)
+            {
+                continue;
+            }
+            if (!std::isfinite(component._size.x) || !std::isfinite(component._size.y) ||
+                component._size.x <= 1e-4f || component._size.y <= 1e-4f)
+            {
+                continue;
+            }
+
+            WaterRenderInstance instance{};
+            instance._entity_identity = entity;
+            instance._scene_identity = scene.ID();
+            if (const auto *tag = registry.GetComponent<ECS::TagComponent>(entity))
+            {
+                instance._layer_mask = tag->_layer_mask;
+            }
+            if (const auto *transform = registry.GetComponent<ECS::TransformComponent>(entity))
+            {
+                instance._world_matrix = transform->GetRenderWorldMatrix();
+            }
+            instance._size = component._size;
+            instance._grid_resolution = component._grid_resolution;
+            instance._shallow_color = component._shallow_color;
+            instance._deep_color = component._deep_color;
+            instance._absorption = component._absorption;
+            instance._refraction_strength = component._refraction_strength;
+            instance._roughness = component._roughness;
+            instance._wave_amplitude = component._wave_amplitude;
+            instance._wave_frequency = component._wave_frequency;
+            instance._wave_speed = component._wave_speed;
+            instance._normal_strength = component._normal_strength;
+            instance._normal_scale = component._normal_scale;
+            instance._wind_influence = component._wind_influence;
+            instance._foam_depth = component._foam_depth;
+            instance._foam_intensity = component._foam_intensity;
+            instance._edge_fade_depth = component._edge_fade_depth;
+            instance._wave_steepness = component._wave_steepness;
+            instance._sss_intensity = component._sss_intensity;
+            instance._caustics_intensity = component._caustics_intensity;
+            instance._caustics_scale = component._caustics_scale;
+            instance._ssr_intensity = component._ssr_intensity;
+            instance._ssr_max_distance = component._ssr_max_distance;
+            instance._underwater_fog_density = component._underwater_fog_density;
+
+            const f32 half_x = component._size.x * 0.5f;
+            const f32 half_z = component._size.y * 0.5f;
+            const f32 half_y = std::max(0.25f, std::abs(component._wave_amplitude) + 0.1f);
+            const AABB local_bounds(Vector3f(-half_x, -half_y, -half_z), Vector3f(half_x, half_y, half_z));
+            instance._world_bounds = local_bounds * instance._world_matrix;
+            _waters.emplace_back(std::move(instance));
+        }
+        _scene_render_data._waters = &_waters;
     }
 
     void SceneRenderPreparation::PrepareFoliages(const Scene &scene, FrameResource &frame_resource, u64 frame_index)

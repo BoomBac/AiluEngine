@@ -1,0 +1,12 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "a7c24e91-6f3b-4d8e-9b12-5e40c8f21a09",
+        "_asset_type": "Ailu::Render::Shader",
+        "_asset_name": "water_surface",
+        "_dependencies": []
+    },
+    "_file": "water_surface.hlsl",
+    "_vs_entry": "WaterVSMain",
+    "_ps_entry": "WaterPSMain"
+}

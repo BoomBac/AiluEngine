@@ -456,6 +456,11 @@
       "type": "Ailu::Render::Shader"
     },
     {
+      "guid": "a7c24e91-6f3b-4d8e-9b12-5e40c8f21a09",
+      "path": "engine://Shaders/hlsl/water_surface.alasset",
+      "type": "Ailu::Render::Shader"
+    },
+    {
       "guid": "fc17adc1-f67a-4a15-a756-09c672438b53",
       "path": "engine://Shaders/hlsl/Compute/volumetric_cloud.alasset",
       "type": "Ailu::Render::ComputeShader"
@@ -603,6 +608,21 @@
     {
       "guid": "1acdf4fb-3e50-4b28-962c-9d9968d75bd8",
       "path": "engine://Terrain/Materials/Ground083/Terrain_Ground083_Normal_2K.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "1bcf6485-3d16-4e5b-9b5c-f65608762f8d",
+      "path": "engine://Textures/Water/T_Water_Detail_N.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "ad703979-48c6-4ac6-803c-5da26409c730",
+      "path": "engine://Textures/Water/T_Water_Foam.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "ee264c89-4943-40af-a557-e79086e84085",
+      "path": "engine://Textures/Water/T_Water_Caustics.alasset",
       "type": "Ailu::Render::Texture2D"
     }
   ]

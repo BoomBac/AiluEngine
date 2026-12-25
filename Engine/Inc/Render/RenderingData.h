@@ -419,6 +419,38 @@ struct ResolvedRenderViewConfig
         Ref<const FoliageRenderPayload> _payload;
     };
 
+    struct WaterRenderInstance
+    {
+        u64 _entity_identity = 0u;
+        ObjectId _scene_identity = kInvalidObjectId;
+        Matrix4x4f _world_matrix = Matrix4x4f::Identity();
+        AABB _world_bounds{};
+        Vector2f _size = {20.0f, 20.0f};
+        u32 _grid_resolution = 64u;
+        u32 _layer_mask = 1u;
+        Color _shallow_color = Color(0.10f, 0.42f, 0.46f, 1.0f);
+        Color _deep_color = Color(0.015f, 0.08f, 0.14f, 1.0f);
+        Vector3f _absorption = {0.42f, 0.14f, 0.08f};
+        f32 _refraction_strength = 0.035f;
+        f32 _roughness = 0.06f;
+        f32 _wave_amplitude = 0.06f;
+        f32 _wave_frequency = 0.85f;
+        f32 _wave_speed = 1.0f;
+        f32 _normal_strength = 0.55f;
+        f32 _normal_scale = 0.45f;
+        f32 _wind_influence = 1.0f;
+        f32 _foam_depth = 0.45f;
+        f32 _foam_intensity = 0.65f;
+        f32 _edge_fade_depth = 0.12f;
+        f32 _wave_steepness = 0.32f;
+        f32 _sss_intensity = 0.45f;
+        f32 _caustics_intensity = 0.65f;
+        f32 _caustics_scale = 1.1f;
+        f32 _ssr_intensity = 0.85f;
+        f32 _ssr_max_distance = 28.0f;
+        f32 _underwater_fog_density = 0.35f;
+    };
+
     struct SceneRenderData
     {
         GPUBuffer *_scene_primitive_buffer = nullptr;
@@ -434,6 +466,7 @@ struct ResolvedRenderViewConfig
         ConstantBuffer *_base_scene_cbuf = nullptr;
         const Vector<ScenePrimitive> *_primitives = nullptr;
         const Vector<TerrainRenderInstance> *_terrains = nullptr;
+        const Vector<WaterRenderInstance> *_waters = nullptr;
         const Vector<FoliageRenderInstance> *_foliages = nullptr;
         const Vector<MaterialData> *_material_data = nullptr;
         u64 _frame_index = 0u;
