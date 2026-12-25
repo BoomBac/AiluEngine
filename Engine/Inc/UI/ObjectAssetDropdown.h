@@ -21,6 +21,7 @@ namespace Ailu
             DECLARE_DELEGATE(on_object_asset_selected, const Guid &, const Ref<Object> &);
 
         public:
+            // Cache-only lookup. Opening or filtering a picker must not request asset loads.
             using AssetIconProvider = std::function<Render::Texture *(const Guid &, const Type *, const Ref<Object> &)>;
 
             explicit ObjectAssetDropdown(const Type *object_type = nullptr);
@@ -47,7 +48,7 @@ namespace Ailu
             };
 
             static bool IsTypeCompatible(const Type *requested_type, const Type *actual_type);
-            void SelectEntry(i32 index, bool notify);
+            void SelectEntry(i32 index);
             i32 FindEntryIndex(const Guid &guid) const;
             Ref<UIElement> BuildPopup(Vector2f anchor_size);
             void PopulateListView(ListView *list_view, const String &search_text);
@@ -60,7 +61,6 @@ namespace Ailu
             Guid _selected_guid = Guid::EmptyGuid();
             String _unregistered_selection_label;
             bool _allow_none = true;
-            bool _is_syncing_selection = false;
             inline static AssetIconProvider s_asset_icon_provider;
         };
     }// namespace UI

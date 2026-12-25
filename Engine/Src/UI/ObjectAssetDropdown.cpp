@@ -28,7 +28,7 @@ namespace Ailu
             SetPopupBackdropEnabled(true);
             SetPopupBuilder([this](Vector2f anchor_size) { return BuildPopup(anchor_size); });
             SetOnPopupOpening([this]() { RefreshItems(); });
-            _on_selected_changed += [this](i32 index) { SelectEntry(index, !_is_syncing_selection); };
+            _on_selected_changed += [this](i32 index) { SelectEntry(index); };
             DropHandler drop_handler;
             drop_handler._can_drop = [this](const DragPayload &payload)
             {
@@ -98,9 +98,7 @@ namespace Ailu
             if (!guid.IsEmpty() && FindEntryIndex(guid) < 0)
                 RefreshItems();
             const i32 index = FindEntryIndex(guid);
-            _is_syncing_selection = !notify;
-            Dropdown::SetSelectedIndex(index);
-            _is_syncing_selection = false;
+            Dropdown::SetSelectedIndex(index, notify);
             if (notify && index < 0)
                 _on_object_asset_selected_delegate.Invoke(Guid::EmptyGuid(), Ref<Object>{});
         }
@@ -125,10 +123,6 @@ namespace Ailu
         void ObjectAssetDropdown::RefreshItems()
         {
             _entries.clear();
-            Vector<String> names;
-            if (_allow_none)
-                names.emplace_back("None");
-
             AssetQuery query;
             query._type = _object_type;
             for (const AssetRecord &record : AssetSystem::Get().Database().Query(query))
@@ -138,7 +132,6 @@ namespace Ailu
                 entry._guid = record._guid;
                 entry._name = record._name;
                 _entries.emplace_back(std::move(entry));
-                names.emplace_back(_entries.back()._name);
             }
 
             std::sort(_entries.begin(), _entries.end(), [](const Entry &lhs, const Entry &rhs) { return lhs._name < rhs._name; });
@@ -150,22 +143,15 @@ namespace Ailu
                 missing_entry._is_missing = true;
                 _entries.emplace_back(std::move(missing_entry));
             }
+            Vector<String> names;
+            names.reserve(_entries.size() + (_allow_none ? 1u : 0u));
             if (_allow_none)
-            {
-                names.resize(1u);
-                for (const Entry &entry : _entries)
-                    names.emplace_back(entry._name);
-            }
-            else
-            {
-                names.clear();
-                for (const Entry &entry : _entries)
-                    names.emplace_back(entry._name);
-            }
+                names.emplace_back("None");
+            for (const Entry &entry : _entries)
+                names.emplace_back(entry._name);
             SetItems(names);
-            _is_syncing_selection = true;
-            Dropdown::SetSelectedIndex(FindEntryIndex(_selected_guid));
-            _is_syncing_selection = false;
+            // Refresh is display synchronization, even when the selected GUID moved to another index.
+            Dropdown::SetSelectedIndex(FindEntryIndex(_selected_guid), false);
             if (_selected_guid.IsEmpty() && !_unregistered_selection_label.empty())
                 SetDisplayText(_unregistered_selection_label);
         }
@@ -182,15 +168,13 @@ namespace Ailu
             return false;
         }
 
-        void ObjectAssetDropdown::SelectEntry(i32 index, bool notify)
+        void ObjectAssetDropdown::SelectEntry(i32 index)
         {
-            if (notify)
-                _unregistered_selection_label.clear();
+            _unregistered_selection_label.clear();
             if (_allow_none && index == 0)
             {
                 _selected_guid = Guid::EmptyGuid();
-                if (notify)
-                    _on_object_asset_selected_delegate.Invoke(_selected_guid, Ref<Object>{});
+                _on_object_asset_selected_delegate.Invoke(_selected_guid, Ref<Object>{});
                 return;
             }
             const i32 entry_index = index - (_allow_none ? 1 : 0);
@@ -205,10 +189,7 @@ namespace Ailu
             }
             const Ref<Object> object = AssetSystem::Get().LoadSnapshot<Object>(entry._guid);
             _selected_guid = entry._guid;
-            if (notify)
-            {
-                _on_object_asset_selected_delegate.Invoke(_selected_guid, object);
-            }
+            _on_object_asset_selected_delegate.Invoke(_selected_guid, object);
         }
 
         i32 ObjectAssetDropdown::FindEntryIndex(const Guid &guid) const

@@ -59,6 +59,8 @@ namespace Ailu
             static AssetTypeRegistry &Get();
 
             Render::Texture *GetIcon(const Guid &guid, const Type *type, const Ref<Object> &object);
+            // A non-loading preview lookup for pickers; never schedules thumbnail work.
+            Render::Texture *GetCachedIcon(const Guid &guid, const Type *type) const;
             Render::Texture *GetTypeIcon(const Type *type);
             void RegisterPreview(const Type *type, AssetPreviewProvider provider);
             void RegisterCreator(AssetCreatorDesc creator);

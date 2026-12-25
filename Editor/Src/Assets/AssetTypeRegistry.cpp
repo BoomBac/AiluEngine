@@ -228,6 +228,21 @@ namespace Ailu
             return GetStaticIcon(type);
         }
 
+        Render::Texture *AssetTypeRegistry::GetCachedIcon(const Guid &guid, const Type *type) const
+        {
+            if (const auto cached = _sub_asset_preview_cache.find(guid); cached != _sub_asset_preview_cache.end() && cached->second)
+            {
+                const auto revision = _preview_revisions.find(guid);
+                if (revision != _preview_revisions.end() && revision->second == AssetSystem::Get().GetHandle<Object>(guid).GetRevision())
+                    return cached->second.get();
+            }
+            if (const auto icon = _icon_cache.find(type); icon != _icon_cache.end() && icon->second)
+                return icon->second.get();
+            if (const auto fallback = _icon_cache.find(nullptr); fallback != _icon_cache.end())
+                return fallback->second.get();
+            return nullptr;
+        }
+
         Render::Texture *AssetTypeRegistry::GetTypeIcon(const Type *type)
         {
             return GetStaticIcon(type);

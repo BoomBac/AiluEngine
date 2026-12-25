@@ -762,8 +762,10 @@ namespace Ailu
             if (!is_offscreen && !is_cpu_only)
             {
                 LoadEditorResource();
-                UI::ObjectAssetDropdown::SetAssetIconProvider([](const Guid &guid, const Type *type, const Ref<Object> &object)
-                { return AssetTypeRegistry::Get().GetIcon(guid, type, object); });
+                // Prewarm the bundled placeholder, not any candidate asset.
+                AssetTypeRegistry::Get().GetTypeIcon(nullptr);
+                UI::ObjectAssetDropdown::SetAssetIconProvider([](const Guid &guid, const Type *type, const Ref<Object> &)
+                { return AssetTypeRegistry::Get().GetCachedIcon(guid, type); });
                 InitializeEditorTheme();
             }
 
