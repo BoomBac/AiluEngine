@@ -105,3 +105,81 @@ return Ailu::Texture2DAssetDocument::StaticType();
 return Ailu::Texture2DAssetDocument::GetPrivateStaticClass();
 }
 ClassTypeRegister s_register_Texture2DAssetDocument(&Ailu::Texture2DAssetDocument::StaticType, "Ailu::Texture2DAssetDocument");
+const Ailu::Type* Ailu::Z_Construct_Texture3DAssetDocument_Type()
+{
+Ailu::Object::StaticType();
+static std::unique_ptr<Ailu::Type> cur_type = (Ailu::ObjectRegister::Get(), nullptr);
+if(cur_type == nullptr)
+{
+TypeInitializer initializer;
+initializer._name = "Texture3DAssetDocument";
+initializer._size = sizeof(Ailu::Texture3DAssetDocument);
+initializer._full_name = "Ailu::Texture3DAssetDocument";
+initializer._is_class = true;
+initializer._is_abstract = false;
+initializer._namespace = "Ailu";
+initializer._base_name = "Ailu::Object";
+initializer._constructor = []()->Ailu::Texture3DAssetDocument* {return new Ailu::Texture3DAssetDocument;};
+Meta meta_header;
+meta_header.Set("Category","");
+meta_header.Set("IsColor",false);
+meta_header.Set("IsRange",false);
+meta_header.Set("IsFloatRange",true);
+meta_header.Set("RangeMin",(f32)0);
+meta_header.Set("RangeMax",(f32)1);
+MemberBuilder builder_header;
+builder_header._name = "_header";
+builder_header._type_name = "Ailu::AssetDocumentHeader";
+builder_header._offset = offsetof(Texture3DAssetDocument,_header);
+builder_header._is_const = false;
+builder_header._is_static = false;
+builder_header._is_public = true;
+builder_header._is_pointer = false;
+builder_header._is_ref = false;
+builder_header._is_template = false;
+builder_header._meta = meta_header;
+builder_header._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<AssetDocumentHeader>);
+builder_header._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<AssetDocumentHeader>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_header));
+Meta meta_file;
+meta_file.Set("Category","");
+meta_file.Set("IsColor",false);
+meta_file.Set("IsRange",false);
+meta_file.Set("IsFloatRange",true);
+meta_file.Set("RangeMin",(f32)0);
+meta_file.Set("RangeMax",(f32)1);
+MemberBuilder builder_file;
+builder_file._name = "_file";
+builder_file._type_name = "String";
+builder_file._offset = offsetof(Texture3DAssetDocument,_file);
+builder_file._is_const = false;
+builder_file._is_static = false;
+builder_file._is_public = true;
+builder_file._is_pointer = false;
+builder_file._is_ref = false;
+builder_file._is_template = false;
+builder_file._meta = meta_file;
+builder_file._serialize_fn = static_cast<SerializeFunc>(&SerializePrimitive<String>);
+builder_file._deserialize_fn = static_cast<DeserializeFunc>(&DeserializePrimitive<String>);
+initializer._properties.emplace_back(MemberBuilder::BuildProperty(builder_file));
+cur_type = std::make_unique<Ailu::Type>(initializer);
+Ailu::Type::RegisterType(cur_type.get());
+}
+return cur_type.get();
+}
+
+const Ailu::Type* Ailu::Texture3DAssetDocument::GetPrivateStaticClass()
+{
+	static const Ailu::Type* type = Z_Construct_Texture3DAssetDocument_Type();
+	return type;
+}
+
+template<> const Ailu::Type* Ailu::StaticClass<Ailu::Texture3DAssetDocument>()
+{
+return Ailu::Texture3DAssetDocument::StaticType();
+}
+    const Type *Ailu::Texture3DAssetDocument::GetType()
+{
+return Ailu::Texture3DAssetDocument::GetPrivateStaticClass();
+}
+ClassTypeRegister s_register_Texture3DAssetDocument(&Ailu::Texture3DAssetDocument::StaticType, "Ailu::Texture3DAssetDocument");

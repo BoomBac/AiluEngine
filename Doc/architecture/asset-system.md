@@ -1103,3 +1103,6 @@ AutomationAssetPreviewService is Editor project-service owned. Explicit requests
 natural render hook, one active request, 60-second deadline, at most eight retained jobs and bounded PNG reads. Mesh/Material/Sprite/Texture are
 supported; Prefab preview is explicitly unsupported. Source hash, published revision and source_match are distinct receipt fields. Preview requests
 may cold-load the selected asset; ordinary catalog Search does not import or capture. Shutdown/cancel retains normal owner/fence cleanup.
+## Static volume textures
+
+The Editor Asset Browser accepts a single scalar VDB density grid through an optional isolated converter. The imported Texture3D document links the project-owned dense R16_FLOAT payload; runtime initialization does not require OpenVDB. The native payload retains the source affine, index bounds and axis order. See [static VDB density import](../../Scripts/VdbImport/README.md).

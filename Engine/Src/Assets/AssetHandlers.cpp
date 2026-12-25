@@ -30,6 +30,7 @@
 #include "Framework/Script/ScriptAssetValue.h"
 #include "Assets/TextureArtifact.h"
 #include "Assets/TextureImporter.h"
+#include "Assets/VolumeTextureImport.h"
 #include "Assets/WidgetAsset.h"
 #include "Vfx/VfxAsset.h"
 #include "Vfx/VfxCodec.h"
@@ -1258,6 +1259,87 @@ AssetSaveResult TextureAssetHandler::Save(const AssetSaveContext &context)
         doc._import_setting._sampler_desc = texture->GetSamplerDesc();
 
     return FinishAssetSave(context, doc);
+}
+
+// ============================================================
+// VolumeTextureAssetHandler
+// ============================================================
+
+namespace
+{
+    struct PreparedVolumeTexture final : AssetPreparedData
+    {
+        Texture3DAssetDocument _document;
+        VolumeTextureFile::Metadata _metadata;
+        std::vector<u16> _pixels;
+    };
+}
+
+const Type *VolumeTextureAssetHandler::AssetType() const
+{
+    return Texture3D::StaticType();
+}
+
+Ref<AssetPreparedData> VolumeTextureAssetHandler::Prepare(const AssetPrepareContext &context)
+{
+    auto prepared = MakeRef<PreparedVolumeTexture>();
+    static_cast<AssetPreparedData &>(*prepared) = *IAssetHandler::Prepare(context);
+    if (!prepared->_error.empty())
+        return prepared;
+    auto &document = prepared->_document;
+    JsonArchive archive;
+    if (!context._record || !archive.LoadFromString(prepared->_document_text) ||
+        !AssetDocumentInternal::DeserializeAssetDocument(archive, document) ||
+        Guid(document._header._guid) != context._record->_guid || document._header._asset_type != Texture3D::StaticType()->FullName())
+    {
+        prepared->_error = "Volume texture document identity/type is invalid";
+        return prepared;
+    }
+    const auto uri = ResolveExternalAssetPath(context._record->_uri, document._file);
+    const auto domain = AssetStorage::GetDomain(context._record->_uri);
+    String normalized;
+    const auto path = !PathUtils::IsSystemPath(uri) && AssetStorage::NormalizeUri(uri, normalized, domain) &&
+        AssetStorage::GetDomain(normalized) == domain ? context.ResolvePath(normalized) : Path{};
+    if (path.empty() || path.extension() != L".ailuvolume" ||
+        !VolumeTextureFile::Read(path, prepared->_metadata, &prepared->_pixels, prepared->_error))
+    {
+        if (prepared->_error.empty())
+            prepared->_error = "Volume texture document requires a native .ailuvolume payload";
+        return prepared;
+    }
+    prepared->_payload_kind = "native-volume-hydration";
+    prepared->_prepared_payload_bytes = prepared->_pixels.size() * sizeof(u16);
+    return prepared;
+}
+
+AssetLoadResult VolumeTextureAssetHandler::Load(const AssetLoadContext &context)
+{
+    const auto prepared = std::dynamic_pointer_cast<const PreparedVolumeTexture>(context._prepared);
+    if (!prepared || !prepared->_error.empty())
+        return {._error = prepared ? prepared->_error : "Volume texture CPU preparation is required"};
+    auto result = BeginAssetLoad(context, prepared->_document._header);
+    if (!result._error.empty())
+        return result;
+    auto texture = CreateVolumeTexture(prepared->_metadata, prepared->_pixels);
+    if (!texture)
+        return {._error = "Could not create the prepared Texture3D"};
+    texture->Name(result._name);
+    texture->Apply();
+    result._source_reference = ResolveExternalAssetPath(context._record->_uri, prepared->_document._file);
+    result._object = std::move(texture);
+    return result;
+}
+
+AssetSaveResult VolumeTextureAssetHandler::Save(const AssetSaveContext &context)
+{
+    if (!context._record || context._record->_source_reference.empty())
+        return {._error = "Texture3D requires a durable .ailuvolume source"};
+    Texture3DAssetDocument document;
+    document._header = MakeAssetDocumentHeader(*context._record);
+    document._file = MakeStoredExternalAssetPath(context._record->_source_reference, context._record->_uri);
+    auto result = FinishAssetSave(context, document);
+    result._source_reference = ResolveExternalAssetPath(context._record->_uri, document._file);
+    return result;
 }
 
 // ============================================================

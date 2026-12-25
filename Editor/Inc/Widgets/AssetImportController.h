@@ -14,7 +14,7 @@ namespace Ailu
     namespace Editor
     {
         // Main-thread-only queue; each item retains its destination across Browser directory changes.
-        // A single ImportResource call remains synchronous. Tick yields between files, not inside import.
+        // VDB conversion runs on the CPU pool; import publication and GPU integration stay owner-thread-only.
         class AssetImportController
         {
         public:
@@ -29,7 +29,11 @@ namespace Ailu
             void Tick();
         private:
             struct PendingImport { WString _sys_path; fs::path _target_directory; };
+            struct VolumeImportJob;
             void ProcessNext();
+            void BeginVolumeConversion(const PendingImport &item);
+            void PollVolumeConversion();
+            void CancelVolumeConversion();
             void ShowImportDialog(const PendingImport &item);
             void ImportCurrent(const ImportSetting &setting);
             void FinishCurrent(bool success, bool skipped = false);
@@ -41,6 +45,7 @@ namespace Ailu
             EditorProgressHandle _progress;
             ImportCallback _import_resource;
             Vector<PendingImport> _queue;
+            std::unique_ptr<VolumeImportJob> _volume_job;
             Vector2f _popup_pos = Vector2f::kZero;
             OnImportedCallback _on_imported;
             std::shared_ptr<int> _lifetime = std::make_shared<int>(0);

@@ -20,5 +20,21 @@ template<>
 AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::Texture2DAssetDocument>();
 //Class Texture2DAssetDocument end...........................
 
+//Class Texture3DAssetDocument begin...........................
+#define TEXTUREDOCUMENTS_GEN_H_28_GENERATED_BODY \
+                            private: \
+                                friend const Type* Z_Construct_Texture3DAssetDocument_Type();\
+                                static const Type* GetPrivateStaticClass();\
+                            public:\
+                                static const Type *StaticType() {return GetPrivateStaticClass();};\
+                                virtual const Type  *GetType() override;
+                            namespace Ailu {class Type;}
+namespace Ailu{
+class Texture3DAssetDocument ;
+}
+template<>
+AILU_API const class Ailu::Type* Ailu::StaticClass<class Ailu::Texture3DAssetDocument>();
+//Class Texture3DAssetDocument end...........................
+
 #undef CURRENT_FILE_ID
 #define CURRENT_FILE_ID TEXTUREDOCUMENTS_GEN_H

@@ -67,6 +67,14 @@ namespace Ailu
         AssetSaveResult Save(const AssetSaveContext &context) final;
     };
 
+    class AILU_API VolumeTextureAssetHandler final : public IAssetHandler
+    {
+        const Type *AssetType() const override;
+        Ref<AssetPreparedData> Prepare(const AssetPrepareContext &context) override;
+        AssetLoadResult Load(const AssetLoadContext &context) override;
+        AssetSaveResult Save(const AssetSaveContext &context) override;
+    };
+
     class AILU_API MaterialAssetHandler : public IAssetHandler
     {
         const Type *AssetType() const final;

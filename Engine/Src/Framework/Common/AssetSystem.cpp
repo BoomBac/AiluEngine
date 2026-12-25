@@ -528,6 +528,7 @@ namespace Ailu
 		register_handler(MakeScope<ComputeShaderAssetHandler>());
 		register_handler(MakeScope<RayTracingShaderAssetHandler>());
 		register_handler(MakeScope<TextureAssetHandler>());
+        register_handler(MakeScope<VolumeTextureAssetHandler>());
 		register_handler(MakeScope<MaterialAssetHandler>());
 		register_handler(MakeScope<MeshAssetHandler>());
 		register_handler(MakeScope<SkeletonMeshAssetHandler>());

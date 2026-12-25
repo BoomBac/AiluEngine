@@ -1,9 +1,12 @@
 #include "Framework/Common/Log.h"
 #include <optional>
 #include "Framework/Common/StringConversion.h"
+#include "Framework/Common/StringUtils.h"
 #include "Render/Mesh.h"
 #include "Widgets/AssetImportController.h"
 #include "Assets/AssetEditor.h"
+#include "Assets/VolumeTextureImport.h"
+#include "Framework/Common/ThreadPool.h"
 
 #include "Common/EditorPopup.h"
 #include "Animation/SkeletonAsset.h"
@@ -43,12 +46,33 @@ namespace Ailu
             }
         }// namespace
 
+        struct AssetImportController::VolumeImportJob
+        {
+            struct Staging
+            {
+                Path _native;
+                std::atomic_bool _cancelled = false;
+                ~Staging()
+                {
+                    if (!_native.empty())
+                    {
+                        std::error_code ignored;
+                        fs::remove(_native, ignored);
+                        fs::remove(_native.parent_path(), ignored);
+                    }
+                }
+            };
+            std::shared_ptr<Staging> _staging;
+            std::future<String> _completion;
+        };
+
         AssetImportController::AssetImportController(EditorProgressService &service, ImportCallback import_resource)
             : _service(service), _import_resource(std::move(import_resource)) {}
 
         AssetImportController::~AssetImportController()
         {
             _lifetime.reset();
+            CancelVolumeConversion();
             if (_popup_group_id) UIManager::Get()->HidePopupGroup(_popup_group_id);
             if (_progress.Id()) { _progress.SetMessage("Import queue owner closed"); _progress.Cancel(); }
         }
@@ -75,7 +99,10 @@ namespace Ailu
         {
             if (_queue.empty()) return;
             if (_progress.IsCancellationRequested()) { CancelQueued(); return; }
-            if (!_waiting_for_settings) ProcessNext();
+            if (_volume_job)
+                PollVolumeConversion();
+            else if (!_waiting_for_settings)
+                ProcessNext();
         }
 
         void AssetImportController::ProcessNext()
@@ -87,7 +114,9 @@ namespace Ailu
                 _prepared = true;
                 return; // Give UI a frame to show the filename before a synchronous call can stall it.
             }
-            if (GetImportPopupType(item._sys_path) == EImportPopupType::kDirect)
+            if (StringUtils::ToLower(PathUtils::ToUtf8(fs::path(item._sys_path).extension())) == ".vdb")
+                BeginVolumeConversion(item);
+            else if (GetImportPopupType(item._sys_path) == EImportPopupType::kDirect)
                 ImportCurrent(ImportSetting::Default());
             else
             {
@@ -103,6 +132,71 @@ namespace Ailu
                     FinishCurrent(false);
                     if (popup_group_id) UIManager::Get()->HidePopupGroup(popup_group_id);
                 }
+            }
+        }
+
+        void AssetImportController::BeginVolumeConversion(const PendingImport &item)
+        {
+            try
+            {
+                const Path input = fs::absolute(item._sys_path);
+                const Path dir = fs::temp_directory_path() / ("ailu-vdb-editor-" + Guid::Generate().ToString());
+                auto job = std::make_unique<VolumeImportJob>();
+                auto staging = std::make_shared<VolumeImportJob::Staging>();
+                const Path native = dir / (input.stem().wstring() + L".ailuvolume");
+                auto *pool = Core::ThreadPool::TryGet();
+                if (!pool || !fs::create_directory(dir))
+                    throw std::runtime_error("Could not start a background VDB import");
+                staging->_native = native;
+                job->_staging = staging;
+                job->_completion = pool->Enqueue("Convert VDB density", [staging, input]() -> String
+                {
+                    String error;
+                    if (!ConvertVdbVolumeTexture(input, staging->_native, error, &staging->_cancelled))
+                        return error.empty() ? "VDB conversion failed" : error;
+                    return {};
+                });
+                _progress.SetMessage("Converting VDB: " + PathUtils::ToUtf8(input.filename()));
+                _volume_job = std::move(job);
+            }
+            catch (const std::exception &exception)
+            {
+                _last_error = exception.what();
+                FinishCurrent(false);
+            }
+        }
+
+        void AssetImportController::PollVolumeConversion()
+        {
+            if (_volume_job->_completion.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+                return;
+            auto job = std::move(_volume_job);
+            try
+            {
+                _last_error = job->_completion.get();
+                if (_last_error.empty() && !_progress.IsCancellationRequested())
+                {
+                    _queue.front()._sys_path = job->_staging->_native.wstring();
+                    ImportCurrent(ImportSetting::Default());
+                    return;
+                }
+            }
+            catch (const std::exception &exception)
+            {
+                _last_error = exception.what();
+            }
+            if (_progress.IsCancellationRequested())
+                CancelQueued();
+            else
+                FinishCurrent(false);
+        }
+
+        void AssetImportController::CancelVolumeConversion()
+        {
+            if (_volume_job)
+            {
+                _volume_job->_staging->_cancelled.store(true);
+                _volume_job.reset();
             }
         }
 
@@ -326,6 +420,7 @@ namespace Ailu
         void AssetImportController::CancelQueued()
         {
             // Main-thread safe point: never interrupts an ImportResource call in progress.
+            CancelVolumeConversion();
             const u64 popup_group_id = _popup_group_id;
             _popup_group_id = 0;
             _waiting_for_settings = _prepared = false;

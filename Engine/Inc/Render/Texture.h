@@ -35,6 +35,10 @@
 
 namespace Ailu
 {
+    namespace VolumeTextureFile
+    {
+        struct Metadata;
+    }
     class Window;
     struct MemoryPoolStats;
     namespace Render
@@ -615,12 +619,16 @@ namespace Ailu
             Color GetPixel32(u16 x, u16 y, u16 z);
             Color GetPixel(u16 x, u16 y, u16 z);
             Color GetPixelTrilinear(f32 u, f32 v, f32 w);
+            // Immutable import provenance retained with this exact texture asset revision.
+            void SetVolumeMetadata(Ref<const VolumeTextureFile::Metadata> metadata) { _volume_metadata = std::move(metadata); }
+            const VolumeTextureFile::Metadata *GetVolumeMetadata() const { return _volume_metadata.get(); }
             Ptr GetPixelData(u16 mipmap);
             void SetPixel(u16 x, u16 y, u16 z, Color color, u16 mipmap);
             void SetPixel32(u16 x, u16 y, u16 z, Color32 color, u16 mipmap);
             void SetPixelData(u8 *data, u16 mipmap, u64 offset = 0u);
 
         protected:
+            Ref<const VolumeTextureFile::Metadata> _volume_metadata;
         };
 
         class Texture2DArray

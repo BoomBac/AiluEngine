@@ -5,6 +5,7 @@
 #include "Framework/Common/Profiler.h"
 #include "pch.h"
 #include "Assets/AssetEditor.h"
+#include "Assets/VolumeTextureImport.h"
 #include "AssetSystemImpl.h"
 #include "Assets/AssetDocumentHeader.h"
 #include "Assets/Documents/SceneDocuments.h"
@@ -3295,6 +3296,82 @@ namespace Ailu
             return nullptr;
 		}
 		auto ext = p.extension().string();
+        const auto volume_extension = StringUtils::ToLower(ext);
+        if (volume_extension == ".vdb" || volume_extension == ".ailuvolume")
+        {
+            // Fail before touching either catalog or project files on conversion, validation or URI errors.
+            const auto destination_uri = _system.GetAssetUri(dir / (p.stem().wstring() + L".alasset"));
+            const auto payload_seed = _system.GetAssetUri(dir / (p.stem().wstring() + L".ailuvolume"));
+            String normalized, error;
+            Path destination;
+            std::error_code ec;
+            if (!ResolveWritablePath(destination_uri, normalized, destination, error) || _system._impl->_database.Find(normalized) ||
+                fs::exists(destination, ec) || ec)
+            {
+                LOG_ERROR("Volume texture destination already exists or is invalid: {}", destination_uri);
+                return nullptr;
+            }
+
+            struct ImportStaging
+            {
+                Path _directory;
+                ~ImportStaging()
+                {
+                    if (!_directory.empty())
+                    {
+                        std::error_code ignored;
+                        fs::remove(_directory / "converted.ailuvolume", ignored);
+                        fs::remove(_directory, ignored);
+                    }
+                }
+            } staging;
+            const Path scratch = fs::temp_directory_path(ec);
+            if (ec)
+                return nullptr;
+            const Path candidate = scratch / ("ailu-volume-" + Guid::Generate().ToString());
+            if (!fs::create_directory(candidate, ec) || ec)
+            {
+                LOG_ERROR("Could not reserve a temporary directory for the volume import");
+                return nullptr;
+            }
+            staging._directory = candidate;
+            const Path payload = candidate / "converted.ailuvolume";
+            if (volume_extension == ".vdb")
+            {
+                if (!ConvertVdbVolumeTexture(fs::absolute(p), payload, error))
+                {
+                    LOG_ERROR("Volume texture import rejected {}: {}", PathUtils::ToUtf8(p), error);
+                    return nullptr;
+                }
+            }
+
+            VolumeTextureFile::Metadata metadata;
+            std::vector<u16> pixels;
+            if (!VolumeTextureFile::Read(volume_extension == ".vdb" ? payload : p, metadata, &pixels, error))
+            {
+                LOG_ERROR("Volume texture import rejected {}: {}", PathUtils::ToUtf8(p), error);
+                return nullptr;
+            }
+            // A native external source might change after validation. Persist the bytes actually used for upload.
+            if (volume_extension != ".vdb" && !VolumeTextureFile::Write(payload, metadata, pixels))
+            {
+                LOG_ERROR("Could not stage the validated native volume");
+                return nullptr;
+            }
+            auto texture = CreateVolumeTexture(metadata, pixels);
+            if (!texture)
+                return nullptr;
+            texture->Name(PathUtils::ToUtf8(p.stem()));
+            texture->Apply();
+            const auto saved = CreateAndSave(AssetCreateRequest{
+                ._uri = normalized, ._object = texture, ._source_reference = payload_seed, ._external_source_path = payload});
+            if (!saved)
+            {
+                LOG_ERROR("Volume texture import could not publish {}: {}", normalized, saved._message);
+                return nullptr;
+            }
+            return texture;
+        }
         if (ext.empty() || (!AssetSystem::kHDRImageExt.contains(ext) && !AssetSystem::kLDRImageExt.contains(ext) &&
                             !AssetSystem::kMeshExt.contains(ext) && !AssetSystem::kAudioExt.contains(ext)))
 		{

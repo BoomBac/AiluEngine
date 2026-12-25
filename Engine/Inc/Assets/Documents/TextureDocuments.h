@@ -21,4 +21,16 @@ namespace Ailu
         APROPERTY()
         TextureImportSetting _import_setting;
     };
+
+    ACLASS()
+    class AILU_API Texture3DAssetDocument : public Object
+    {
+        GENERATED_BODY()
+
+    public:
+        APROPERTY()
+        AssetDocumentHeader _header;
+        APROPERTY()
+        String _file;
+    };
 }
