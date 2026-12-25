@@ -1,0 +1,25 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "d50258df-be8d-57c8-a5ab-45c10b576032",
+    "_asset_type": "Ailu::Render::Texture2D",
+    "_asset_name": "GymGridDiffuse",
+    "_dependencies": []
+  },
+  "_file": "GymGridDiffuse.png",
+  "_import_setting": {
+    "_content": "kColor",
+    "_is_srgb": true,
+    "_generate_mipmap": true,
+    "_is_readable": false,
+    "_max_size": "k1024x1024",
+    "_compression": "kAuto",
+    "_compression_quality": "kNormal",
+    "_sampler_desc": {
+      "_filter": "kAnisotropic",
+      "_address_u": "kRepeat",
+      "_address_v": "kRepeat",
+      "_address_w": "kRepeat"
+    }
+  }
+}

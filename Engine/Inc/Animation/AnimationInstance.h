@@ -21,11 +21,15 @@ namespace Ailu
         f32 _transition_duration = 0.0f;
         f32 _current_motion_duration = 0.0f;
         f32 _next_motion_duration = 0.0f;
+        f32 _current_blend_phase = 0.0f;
+        f32 _next_blend_phase = 0.0f;
         f32 _speed = 1.0f;
         u16 _previous_state = kInvalidAnimationState;
         u16 _previous_next_state = kInvalidAnimationState;
         f32 _previous_state_time = 0.0f;
         f32 _previous_next_state_time = 0.0f;
+        f32 _previous_blend_phase = 0.0f;
+        f32 _previous_next_blend_phase = 0.0f;
 
         Vector<f32> _float_parameters;
         Vector<i32> _int_parameters;

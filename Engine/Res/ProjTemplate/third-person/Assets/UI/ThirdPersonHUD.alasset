@@ -1,0 +1,486 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "4358bee2-1417-5763-a746-7f9468c821c0",
+    "_asset_type": "Ailu::WidgetAsset",
+    "_asset_name": "ThirdPersonHUD",
+    "_dependencies": []
+  },
+  "_design_size": [
+    1280,
+    720
+  ],
+  "_root": {
+    "_has_value": true,
+    "_type_name": "Ailu::UI::Canvas",
+    "_visibility": "kVisible",
+    "_is_hit_test_visible": false,
+    "_guid": "d78f3d9b-2856-5db0-a5f5-74e33f950be0",
+    "_property_visual_override_flags": 0,
+    "_slot_obj": {
+      "_has_value": true,
+      "_type_name": "Ailu::UI::CanvasSlot",
+      "_anchor": [
+        0,
+        0
+      ],
+      "_position": [
+        0,
+        0
+      ],
+      "_size_to_content": false,
+      "_alignment_h": "kLeft",
+      "_alignment_v": "kTop",
+      "_use_anchor_layout": false,
+      "_margin": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "_size": [
+        1280,
+        720
+      ],
+      "_name": "RootCanvasSlot",
+      "_id": 0,
+      "_hash": 0
+    },
+    "_padding": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "_transition": [
+      0,
+      0
+    ],
+    "_rotation": 0,
+    "_scale": [
+      1,
+      1
+    ],
+    "_opacity": 1,
+    "_name": "RootCanvas",
+    "_id": 0,
+    "_hash": 0,
+    "_children": [
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Border",
+        "_name": "TopPanel",
+        "_guid": "7d9ea39d-ab49-54be-a45a-a2fbd817ea6e",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_position": [
+            20,
+            16
+          ],
+          "_size": [
+            440,
+            76
+          ],
+          "_size_to_content": false
+        },
+        "_children": [],
+        "_style_override": {
+          "_override_mask": 57,
+          "_background": {
+            "_type": "kColor",
+            "_tint": [
+              0.03,
+              0.045,
+              0.07,
+              0.88
+            ]
+          },
+          "_border_width": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_corner_radius": [
+            8,
+            8,
+            8,
+            8
+          ],
+          "_border_color": [
+            0,
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Border",
+        "_name": "BottomPanel",
+        "_guid": "863545b1-6f1f-55ca-a851-d80671c44c07",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_position": [
+            20,
+            622
+          ],
+          "_size": [
+            860,
+            78
+          ],
+          "_size_to_content": false
+        },
+        "_children": [],
+        "_style_override": {
+          "_override_mask": 57,
+          "_background": {
+            "_type": "kColor",
+            "_tint": [
+              0.03,
+              0.045,
+              0.07,
+              0.88
+            ]
+          },
+          "_border_width": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_corner_radius": [
+            8,
+            8,
+            8,
+            8
+          ],
+          "_border_color": [
+            0,
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "0c1df6e0-8806-5969-a29f-4dbadd0e5601",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            34,
+            22
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            420,
+            34
+          ],
+          "_name": "TitleTextSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "TitleText",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "THIRD PERSON  /  LOCOMOTION GYM",
+        "_font_size": 22,
+        "_color": [
+          0.55,
+          0.85,
+          1.0,
+          1.0
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_font_size": 22,
+          "_content_color": [
+            0.55,
+            0.85,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "6aa8d026-620c-5ea9-a4aa-9420bc608ffd",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            34,
+            56
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            420,
+            26
+          ],
+          "_name": "SubtitleTextSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "SubtitleText",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "GDQuest Mannequiny (CC-BY 4.0)  \u2022  45-Bone Rig  \u2022  BlendSpace",
+        "_font_size": 13,
+        "_color": [
+          0.8,
+          0.86,
+          0.94,
+          1.0
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_font_size": 13,
+          "_content_color": [
+            0.8,
+            0.86,
+            0.94,
+            1.0
+          ]
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "652a1ab6-fcb2-5975-a73a-64f2c7642788",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            34,
+            628
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            820,
+            32
+          ],
+          "_name": "StatsTextSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "StatsText",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "IDLE   0.0 m/s   GROUNDED",
+        "_font_size": 22,
+        "_color": [
+          0.95,
+          0.97,
+          1.0,
+          1.0
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_font_size": 22,
+          "_content_color": [
+            0.95,
+            0.97,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      {
+        "_has_value": true,
+        "_type_name": "Ailu::UI::Text",
+        "_visibility": "kVisible",
+        "_is_hit_test_visible": false,
+        "_guid": "7d4deb65-9bac-5bd4-a100-f53fc49c486d",
+        "_property_visual_override_flags": 0,
+        "_slot_obj": {
+          "_has_value": true,
+          "_type_name": "Ailu::UI::CanvasSlot",
+          "_anchor": [
+            0,
+            0
+          ],
+          "_position": [
+            34,
+            664
+          ],
+          "_size_to_content": false,
+          "_alignment_h": "kLeft",
+          "_alignment_v": "kTop",
+          "_use_anchor_layout": false,
+          "_margin": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "_size": [
+            830,
+            26
+          ],
+          "_name": "StatusTextSlot",
+          "_id": 0,
+          "_hash": 0
+        },
+        "_padding": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "_transition": [
+          0,
+          0
+        ],
+        "_rotation": 0,
+        "_scale": [
+          1,
+          1
+        ],
+        "_opacity": 1,
+        "_name": "StatusText",
+        "_id": 0,
+        "_hash": 0,
+        "_children": [],
+        "_text": "WASD move  Mouse/Arrows orbit  Shift sprint  V walk  C combat  Space jump  Q dash  E kick  R reset",
+        "_font_size": 13,
+        "_color": [
+          0.82,
+          0.88,
+          0.96,
+          1.0
+        ],
+        "_horizontal_align": "kLeft",
+        "_vertical_align": "kCenter",
+        "_style_override": {
+          "_override_mask": 260,
+          "_font_size": 13,
+          "_content_color": [
+            0.82,
+            0.88,
+            0.96,
+            1.0
+          ]
+        }
+      }
+    ]
+  },
+  "_name": "ThirdPersonHUD",
+  "_id": 0,
+  "_hash": 0
+}

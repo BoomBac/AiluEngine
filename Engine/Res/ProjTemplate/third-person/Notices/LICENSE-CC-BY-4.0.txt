@@ -1,0 +1,11 @@
+Creative Commons Attribution 4.0 International (CC-BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+Character model and base animations sourced from:
+  - Open 3D Mannequin (mannequiny-0.3.0.glb) by GDQuest and contributors (https://www.gdquest.com/)
+  - Character modeled by Luciano Munoz
+  - https://github.com/gdquest-demos/godot-3d-mannequin
+
+Modifications: split into 3 single-material skinned meshes (Azul/Blanco/Negro), centered horizontally,
+unit-meter FBX bind-space bake, dash root motion removed for in-place playback, Walk/Sprint/CrouchWalk
+derived from idle/run/fight_idle for phase-matched BlendSpace locomotion, and air_land trimmed to impact.

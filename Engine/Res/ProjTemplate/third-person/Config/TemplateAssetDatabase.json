@@ -1,0 +1,154 @@
+{
+  "assets": [
+    {
+      "guid": "c4a8f1e2-7b3d-5c09-a602-000000000111",
+      "path": "project://Animations/Cheer.alasset",
+      "type": "Ailu::AnimationClip"
+    },
+    {
+      "guid": "c4a8f1e2-7b3d-5c09-a602-000000000105",
+      "path": "project://Animations/CrouchIdle.alasset",
+      "type": "Ailu::AnimationClip"
+    },
+    {
+      "guid": "c4a8f1e2-7b3d-5c09-a602-000000000106",
+      "path": "project://Animations/CrouchWalk.alasset",
+      "type": "Ailu::AnimationClip"
+    },
+    {
+      "guid": "c4a8f1e2-7b3d-5c09-a602-000000000101",
+      "path": "project://Animations/Idle.alasset",
+      "type": "Ailu::AnimationClip"
+    },
+    {
+      "guid": "c4a8f1e2-7b3d-5c09-a602-000000000109",
+      "path": "project://Animations/JumpLand.alasset",
+      "type": "Ailu::AnimationClip"
+    },
+    {
+      "guid": "c4a8f1e2-7b3d-5c09-a602-000000000108",
+      "path": "project://Animations/JumpLoop.alasset",
+      "type": "Ailu::AnimationClip"
+    },
+    {
+      "guid": "c4a8f1e2-7b3d-5c09-a602-000000000107",
+      "path": "project://Animations/JumpStart.alasset",
+      "type": "Ailu::AnimationClip"
+    },
+    {
+      "guid": "c794832e-4008-5e99-a764-d128b88754a6",
+      "path": "project://Animations/LocomotionBlendSpace.alasset",
+      "type": "Ailu::BlendSpaceAsset"
+    },
+    {
+      "guid": "c4a8f1e2-7b3d-5c09-a602-000000000001",
+      "path": "project://Animations/Mannequiny_Skeleton.alasset",
+      "type": "Ailu::SkeletonAsset"
+    },
+    {
+      "guid": "c4a8f1e2-7b3d-5c09-a602-000000000110",
+      "path": "project://Animations/Roll.alasset",
+      "type": "Ailu::AnimationClip"
+    },
+    {
+      "guid": "c4a8f1e2-7b3d-5c09-a602-000000000103",
+      "path": "project://Animations/Run.alasset",
+      "type": "Ailu::AnimationClip"
+    },
+    {
+      "guid": "c4a8f1e2-7b3d-5c09-a602-000000000104",
+      "path": "project://Animations/Sprint.alasset",
+      "type": "Ailu::AnimationClip"
+    },
+    {
+      "guid": "1702520c-d19e-5e25-a577-b82010c9ecf0",
+      "path": "project://Animations/ThirdPersonController.alasset",
+      "type": "Ailu::AnimationControllerAsset"
+    },
+    {
+      "guid": "c4a8f1e2-7b3d-5c09-a602-000000000102",
+      "path": "project://Animations/Walk.alasset",
+      "type": "Ailu::AnimationClip"
+    },
+    {
+      "guid": "c83016c6-7d83-5b22-a488-ff3ec10473bd",
+      "path": "project://Input/ThirdPersonInput.alasset",
+      "type": "Ailu::InputActionAsset"
+    },
+    {
+      "guid": "f23f3a9f-0b70-524c-a91d-aa6e7392be59",
+      "path": "project://Materials/GymAccent.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "c7f4183e-8d4a-5729-a7a2-ffdf2d5bfb67",
+      "path": "project://Materials/GymDark.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "3dd8e156-50b9-560e-a839-db29dbc213b9",
+      "path": "project://Materials/GymFloor.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "8cadffd5-6697-5b15-afe6-9e1b062583dd",
+      "path": "project://Materials/GymOrange.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "0f3b223b-4140-57b7-a11e-325fbd20de11",
+      "path": "project://Materials/GymWall.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "1975c1c5-6dee-50e9-a9bd-1dafb3d18596",
+      "path": "project://Materials/MannequinBody.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "08ac2a84-7ea4-5cae-af2a-e3cd783cea40",
+      "path": "project://Materials/MannequinJoints.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "cb432456-155c-5a26-a5f7-61585dd22105",
+      "path": "project://Materials/MannequinVisor.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "c4a8f1e2-7b3d-5c09-a602-000000000002",
+      "path": "project://Meshes/MannequinBody.alasset",
+      "type": "Ailu::Render::SkeletonMesh"
+    },
+    {
+      "guid": "c4a8f1e2-7b3d-5c09-a602-000000000003",
+      "path": "project://Meshes/MannequinJoints.alasset",
+      "type": "Ailu::Render::SkeletonMesh"
+    },
+    {
+      "guid": "c4a8f1e2-7b3d-5c09-a602-000000000004",
+      "path": "project://Meshes/MannequinVisor.alasset",
+      "type": "Ailu::Render::SkeletonMesh"
+    },
+    {
+      "guid": "ce41225f-8e50-513c-a6be-ee88816d5925",
+      "path": "project://Scenes/Main.almap",
+      "type": "Ailu::SceneManagement::Scene"
+    },
+    {
+      "guid": "bf921169-80f8-5018-ab8c-147107c9fcfe",
+      "path": "project://Scripts/ThirdPersonController.alasset",
+      "type": "Ailu::ScriptAsset"
+    },
+    {
+      "guid": "d50258df-be8d-57c8-a5ab-45c10b576032",
+      "path": "project://Textures/GymGridDiffuse.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "4358bee2-1417-5763-a746-7f9468c821c0",
+      "path": "project://UI/ThirdPersonHUD.alasset",
+      "type": "Ailu::WidgetAsset"
+    }
+  ]
+}

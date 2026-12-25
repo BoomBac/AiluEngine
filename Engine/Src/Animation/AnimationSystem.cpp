@@ -210,6 +210,8 @@ namespace Ailu::ECS
                     instance._next_state = kInvalidAnimationState;
                     instance._state_time = 0.0f;
                     instance._next_state_time = 0.0f;
+                    instance._current_blend_phase = 0.0f;
+                    instance._next_blend_phase = 0.0f;
                     instance._transition_time = 0.0f;
                     instance._transition_duration = 0.0f;
                     instance._in_transition = false;
@@ -217,6 +219,8 @@ namespace Ailu::ECS
                     instance._previous_next_state = kInvalidAnimationState;
                     instance._previous_state_time = 0.0f;
                     instance._previous_next_state_time = 0.0f;
+                    instance._previous_blend_phase = 0.0f;
+                    instance._previous_next_blend_phase = 0.0f;
                     animator._started = true;
                 }
                 break;
@@ -480,6 +484,8 @@ namespace Ailu::ECS
             instance->_previous_next_state = instance->_next_state;
             instance->_previous_state_time = instance->_state_time;
             instance->_previous_next_state_time = instance->_next_state_time;
+            instance->_previous_blend_phase = instance->_current_blend_phase;
+            instance->_previous_next_blend_phase = instance->_next_blend_phase;
             instance->_current_motion_duration = resolve_motion_duration(instance->_current_state);
             if (instance->_in_transition)
                 instance->_next_motion_duration = resolve_motion_duration(instance->_next_state);

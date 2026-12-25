@@ -12,6 +12,8 @@ namespace Ailu
         _transition_duration = 0.0f;
         _current_motion_duration = 0.0f;
         _next_motion_duration = 0.0f;
+        _current_blend_phase = 0.0f;
+        _next_blend_phase = 0.0f;
         _float_parameters.assign(controller.Parameters().size(), 0.0f);
         _int_parameters.assign(controller.Parameters().size(), 0);
         _bool_parameters.assign(controller.Parameters().size(), 0u);
@@ -20,6 +22,8 @@ namespace Ailu
         _previous_next_state = kInvalidAnimationState;
         _previous_state_time = 0.0f;
         _previous_next_state_time = 0.0f;
+        _previous_blend_phase = 0.0f;
+        _previous_next_blend_phase = 0.0f;
         _in_transition = false;
         _initialized = true;
     }

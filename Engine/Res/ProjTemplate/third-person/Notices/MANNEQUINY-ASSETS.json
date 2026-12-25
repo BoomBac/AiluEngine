@@ -1,0 +1,23 @@
+{
+  "provider": "GDQuest and contributors (character by Luciano Munoz)",
+  "source_repo": "https://github.com/gdquest-demos/godot-3d-mannequin",
+  "source_file": "godot/assets/3d/mannequiny/mannequiny-0.3.0.glb",
+  "license": "CC-BY-4.0",
+  "distributed_mesh": "Assets/Meshes/Mannequiny.fbx",
+  "distributed_mesh_sha256": "d095a91ba97f0ab144cb689406988468b9c0b774dc48a3f5ef7a5b9fbbddd453",
+  "skeleton_joints": 45,
+  "fps": 30,
+  "clips": {
+    "Idle": "idle",
+    "Walk": "derived(idle, run) phase-matched",
+    "Run": "run",
+    "Sprint": "derived(run + forward lean) phase-matched",
+    "CrouchIdle": "fight_idle",
+    "CrouchWalk": "derived(fight_idle, run) phase-matched",
+    "JumpStart": "air_jump [0.00..0.67]",
+    "JumpLoop": "air_jump [0.67..1.00]",
+    "JumpLand": "air_land [0.12..0.52]",
+    "Roll": "dash (in-place)",
+    "Cheer": "fight_kick"
+  }
+}

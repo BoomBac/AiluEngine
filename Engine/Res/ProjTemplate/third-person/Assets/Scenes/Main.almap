@@ -1,0 +1,2892 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "ce41225f-8e50-513c-a6be-ee88816d5925",
+    "_asset_type": "Ailu::SceneManagement::Scene",
+    "_asset_name": "Main",
+    "_dependencies": []
+  },
+  "_scene_format_version": 4,
+  "_entities": [
+    {
+      "_entity_guid": "a06b4ec7-e308-5ac9-afc9-2a3def98d453",
+      "_tag_component": {
+        "_name": "Player",
+        "_tag": "Player",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0.0,
+          0.0,
+          -4.0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 1,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_character_controller_3d_component": {
+        "_character_schema_version": 1,
+        "_radius": 0.34,
+        "_cylinder_half_height": 0.56,
+        "_center": [
+          0.0,
+          0.9,
+          0.0
+        ],
+        "_step_height": 0.32,
+        "_max_slope_degrees": 46.0,
+        "_gravity": 20.0,
+        "_max_speed": 8.0,
+        "_jump_speed": 7.8,
+        "_layer": 0,
+        "_mask": 4294967295
+      },
+      "_animator_component": {
+        "_controller_guid": "1702520c-d19e-5e25-a577-b82010c9ecf0",
+        "_clip_guid": "",
+        "_speed": 1.0,
+        "_play_on_awake": true,
+        "_root_motion_mode": 0
+      },
+      "_script_component": {
+        "_script_asset": "bf921169-80f8-5018-ab8c-147107c9fcfe",
+        "_properties": []
+      }
+    },
+    {
+      "_entity_guid": "2b7dd8c5-2a60-58b1-a153-81880226c6e6",
+      "_tag_component": {
+        "_name": "MannequinVisual",
+        "_tag": "PlayerVisual",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0,
+          0,
+          0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "a06b4ec7-e308-5ac9-afc9-2a3def98d453",
+        "_sibling_index": 2,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      }
+    },
+    {
+      "_entity_guid": "40ea27be-2732-5b60-ab39-02cad8eb1fe0",
+      "_tag_component": {
+        "_name": "MannequinBodyMesh",
+        "_tag": "PlayerVisual",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0,
+          0,
+          0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "2b7dd8c5-2a60-58b1-a153-81880226c6e6",
+        "_sibling_index": 3,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_skeleton_mesh_component": {
+        "_mesh_guid": "c4a8f1e2-7b3d-5c09-a602-000000000002",
+        "_material_guids": [
+          "1975c1c5-6dee-50e9-a9bd-1dafb3d18596"
+        ],
+        "_anim_clip_guid": ""
+      }
+    },
+    {
+      "_entity_guid": "80a3b716-f5d5-59e8-af53-edf799b47827",
+      "_tag_component": {
+        "_name": "MannequinJointsMesh",
+        "_tag": "PlayerVisual",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0,
+          0,
+          0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "2b7dd8c5-2a60-58b1-a153-81880226c6e6",
+        "_sibling_index": 4,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_skeleton_mesh_component": {
+        "_mesh_guid": "c4a8f1e2-7b3d-5c09-a602-000000000003",
+        "_material_guids": [
+          "08ac2a84-7ea4-5cae-af2a-e3cd783cea40"
+        ],
+        "_anim_clip_guid": ""
+      }
+    },
+    {
+      "_entity_guid": "115ff70e-b558-5a54-ab57-8dd56b04b471",
+      "_tag_component": {
+        "_name": "MannequinVisorMesh",
+        "_tag": "PlayerVisual",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0,
+          0,
+          0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "2b7dd8c5-2a60-58b1-a153-81880226c6e6",
+        "_sibling_index": 5,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_skeleton_mesh_component": {
+        "_mesh_guid": "c4a8f1e2-7b3d-5c09-a602-000000000004",
+        "_material_guids": [
+          "cb432456-155c-5a26-a5f7-61585dd22105"
+        ],
+        "_anim_clip_guid": ""
+      }
+    },
+    {
+      "_entity_guid": "69e5873d-84ea-5590-a9e1-001286b11d60",
+      "_tag_component": {
+        "_name": "Third Person Camera",
+        "_tag": "MainCamera",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0.32,
+          2.55,
+          -8.2
+        ],
+        "_rotation": [
+          0.13917310096006544,
+          0.0,
+          0.0,
+          0.9902680687415704
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 6,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_camera_component": {
+        "_type": "kPerspective",
+        "_aspect": 1.7777777910232544,
+        "_far_clip": 160,
+        "_near_clip": 0.05,
+        "_fov_h": 68,
+        "_physical_camera_settings": {
+          "_sensor_width_mm": 36,
+          "_sensor_height_mm": 24,
+          "_focal_length_mm": 40,
+          "_aperture_f_number": 8,
+          "_shutter_seconds": 0.008,
+          "_iso": 100,
+          "_focus_distance_m": 8,
+          "_exposure_compensation_ev": 1.0,
+          "_lens_projection_mode": 0,
+          "_exposure_mode": 1
+        },
+        "_size": 10,
+        "_local_forward": [
+          0,
+          0,
+          1
+        ],
+        "_local_up": [
+          0,
+          1,
+          0
+        ],
+        "_projection_offset": [
+          0,
+          0
+        ],
+        "_reverse_projection_x": false,
+        "_lock_aspect": false,
+        "_render_scale": 1,
+        "_upsampling_filter": 0,
+        "_auto_texture_mip_bias": true
+      }
+    },
+    {
+      "_entity_guid": "dad35e26-4e08-5c17-adc9-ef99b583327a",
+      "_tag_component": {
+        "_name": "Sun",
+        "_tag": "Lighting",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0,
+          12,
+          0
+        ],
+        "_rotation": [
+          0.36,
+          -0.28,
+          0.11,
+          0.883
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 7,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_light_component": {
+        "_type": "kDirectional",
+        "_light": {
+          "_light_color": [
+            1.0,
+            0.96,
+            0.89,
+            1600
+          ],
+          "_use_color_temperature": false,
+          "_color_temperature_kelvin": 6500,
+          "_light_param": [
+            0,
+            0,
+            0,
+            0.265
+          ],
+          "_is_two_side": false,
+          "_intensity": 1600,
+          "_intensity_unit": "kLux",
+          "_range": 10,
+          "_source_radius": 0.05,
+          "_angular_radius": 0.265,
+          "_spot_inner_angle": 30,
+          "_spot_outer_angle": 45,
+          "_area_width": 1,
+          "_area_height": 1,
+          "_area_disc_radius": 0.5,
+          "_area_shape": "kRectangle"
+        },
+        "_light_schema_version": 1,
+        "_shadow": {
+          "_is_cast_shadow": true,
+          "_constant_bias": 0,
+          "_slope_bias": 0
+        }
+      }
+    },
+    {
+      "_entity_guid": "d5a9369a-d2dd-5526-addc-979fd01be045",
+      "_tag_component": {
+        "_name": "Sky",
+        "_tag": "Lighting",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0,
+          0,
+          0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 8,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_environment_component": {
+        "_source": "kProceduralSky",
+        "_texture_guid": "",
+        "_background_texture_guid": "",
+        "_sky_color": [
+          0.42,
+          0.56,
+          0.78,
+          1.0
+        ],
+        "_ground_color": [
+          0.28,
+          0.26,
+          0.24,
+          1.0
+        ],
+        "_intensity": 3.0,
+        "_rotation": 0,
+        "_render_sky": true,
+        "_enable_ibl": true
+      }
+    },
+    {
+      "_entity_guid": "0267d7a6-00b3-50b1-a6ef-e78be262a48f",
+      "_tag_component": {
+        "_name": "Floor",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0.0,
+          -0.25,
+          4.0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          38.0,
+          0.5,
+          38.0
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 9,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "3dd8e156-50b9-560e-a839-db29dbc213b9"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "105a03f8-71b7-5f3a-a4a3-c84f7688c97c",
+      "_tag_component": {
+        "_name": "WallNorth",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0.0,
+          1.75,
+          23.0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          38.8,
+          4.0,
+          0.8
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 10,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "0f3b223b-4140-57b7-a11e-325fbd20de11"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "dc50a7d0-f27d-5b0b-aacd-34e3c7751fa2",
+      "_tag_component": {
+        "_name": "WallSouth",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0.0,
+          1.75,
+          -15.0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          38.8,
+          4.0,
+          0.8
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 11,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "0f3b223b-4140-57b7-a11e-325fbd20de11"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "3ba3ff76-2ddb-5eb0-a20f-d925e4e9f91e",
+      "_tag_component": {
+        "_name": "WallWest",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -19.0,
+          1.75,
+          4.0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          0.8,
+          4.0,
+          38.0
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 12,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "0f3b223b-4140-57b7-a11e-325fbd20de11"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "fcb7d7d2-4182-53eb-ad37-0921fd005b50",
+      "_tag_component": {
+        "_name": "WallEast",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          19.0,
+          1.75,
+          4.0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          0.8,
+          4.0,
+          38.0
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 13,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "0f3b223b-4140-57b7-a11e-325fbd20de11"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "f86521e1-18f1-54aa-adb0-5c7cdd5343eb",
+      "_tag_component": {
+        "_name": "SpawnPad",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0.0,
+          0.015,
+          -4.0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          3.2,
+          0.03,
+          3.2
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 14,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "f23f3a9f-0b70-524c-a91d-aa6e7392be59"
+        ]
+      }
+    },
+    {
+      "_entity_guid": "a8140b2a-f0b0-5930-aa88-af7ca3cacf40",
+      "_tag_component": {
+        "_name": "GuideStrip",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0.0,
+          0.012,
+          0.5
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          0.35,
+          0.024,
+          6.2
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 15,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "f23f3a9f-0b70-524c-a91d-aa6e7392be59"
+        ]
+      }
+    },
+    {
+      "_entity_guid": "1959b4e8-2361-5636-a46b-a53dc4076cee",
+      "_tag_component": {
+        "_name": "StairStep_00",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0.0,
+          0.1,
+          4.0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          4.0,
+          0.2,
+          0.5
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 16,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "f23f3a9f-0b70-524c-a91d-aa6e7392be59"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "42b2aa07-31cd-5448-a296-23b76b684867",
+      "_tag_component": {
+        "_name": "StairStep_01",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0.0,
+          0.2,
+          4.48
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          4.0,
+          0.4,
+          0.5
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 17,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "0f3b223b-4140-57b7-a11e-325fbd20de11"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "82629e6c-f9c4-579c-a18e-350e43f4abae",
+      "_tag_component": {
+        "_name": "StairStep_02",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0.0,
+          0.30000000000000004,
+          4.96
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          4.0,
+          0.6000000000000001,
+          0.5
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 18,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "f23f3a9f-0b70-524c-a91d-aa6e7392be59"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "cd8132e2-7ac1-52d2-a8dc-9976bdbb3c65",
+      "_tag_component": {
+        "_name": "StairStep_03",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0.0,
+          0.4,
+          5.4399999999999995
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          4.0,
+          0.8,
+          0.5
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 19,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "0f3b223b-4140-57b7-a11e-325fbd20de11"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "81300ad7-14c9-5304-ad72-75dd7b8ec87f",
+      "_tag_component": {
+        "_name": "StairStep_04",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0.0,
+          0.5,
+          5.92
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          4.0,
+          1.0,
+          0.5
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 20,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "f23f3a9f-0b70-524c-a91d-aa6e7392be59"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "5c7be38c-5508-50b6-aa74-763f1db0d436",
+      "_tag_component": {
+        "_name": "StairStep_05",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0.0,
+          0.6000000000000001,
+          6.4
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          4.0,
+          1.2000000000000002,
+          0.5
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 21,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "0f3b223b-4140-57b7-a11e-325fbd20de11"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "67bc2849-b214-5187-a686-d79d64c9f767",
+      "_tag_component": {
+        "_name": "StairStep_06",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0.0,
+          0.7000000000000001,
+          6.88
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          4.0,
+          1.4000000000000001,
+          0.5
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 22,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "f23f3a9f-0b70-524c-a91d-aa6e7392be59"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "605e4393-cde2-5a28-adde-deeded19fa3c",
+      "_tag_component": {
+        "_name": "StairStep_07",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0.0,
+          0.8,
+          7.359999999999999
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          4.0,
+          1.6,
+          0.5
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 23,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "0f3b223b-4140-57b7-a11e-325fbd20de11"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "b9adb7a5-f2fb-5203-a532-db117f1f35a8",
+      "_tag_component": {
+        "_name": "StairStep_08",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0.0,
+          0.9,
+          7.84
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          4.0,
+          1.8,
+          0.5
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 24,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "f23f3a9f-0b70-524c-a91d-aa6e7392be59"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "a1db17be-7bba-570d-a1b5-0ec118362f25",
+      "_tag_component": {
+        "_name": "StairStep_09",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0.0,
+          1.0,
+          8.32
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          4.0,
+          2.0,
+          0.5
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 25,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "0f3b223b-4140-57b7-a11e-325fbd20de11"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "6ab26452-0559-5bd8-ab79-87ddb2a164e3",
+      "_tag_component": {
+        "_name": "CentralDeck",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0.0,
+          1.0,
+          11.4
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          10.0,
+          2.0,
+          5.6
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 26,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "0f3b223b-4140-57b7-a11e-325fbd20de11"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "2ad2874f-8103-5e28-a2dc-d31b8c6b1be6",
+      "_tag_component": {
+        "_name": "DeckRailBack",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0.0,
+          2.35,
+          14.0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          10.0,
+          0.7,
+          0.3
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 27,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "c7f4183e-8d4a-5729-a7a2-ffdf2d5bfb67"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "e84c55c5-e562-5189-a98e-5413ed619ee2",
+      "_tag_component": {
+        "_name": "DeckBeacon",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          0.0,
+          2.35,
+          11.4
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          0.9,
+          0.7,
+          0.9
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 28,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "8cadffd5-6697-5b15-afe6-9e1b062583dd"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "6c809c7d-09b7-5b7c-ab22-57b3ac9c4aae",
+      "_tag_component": {
+        "_name": "RampGentle",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -7.5,
+          0.85,
+          6.2
+        ],
+        "_rotation": [
+          -0.134850930273723,
+          0.0,
+          0.0,
+          0.9908658973868822
+        ],
+        "_scale": [
+          3.4,
+          0.35,
+          7.6
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 29,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "f23f3a9f-0b70-524c-a91d-aa6e7392be59"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "d5543168-070e-539d-aab6-2c9790536623",
+      "_tag_component": {
+        "_name": "RampSteep",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -13.0,
+          1.05,
+          6.8
+        ],
+        "_rotation": [
+          -0.26723837607825685,
+          0.0,
+          0.0,
+          0.963630453208623
+        ],
+        "_scale": [
+          3.4,
+          0.35,
+          4.6
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 30,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "8cadffd5-6697-5b15-afe6-9e1b062583dd"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "8d3680da-d7c2-5736-a895-363b8ebee572",
+      "_tag_component": {
+        "_name": "RampSteepDeck",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -13.0,
+          1.05,
+          11.4
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          4.0,
+          2.1,
+          4.8
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 31,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "0f3b223b-4140-57b7-a11e-325fbd20de11"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "c54a19f5-0946-5baa-a32b-e78cf851c717",
+      "_tag_component": {
+        "_name": "JumpBlock_1",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          7.5,
+          0.35,
+          3.5
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          2.6,
+          0.7,
+          2.6
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 32,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "8cadffd5-6697-5b15-afe6-9e1b062583dd"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "ab6c8dbb-6883-51d6-a90d-31d42d38028f",
+      "_tag_component": {
+        "_name": "JumpBlock_2",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          7.5,
+          0.65,
+          7.2
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          2.6,
+          1.3,
+          2.6
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 33,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "f23f3a9f-0b70-524c-a91d-aa6e7392be59"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "2f10a86e-f058-5b6a-a14e-4be80c541c60",
+      "_tag_component": {
+        "_name": "JumpBlock_3",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          11.2,
+          0.95,
+          7.2
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          2.8,
+          1.9,
+          2.8
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 34,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "8cadffd5-6697-5b15-afe6-9e1b062583dd"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "792cc0fb-55fd-504b-a8d2-de4baebb51dc",
+      "_tag_component": {
+        "_name": "JumpBlock_4",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          11.2,
+          1.25,
+          11.2
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          3.2,
+          2.5,
+          3.2
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 35,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "f23f3a9f-0b70-524c-a91d-aa6e7392be59"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "dc95ea39-f6d8-5a1e-a272-4b78fc72f538",
+      "_tag_component": {
+        "_name": "ArchPillarL",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          7.0,
+          1.4,
+          -4.0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          0.6,
+          2.8,
+          1.0
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 36,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "c7f4183e-8d4a-5729-a7a2-ffdf2d5bfb67"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "b65547cc-59d9-53db-a267-fac4c3dc5da7",
+      "_tag_component": {
+        "_name": "ArchPillarR",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          11.4,
+          1.4,
+          -4.0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          0.6,
+          2.8,
+          1.0
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 37,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "c7f4183e-8d4a-5729-a7a2-ffdf2d5bfb67"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "40e0df90-012a-50b4-ab17-d792f1709652",
+      "_tag_component": {
+        "_name": "ArchBeamLow",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          9.2,
+          2.3,
+          -4.0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          5.0,
+          0.85,
+          1.0
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 38,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "8cadffd5-6697-5b15-afe6-9e1b062583dd"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "a21c10f4-e65a-5be2-ae93-17e1aadf19b2",
+      "_tag_component": {
+        "_name": "ArchPad",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          9.2,
+          0.015,
+          -4.0
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          4.2,
+          0.03,
+          5.2
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 39,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "f23f3a9f-0b70-524c-a91d-aa6e7392be59"
+        ]
+      }
+    },
+    {
+      "_entity_guid": "53328c8a-a258-5b66-a527-3898c221b9e6",
+      "_tag_component": {
+        "_name": "PillarNorth_-12",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -12.0,
+          2.0,
+          22.2
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          0.85,
+          4.0,
+          0.85
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 40,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "c7f4183e-8d4a-5729-a7a2-ffdf2d5bfb67"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "65e44b45-4731-5fc1-ae70-9e2c9ca6ae65",
+      "_tag_component": {
+        "_name": "PillarSouth_-12",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -12.0,
+          2.0,
+          -14.2
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          0.85,
+          4.0,
+          0.85
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 41,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "c7f4183e-8d4a-5729-a7a2-ffdf2d5bfb67"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "d07c2102-dd42-537c-ac2d-b1a152f51ab3",
+      "_tag_component": {
+        "_name": "PillarNorth_-4",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -4.0,
+          2.0,
+          22.2
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          0.85,
+          4.0,
+          0.85
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 42,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "c7f4183e-8d4a-5729-a7a2-ffdf2d5bfb67"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "e6a0790f-bc9a-5120-ab42-2f888b51fb7a",
+      "_tag_component": {
+        "_name": "PillarSouth_-4",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -4.0,
+          2.0,
+          -14.2
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          0.85,
+          4.0,
+          0.85
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 43,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "c7f4183e-8d4a-5729-a7a2-ffdf2d5bfb67"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "b0881b4e-33d3-58c8-a583-3c70bd75d657",
+      "_tag_component": {
+        "_name": "PillarNorth_4",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          4.0,
+          2.0,
+          22.2
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          0.85,
+          4.0,
+          0.85
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 44,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "c7f4183e-8d4a-5729-a7a2-ffdf2d5bfb67"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "6ac577b9-814a-51b2-a142-ec366d637a1e",
+      "_tag_component": {
+        "_name": "PillarSouth_4",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          4.0,
+          2.0,
+          -14.2
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          0.85,
+          4.0,
+          0.85
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 45,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "c7f4183e-8d4a-5729-a7a2-ffdf2d5bfb67"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "81da2580-a390-5fe9-a665-7cc629a7ea27",
+      "_tag_component": {
+        "_name": "PillarNorth_12",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          12.0,
+          2.0,
+          22.2
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          0.85,
+          4.0,
+          0.85
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 46,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "c7f4183e-8d4a-5729-a7a2-ffdf2d5bfb67"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "b941a493-4b85-5c9c-af4e-f7b2e57bd161",
+      "_tag_component": {
+        "_name": "PillarSouth_12",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          12.0,
+          2.0,
+          -14.2
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          0.85,
+          4.0,
+          0.85
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 47,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "c7f4183e-8d4a-5729-a7a2-ffdf2d5bfb67"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "6dcbb92f-3e11-59c5-a1f8-e425c64ec387",
+      "_tag_component": {
+        "_name": "Hurdle_1",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -8.0,
+          0.35,
+          -3.5
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          2.8,
+          0.7,
+          0.5
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 48,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "8cadffd5-6697-5b15-afe6-9e1b062583dd"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    },
+    {
+      "_entity_guid": "8f323747-65ee-5dad-ab7a-a3cb778a23d1",
+      "_tag_component": {
+        "_name": "Hurdle_2",
+        "_tag": "ThirdPersonGym",
+        "_layer_mask": 1,
+        "_source_scene_guid": "",
+        "_source_object_guid": "",
+        "_prefab_entity": ""
+      },
+      "_disabled_components": [],
+      "_transform_component": {
+        "_position": [
+          -8.0,
+          0.55,
+          -0.2
+        ],
+        "_rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "_scale": [
+          2.8,
+          1.1,
+          0.5
+        ]
+      },
+      "_hierarchy_component": {
+        "_parent_guid": "",
+        "_sibling_index": 49,
+        "_inv_matrix_attach": "1,0,0,0;0,1,0,0;0,0,1,0;0,0,0,1",
+        "_enabled": true
+      },
+      "_static_mesh_component": {
+        "_mesh_guid": "d137d2a7-0d2b-40bc-9c76-6d2708923869",
+        "_material_guids": [
+          "c7f4183e-8d4a-5729-a7a2-ffdf2d5bfb67"
+        ]
+      },
+      "_collider_component": {
+        "_physics_schema_version": 1,
+        "_type": "kBox",
+        "_is_trigger": false,
+        "_center": [
+          0,
+          0,
+          0
+        ],
+        "_param": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "_friction": 0.85,
+        "_restitution": 0.0,
+        "_layer": 0,
+        "_mask": 4294967295
+      }
+    }
+  ],
+  "_game_ui_asset_guid": "4358bee2-1417-5763-a746-7f9468c821c0",
+  "_prefab_instances": []
+}

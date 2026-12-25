@@ -18,7 +18,7 @@ def Main():
     repository = args.repository.resolve()
     root = repository / "Engine/Res/ProjTemplate"
     manifest = Load(root / "templates.json")
-    expected = {"empty", "space-shooter", "top-down-shooter", "platformer", "first-person", "rendering-showcase", "rpg", "ui-showcase"}
+    expected = {"empty", "space-shooter", "top-down-shooter", "platformer", "first-person", "third-person", "rendering-showcase", "rpg", "ui-showcase"}
     assert {entry["id"] for entry in manifest["templates"]} == expected
     engine_assets = {entry["guid"] for entry in Load(repository / "Engine/Res/assetdb.alasset")["assets"]}
     uuid = re.compile(r"^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$", re.IGNORECASE)

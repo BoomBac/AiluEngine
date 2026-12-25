@@ -1,0 +1,54 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "c794832e-4008-5e99-a764-d128b88754a6",
+    "_asset_type": "Ailu::BlendSpaceAsset",
+    "_asset_name": "LocomotionBlendSpace",
+    "_dependencies": [
+      {
+        "_guid": "c4a8f1e2-7b3d-5c09-a602-000000000102",
+        "_type": "kRuntime"
+      },
+      {
+        "_guid": "c4a8f1e2-7b3d-5c09-a602-000000000103",
+        "_type": "kRuntime"
+      },
+      {
+        "_guid": "c4a8f1e2-7b3d-5c09-a602-000000000104",
+        "_type": "kRuntime"
+      }
+    ]
+  },
+  "_samples": [
+    {
+      "_clip": "c4a8f1e2-7b3d-5c09-a602-000000000102",
+      "_position": [
+        1.95,
+        0.0
+      ]
+    },
+    {
+      "_clip": "c4a8f1e2-7b3d-5c09-a602-000000000103",
+      "_position": [
+        6.75,
+        0.0
+      ]
+    },
+    {
+      "_clip": "c4a8f1e2-7b3d-5c09-a602-000000000104",
+      "_position": [
+        8.0,
+        0.0
+      ]
+    }
+  ],
+  "_x_range": [
+    1.5,
+    8.5
+  ],
+  "_y_range": [
+    0.0,
+    1.0
+  ],
+  "_is_2d": false
+}

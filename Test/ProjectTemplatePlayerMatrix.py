@@ -22,7 +22,7 @@ from TemplateArcadeAcceptance import RunArcade
 from WidgetAuthoringEditorAcceptance import NativeInput
 
 
-kSamples = ("space-shooter", "top-down-shooter", "platformer", "first-person", "rendering-showcase", "rpg", "ui-showcase")
+kSamples = ("space-shooter", "top-down-shooter", "platformer", "first-person", "third-person", "rendering-showcase", "rpg", "ui-showcase")
 
 
 def FreshOutput(path):

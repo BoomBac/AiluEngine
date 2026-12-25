@@ -1,0 +1,10 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "bf921169-80f8-5018-ab8c-147107c9fcfe",
+    "_asset_type": "Ailu::ScriptAsset",
+    "_asset_name": "ThirdPersonController",
+    "_dependencies": []
+  },
+  "_file": "ThirdPersonController.lua"
+}

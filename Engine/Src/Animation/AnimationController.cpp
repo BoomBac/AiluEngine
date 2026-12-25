@@ -35,18 +35,30 @@ namespace Ailu
 
         const f32 dt = std::max(delta_time, 0.0f);
         instance._state_time += dt;
+        const auto &active_state = _asset->States()[instance._current_state];
+        if (instance._current_motion_duration > 0.0f)
+        {
+            instance._current_blend_phase += (dt * active_state._speed * instance._speed) / instance._current_motion_duration;
+        }
         if (instance._in_transition)
         {
             if (observation != nullptr)
                 observation->_reason = "transition_in_progress";
             instance._next_state_time += dt;
+            if (instance._next_state < _asset->States().size() && instance._next_motion_duration > 0.0f)
+            {
+                const auto &target_state = _asset->States()[instance._next_state];
+                instance._next_blend_phase += (dt * target_state._speed * instance._speed) / instance._next_motion_duration;
+            }
             instance._transition_time += dt;
             if (instance._transition_time >= instance._transition_duration)
             {
                 instance._current_state = instance._next_state;
                 instance._state_time = instance._next_state_time;
+                instance._current_blend_phase = instance._next_blend_phase;
                 instance._next_state = kInvalidAnimationState;
                 instance._next_state_time = 0.0f;
+                instance._next_blend_phase = 0.0f;
                 instance._transition_time = 0.0f;
                 instance._transition_duration = 0.0f;
                 instance._current_motion_duration = instance._next_motion_duration;
@@ -79,16 +91,24 @@ namespace Ailu
                                                instance._previous_state_time :
                                                (instance._previous_next_state == instance._current_state ?
                                                     instance._previous_next_state_time : 0.0f);
+        const f32 current_previous_phase = instance._previous_state == instance._current_state ?
+                                               instance._previous_blend_phase :
+                                               (instance._previous_next_state == instance._current_state ?
+                                                    instance._previous_next_blend_phase : 0.0f);
         AddStateSample(instance, instance._current_state, instance._in_transition ?
                        1.0f - std::clamp(instance._transition_time / instance._transition_duration, 0.0f, 1.0f) : 1.0f,
-                       instance._state_time, current_previous_time, instance._current_motion_duration, evaluation);
+                       instance._state_time, current_previous_time, instance._current_blend_phase, current_previous_phase,
+                       instance._current_motion_duration, evaluation);
         if (instance._in_transition && instance._next_state != kInvalidAnimationState)
         {
             const f32 weight = std::clamp(instance._transition_time / instance._transition_duration, 0.0f, 1.0f);
             const f32 next_previous_time = instance._previous_next_state == instance._next_state ?
                                                instance._previous_next_state_time : 0.0f;
+            const f32 next_previous_phase = instance._previous_next_state == instance._next_state ?
+                                               instance._previous_next_blend_phase : 0.0f;
             AddStateSample(instance, instance._next_state, weight, instance._next_state_time,
-                           next_previous_time, instance._next_motion_duration, evaluation);
+                           next_previous_time, instance._next_blend_phase, next_previous_phase,
+                           instance._next_motion_duration, evaluation);
         }
         return evaluation;
     }
@@ -236,6 +256,7 @@ namespace Ailu
         ConsumeTriggers(instance, transition);
         instance._next_state = transition._to_state;
         instance._next_state_time = 0.0f;
+        instance._next_blend_phase = 0.0f;
         instance._transition_time = 0.0f;
         instance._transition_duration = std::max(transition._duration, 0.0f);
         instance._in_transition = instance._transition_duration > 0.0f;
@@ -243,6 +264,7 @@ namespace Ailu
         {
             instance._current_state = instance._next_state;
             instance._state_time = 0.0f;
+            instance._current_blend_phase = 0.0f;
             instance._next_state = kInvalidAnimationState;
         }
         return true;
@@ -260,7 +282,8 @@ namespace Ailu
     }
 
     void AnimationController::AddStateSample(const AnimationInstance &instance, u16 state_index, f32 weight,
-                                             f32 state_time, f32 previous_state_time, f32 motion_duration,
+                                             f32 state_time, f32 previous_state_time, f32 blend_phase,
+                                             f32 previous_blend_phase, f32 motion_duration,
                                              AnimationEvaluation &evaluation) const
     {
         const auto &state = _asset->States()[state_index];
@@ -304,9 +327,11 @@ namespace Ailu
             position.x = instance._float_parameters[parameter_index];
         if (parameter_y_index < instance._float_parameters.size())
             position.y = instance._float_parameters[parameter_y_index];
-        const f32 phase = motion_duration > 0.0f ? sample_time / motion_duration : 0.0f;
+        // Use monotonically integrated normalized phase so varying BlendSpace clip durations
+        // never cause phase jumps or backward playback as parameters change.
+        const f32 phase = motion_duration > 0.0f ? blend_phase : 0.0f;
         blend_space_iter->second->AddSamples(position, phase, weight, state._loop, evaluation, true);
-        const f32 previous_phase = motion_duration > 0.0f ? previous_sample_time / motion_duration : 0.0f;
+        const f32 previous_phase = motion_duration > 0.0f ? previous_blend_phase : 0.0f;
         AnimationEvaluation previous_evaluation;
         blend_space_iter->second->AddSamples(position, previous_phase, 1.0f, state._loop, previous_evaluation, true);
         for (u8 sample_index = evaluation._sample_count; sample_index > 0u; --sample_index)

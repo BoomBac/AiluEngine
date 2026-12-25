@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "profiles": {
+    "windows_development": {
+      "platform": "windows_x64",
+      "configuration": "development",
+      "scenes": [
+        "project://Scenes/Main.almap"
+      ],
+      "additionalAssets": [
+        "engine://Meshs/src_res/cube.alasset",
+        "engine://Shaders/hlsl/defered_standard_lit.alasset",
+        "project://Animations/Cheer.alasset",
+        "project://Animations/CrouchIdle.alasset",
+        "project://Animations/CrouchWalk.alasset",
+        "project://Animations/Idle.alasset",
+        "project://Animations/JumpLand.alasset",
+        "project://Animations/JumpLoop.alasset",
+        "project://Animations/JumpStart.alasset",
+        "project://Animations/LocomotionBlendSpace.alasset",
+        "project://Animations/Mannequiny_Skeleton.alasset",
+        "project://Animations/Roll.alasset",
+        "project://Animations/Run.alasset",
+        "project://Animations/Sprint.alasset",
+        "project://Animations/ThirdPersonController.alasset",
+        "project://Animations/Walk.alasset",
+        "project://Input/ThirdPersonInput.alasset",
+        "project://Materials/GymAccent.alasset",
+        "project://Materials/GymDark.alasset",
+        "project://Materials/GymFloor.alasset",
+        "project://Materials/GymOrange.alasset",
+        "project://Materials/GymWall.alasset",
+        "project://Materials/MannequinBody.alasset",
+        "project://Materials/MannequinJoints.alasset",
+        "project://Materials/MannequinVisor.alasset",
+        "project://Meshes/MannequinBody.alasset",
+        "project://Meshes/MannequinJoints.alasset",
+        "project://Meshes/MannequinVisor.alasset",
+        "project://Scripts/ThirdPersonController.alasset",
+        "project://Textures/GymGridDiffuse.alasset",
+        "project://UI/ThirdPersonHUD.alasset"
+      ],
+      "dynamicReferencePolicy": "strict",
+      "shaderPolicy": "strict",
+      "packageFormat": "loose"
+    }
+  }
+}

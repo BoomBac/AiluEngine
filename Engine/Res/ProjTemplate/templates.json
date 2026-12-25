@@ -42,6 +42,14 @@
             "startup_scene": "project://Scenes/Main.almap"
         },
         {
+            "id": "third-person",
+            "name": "Third Person",
+            "description": "Locomotion Gym — UE-style third-person character controller with CC0 66-bone mannequin, blend spaces, sprint, crouch, jump, and dodge roll.",
+            "content_directory": "third-person",
+            "project_descriptor": "Sample.ailuproject",
+            "startup_scene": "project://Scenes/Main.almap"
+        },
+        {
             "id": "rendering-showcase",
             "name": "Rendering Showcase",
             "description": "Aurel Material Pavilion — visit six viewpoints and compare roughness, metalness and lighting.",

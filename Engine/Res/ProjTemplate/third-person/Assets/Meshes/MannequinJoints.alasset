@@ -1,0 +1,29 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "c4a8f1e2-7b3d-5c09-a602-000000000003",
+    "_asset_type": "Ailu::Render::SkeletonMesh",
+    "_asset_name": "MannequinJoints",
+    "_dependencies": [
+      {
+        "_guid": "c4a8f1e2-7b3d-5c09-a602-000000000001",
+        "_type": "kRuntime"
+      }
+    ]
+  },
+  "_file": "Mannequiny.fbx",
+  "_inner_file_name": "Mannequin_Joints",
+  "_import_setting": {
+    "_is_recalculate_normals": false,
+    "_import_flag": 9,
+    "_is_combine_mesh": false,
+    "_mesh_name": "Mannequin_Joints",
+    "_animation_stack_index": 0,
+    "_import_all_animation_stacks": false,
+    "_skeleton": "c4a8f1e2-7b3d-5c09-a602-000000000001"
+  },
+  "_skeleton": "c4a8f1e2-7b3d-5c09-a602-000000000001",
+  "_materials": [],
+  "_embedded_materials": [],
+  "_material_identity_version": 1
+}
