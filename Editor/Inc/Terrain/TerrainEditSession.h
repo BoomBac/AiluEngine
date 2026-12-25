@@ -20,8 +20,6 @@ namespace Ailu::Editor
         std::map<Guid, std::shared_ptr<TerrainEditLineage>> _lineages;
     };
 
-    void ClearSharedTerrainHistory();
-
     struct TerrainCommitStatus
     {
         u64 _published_revision = 0u;
@@ -114,4 +112,15 @@ namespace Ailu::Editor
         bool _explicit_history_change = false;
         bool _allow_protected_commit = false; // Trusted per-session capability retained only after an explicitly authorized candidate.
     };
+
+    inline std::shared_ptr<TerrainHistoryBudget> TerrainEditSession::SharedHistoryBudget()
+    {
+        static auto s_history = std::make_shared<TerrainHistoryBudget>();
+        return s_history;
+    }
+
+    inline void ClearSharedTerrainHistory()
+    {
+        TerrainEditSession::SharedHistoryBudget()->_lineages.clear();
+    }
 }

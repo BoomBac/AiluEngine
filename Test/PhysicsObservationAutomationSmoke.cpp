@@ -27,10 +27,7 @@ using namespace Ailu::ECS;
 using namespace Ailu::Editor;
 using namespace Ailu::SceneManagement;
 namespace fs = std::filesystem;
-namespace Ailu::Editor
-{
-    CommandManager *g_pCommandMgr = nullptr;
-}
+
 namespace
 {
     u32 s_checks = 0;

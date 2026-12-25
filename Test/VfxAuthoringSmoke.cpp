@@ -42,10 +42,7 @@ using namespace Ailu;
 using namespace Ailu::Editor;
 namespace fs = std::filesystem;
 
-namespace Ailu::Editor
-{
-    CommandManager *g_pCommandMgr = nullptr;
-}
+
 
 namespace
 {

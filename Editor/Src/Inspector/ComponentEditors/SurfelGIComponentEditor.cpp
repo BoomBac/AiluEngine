@@ -122,6 +122,7 @@ namespace Ailu::Editor
             return;
         auto submission_pause = Render::GraphicsContext::Get().PauseSubmission();
         Application::Get().WaitForPendingRenderFrame();
+        _edit_session.Begin(context);
         const ComponentEditorContext editor_context = context;
         Render::SurfelGIFeature *surfel_feature = FindSurfelGIFeature();
         const auto scene = context._scene;
@@ -130,13 +131,10 @@ namespace Ailu::Editor
                                                      : std::weak_ptr<SceneManagement::SceneLifetimeReference>{};
 
         auto *enabled = AddCheckBoxRow(context._content, "Enabled", component->_enabled);
-        enabled->_on_click += [editor_context](bool value)
+        enabled->_on_click += [this, editor_context](bool value)
         {
-            if (auto *surfel = editor_context.ResolveComponent<ECS::SurfelGIComponent>(); surfel != nullptr)
-            {
-                surfel->_enabled = value;
-                editor_context.MarkSceneDirty();
-            }
+            EditComponentMember<ECS::SurfelGIComponent>(_edit_session, editor_context, "enabled", "Enabled", false,
+                &ECS::SurfelGIComponent::_enabled, [value](bool &field) { field = value; });
         };
 
         _gi_status = AddReadOnlyStatusRow(context._content, "GI Status", "Checking feature", true);
@@ -605,33 +603,24 @@ namespace Ailu::Editor
         RefreshReferenceStatus(surfel_feature);
 
         auto *draw_surfels = AddCheckBoxRow(context._content, "Draw Surfels", component->_debug_draw_surfels);
-        draw_surfels->_on_click += [editor_context](bool value)
+        draw_surfels->_on_click += [this, editor_context](bool value)
         {
-            if (auto *surfel = editor_context.ResolveComponent<ECS::SurfelGIComponent>(); surfel != nullptr)
-            {
-                surfel->_debug_draw_surfels = value;
-                editor_context.MarkSceneDirty();
-            }
+            EditComponentMember<ECS::SurfelGIComponent>(_edit_session, editor_context, "debug_draw_surfels", "Draw Surfels", false,
+                &ECS::SurfelGIComponent::_debug_draw_surfels, [value](bool &field) { field = value; });
         };
 
         auto *opaque_disks = AddCheckBoxRow(context._content, "Opaque Disks", component->_debug_opaque_disks);
-        opaque_disks->_on_click += [editor_context](bool value)
+        opaque_disks->_on_click += [this, editor_context](bool value)
         {
-            if (auto *surfel = editor_context.ResolveComponent<ECS::SurfelGIComponent>(); surfel != nullptr)
-            {
-                surfel->_debug_opaque_disks = value;
-                editor_context.MarkSceneDirty();
-            }
+            EditComponentMember<ECS::SurfelGIComponent>(_edit_session, editor_context, "debug_opaque_disks", "Opaque Disks", false,
+                &ECS::SurfelGIComponent::_debug_opaque_disks, [value](bool &field) { field = value; });
         };
 
         auto *debug_coverage = AddCheckBoxRow(context._content, "Coverage", component->_debug_coverage);
-        debug_coverage->_on_click += [editor_context](bool value)
+        debug_coverage->_on_click += [this, editor_context](bool value)
         {
-            if (auto *surfel = editor_context.ResolveComponent<ECS::SurfelGIComponent>(); surfel != nullptr)
-            {
-                surfel->_debug_coverage = value;
-                editor_context.MarkSceneDirty();
-            }
+            EditComponentMember<ECS::SurfelGIComponent>(_edit_session, editor_context, "debug_coverage", "Coverage", false,
+                &ECS::SurfelGIComponent::_debug_coverage, [value](bool &field) { field = value; });
         };
 
         auto *draw_tile_grid = AddCheckBoxRow(context._content, "Tile Grid (16px)",
@@ -657,36 +646,29 @@ namespace Ailu::Editor
 
         auto *show_irradiance = AddCheckBoxRow(context._content, "Debug Irradiance",
                                                component->_debug_show_irradiance);
-        show_irradiance->_on_click += [editor_context](bool value)
+        show_irradiance->_on_click += [this, editor_context](bool value)
         {
-            if (auto *surfel = editor_context.ResolveComponent<ECS::SurfelGIComponent>(); surfel != nullptr)
-            {
-                surfel->_debug_show_irradiance = value;
-                editor_context.MarkSceneDirty();
-            }
+            EditComponentMember<ECS::SurfelGIComponent>(_edit_session, editor_context, "debug_show_irradiance", "Debug Irradiance", false,
+                &ECS::SurfelGIComponent::_debug_show_irradiance, [value](bool &field) { field = value; });
         };
         AddFloatInputRow(context._content, "Exposure",
-                         std::format("{:.2f}", component->_debug_irradiance_exposure), [editor_context](f32 value)
+                         std::format("{:.2f}", component->_debug_irradiance_exposure), [this, editor_context](f32 value)
         {
             if (!std::isfinite(value))
                 return;
-            if (auto *surfel = editor_context.ResolveComponent<ECS::SurfelGIComponent>(); surfel != nullptr)
-            {
-                surfel->_debug_irradiance_exposure = std::clamp(value, 0.0f, 100.0f);
-                editor_context.MarkSceneDirty();
-            }
+            const f32 next = std::clamp(value, 0.0f, 100.0f);
+            EditComponentMember<ECS::SurfelGIComponent>(_edit_session, editor_context, "debug_irradiance_exposure", "Exposure", true,
+                &ECS::SurfelGIComponent::_debug_irradiance_exposure, [next](f32 &field) { field = next; });
         });
 
         AddFloatInputRow(context._content, "Cascade", std::to_string(component->_debug_cascade),
-                         [editor_context](f32 value)
+                         [this, editor_context](f32 value)
         {
             if (!std::isfinite(value))
                 return;
-            if (auto *surfel = editor_context.ResolveComponent<ECS::SurfelGIComponent>(); surfel != nullptr)
-            {
-                surfel->_debug_cascade = static_cast<i32>(std::clamp(std::round(static_cast<double>(value)), -1.0, 4.0));
-                editor_context.MarkSceneDirty();
-            }
+            const i32 next = static_cast<i32>(std::clamp(std::round(static_cast<double>(value)), -1.0, 4.0));
+            EditComponentMember<ECS::SurfelGIComponent>(_edit_session, editor_context, "debug_cascade", "Cascade", true,
+                &ECS::SurfelGIComponent::_debug_cascade, [next](i32 &field) { field = next; });
         });
 
         auto *legacy_panel = context._content->AddChild<UI::CollapsibleView>("Legacy Settings (No Runtime Effect)");
@@ -698,161 +680,136 @@ namespace Ailu::Editor
         AddReadOnlyStatusRow(legacy_content, "Note", "No runtime effect; kept for asset compat", true);
 
         AddFloatInputRow(legacy_content, "Base Cell Size", std::format("{:.3f}", component->_base_cell_size),
-                         [editor_context](f32 value)
+                         [this, editor_context](f32 value)
         {
             if (!std::isfinite(value))
                 return;
-            if (auto *surfel = editor_context.ResolveComponent<ECS::SurfelGIComponent>(); surfel != nullptr)
-            {
-                surfel->_base_cell_size = std::clamp(value, 0.001f, 10.0f);
-                editor_context.MarkSceneDirty();
-            }
+            const f32 next = std::clamp(value, 0.001f, 10.0f);
+            EditComponentMember<ECS::SurfelGIComponent>(_edit_session, editor_context, "base_cell_size", "Base Cell Size", true,
+                &ECS::SurfelGIComponent::_base_cell_size, [next](f32 &field) { field = next; });
         });
         AddFloatInputRow(legacy_content, "Cascade Count", std::to_string(component->_cascade_count),
-                         [editor_context](f32 value)
+                         [this, editor_context](f32 value)
         {
             if (!std::isfinite(value))
                 return;
-            if (auto *surfel = editor_context.ResolveComponent<ECS::SurfelGIComponent>(); surfel != nullptr)
-            {
-                surfel->_cascade_count = static_cast<u32>(std::clamp(std::round(static_cast<double>(value)), 1.0, 5.0));
-                editor_context.MarkSceneDirty();
-            }
+            const u32 next = static_cast<u32>(std::clamp(std::round(static_cast<double>(value)), 1.0, 5.0));
+            EditComponentMember<ECS::SurfelGIComponent>(_edit_session, editor_context, "cascade_count", "Cascade Count", true,
+                &ECS::SurfelGIComponent::_cascade_count, [next](u32 &field) { field = next; });
         });
         AddFloatInputRow(legacy_content, "Grid Resolution", std::to_string(component->_grid_resolution),
-                         [editor_context](f32 value)
+                         [this, editor_context](f32 value)
         {
             if (!std::isfinite(value))
                 return;
-            if (auto *surfel = editor_context.ResolveComponent<ECS::SurfelGIComponent>(); surfel != nullptr)
-            {
-                surfel->_grid_resolution = static_cast<u32>(
-                    std::clamp(std::round(static_cast<double>(value)), 8.0, 128.0));
-                editor_context.MarkSceneDirty();
-            }
+            const u32 next = static_cast<u32>(std::clamp(std::round(static_cast<double>(value)), 8.0, 128.0));
+            EditComponentMember<ECS::SurfelGIComponent>(_edit_session, editor_context, "grid_resolution", "Grid Resolution", true,
+                &ECS::SurfelGIComponent::_grid_resolution, [next](u32 &field) { field = next; });
         });
         AddFloatInputRow(legacy_content, "Target Pixel Radius",
-                         std::format("{:.2f}", component->_target_pixel_radius), [editor_context](f32 value)
+                         std::format("{:.2f}", component->_target_pixel_radius), [this, editor_context](f32 value)
         {
             if (!std::isfinite(value))
                 return;
-            if (auto *surfel = editor_context.ResolveComponent<ECS::SurfelGIComponent>(); surfel != nullptr)
-            {
-                surfel->_target_pixel_radius = std::clamp(value, 1.0f, 64.0f);
-                editor_context.MarkSceneDirty();
-            }
+            const f32 next = std::clamp(value, 1.0f, 64.0f);
+            EditComponentMember<ECS::SurfelGIComponent>(_edit_session, editor_context, "target_pixel_radius", "Target Pixel Radius", true,
+                &ECS::SurfelGIComponent::_target_pixel_radius, [next](f32 &field) { field = next; });
         });
         AddFloatSliderRow(legacy_content, "Spawn Coverage Threshold", 0.0f, 1.0f,
                           component->_spawn_coverage_threshold,
-                          [editor_context](f32 value)
+                          [this, editor_context](f32 value)
         {
-            if (auto *surfel = editor_context.ResolveComponent<ECS::SurfelGIComponent>(); surfel != nullptr)
-            {
-                surfel->_spawn_coverage_threshold = std::clamp(value, 0.0f, 1.0f);
-                editor_context.MarkSceneDirty();
-            }
+            if (!std::isfinite(value))
+                return;
+            const f32 next = std::clamp(value, 0.0f, 1.0f);
+            EditComponentMember<ECS::SurfelGIComponent>(_edit_session, editor_context, "spawn_coverage_threshold", "Spawn Coverage Threshold", true,
+                &ECS::SurfelGIComponent::_spawn_coverage_threshold, [next](f32 &field) { field = next; });
         });
         AddFloatSliderRow(legacy_content, "Spawn Spacing Scale", 0.5f, 3.0f,
                           component->_spawn_spacing_scale,
-                          [editor_context](f32 value)
+                          [this, editor_context](f32 value)
         {
-            if (auto *surfel = editor_context.ResolveComponent<ECS::SurfelGIComponent>(); surfel != nullptr)
-            {
-                surfel->_spawn_spacing_scale = std::clamp(value, 0.5f, 3.0f);
-                editor_context.MarkSceneDirty();
-            }
+            if (!std::isfinite(value))
+                return;
+            const f32 next = std::clamp(value, 0.5f, 3.0f);
+            EditComponentMember<ECS::SurfelGIComponent>(_edit_session, editor_context, "spawn_spacing_scale", "Spawn Spacing Scale", true,
+                &ECS::SurfelGIComponent::_spawn_spacing_scale, [next](f32 &field) { field = next; });
         });
         AddFloatInputRow(legacy_content, "Max Spawn Per Frame", std::to_string(component->_max_spawn_per_frame),
-                         [editor_context](f32 value)
+                         [this, editor_context](f32 value)
         {
             if (!std::isfinite(value))
                 return;
-            if (auto *surfel = editor_context.ResolveComponent<ECS::SurfelGIComponent>(); surfel != nullptr)
-            {
-                surfel->_max_spawn_per_frame = static_cast<u32>(
-                    std::clamp(std::round(static_cast<double>(value)), 1.0, 4096.0));
-                editor_context.MarkSceneDirty();
-            }
+            const u32 next = static_cast<u32>(std::clamp(std::round(static_cast<double>(value)), 1.0, 4096.0));
+            EditComponentMember<ECS::SurfelGIComponent>(_edit_session, editor_context, "max_spawn_per_frame", "Max Spawn Per Frame", true,
+                &ECS::SurfelGIComponent::_max_spawn_per_frame, [next](u32 &field) { field = next; });
         });
         auto *lighting_enabled = AddCheckBoxRow(legacy_content, "Legacy Lighting Toggle (Unused)", component->_lighting_enabled);
-        lighting_enabled->_on_click += [editor_context](bool value)
+        lighting_enabled->_on_click += [this, editor_context](bool value)
         {
-            if (auto *surfel = editor_context.ResolveComponent<ECS::SurfelGIComponent>(); surfel != nullptr)
-            {
-                surfel->_lighting_enabled = value;
-                editor_context.MarkSceneDirty();
-            }
+            EditComponentMember<ECS::SurfelGIComponent>(_edit_session, editor_context, "lighting_enabled", "Legacy Lighting Toggle", false,
+                &ECS::SurfelGIComponent::_lighting_enabled, [value](bool &field) { field = value; });
         };
         AddFloatInputRow(legacy_content, "Rays Per Surfel", std::to_string(component->_rays_per_surfel),
-                         [editor_context](f32 value)
+                         [this, editor_context](f32 value)
         {
             if (!std::isfinite(value))
                 return;
-            if (auto *surfel = editor_context.ResolveComponent<ECS::SurfelGIComponent>(); surfel != nullptr)
-            {
-                surfel->_rays_per_surfel = static_cast<u32>(
-                    std::clamp(std::round(static_cast<double>(value)), 1.0, 8.0));
-                editor_context.MarkSceneDirty();
-            }
+            const u32 next = static_cast<u32>(std::clamp(std::round(static_cast<double>(value)), 1.0, 8.0));
+            EditComponentMember<ECS::SurfelGIComponent>(_edit_session, editor_context, "rays_per_surfel", "Rays Per Surfel", true,
+                &ECS::SurfelGIComponent::_rays_per_surfel, [next](u32 &field) { field = next; });
         });
         AddFloatInputRow(legacy_content, "Lighting Updates Per Frame",
                          std::to_string(component->_max_lighting_updates_per_frame),
-                         [editor_context](f32 value)
+                         [this, editor_context](f32 value)
         {
             if (!std::isfinite(value))
                 return;
-            if (auto *surfel = editor_context.ResolveComponent<ECS::SurfelGIComponent>(); surfel != nullptr)
-            {
-                surfel->_max_lighting_updates_per_frame = static_cast<u32>(
-                    std::clamp(std::round(static_cast<double>(value)), 1.0, 4096.0));
-                editor_context.MarkSceneDirty();
-            }
+            const u32 next = static_cast<u32>(std::clamp(std::round(static_cast<double>(value)), 1.0, 4096.0));
+            EditComponentMember<ECS::SurfelGIComponent>(_edit_session, editor_context, "max_lighting_updates", "Lighting Updates Per Frame", true,
+                &ECS::SurfelGIComponent::_max_lighting_updates_per_frame, [next](u32 &field) { field = next; });
         });
         AddFloatInputRow(legacy_content, "Lighting Max Ray Distance",
                          std::format("{:.2f}", component->_lighting_max_ray_distance),
-                         [editor_context](f32 value)
+                         [this, editor_context](f32 value)
         {
             if (!std::isfinite(value))
                 return;
-            if (auto *surfel = editor_context.ResolveComponent<ECS::SurfelGIComponent>(); surfel != nullptr)
-            {
-                surfel->_lighting_max_ray_distance = std::max(value, 0.01f);
-                editor_context.MarkSceneDirty();
-            }
+            const f32 next = std::max(value, 0.01f);
+            EditComponentMember<ECS::SurfelGIComponent>(_edit_session, editor_context, "lighting_max_ray_distance", "Lighting Max Ray Distance", true,
+                &ECS::SurfelGIComponent::_lighting_max_ray_distance, [next](f32 &field) { field = next; });
         });
         AddFloatSliderRow(legacy_content, "Spawn Normal Threshold", 0.0f, 1.0f,
                           component->_spawn_normal_threshold,
-                          [editor_context](f32 value)
-        {
-            if (auto *surfel = editor_context.ResolveComponent<ECS::SurfelGIComponent>(); surfel != nullptr)
-            {
-                surfel->_spawn_normal_threshold = std::clamp(value, 0.0f, 1.0f);
-                editor_context.MarkSceneDirty();
-            }
-        });
-        AddFloatSliderRow(legacy_content, "Blue Noise Strength", 0.0f, 1.0f,
-                          component->_blue_noise_strength,
-                          [editor_context](f32 value)
-        {
-            if (auto *surfel = editor_context.ResolveComponent<ECS::SurfelGIComponent>(); surfel != nullptr)
-            {
-                surfel->_blue_noise_strength = std::clamp(value, 0.0f, 1.0f);
-                editor_context.MarkSceneDirty();
-            }
-        });
-        AddFloatInputRow(legacy_content, "Max Surfel Count", std::to_string(component->_max_surfel_count),
-                         [editor_context](f32 value)
+                          [this, editor_context](f32 value)
         {
             if (!std::isfinite(value))
                 return;
-            if (auto *surfel = editor_context.ResolveComponent<ECS::SurfelGIComponent>(); surfel != nullptr)
-            {
-                const double max_count = static_cast<double>(std::numeric_limits<u32>::max());
-                surfel->_max_surfel_count = static_cast<u32>(
-                    std::clamp(std::round(static_cast<double>(value)), 1.0, max_count));
-                editor_context.MarkSceneDirty();
-            }
+            const f32 next = std::clamp(value, 0.0f, 1.0f);
+            EditComponentMember<ECS::SurfelGIComponent>(_edit_session, editor_context, "spawn_normal_threshold", "Spawn Normal Threshold", true,
+                &ECS::SurfelGIComponent::_spawn_normal_threshold, [next](f32 &field) { field = next; });
         });
+        AddFloatSliderRow(legacy_content, "Blue Noise Strength", 0.0f, 1.0f,
+                          component->_blue_noise_strength,
+                          [this, editor_context](f32 value)
+        {
+            if (!std::isfinite(value))
+                return;
+            const f32 next = std::clamp(value, 0.0f, 1.0f);
+            EditComponentMember<ECS::SurfelGIComponent>(_edit_session, editor_context, "blue_noise_strength", "Blue Noise Strength", true,
+                &ECS::SurfelGIComponent::_blue_noise_strength, [next](f32 &field) { field = next; });
+        });
+        AddFloatInputRow(legacy_content, "Max Surfel Count", std::to_string(component->_max_surfel_count),
+                         [this, editor_context](f32 value)
+        {
+            if (!std::isfinite(value))
+                return;
+            const double max_count = static_cast<double>(std::numeric_limits<u32>::max());
+            const u32 next = static_cast<u32>(std::clamp(std::round(static_cast<double>(value)), 1.0, max_count));
+            EditComponentMember<ECS::SurfelGIComponent>(_edit_session, editor_context, "max_surfel_count", "Max Surfel Count", true,
+                &ECS::SurfelGIComponent::_max_surfel_count, [next](u32 &field) { field = next; });
+        });
+        _edit_session.BindContent(context._content);
     }
 
     void SurfelGIComponentEditor::Refresh(ComponentEditorContext &context)

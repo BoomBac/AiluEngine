@@ -20,10 +20,7 @@
 #include <map>
 #include "Common/Undo.h"
 
-namespace Ailu::Editor
-{
-    CommandManager *g_pCommandMgr = nullptr;
-}
+
 
 namespace
 {

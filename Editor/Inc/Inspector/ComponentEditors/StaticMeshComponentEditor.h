@@ -1,6 +1,8 @@
+#pragma once
 #ifndef INSPECTOR_COMPONENTEDITORS_STATICMESHCOMPONENTEDITOR_H
 #define INSPECTOR_COMPONENTEDITORS_STATICMESHCOMPONENTEDITOR_H
 #include "Inspector/IComponentEditor.h"
+#include "Inspector/ComponentEditCommand.h"
 #include "Framework/Core/Types.h"
 #include "Render/CoreType.h"
 
@@ -45,6 +47,7 @@ namespace Ailu
         private:
             void ClearMaterialBindings();
 
+            ComponentEditSession _edit_session;
             Render::Material *_cached_material = nullptr;
             Render::Shader *_cached_shader = nullptr;
             Vector<MaterialPropertyBinding> _material_bindings;

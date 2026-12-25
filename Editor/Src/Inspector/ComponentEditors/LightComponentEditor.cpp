@@ -9,6 +9,9 @@
 #include "UI/ColorPicker.h"
 #include "UI/UIFramework.h"
 
+#include <algorithm>
+#include <cmath>
+
 using namespace Ailu;
 using namespace Ailu::UI;
 using SceneManagement::SceneMgr;
@@ -17,13 +20,13 @@ namespace Ailu
 {
     namespace Editor
     {
-
         void LightComponentEditor::Build(ComponentEditorContext &context)
         {
             auto *comp = context.GetComponent<ECS::LightComponent>();
             if (comp == nullptr || context._content == nullptr)
                 return;
 
+            _edit_session.Begin(context);
             _cached_light_type = comp->_type;
             _cached_use_color_temperature = comp->_light._use_color_temperature;
 
@@ -31,24 +34,30 @@ namespace Ailu
             auto items = Vector<String>{"Directional", "Point", "Spot", "Area"};
             auto light_type_dropdown = Editor::AddDropdownRow(context._content, "Type", items);
             light_type_dropdown->SetSelectedIndex(static_cast<i32>(comp->_type));
-            light_type_dropdown->_on_selected_changed += [editor_context](i32 idx)
+            light_type_dropdown->_on_selected_changed += [this, editor_context](i32 idx)
             {
-                auto *light = editor_context.ResolveComponent<ECS::LightComponent>();
-                if (light == nullptr)
+                if (idx < 0 || idx > 3)
                     return;
-                light->_type = static_cast<ECS::ELightType>(idx);
-                const auto unit = light->_light._intensity_unit;
-                if (light->_type == ECS::ELightType::kDirectional)
-                {
-                    if (unit != ECS::ELightIntensityUnit::kLux &&
-                        unit != ECS::ELightIntensityUnit::kWattPerSquareMeter &&
-                        unit != ECS::ELightIntensityUnit::kUnitlessLegacy)
-                        light->_light._intensity_unit = ECS::ELightIntensityUnit::kLux;
-                }
-                else if (unit == ECS::ELightIntensityUnit::kLux ||
-                         unit == ECS::ELightIntensityUnit::kWattPerSquareMeter)
-                    light->_light._intensity_unit = ECS::ELightIntensityUnit::kCandela;
-                editor_context.MarkSceneDirty();
+                EditComponentSnapshot<ECS::LightComponent>(_edit_session, editor_context, "light_type", "Type", false,
+                    [idx](ECS::LightComponent &light) -> bool
+                    {
+                        const auto next_type = static_cast<ECS::ELightType>(idx);
+                        const auto before_type = light._type;
+                        const auto before_unit = light._light._intensity_unit;
+                        light._type = next_type;
+                        const auto unit = light._light._intensity_unit;
+                        if (light._type == ECS::ELightType::kDirectional)
+                        {
+                            if (unit != ECS::ELightIntensityUnit::kLux &&
+                                unit != ECS::ELightIntensityUnit::kWattPerSquareMeter &&
+                                unit != ECS::ELightIntensityUnit::kUnitlessLegacy)
+                                light._light._intensity_unit = ECS::ELightIntensityUnit::kLux;
+                        }
+                        else if (unit == ECS::ELightIntensityUnit::kLux ||
+                                 unit == ECS::ELightIntensityUnit::kWattPerSquareMeter)
+                            light._light._intensity_unit = ECS::ELightIntensityUnit::kCandela;
+                        return light._type != before_type || light._light._intensity_unit != before_unit;
+                    });
             };
 
             auto &light_data = comp->_light;
@@ -71,38 +80,45 @@ namespace Ailu
             else if (light_data._intensity_unit == ECS::ELightIntensityUnit::kUnitlessLegacy)
                 selected_unit = 3;
             intensity_unit->SetSelectedIndex(selected_unit);
-            intensity_unit->_on_selected_changed += [editor_context](i32 index)
+            intensity_unit->_on_selected_changed += [this, editor_context](i32 index)
             {
-                auto *light = editor_context.ResolveComponent<ECS::LightComponent>();
-                if (light == nullptr)
-                    return;
-                if (light->_type == ECS::ELightType::kDirectional)
-                {
-                    constexpr ECS::ELightIntensityUnit kUnits[] = {
-                        ECS::ELightIntensityUnit::kLux, ECS::ELightIntensityUnit::kWattPerSquareMeter,
-                        ECS::ELightIntensityUnit::kUnitlessLegacy};
-                    if (index >= 0 && index < static_cast<i32>(std::size(kUnits)))
-                        light->_light._intensity_unit = kUnits[index];
-                }
-                else
-                {
-                    constexpr ECS::ELightIntensityUnit kUnits[] = {
-                        ECS::ELightIntensityUnit::kCandela, ECS::ELightIntensityUnit::kLumen,
-                        ECS::ELightIntensityUnit::kWatt, ECS::ELightIntensityUnit::kUnitlessLegacy};
-                    if (index >= 0 && index < static_cast<i32>(std::size(kUnits)))
-                        light->_light._intensity_unit = kUnits[index];
-                }
-                editor_context.MarkSceneDirty();
+                EditComponentSnapshot<ECS::LightComponent>(_edit_session, editor_context, "intensity_unit", "Intensity Unit", false,
+                    [index](ECS::LightComponent &light) -> bool
+                    {
+                        const auto before = light._light._intensity_unit;
+                        if (light._type == ECS::ELightType::kDirectional)
+                        {
+                            constexpr ECS::ELightIntensityUnit kUnits[] = {
+                                ECS::ELightIntensityUnit::kLux, ECS::ELightIntensityUnit::kWattPerSquareMeter,
+                                ECS::ELightIntensityUnit::kUnitlessLegacy};
+                            if (index >= 0 && index < static_cast<i32>(std::size(kUnits)))
+                                light._light._intensity_unit = kUnits[index];
+                        }
+                        else
+                        {
+                            constexpr ECS::ELightIntensityUnit kUnits[] = {
+                                ECS::ELightIntensityUnit::kCandela, ECS::ELightIntensityUnit::kLumen,
+                                ECS::ELightIntensityUnit::kWatt, ECS::ELightIntensityUnit::kUnitlessLegacy};
+                            if (index >= 0 && index < static_cast<i32>(std::size(kUnits)))
+                                light._light._intensity_unit = kUnits[index];
+                        }
+                        return light._light._intensity_unit != before;
+                    });
             };
 
             Editor::AddFloatSliderRow(context._content, "Intensity", 0.0f, 100000.0f, light_data._intensity,
-                                      [editor_context](f32 value)
+                                      [this, editor_context](f32 value)
             {
-                if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
-                {
-                    light->_light._intensity = value;
-                    editor_context.MarkSceneDirty();
-                }
+                if (!std::isfinite(value))
+                    return;
+                EditComponentSnapshot<ECS::LightComponent>(_edit_session, editor_context, "intensity", "Intensity", true,
+                    [value](ECS::LightComponent &light) -> bool
+                    {
+                        if (light._light._intensity == value)
+                            return false;
+                        light._light._intensity = value;
+                        return true;
+                    });
             });
 
             {
@@ -111,52 +127,70 @@ namespace Ailu
                 auto btn = Editor::AddButtonRow(context._content, "Color", FormatColorButtonText(initial_color));
                 UpdateEditorColorButton(btn, initial_color);
                 const Weak<Button> weak_btn = std::static_pointer_cast<Button>(btn->SharedFromThis());
-                btn->OnMouseClick() += [editor_context, weak_btn](UIEvent &e)
+                btn->OnMouseClick() += [this, editor_context, weak_btn](UIEvent &e)
                 {
                     auto *light = editor_context.ResolveComponent<ECS::LightComponent>();
                     if (light == nullptr)
                         return;
                     ShowEditorColorPicker(e._current_target,
                         Color(light->_light._light_color.r, light->_light._light_color.g, light->_light._light_color.b, 1.0f),
-                        "LightColor", [editor_context, weak_btn](Color color)
+                        "LightColor", [this, editor_context, weak_btn](Color color)
                     {
-                        auto *light = editor_context.ResolveComponent<ECS::LightComponent>();
-                        if (light == nullptr)
+                        if (editor_context._is_current && !editor_context._is_current())
                             return;
-                        light->_light._light_color.r = color.r;
-                        light->_light._light_color.g = color.g;
-                        light->_light._light_color.b = color.b;
-                        const Vector4f light_color(color.r, color.g, color.b, 1.0f);
-                        if (const auto btn_locked = weak_btn.lock())
+                        const bool edited = EditComponentSnapshot<ECS::LightComponent>(_edit_session, editor_context,
+                            "color", "Color", true, [color](ECS::LightComponent &light) -> bool
+                            {
+                                if (light._light._light_color.r == color.r && light._light._light_color.g == color.g &&
+                                    light._light._light_color.b == color.b)
+                                    return false;
+                                light._light._light_color.r = color.r;
+                                light._light._light_color.g = color.g;
+                                light._light._light_color.b = color.b;
+                                return true;
+                            });
+                        if (edited)
                         {
-                            btn_locked->SetText(FormatColorButtonText(light_color));
-                            UpdateEditorColorButton(btn_locked.get(), light_color);
+                            const Vector4f light_color(color.r, color.g, color.b, 1.0f);
+                            if (const auto btn_locked = weak_btn.lock())
+                            {
+                                btn_locked->SetText(FormatColorButtonText(light_color));
+                                UpdateEditorColorButton(btn_locked.get(), light_color);
+                            }
                         }
-                        editor_context.MarkSceneDirty();
-                    });
+                    }, _edit_session.MakeFinishCallback());
                 };
             }
 
             auto *use_temperature = Editor::AddCheckBoxRow(context._content, "Use Color Temperature",
                                                             light_data._use_color_temperature);
-            use_temperature->_on_click += [editor_context](bool checked)
+            use_temperature->_on_click += [this, editor_context](bool checked)
             {
-                if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
-                {
-                    light->_light._use_color_temperature = checked;
-                    editor_context.MarkSceneDirty();
-                }
+                EditComponentSnapshot<ECS::LightComponent>(_edit_session, editor_context,
+                    "use_color_temperature", "Use Color Temperature", false, [checked](ECS::LightComponent &light) -> bool
+                    {
+                        if (light._light._use_color_temperature == checked)
+                            return false;
+                        light._light._use_color_temperature = checked;
+                        return true;
+                    });
             };
             if (light_data._use_color_temperature)
             {
                 Editor::AddFloatSliderRow(context._content, "Temperature (K)", 1000.0f, 40000.0f,
-                                          light_data._color_temperature_kelvin, [editor_context](f32 value)
+                                          light_data._color_temperature_kelvin, [this, editor_context](f32 value)
                 {
-                    if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
-                    {
-                        light->_light._color_temperature_kelvin = std::clamp(value, 1000.0f, 40000.0f);
-                        editor_context.MarkSceneDirty();
-                    }
+                    if (!std::isfinite(value))
+                        return;
+                    value = std::clamp(value, 1000.0f, 40000.0f);
+                    EditComponentSnapshot<ECS::LightComponent>(_edit_session, editor_context,
+                        "color_temperature_kelvin", "Temperature (K)", true, [value](ECS::LightComponent &light) -> bool
+                        {
+                            if (light._light._color_temperature_kelvin == value)
+                                return false;
+                            light._light._color_temperature_kelvin = value;
+                            return true;
+                        });
                 });
             }
 
@@ -167,45 +201,63 @@ namespace Ailu
             shadow_content->SetPadding(Padding(2.0f, 2.0f, 2.0f, 2.0f));
 
             auto *cast_shadow = Editor::AddCheckBoxRow(shadow_content, "Cast Shadow", comp->_shadow._is_cast_shadow);
-            cast_shadow->_on_click += [editor_context](bool checked)
+            cast_shadow->_on_click += [this, editor_context](bool checked)
             {
-                if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
-                {
-                    light->_shadow._is_cast_shadow = checked;
-                    editor_context.MarkSceneDirty();
-                }
+                EditComponentSnapshot<ECS::LightComponent>(_edit_session, editor_context,
+                    "cast_shadow", "Cast Shadow", false, [checked](ECS::LightComponent &light) -> bool
+                    {
+                        if (light._shadow._is_cast_shadow == checked)
+                            return false;
+                        light._shadow._is_cast_shadow = checked;
+                        return true;
+                    });
             };
 
             auto &shadow_data = comp->_shadow;
             Editor::AddFloatSliderRow(shadow_content, "Constant Bias", 0.0f, 1.0f, shadow_data._constant_bias,
-                                      [editor_context](f32 value)
+                                      [this, editor_context](f32 value)
             {
-                if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
-                {
-                    light->_shadow._constant_bias = value;
-                    editor_context.MarkSceneDirty();
-                }
+                if (!std::isfinite(value))
+                    return;
+                EditComponentSnapshot<ECS::LightComponent>(_edit_session, editor_context,
+                    "constant_bias", "Constant Bias", true, [value](ECS::LightComponent &light) -> bool
+                    {
+                        if (light._shadow._constant_bias == value)
+                            return false;
+                        light._shadow._constant_bias = value;
+                        return true;
+                    });
             });
             Editor::AddFloatSliderRow(shadow_content, "Slope Bias", 0.0f, 1.0f, shadow_data._slope_bias,
-                                      [editor_context](f32 value)
+                                      [this, editor_context](f32 value)
             {
-                if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
-                {
-                    light->_shadow._slope_bias = value;
-                    editor_context.MarkSceneDirty();
-                }
+                if (!std::isfinite(value))
+                    return;
+                EditComponentSnapshot<ECS::LightComponent>(_edit_session, editor_context,
+                    "slope_bias", "Slope Bias", true, [value](ECS::LightComponent &light) -> bool
+                    {
+                        if (light._shadow._slope_bias == value)
+                            return false;
+                        light._shadow._slope_bias = value;
+                        return true;
+                    });
             });
 
             if (comp->_type == ECS::ELightType::kDirectional)
             {
                 Editor::AddFloatSliderRow(context._content, "Angular Radius", 0.0f, 5.0f, light_data._angular_radius,
-                                          [editor_context](f32 value)
+                                          [this, editor_context](f32 value)
                 {
-                    if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
-                    {
-                        light->_light._angular_radius = value;
-                        editor_context.MarkSceneDirty();
-                    }
+                    if (!std::isfinite(value))
+                        return;
+                    EditComponentSnapshot<ECS::LightComponent>(_edit_session, editor_context,
+                        "angular_radius", "Angular Radius", true, [value](ECS::LightComponent &light) -> bool
+                        {
+                            if (light._light._angular_radius == value)
+                                return false;
+                            light._light._angular_radius = value;
+                            return true;
+                        });
                 })->Name("LightAngularRadius");
             }
             else if (comp->_type == ECS::ELightType::kArea)
@@ -213,120 +265,175 @@ namespace Ailu
                 static const Vector<String> kShapes = {"Rectangle", "Disc"};
                 auto dropdown = Editor::AddDropdownRow(context._content, "Shape", kShapes);
                 dropdown->SetSelectedIndex(static_cast<i32>(light_data._area_shape));
-                dropdown->_on_selected_changed += [editor_context](i32 idx)
+                dropdown->_on_selected_changed += [this, editor_context](i32 idx)
                 {
-                    if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
-                    {
-                        light->_light._area_shape = static_cast<ECS::EAreaLightShape>(std::clamp(idx, 0, 1));
-                        editor_context.MarkSceneDirty();
-                    }
+                    EditComponentSnapshot<ECS::LightComponent>(_edit_session, editor_context,
+                        "area_shape", "Shape", false, [idx](ECS::LightComponent &light) -> bool
+                        {
+                            const auto next = static_cast<ECS::EAreaLightShape>(std::clamp(idx, 0, 1));
+                            if (light._light._area_shape == next)
+                                return false;
+                            light._light._area_shape = next;
+                            return true;
+                        });
                 };
                 Editor::AddFloatSliderRow(context._content, "Range (0 = infinite)", 0.0f, 500.0f, light_data._range,
-                                          [editor_context](f32 value)
+                                          [this, editor_context](f32 value)
                 {
-                    if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
-                    {
-                        light->_light._range = value;
-                        editor_context.MarkSceneDirty();
-                    }
+                    if (!std::isfinite(value))
+                        return;
+                    EditComponentSnapshot<ECS::LightComponent>(_edit_session, editor_context,
+                        "range", "Range", true, [value](ECS::LightComponent &light) -> bool
+                        {
+                            if (light._light._range == value)
+                                return false;
+                            light._light._range = value;
+                            return true;
+                        });
                 });
                 Editor::AddCheckBoxRow(context._content, "TwoSide", light_data._is_two_side)->_on_click +=
-                    [editor_context](bool checked)
+                    [this, editor_context](bool checked)
                 {
-                    if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
-                    {
-                        light->_light._is_two_side = checked;
-                        editor_context.MarkSceneDirty();
-                    }
+                    EditComponentSnapshot<ECS::LightComponent>(_edit_session, editor_context,
+                        "two_side", "TwoSide", false, [checked](ECS::LightComponent &light) -> bool
+                        {
+                            if (light._light._is_two_side == checked)
+                                return false;
+                            light._light._is_two_side = checked;
+                            return true;
+                        });
                 };
                 if (light_data._area_shape == ECS::EAreaLightShape::kRectangle)
                 {
                     Editor::AddFloatInputRow(context._content, "Width", std::to_string(light_data._area_width),
-                                             [editor_context](f32 value)
+                                             [this, editor_context](f32 value)
                     {
-                        if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
-                        {
-                            light->_light._area_width = value;
-                            editor_context.MarkSceneDirty();
-                        }
+                        if (!std::isfinite(value))
+                            return;
+                        EditComponentSnapshot<ECS::LightComponent>(_edit_session, editor_context,
+                            "area_width", "Width", true, [value](ECS::LightComponent &light) -> bool
+                            {
+                                if (light._light._area_width == value)
+                                    return false;
+                                light._light._area_width = value;
+                                return true;
+                            });
                     });
                     Editor::AddFloatInputRow(context._content, "Height", std::to_string(light_data._area_height),
-                                             [editor_context](f32 value)
+                                             [this, editor_context](f32 value)
                     {
-                        if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
-                        {
-                            light->_light._area_height = value;
-                            editor_context.MarkSceneDirty();
-                        }
+                        if (!std::isfinite(value))
+                            return;
+                        EditComponentSnapshot<ECS::LightComponent>(_edit_session, editor_context,
+                            "area_height", "Height", true, [value](ECS::LightComponent &light) -> bool
+                            {
+                                if (light._light._area_height == value)
+                                    return false;
+                                light._light._area_height = value;
+                                return true;
+                            });
                     });
                 }
                 else
                 {
                     Editor::AddFloatSliderRow(context._content, "Radius", 0.0f, 10.0f, light_data._area_disc_radius,
-                                              [editor_context](f32 value)
+                                              [this, editor_context](f32 value)
                     {
-                        if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
-                        {
-                            light->_light._area_disc_radius = value;
-                            editor_context.MarkSceneDirty();
-                        }
+                        if (!std::isfinite(value))
+                            return;
+                        EditComponentSnapshot<ECS::LightComponent>(_edit_session, editor_context,
+                            "area_disc_radius", "Radius", true, [value](ECS::LightComponent &light) -> bool
+                            {
+                                if (light._light._area_disc_radius == value)
+                                    return false;
+                                light._light._area_disc_radius = value;
+                                return true;
+                            });
                     });
                 }
             }
             else if (comp->_type == ECS::ELightType::kSpot)
             {
                 Editor::AddFloatSliderRow(context._content, "Range (0 = infinite)", 0.0f, 500.0f, light_data._range,
-                                          [editor_context](f32 value)
+                                          [this, editor_context](f32 value)
                 {
-                    if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
-                    {
-                        light->_light._range = value;
-                        editor_context.MarkSceneDirty();
-                    }
+                    if (!std::isfinite(value))
+                        return;
+                    EditComponentSnapshot<ECS::LightComponent>(_edit_session, editor_context,
+                        "range", "Range", true, [value](ECS::LightComponent &light) -> bool
+                        {
+                            if (light._light._range == value)
+                                return false;
+                            light._light._range = value;
+                            return true;
+                        });
                 });
                 Editor::AddFloatSliderRow(context._content, "Inner Angle", 0.0f, 180.0f, light_data._spot_inner_angle,
-                                          [editor_context](f32 value)
+                                          [this, editor_context](f32 value)
                 {
-                    if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
-                    {
-                        light->_light._spot_inner_angle = std::min(value, light->_light._spot_outer_angle);
-                        editor_context.MarkSceneDirty();
-                    }
+                    if (!std::isfinite(value))
+                        return;
+                    EditComponentSnapshot<ECS::LightComponent>(_edit_session, editor_context,
+                        "spot_inner_angle", "Inner Angle", true, [value](ECS::LightComponent &light) -> bool
+                        {
+                            const f32 next = std::min(value, light._light._spot_outer_angle);
+                            if (light._light._spot_inner_angle == next)
+                                return false;
+                            light._light._spot_inner_angle = next;
+                            return true;
+                        });
                 });
                 Editor::AddFloatSliderRow(context._content, "Outer Angle", 0.0f, 180.0f, light_data._spot_outer_angle,
-                                          [editor_context](f32 value)
+                                          [this, editor_context](f32 value)
                 {
-                    if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
-                    {
-                        light->_light._spot_outer_angle = std::max(value, light->_light._spot_inner_angle);
-                        editor_context.MarkSceneDirty();
-                    }
+                    if (!std::isfinite(value))
+                        return;
+                    EditComponentSnapshot<ECS::LightComponent>(_edit_session, editor_context,
+                        "spot_outer_angle", "Outer Angle", true, [value](ECS::LightComponent &light) -> bool
+                        {
+                            const f32 next = std::max(value, light._light._spot_inner_angle);
+                            if (light._light._spot_outer_angle == next)
+                                return false;
+                            light._light._spot_outer_angle = next;
+                            return true;
+                        });
                 });
             }
             else if (comp->_type == ECS::ELightType::kPoint)
             {
                 Editor::AddFloatSliderRow(context._content, "Range (0 = infinite)", 0.0f, 500.0f, light_data._range,
-                                          [editor_context](f32 value)
+                                          [this, editor_context](f32 value)
                 {
-                    if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
-                    {
-                        light->_light._range = value;
-                        editor_context.MarkSceneDirty();
-                    }
+                    if (!std::isfinite(value))
+                        return;
+                    EditComponentSnapshot<ECS::LightComponent>(_edit_session, editor_context,
+                        "range", "Range", true, [value](ECS::LightComponent &light) -> bool
+                        {
+                            if (light._light._range == value)
+                                return false;
+                            light._light._range = value;
+                            return true;
+                        });
                 });
             }
             if (comp->_type == ECS::ELightType::kPoint || comp->_type == ECS::ELightType::kSpot)
             {
                 Editor::AddFloatSliderRow(context._content, "Source Radius", 0.0f, 10.0f, light_data._source_radius,
-                                          [editor_context](f32 value)
+                                          [this, editor_context](f32 value)
                 {
-                    if (auto *light = editor_context.ResolveComponent<ECS::LightComponent>(); light != nullptr)
-                    {
-                        light->_light._source_radius = value;
-                        editor_context.MarkSceneDirty();
-                    }
+                    if (!std::isfinite(value))
+                        return;
+                    EditComponentSnapshot<ECS::LightComponent>(_edit_session, editor_context,
+                        "source_radius", "Source Radius", true, [value](ECS::LightComponent &light) -> bool
+                        {
+                            if (light._light._source_radius == value)
+                                return false;
+                            light._light._source_radius = value;
+                            return true;
+                        });
                 })->Name("LightSourceRadius");
             }
+            _edit_session.BindContent(context._content);
         }
 
         void LightComponentEditor::Refresh(ComponentEditorContext &context)

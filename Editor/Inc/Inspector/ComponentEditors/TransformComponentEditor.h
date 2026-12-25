@@ -21,7 +21,6 @@ namespace Ailu
 
         private:
             void FinishEdit();
-            CommandManager *_command_manager = nullptr;
             u32 _history_subscription = 0;
             Scope<TransformPropertyCommand> _pending_command;
             UI::InputBlock *_editing_block = nullptr;

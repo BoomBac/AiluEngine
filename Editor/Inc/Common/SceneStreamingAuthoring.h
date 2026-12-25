@@ -22,7 +22,7 @@ namespace Ailu::SceneManagement
 
 namespace Ailu::Editor
 {
-    class ICommand;
+    class IEditorCommand;
 }
 
 namespace Ailu::Editor
@@ -70,10 +70,10 @@ namespace Ailu::Editor
         static bool Capture(const SceneManagement::Scene &scene, SceneAssetDocument &document, String *error = nullptr);
         static bool CaptureState(const SceneManagement::Scene &scene, SceneStreamingAuthoredState &out_state, String *error = nullptr);
         static bool ApplyState(SceneManagement::Scene &scene, const SceneStreamingAuthoredState &state, String *error = nullptr);
-        static std::unique_ptr<ICommand> MakeNativeStateCommand(SceneManagement::Scene &scene,
-                                                                const SceneStreamingAuthoredState &before,
-                                                                const SceneStreamingAuthoredState &after,
-                                                                String *error = nullptr);
+        static std::unique_ptr<IEditorCommand> MakeNativeStateCommand(SceneManagement::Scene &scene,
+                                                                     const SceneStreamingAuthoredState &before,
+                                                                     const SceneStreamingAuthoredState &after,
+                                                                     String *error = nullptr);
         static bool ResolveSelectionRoots(const SceneManagement::Scene &scene, const Vector<Guid> &selection,
                                           Vector<Guid> &out_roots, String *error = nullptr);
         static bool DescribeRoots(const SceneManagement::Scene &scene, const Vector<Guid> &selection,

@@ -17,15 +17,18 @@ namespace Ailu::Editor
 {
     TransformComponentEditor::~TransformComponentEditor()
     {
-        if (_command_manager != nullptr && _command_manager == g_pCommandMgr)
-            _command_manager->BeforeHistoryChange().Unsubscribe(_history_subscription);
+        if (_history_subscription != 0u)
+        {
+            EditorCommandManager::Get().BeforeHistoryChange().Unsubscribe(_history_subscription);
+            _history_subscription = 0u;
+        }
         FinishEdit();
     }
 
     void TransformComponentEditor::FinishEdit()
     {
-        if (_pending_command != nullptr && _pending_command->HasChanges() && g_pCommandMgr != nullptr)
-            g_pCommandMgr->ExecuteCommand(std::move(_pending_command));
+        if (_pending_command != nullptr && _pending_command->HasChanges())
+            EditorCommandManager::Get().ExecuteCommand(std::move(_pending_command));
         _pending_command.reset();
         _editing_block = nullptr;
     }
@@ -34,10 +37,9 @@ namespace Ailu::Editor
     {
         if (context._scene == nullptr || context._content == nullptr)
             return;
-        if (g_pCommandMgr != nullptr && _command_manager == nullptr)
+        if (_history_subscription == 0u)
         {
-            _command_manager = g_pCommandMgr;
-            _history_subscription = _command_manager->BeforeHistoryChange().Subscribe([this]()
+            _history_subscription = EditorCommandManager::Get().BeforeHistoryChange().Subscribe([this]()
             {
                 auto *block = _editing_block;
                 FinishEdit();

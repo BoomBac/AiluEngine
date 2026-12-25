@@ -3,6 +3,7 @@
 #define INSPECTOR_COMPONENTEDITORS_SURFELGICOMPONENTEDITOR_H
 
 #include "Inspector/IComponentEditor.h"
+#include "Inspector/ComponentEditCommand.h"
 #include "Framework/Core/String.h"
 
 namespace Ailu::UI
@@ -41,6 +42,7 @@ namespace Ailu::Editor
         UI::Text *_reference_export_status = nullptr;
         String _reference_csv_path;
         String _reference_json_path;
+        ComponentEditSession _edit_session;
     };
 }
 

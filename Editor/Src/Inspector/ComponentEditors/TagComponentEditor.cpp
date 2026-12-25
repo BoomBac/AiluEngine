@@ -25,6 +25,8 @@ namespace Ailu::Editor
 
         if (!ProjectManager::Get().HasOpenedProject())
             return;
+
+        _edit_session.Begin(context);
         auto *compact_row = compact ? context._content->AddChild<UI::HorizontalBox>() : nullptr;
         if (compact_row != nullptr)
             compact_row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
@@ -59,20 +61,23 @@ namespace Ailu::Editor
         }
         tag_selector->SetSelectedIndex(selected_tag);
         const ComponentEditorContext editor_context = context;
-        tag_selector->_on_selected_changed += [editor_context, tags](i32 index)
+        tag_selector->_on_selected_changed += [this, editor_context, tags](i32 index)
         {
             if (index < 0 || static_cast<u32>(index) >= tags.size())
                 return;
-            if (auto *tag_component = editor_context.ResolveComponent<ECS::TagComponent>(); tag_component != nullptr)
-            {
-                tag_component->_tag = tags[index];
-                editor_context.MarkSceneDirty();
-            }
+            EditComponentMember<ECS::TagComponent>(_edit_session, editor_context, "tag", "Tag", false,
+                &ECS::TagComponent::_tag, [tag = tags[index]](String &field)
+                {
+                    field = tag;
+                });
         };
 
         const Vector<String> layers = settings._layers;
         if (layers.empty())
+        {
+            _edit_session.BindContent(context._content);
             return;
+        }
         auto *layer_selector = add_selector("Layer", layers);
         i32 selected_layer = 0;
         for (u32 index = 0u; index < layers.size(); ++index)
@@ -84,15 +89,16 @@ namespace Ailu::Editor
             }
         }
         layer_selector->SetSelectedIndex(selected_layer);
-        layer_selector->_on_selected_changed += [editor_context](i32 index)
+        layer_selector->_on_selected_changed += [this, editor_context](i32 index)
         {
             if (index < 0 || index >= static_cast<i32>(ProjectSettings::kLayerCount))
                 return;
-            if (auto *tag_component = editor_context.ResolveComponent<ECS::TagComponent>(); tag_component != nullptr)
-            {
-                tag_component->_layer_mask = 1u << static_cast<u32>(index);
-                editor_context.MarkSceneDirty();
-            }
+            EditComponentMember<ECS::TagComponent>(_edit_session, editor_context, "layer_mask", "Layer", false,
+                &ECS::TagComponent::_layer_mask, [index](u32 &field)
+                {
+                    field = 1u << static_cast<u32>(index);
+                });
         };
+        _edit_session.BindContent(context._content);
     }
 }

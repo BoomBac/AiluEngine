@@ -5,6 +5,7 @@
 #include "Common/SceneStreamingAuthoring.h"
 #include "Common/Selection.h"
 #include "Common/Undo.h"
+#include "Automation/AutomationCommand.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Scene/Scene.h"
@@ -198,7 +199,6 @@ namespace Ailu::Editor
         u64 _scene_edit_revision = 0u;
         f32 _refresh_elapsed = 0.0f;
         String _last_error;
-        CommandManager *_command_manager = nullptr;
         u32 _history_subscription = 0u;
         u64 _asset_reload_listener = 0u;
         bool _asset_reloaded = false;
@@ -211,11 +211,7 @@ namespace Ailu::Editor
         Impl()
         {
             Build();
-            if (g_pCommandMgr != nullptr)
-            {
-                _command_manager = g_pCommandMgr;
-                _history_subscription = _command_manager->BeforeHistoryChange().Subscribe([this]() { ReleaseFocusedInput(); });
-            }
+            _history_subscription = EditorCommandManager::Get().BeforeHistoryChange().Subscribe([this]() { ReleaseFocusedInput(); });
             if (auto *assets = AssetSystem::TryGet())
                 _asset_reload_listener = assets->AddAssetReloadedListener([this](const Guid &) { _asset_reloaded = true; });
             Refresh(true);
@@ -229,8 +225,11 @@ namespace Ailu::Editor
                     assets->RemoveAssetReloadedListener(_asset_reload_listener);
                 _asset_reload_listener = 0u;
             }
-            if (_command_manager != nullptr && _command_manager == g_pCommandMgr)
-                _command_manager->BeforeHistoryChange().Unsubscribe(_history_subscription);
+            if (_history_subscription != 0u)
+            {
+                EditorCommandManager::Get().BeforeHistoryChange().Unsubscribe(_history_subscription);
+                _history_subscription = 0u;
+            }
             if (_root->GetParent() != nullptr)
                 _root->GetParent()->RemoveChild(_root.get());
             _group_rows->SetDataSource(nullptr);
@@ -772,12 +771,12 @@ namespace Ailu::Editor
                 SetStatus(error.empty() ? "No settings changed." : error);
                 return false;
             }
-            if (g_pCommandMgr == nullptr)
+            const EditorCommandResult result = EditorCommandManager::Get().ExecuteCommand(std::move(command));
+            if (!result._success)
             {
-                SetStatus("Editor Undo is unavailable.");
+                SetStatus(result._message.empty() ? "Editor Undo rejected the streaming settings change." : result._message);
                 return false;
             }
-            g_pCommandMgr->ExecuteCommand(std::move(command));
             Refresh(true);
             if (candidate._enabled && !scene->IsEditorStreaming())
                 success_message += " Reopen this Scene to apply Editor residency; current roots stay loaded for Undo safety.";

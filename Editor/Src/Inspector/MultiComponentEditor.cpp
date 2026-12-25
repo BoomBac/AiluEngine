@@ -133,17 +133,28 @@ namespace Ailu::Editor
         return changed;
     }
 
-    void InspectorPropertyCommand::Apply(bool undo)
+    EditorCommandResult InspectorPropertyCommand::Validate(EditorCommandContext &context)
     {
         const auto scene = _scene.lock();
-        if (scene == nullptr || !_field._restore)
-            return;
+        if (scene == nullptr || (context._scene != nullptr && context._scene != scene.get()))
+            return {false, "scene_revision_conflict", "The original component target is unavailable"};
+        return {true, {}, {}};
+    }
+
+    EditorCommandResult InspectorPropertyCommand::Apply(bool undo)
+    {
+        const auto scene = _scene.lock();
+        if (scene == nullptr)
+            return {false, "scene_revision_conflict", "The original component target is unavailable"};
+        if (!_field._restore)
+            return {false, "command_failed", "The component field does not support restore"};
         bool applied = false;
         for (const auto &target : _targets)
         {
             const auto entity = scene->FindEntity(target._guid);
             const auto &state = undo ? target._before : target._after;
-            if (target._after.has_value() && state.has_value() && scene->IsValidEntity(entity))
+            if (target._after.has_value() && state.has_value() && scene->IsValidEntity(entity) &&
+                !scene->IsEntityPendingDelete(entity))
             {
                 _field._restore(*scene, entity, state);
                 applied = true;
@@ -151,21 +162,44 @@ namespace Ailu::Editor
         }
         if (applied && _field._persistent)
             scene->MarkEdited();
+        return {true, {}, {}};
     }
-    void InspectorPropertyCommand::Execute()
+
+    EditorCommandResult InspectorPropertyCommand::Execute(EditorCommandContext &)
     {
         if (_initially_applied)
+        {
             _initially_applied = false;
-        else
-            Apply(false);
+            return {true, {}, {}};
+        }
+        return Apply(false);
     }
-    void InspectorPropertyCommand::Undo() { Apply(true); }
+
+    EditorCommandResult InspectorPropertyCommand::Undo(EditorCommandContext &)
+    {
+        return Apply(true);
+    }
+
+    EditorCommandResult InspectorPropertyCommand::Execute()
+    {
+        EditorCommandContext context;
+        return Execute(context);
+    }
+
+    EditorCommandResult InspectorPropertyCommand::Undo()
+    {
+        EditorCommandContext context;
+        return Undo(context);
+    }
 
     MultiComponentEditor::~MultiComponentEditor()
     {
         _lifetime.reset();
-        if (_command_manager != nullptr && _command_manager == g_pCommandMgr)
-            _command_manager->BeforeHistoryChange().Unsubscribe(_history_subscription);
+        if (_history_subscription != 0u)
+        {
+            EditorCommandManager::Get().BeforeHistoryChange().Unsubscribe(_history_subscription);
+            _history_subscription = 0u;
+        }
         FinishEdit();
     }
 
@@ -183,8 +217,8 @@ namespace Ailu::Editor
         for (u32 index = 0; index < _bindings.size(); ++index)
             if (_bindings[index]._input_dirty && _bindings[index]._input)
                 ReadInput(index, _bindings[index]._input->GetContent(), true);
-        if (_pending_command != nullptr && _pending_command->HasChanges() && g_pCommandMgr != nullptr)
-            g_pCommandMgr->ExecuteCommand(std::move(_pending_command));
+        if (_pending_command != nullptr && _pending_command->HasChanges())
+            EditorCommandManager::Get().ExecuteCommand(std::move(_pending_command));
         _pending_command.reset();
         _editing_binding = -1;
     }
@@ -206,10 +240,9 @@ namespace Ailu::Editor
         for (auto entity : entities)
             if (const auto *guid = context._scene->FindEntityGuid(entity))
                 _guids.push_back(*guid);
-        if (g_pCommandMgr != nullptr && _command_manager == nullptr)
+        if (_history_subscription == 0u)
         {
-            _command_manager = g_pCommandMgr;
-            _history_subscription = _command_manager->BeforeHistoryChange().Subscribe([this]()
+            _history_subscription = EditorCommandManager::Get().BeforeHistoryChange().Subscribe([this]()
             {
                 UI::InputBlock *input = _editing_binding < 0 ? nullptr : _bindings[_editing_binding]._input;
                 FinishEdit();

@@ -484,8 +484,10 @@ namespace Ailu
                 desc._input_schema.AddParam("position", "World-space target position [x,y,z].", EAutomationValueType::kVector);
                 desc._input_schema.AddParam("pitch_degrees", "Target pitch in degrees.", EAutomationValueType::kFloat);
                 desc._input_schema.AddParam("yaw_degrees", "Target yaw in degrees.", EAutomationValueType::kFloat);
-                desc._input_schema.AddParam("fov_degrees", "Horizontal field of view in degrees (1 to 179).",
+                desc._input_schema.AddParam("fov_degrees", "Vertical field of view in degrees (1 to 179).",
                                             EAutomationValueType::kFloat).SetRange(1.0, 179.0);
+                desc._input_schema.AddParam("reverse_projection_x", "Reverse the projection X axis; omitted preserves the current value.",
+                                            EAutomationValueType::kBool, false);
                 desc._input_schema.AddParam("snap", "Apply position and orientation immediately; defaults to true.",
                                             EAutomationValueType::kBool);
                 desc._input_schema.AddParam("aa_mode", "Runtime AA mode: 0 None, 1 FXAA, 2 TAA.",
@@ -662,6 +664,7 @@ namespace Ailu
             result.emplace("pitch_degrees", AutomationValue(controller._rotation.x));
             result.emplace("yaw_degrees", AutomationValue(controller._rotation.y));
             result.emplace("fov_degrees", AutomationValue(camera.FovH()));
+            result.emplace("reverse_projection_x", AutomationValue(camera.ReverseProjectionX()));
             result.emplace("aa_mode", AutomationValue(static_cast<i32>(camera._anti_aliasing)));
             result.emplace("fsr_enabled", AutomationValue(
                     camera.SuperResolutionMode() == Render::ESuperResolutionMode::kFsr));
@@ -781,9 +784,12 @@ namespace Ailu
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "provide sr_mode or fsr_enabled, not both");
             if (const auto it = arguments.find("reset_history"); it != arguments.end() && !it->second.IsBool())
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "reset_history must be a boolean");
+            if (const auto it = arguments.find("reverse_projection_x"); it != arguments.end() && !it->second.IsBool())
+                return AutomationResult::Fail(AutomationErrors::kInvalidArgument, "reverse_projection_x must be a boolean");
             bool has_update = arguments.contains("aa_mode") || arguments.contains("projection_type") ||
                               arguments.contains("fsr_enabled") || arguments.contains("physical_settings") ||
-                              arguments.contains("sr_mode") || arguments.contains("reset_history") || arguments.contains("sr_quality") || arguments.contains("render_scale");
+                              arguments.contains("sr_mode") || arguments.contains("reset_history") || arguments.contains("sr_quality") ||
+                              arguments.contains("render_scale") || arguments.contains("reverse_projection_x");
 
             if (const auto it = arguments.find("position"); it != arguments.end())
             {
@@ -822,7 +828,7 @@ namespace Ailu
             }
             if (!has_update)
                 return AutomationResult::Fail(AutomationErrors::kInvalidArgument,
-                                              "provide pose, fov_degrees, aa_mode or projection_type");
+                                              "provide pose, fov_degrees, aa_mode, projection_type or reverse_projection_x");
 
             bool snap = true;
             if (const auto it = arguments.find("snap"); it != arguments.end())
@@ -864,6 +870,8 @@ namespace Ailu
                 camera->MarkTemporalHistoryReset();
             if (arguments.contains("orthographic_size"))
                 camera->Size(orthographic_size);
+            if (arguments.contains("reverse_projection_x"))
+                camera->ReverseProjectionX(arguments.at("reverse_projection_x").AsBool());
             camera->MarkDirty();
             camera->RecalculateMatrix();
             if (arguments.contains("aa_mode"))

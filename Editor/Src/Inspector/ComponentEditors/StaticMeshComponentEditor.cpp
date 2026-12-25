@@ -23,6 +23,12 @@
 #include "UI/UIFramework.h"
 #include "UI/TextRenderer.h"
 
+#include <algorithm>
+#include <any>
+#include <cmath>
+#include <format>
+#include <utility>
+
 using namespace Ailu;
 using namespace Ailu::UI;
 using SceneManagement::SceneMgr;
@@ -33,6 +39,54 @@ namespace Ailu
     {
         namespace
         {
+            template<typename TMesh>
+            struct MeshSelectionState
+            {
+                Ref<TMesh> _mesh;
+                Guid _guid = Guid::EmptyGuid();
+            };
+
+            struct MeshMaterialSlotsState
+            {
+                Vector<Ref<Render::Material>> _mats;
+                Vector<Guid> _guids;
+            };
+
+            template<typename TValue, typename TRead, typename TWrite, typename TMutate>
+            bool EditMaterialValue(ComponentEditSession &session, const ComponentEditorContext &context,
+                                   const String &key, const String &label, bool continuous,
+                                   const Ref<Render::Material> &material, const Guid &asset_guid, bool can_mark_dirty,
+                                   TRead read, TWrite write, TMutate &&mutate)
+            {
+                if (material == nullptr || (context._is_current && !context._is_current()))
+                    return false;
+                TValue before = read(*material);
+                if (!mutate(*material))
+                    return false;
+                TValue after = read(*material);
+                if constexpr (kComparableComponentState<TValue>)
+                {
+                    if (before == after)
+                        return false;
+                }
+                auto restore = [material, write, asset_guid, can_mark_dirty](
+                    SceneManagement::Scene &, ECS::Entity, const std::any &state) -> bool
+                {
+                    const auto *value = std::any_cast<TValue>(&state);
+                    if (material == nullptr || value == nullptr)
+                        return false;
+                    write(*material, *value);
+                    if (can_mark_dirty)
+                        AssetSystem::Get().Authoring().MarkModified(asset_guid);
+                    return true;
+                };
+                const bool submitted = session.Submit(context, key, label, std::move(restore), std::any(std::move(before)),
+                                                      std::any(std::move(after)), continuous, false);
+                if (submitted && can_mark_dirty)
+                    AssetSystem::Get().Authoring().MarkModified(asset_guid);
+                return submitted;
+            }
+
             class MaterialColorButton final : public Button
             {
             public:
@@ -104,9 +158,13 @@ namespace Ailu
                 }
             }
 
-            void CreateMaterialPropWidget(UIElement *root, Render::ShaderPropertyInfo &prop, Render::Material *obj,
-                                          Vector<MaterialPropertyBinding> &bindings, const std::function<void()> &on_changed)
+            void CreateMaterialPropWidget(UIElement *root, Render::ShaderPropertyInfo &prop,
+                                          const Ref<Render::Material> &material, const Guid &asset_guid,
+                                          bool can_mark_dirty, u32 slot_index, ComponentEditSession &session,
+                                          const ComponentEditorContext &context,
+                                          Vector<MaterialPropertyBinding> &bindings)
             {
+                Render::Material *obj = material.get();
                 HorizontalBox *value_box = nullptr;
                 Editor::AddPropertyRow(root, prop._prop_name, &value_box);
                 const String value_name = prop._value_name;
@@ -130,8 +188,17 @@ namespace Ailu
                     });
                     RefreshMaterialProperty(obj, property_id, input, slider, color_button, texture_dropdown);
                 };
+                const auto read_float = [property_id](const Render::Material &m) -> f32
+                {
+                    const auto *property = const_cast<Render::Material &>(m).GetShaderProperty(property_id);
+                    return property != nullptr ? property->GetValue<f32>() : 0.0f;
+                };
+                const auto write_float = [property_id](Render::Material &m, const f32 &value)
+                {
+                    m.SetFloat(property_id, value);
+                };
 
-            if (prop._type == Render::EShaderPropertyType::kRange)
+                if (prop._type == Render::EShaderPropertyType::kRange)
                 {
                     auto slider = value_box->AddChild<Slider>();
                     slider->GetSlotAs<LinearSlot>().Margin(kPropInnerMargin).CrossAlignment(EAlignment::kRight)
@@ -142,19 +209,50 @@ namespace Ailu
                     input->GetSlotAs<LinearSlot>().Margin(kPropInnerMargin).CrossAlignment(EAlignment::kRight)
                             .SizePolicy(ESizePolicy::kFixed, ESizePolicy::kAuto).Size({kPropNumberWidth, 0.0f});
                     input->SetContent(std::format("{:.2f}", prop.GetValue<f32>()));
-                    input->_on_content_changed += [property_id, obj, slider, on_changed](String content)
+                    const String key = std::format("material:{}:{}:value", slot_index, property_id);
+                    input->_on_content_changed += [property_id, material, asset_guid, can_mark_dirty, key,
+                                                    prop_name = prop._prop_name, session = &session, context,
+                                                    slider, read_float, write_float](String content)
                     {
                         if (auto opt = StringUtils::ParseFloat(content); opt.has_value())
                         {
-                            obj->SetFloat(property_id, opt.value());
-                            on_changed();
-                            slider->SetValue(opt.value(), false);
+                            const f32 raw = opt.value();
+                            const bool edited = EditMaterialValue<f32>(*session, context, key, prop_name, true,
+                                material, asset_guid, can_mark_dirty, read_float, write_float,
+                                [property_id, raw](Render::Material &m) -> bool
+                                {
+                                    auto *property = m.GetShaderProperty(property_id);
+                                    if (property == nullptr)
+                                        return false;
+                                    const f32 next = std::clamp(raw, property->_default_value.x, property->_default_value.y);
+                                    if (property->GetValue<f32>() == next)
+                                        return false;
+                                    m.SetFloat(property_id, next);
+                                    return true;
+                                });
+                            if (edited)
+                                slider->SetValue(raw, false);
                         }
                     };
-                    slider->_on_value_change += [property_id, obj, input, on_changed](f32 v) {
-                        obj->SetFloat(property_id, v);
-                        on_changed();
-                        input->SetContent(std::format("{:.2f}", v), false);
+                    slider->_on_value_change += [property_id, material, asset_guid, can_mark_dirty, key,
+                                                prop_name = prop._prop_name, session = &session, context,
+                                                input, read_float, write_float](f32 v)
+                    {
+                        const bool edited = EditMaterialValue<f32>(*session, context, key, prop_name, true,
+                            material, asset_guid, can_mark_dirty, read_float, write_float,
+                            [property_id, v](Render::Material &m) -> bool
+                            {
+                                auto *property = m.GetShaderProperty(property_id);
+                                if (property == nullptr)
+                                    return false;
+                                const f32 next = std::clamp(v, property->_default_value.x, property->_default_value.y);
+                                if (property->GetValue<f32>() == next)
+                                    return false;
+                                m.SetFloat(property_id, next);
+                                return true;
+                            });
+                        if (edited)
+                            input->SetContent(std::format("{:.2f}", v), false);
                     };
                     subscribe(input, slider, nullptr, nullptr);
                 }
@@ -164,12 +262,26 @@ namespace Ailu
                     input->GetSlotAs<LinearSlot>().Margin(kPropInnerMargin).CrossAlignment(EAlignment::kRight)
                             .SizePolicy(ESizePolicy::kFill, ESizePolicy::kAuto).FillRate(1.0f);
                     input->SetContent(std::format("{:.2f}", prop.GetValue<f32>()));
-                    input->_on_content_changed += [property_id, obj, on_changed](String content)
+                    const String key = std::format("material:{}:{}:value", slot_index, property_id);
+                    input->_on_content_changed += [property_id, material, asset_guid, can_mark_dirty, key,
+                                                    prop_name = prop._prop_name, session = &session, context,
+                                                    read_float, write_float](String content)
                     {
                         if (auto opt = StringUtils::ParseFloat(content); opt.has_value())
                         {
-                            obj->SetFloat(property_id, opt.value());
-                            on_changed();
+                            const f32 raw = opt.value();
+                            if (!std::isfinite(raw))
+                                return;
+                            EditMaterialValue<f32>(*session, context, key, prop_name, true,
+                                material, asset_guid, can_mark_dirty, read_float, write_float,
+                                [property_id, raw](Render::Material &m) -> bool
+                                {
+                                    auto *property = m.GetShaderProperty(property_id);
+                                    if (property == nullptr || property->GetValue<f32>() == raw)
+                                        return false;
+                                    m.SetFloat(property_id, raw);
+                                    return true;
+                                });
                         }
                     };
                     subscribe(input, nullptr, nullptr, nullptr);
@@ -181,17 +293,39 @@ namespace Ailu
                             .SizePolicy(ESizePolicy::kFill, ESizePolicy::kAuto).FillRate(1.0f);
                     UpdateEditorColorButton(btn, prop.GetValue<Vector4f>());
                     btn->SetText(FormatColorButtonText(prop.GetValue<Vector4f>(), true));
-                    btn->OnMouseClick() += [property_id, obj, btn, on_changed](UIEvent &e)
+                    const String key = std::format("material:{}:{}:value", slot_index, property_id);
+                    btn->OnMouseClick() += [property_id, material, asset_guid, can_mark_dirty, key,
+                                            prop_name = prop._prop_name, session = &session, context](UIEvent &e)
                     {
-                        auto *property = obj->GetShaderProperty(property_id);
+                        if (context._is_current && !context._is_current())
+                            return;
+                        auto *property = material->GetShaderProperty(property_id);
                         if (property == nullptr)
                             return;
                         ShowEditorColorPicker(e._current_target, Color(property->GetValue<Vector4f>()),
-                            std::format("ColorPicker_{}", property_id), [property_id, obj, btn, on_changed](Color color)
+                            std::format("ColorPicker_{}", property_id),
+                            [property_id, material, asset_guid, can_mark_dirty, key, prop_name, session, context](Color color)
                         {
-                            obj->SetVector(property_id, color);
-                            on_changed();
-                        });
+                            if (context._is_current && !context._is_current())
+                                return;
+                            const Vector4f next(color);
+                            EditMaterialValue<Vector4f>(*session, context, key, prop_name, true,
+                                material, asset_guid, can_mark_dirty,
+                                [property_id](const Render::Material &m) -> Vector4f
+                                {
+                                    const auto *p = const_cast<Render::Material &>(m).GetShaderProperty(property_id);
+                                    return p != nullptr ? p->GetValue<Vector4f>() : Vector4f::kZero;
+                                },
+                                [property_id](Render::Material &m, const Vector4f &value) { m.SetVector(property_id, value); },
+                                [property_id, next](Render::Material &m) -> bool
+                                {
+                                    auto *p = m.GetShaderProperty(property_id);
+                                    if (p == nullptr || p->GetValue<Vector4f>() == next)
+                                        return false;
+                                    m.SetVector(property_id, next);
+                                    return true;
+                                });
+                        }, session->MakeFinishCallback());
                     };
                     subscribe(nullptr, nullptr, btn, nullptr);
                 }
@@ -205,17 +339,47 @@ namespace Ailu
                         dropdown->SetSelectedGuid(AssetSystem::Get().GetAssetGuid(texture));
                     if (texture != nullptr && AssetSystem::Get().GetAssetGuid(texture).IsEmpty())
                         dropdown->SetUnregisteredSelectionLabel(std::format("Runtime: {}", texture->Name()));
-                    dropdown->_on_object_asset_selected += [property_id, obj, on_changed](const Guid &, const Ref<Object> &selected)
+                    const String key = std::format("material:{}:{}:value", slot_index, property_id);
+                    const auto read_texture = [property_id](const Render::Material &m) -> Ref<Render::Texture>
                     {
-                        obj->SetTexture(property_id, dynamic_cast<Render::Texture2D *>(selected.get()));
-                        on_changed();
+                        const auto *p = const_cast<Render::Material &>(m).GetShaderProperty(property_id);
+                        if (p == nullptr) return nullptr;
+                        auto *texture = reinterpret_cast<Render::Texture *>(p->_value_ptr);
+                        return texture != nullptr ? std::dynamic_pointer_cast<Render::Texture>(texture->SharedFromThis()) : nullptr;
+                    };
+                    dropdown->_on_object_asset_selected += [property_id, material, asset_guid, can_mark_dirty, key,
+                                                             prop_name = prop._prop_name, session = &session, context,
+                                                             read_texture](const Guid &, const Ref<Object> &selected)
+                    {
+                        if (context._is_current && !context._is_current())
+                            return;
+                        const Ref<Render::Texture> next_texture = std::dynamic_pointer_cast<Render::Texture>(selected);
+                        EditMaterialValue<Ref<Render::Texture>>(*session, context, key, prop_name, false,
+                            material, asset_guid, can_mark_dirty, read_texture,
+                            [property_id](Render::Material &m, const Ref<Render::Texture> &value)
+                            {
+                                m.SetTexture(property_id, value.get());
+                            },
+                            [property_id, next_texture](Render::Material &m) -> bool
+                            {
+                                auto *p = m.GetShaderProperty(property_id);
+                                if (p == nullptr)
+                                    return false;
+                                auto *current = reinterpret_cast<Render::Texture *>(p->_value_ptr);
+                                if (current == next_texture.get())
+                                    return false;
+                                m.SetTexture(property_id, next_texture.get());
+                                return true;
+                            });
                     };
                     subscribe(nullptr, nullptr, nullptr, dropdown);
                 }
             }
 
-            void BuildMaterialSettings(UIElement *root, const Ref<Render::Material> &material,
-                                       Vector<MaterialPropertyBinding> &bindings, const std::function<void(bool)> &on_changed)
+            void BuildMaterialSettings(UIElement *root, const Ref<Render::Material> &material, const Guid &asset_guid,
+                                       bool can_mark_dirty, u32 slot_index, ComponentEditSession &session,
+                                       const ComponentEditorContext &context,
+                                       Vector<MaterialPropertyBinding> &bindings)
             {
                 if (root == nullptr || material == nullptr)
                     return;
@@ -223,10 +387,26 @@ namespace Ailu
                 auto surface_dropdown = Editor::AddDropdownRow(root, "Surface Type",
                     Vector<String>{"Opaque", "Transparent", "Alpha Test"});
                 surface_dropdown->SetSelectedIndex(static_cast<i32>(material->SurfaceType()));
-                surface_dropdown->_on_selected_changed += [material, on_changed](i32 idx)
+                const String surface_key = std::format("material:{}:surface", slot_index);
+                surface_dropdown->_on_selected_changed += [material, asset_guid, can_mark_dirty, surface_key,
+                                                           session = &session, context](i32 idx)
                 {
-                    material->SurfaceType(static_cast<Render::ESurfaceType>(idx));
-                    on_changed(true);
+                    if (idx < 0 || idx > 2)
+                        return;
+                    const auto next = static_cast<Render::ESurfaceType>(idx);
+                    const bool edited = EditMaterialValue<Render::ESurfaceType>(*session, context, surface_key,
+                        "Surface Type", false, material, asset_guid, can_mark_dirty,
+                        [](const Render::Material &m) -> Render::ESurfaceType { return m.SurfaceType(); },
+                        [](Render::Material &m, const Render::ESurfaceType &value) { m.SurfaceType(value); },
+                        [next](Render::Material &m) -> bool
+                        {
+                            if (m.SurfaceType() == next)
+                                return false;
+                            m.SurfaceType(next);
+                            return true;
+                        });
+                    if (edited)
+                        context.RequestRebuild();
                 };
                 auto &surface_binding = bindings.emplace_back();
                 surface_binding._material = material.get();
@@ -243,19 +423,39 @@ namespace Ailu
 
                 auto cull_dropdown = Editor::AddDropdownRow(root, "Cull Mode", Vector<String>{"Off", "Front", "Back"});
                 cull_dropdown->SetSelectedIndex(static_cast<i32>(material->GetCullMode()));
-                cull_dropdown->_on_selected_changed += [material, on_changed](i32 idx)
+                const String cull_key = std::format("material:{}:cull", slot_index);
+                cull_dropdown->_on_selected_changed += [material, asset_guid, can_mark_dirty, cull_key,
+                                                        session = &session, context](i32 idx)
                 {
-                    material->SetCullMode(static_cast<Render::ECullMode>(idx));
-                    on_changed(false);
+                    if (idx < 0 || idx > 2)
+                        return;
+                    const auto next = static_cast<Render::ECullMode>(idx);
+                    EditMaterialValue<Render::ECullMode>(*session, context, cull_key, "Cull Mode", false,
+                        material, asset_guid, can_mark_dirty,
+                        [](const Render::Material &m) -> Render::ECullMode { return m.GetCullMode(); },
+                        [](Render::Material &m, const Render::ECullMode &value) { m.SetCullMode(value); },
+                        [next](Render::Material &m) -> bool
+                        {
+                            if (m.GetCullMode() == next)
+                                return false;
+                            m.SetCullMode(next);
+                            return true;
+                        });
                 };
-                const auto on_prop_changed = [on_changed]() { on_changed(false); };
+                auto &cull_binding = bindings.emplace_back();
+                cull_binding._material = material.get();
+                cull_binding._snapshot = material;
+                cull_binding._property_id = Render::kInvalidShaderPropertyId;
+                cull_binding._dropdown = cull_dropdown;
                 for (auto &prop : material->GetShaderProperty())
-                    CreateMaterialPropWidget(root, *prop, material.get(), bindings, on_prop_changed);
+                    CreateMaterialPropWidget(root, *prop, material, asset_guid, can_mark_dirty, slot_index,
+                                             session, context, bindings);
             }
         }// namespace
 
         template<typename TComponent, typename TMesh>
-        void BuildMeshComponentEditor(ComponentEditorContext &context, Vector<MaterialPropertyBinding> &bindings)
+        void BuildMeshComponentEditor(ComponentEditorContext &context, Vector<MaterialPropertyBinding> &bindings,
+                                      ComponentEditSession &session)
         {
             auto *comp = context.GetComponent<TComponent>();
             if (comp == nullptr || context._content == nullptr)
@@ -274,16 +474,28 @@ namespace Ailu
                         ? std::format("Runtime: {}", tag->_name)
                         : std::format("Runtime: {}", comp->_p_mesh->Name()));
                 }
-                dropdown->_on_object_asset_selected += [editor_context](const Guid &, const Ref<Object> &selected)
+                dropdown->_on_object_asset_selected += [editor_context, session = &session](const Guid &, const Ref<Object> &selected)
                 {
-                    auto *mesh_comp = editor_context.ResolveComponent<TComponent>();
-                    if (mesh_comp == nullptr)
-                        return;
-                    mesh_comp->_p_mesh = selected == nullptr ? nullptr :
-                        std::dynamic_pointer_cast<TMesh>(selected);
-                    mesh_comp->_mesh_guid = selected == nullptr ? Guid::EmptyGuid() : AssetSystem::Get().GetAssetGuid(selected.get());
-                    editor_context.MarkSceneDirty();
-                    editor_context.RequestRebuild();
+                    const Ref<TMesh> selected_mesh = selected == nullptr ? nullptr : std::dynamic_pointer_cast<TMesh>(selected);
+                    const Guid selected_guid = selected == nullptr ? Guid::EmptyGuid() : AssetSystem::Get().GetAssetGuid(selected.get());
+                    const bool edited = ApplyComponentEdit<TComponent, MeshSelectionState<TMesh>>(
+                        *session, editor_context, "mesh", "Mesh", false,
+                        [](const TComponent &c) -> MeshSelectionState<TMesh> { return {c._p_mesh, c._mesh_guid}; },
+                        [](TComponent &c, const MeshSelectionState<TMesh> &state)
+                        {
+                            c._p_mesh = state._mesh;
+                            c._mesh_guid = state._guid;
+                        },
+                        [selected_mesh, selected_guid](TComponent &c) -> bool
+                        {
+                            if (c._p_mesh == selected_mesh && c._mesh_guid == selected_guid)
+                                return false;
+                            c._p_mesh = selected_mesh;
+                            c._mesh_guid = selected_guid;
+                            return true;
+                        });
+                    if (edited)
+                        editor_context.RequestRebuild();
                 };
             }
 
@@ -295,22 +507,44 @@ namespace Ailu
             const u32 mesh_slot_count = comp->_p_mesh != nullptr ? comp->_p_mesh->SubmeshCount() : 0u;
             const u32 material_slot_count = std::max(mesh_slot_count,
                 static_cast<u32>(std::max(comp->_p_mats.size(), comp->_material_guids.size())));
-            const auto add_material_slot = [editor_context](u32 slot_index)
+            const auto add_material_slot = [editor_context, session = &session](u32 slot_index)
             {
-                auto *mesh_comp = editor_context.ResolveComponent<TComponent>();
-                if (mesh_comp == nullptr)
-                    return;
-                const Ref<Render::Material> default_material = Render::Material::s_standard_defered_lit.lock();
-                if (mesh_comp->_p_mats.size() <= slot_index)
-                    mesh_comp->_p_mats.resize(slot_index + 1u, default_material);
-                else if (mesh_comp->_p_mats[slot_index] == nullptr)
-                    mesh_comp->_p_mats[slot_index] = default_material;
-                if (mesh_comp->_material_guids.size() <= slot_index)
-                    mesh_comp->_material_guids.resize(slot_index + 1u, Guid::EmptyGuid());
-                if (mesh_comp->_material_guids[slot_index].IsEmpty() && default_material != nullptr)
-                    mesh_comp->_material_guids[slot_index] = AssetSystem::Get().GetAssetGuid(default_material.get());
-                editor_context.MarkSceneDirty();
-                editor_context.RequestRebuild();
+                const bool edited = ApplyComponentEdit<TComponent, MeshMaterialSlotsState>(
+                    *session, editor_context, std::format("add_material_slot:{}", slot_index), "Add Material Slot", false,
+                    [](const TComponent &c) -> MeshMaterialSlotsState { return {c._p_mats, c._material_guids}; },
+                    [](TComponent &c, const MeshMaterialSlotsState &state)
+                    {
+                        c._p_mats = state._mats;
+                        c._material_guids = state._guids;
+                    },
+                    [slot_index](TComponent &c) -> bool
+                    {
+                        const Ref<Render::Material> default_material = Render::Material::s_standard_defered_lit.lock();
+                        bool changed = false;
+                        if (c._p_mats.size() <= slot_index)
+                        {
+                            c._p_mats.resize(slot_index + 1u, default_material);
+                            changed = true;
+                        }
+                        else if (c._p_mats[slot_index] == nullptr)
+                        {
+                            c._p_mats[slot_index] = default_material;
+                            changed = true;
+                        }
+                        if (c._material_guids.size() <= slot_index)
+                        {
+                            c._material_guids.resize(slot_index + 1u, Guid::EmptyGuid());
+                            changed = true;
+                        }
+                        if (c._material_guids[slot_index].IsEmpty() && default_material != nullptr)
+                        {
+                            c._material_guids[slot_index] = AssetSystem::Get().GetAssetGuid(default_material.get());
+                            changed = true;
+                        }
+                        return changed;
+                    });
+                if (edited)
+                    editor_context.RequestRebuild();
             };
 
             if (material_slot_count == 0u)
@@ -347,22 +581,36 @@ namespace Ailu
                     if (material != nullptr && selected_guid.IsEmpty())
                         material_dropdown->SetUnregisteredSelectionLabel(
                             std::format("Runtime: {}", material->Name()));
-                    material_dropdown->_on_object_asset_selected += [editor_context, slot_index]
+                    material_dropdown->_on_object_asset_selected += [editor_context, session = &session, slot_index]
                         (const Guid &, const Ref<Object> &selected)
                     {
-                        auto *mesh_comp = editor_context.ResolveComponent<TComponent>();
-                        if (mesh_comp == nullptr)
-                            return;
-                        if (mesh_comp->_p_mats.size() <= slot_index)
-                            mesh_comp->_p_mats.resize(slot_index + 1u);
-                        mesh_comp->_p_mats[slot_index] = selected == nullptr ? nullptr :
+                        const Ref<Render::Material> selected_material = selected == nullptr ? nullptr :
                             std::dynamic_pointer_cast<Render::Material>(selected);
-                        if (mesh_comp->_material_guids.size() <= slot_index)
-                            mesh_comp->_material_guids.resize(slot_index + 1u, Guid::EmptyGuid());
-                        mesh_comp->_material_guids[slot_index] = selected == nullptr ? Guid::EmptyGuid() :
+                        const Guid selected_asset_guid = selected == nullptr ? Guid::EmptyGuid() :
                             AssetSystem::Get().GetAssetGuid(selected.get());
-                        editor_context.MarkSceneDirty();
-                        editor_context.RequestRebuild();
+                        const bool edited = ApplyComponentEdit<TComponent, MeshMaterialSlotsState>(
+                            *session, editor_context, std::format("material_slot:{}", slot_index), "Material", false,
+                            [](const TComponent &c) -> MeshMaterialSlotsState { return {c._p_mats, c._material_guids}; },
+                            [](TComponent &c, const MeshMaterialSlotsState &state)
+                            {
+                                c._p_mats = state._mats;
+                                c._material_guids = state._guids;
+                            },
+                            [slot_index, selected_material, selected_asset_guid](TComponent &c) -> bool
+                            {
+                                if (c._p_mats.size() <= slot_index)
+                                    c._p_mats.resize(slot_index + 1u);
+                                if (c._material_guids.size() <= slot_index)
+                                    c._material_guids.resize(slot_index + 1u, Guid::EmptyGuid());
+                                if (c._p_mats[slot_index] == selected_material &&
+                                    c._material_guids[slot_index] == selected_asset_guid)
+                                    return false;
+                                c._p_mats[slot_index] = selected_material;
+                                c._material_guids[slot_index] = selected_asset_guid;
+                                return true;
+                            });
+                        if (edited)
+                            editor_context.RequestRebuild();
                     };
                     const auto asset_snapshot = selected_guid.IsEmpty()
                         ? nullptr
@@ -373,14 +621,8 @@ namespace Ailu
                     if (!is_runtime_instance && asset_snapshot != nullptr && material != asset_snapshot)
                         comp->_p_mats[slot_index] = asset_snapshot;
                     const bool can_mark_dirty = !is_runtime_instance && editable != nullptr && AssetSystem::Get().Authoring().CanEdit(selected_guid);
-                    const auto on_changed = [selected_guid, can_mark_dirty, editor_context](bool request_rebuild)
-                    {
-                        if (can_mark_dirty)
-                            AssetSystem::Get().Authoring().MarkModified(selected_guid);
-                        if (request_rebuild)
-                            editor_context.RequestRebuild();
-                    };
-                    BuildMaterialSettings(materials_content, editable, bindings, on_changed);
+                    BuildMaterialSettings(materials_content, editable, selected_guid, can_mark_dirty, slot_index,
+                                          session, editor_context, bindings);
                 }
             }
         }
@@ -403,11 +645,13 @@ namespace Ailu
         void StaticMeshComponentEditor::Build(ComponentEditorContext &context)
         {
             ClearMaterialBindings();
+            _edit_session.Begin(context);
             if (context._component_info != nullptr &&
                 context._component_info->_component_type == ECS::CSkeletonMesh::StaticComponentTypeId())
-                BuildMeshComponentEditor<ECS::CSkeletonMesh, Render::SkeletonMesh>(context, _material_bindings);
+                BuildMeshComponentEditor<ECS::CSkeletonMesh, Render::SkeletonMesh>(context, _material_bindings, _edit_session);
             else
-                BuildMeshComponentEditor<ECS::StaticMeshComponent, Render::Mesh>(context, _material_bindings);
+                BuildMeshComponentEditor<ECS::StaticMeshComponent, Render::Mesh>(context, _material_bindings, _edit_session);
+            _edit_session.BindContent(context._content);
 
             _cached_material = GetSelectedMaterial(context);
             _cached_shader = _cached_material != nullptr ? _cached_material->GetActiveShader() : nullptr;
@@ -415,6 +659,16 @@ namespace Ailu
 
         void StaticMeshComponentEditor::Refresh(ComponentEditorContext &context)
         {
+            for (const auto &binding : _material_bindings)
+            {
+                if (binding._property_id == Render::kInvalidShaderPropertyId && binding._dropdown != nullptr &&
+                    binding._snapshot != nullptr)
+                {
+                    const i32 cull_index = static_cast<i32>(binding._snapshot->GetCullMode());
+                    if (binding._dropdown->GetSelectedIndex() != cull_index)
+                        binding._dropdown->SetSelectedIndex(cull_index, false);
+                }
+            }
         }
 
         bool StaticMeshComponentEditor::NeedsRebuild(const ComponentEditorContext &context) const

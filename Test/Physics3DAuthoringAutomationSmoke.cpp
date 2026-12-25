@@ -31,12 +31,6 @@
 #include <memory>
 #include <stdexcept>
 
-namespace Ailu::Editor
-{
-    // Standalone Inspector linkage; fixture mutations use the real EditorCommandManager.
-    CommandManager *g_pCommandMgr = nullptr;
-}// namespace Ailu::Editor
-
 namespace
 {
     using namespace Ailu;

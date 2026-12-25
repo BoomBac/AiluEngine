@@ -535,6 +535,7 @@ add_executable(Test
     "Src/TestAutomationAdapter.cpp"
     "Src/TestAutomationTransport.cpp"
     "Src/TestAutomationCommand.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Common/Undo.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationTypes.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationRegistry.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Automation/AutomationService.cpp"
@@ -993,6 +994,7 @@ add_custom_command(TARGET JobGroupLifetimeSmoke POST_BUILD
 add_executable(VolumetricFogSmoke VolumetricFogSmoke.cpp)
 add_executable(InspectorMultiEditSmoke InspectorMultiEditSmoke.cpp
     ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditorHelpers.cpp
+    ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditCommand.cpp
     ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/TransformPropertyCommand.cpp
     ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditorRegistry.cpp
     ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/MultiComponentEditor.cpp
@@ -1006,7 +1008,9 @@ add_executable(InspectorMultiEditSmoke InspectorMultiEditSmoke.cpp
     ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditors/CameraComponentEditor.cpp)
 target_sources(InspectorMultiEditSmoke PRIVATE
     ${CMAKE_SOURCE_DIR}/Editor/Src/Common/Undo.cpp
+    ${CMAKE_SOURCE_DIR}/Editor/Src/Common/DeleteEntitiesWithUndo.cpp
     ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditors/LightComponentEditor.cpp
+    ${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditors/StaticMeshComponentEditor.cpp
     ${ENGINE_ROOT_PATH}/Src/Scene/TransformSystem.cpp
     ${ENGINE_ROOT_PATH}/Src/Framework/Math/Transform.cpp)
 ailu_configure_test_target(InspectorMultiEditSmoke)
@@ -2512,6 +2516,7 @@ add_dependencies(ailu_test_targets SceneStreamingAutomationSmoke)
 add_executable(EditorStreamingUiSmoke EXCLUDE_FROM_ALL EditorStreamingUiSmoke.cpp
     "${CMAKE_SOURCE_DIR}/Editor/Src/Common/Undo.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditorHelpers.cpp"
+    "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/ComponentEditCommand.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Common/SceneStreamingAuthoring.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Common/Selection.cpp"
     "${CMAKE_SOURCE_DIR}/Editor/Src/Inspector/TransformPropertyCommand.cpp"
@@ -2713,3 +2718,11 @@ target_compile_definitions(GameViewPreviewLayoutSmoke PRIVATE NOMINMAX)
 set_target_properties(GameViewPreviewLayoutSmoke PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
 add_test(NAME GameViewPreviewLayoutSmoke COMMAND GameViewPreviewLayoutSmoke)
+
+add_executable(CloudRegionListEditSmoke CloudRegionListEditSmoke.cpp)
+target_compile_features(CloudRegionListEditSmoke PRIVATE cxx_std_20)
+target_include_directories(CloudRegionListEditSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Editor/Inc" "${CMAKE_SOURCE_DIR}/Engine/Inc")
+target_compile_definitions(CloudRegionListEditSmoke PRIVATE NOMINMAX)
+set_target_properties(CloudRegionListEditSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_test(NAME CloudRegionListEditSmoke COMMAND CloudRegionListEditSmoke)

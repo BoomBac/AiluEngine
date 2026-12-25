@@ -295,15 +295,15 @@ namespace Ailu
                 }
             }
             const bool ctrl = Input::IsKeyDown(EKey::kLCONTROL) || Input::IsKeyDown(EKey::kRCONTROL);
-            if (ctrl && Input::IsKeyDownAccurate(EKey::kZ) && g_pCommandMgr != nullptr)
+            if (ctrl && Input::IsKeyDownAccurate(EKey::kZ))
             {
-                g_pCommandMgr->Undo();
+                EditorCommandManager::Get().Undo();
                 _last_edit_snapshot = CaptureAssetObject(GetEditSession());
                 RefreshAllUI();
             }
-            if (ctrl && Input::IsKeyDownAccurate(EKey::kY) && g_pCommandMgr != nullptr)
+            if (ctrl && Input::IsKeyDownAccurate(EKey::kY))
             {
-                g_pCommandMgr->Redo();
+                EditorCommandManager::Get().Redo();
                 _last_edit_snapshot = CaptureAssetObject(GetEditSession());
                 RefreshAllUI();
             }

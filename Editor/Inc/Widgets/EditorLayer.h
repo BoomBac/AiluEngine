@@ -48,6 +48,7 @@ namespace Ailu
 
 		private:
             friend class EditorDebugImGuiPanels;
+            bool _delete_key_held = false;
             void BuildEditorChrome();
             void UpdateEditorChrome(f32 dt);
             void BuildToolRail();

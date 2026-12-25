@@ -74,8 +74,6 @@ namespace Ailu
 
 
 
-        CommandManager *g_pCommandMgr = nullptr;
-
         EditorStyle g_editor_style = {};
         UI::UITheme g_editor_ui_theme = {};
 
@@ -114,7 +112,6 @@ namespace Ailu
             }
             LOG_INFO("[BuildIdentity] {}", DescribeBuildIdentity(GetEditorBuildIdentity(), true));
             LOG_INFO("[LoadedEngine] {}", DescribeBuildIdentity(GetEngineBuildIdentity(), true));
-            g_pCommandMgr = AL_NEW_TAG(EMemoryTag::kEditor, CommandManager);
             _console_registry = MakeScope<ConsoleCommandRegistry>();
             _task_service = MakeScope<EditorTaskService>();
             Enum::InitTypeInfo();
@@ -293,8 +290,12 @@ namespace Ailu
             }
             DestroyLauncherUI();
             LOG_INFO("[Plugin] Editor tick unsubscribed and host shut down before Application teardown");
-            AL_DELETE(g_pCommandMgr);
-            g_pCommandMgr = nullptr;
+            // Retained Undo commands may own Asset/Scene resources; release them before Engine teardown.
+            EditorCommandManager::Get().Clear();
+            // The fallback material can retain shader storage until EditorApp's destructor.
+            // Release the editor's owner while the render runtime and allocator are still alive.
+            Render::Material::s_checker.reset();
+            _checker_material.reset();
             Application::Finalize();
             if (!_previous_app_cache_path.empty())
             {

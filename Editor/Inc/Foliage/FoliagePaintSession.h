@@ -61,8 +61,8 @@ namespace Ailu
 
             bool BeginStroke(SceneManagement::Scene &scene, ECS::Entity entity, Math::Vector3f center_ws, Math::Vector3f normal_ws);
             bool ApplySample(SceneManagement::Scene &scene, Math::Vector3f center_ws, Math::Vector3f normal_ws, bool erase_override = false);
-            // Commits a FoliageStrokeCommand. When submit_to_manager is true and g_pCommandMgr exists the
-            // command is executed/pushed there and nullptr is returned; otherwise ownership returns to the caller.
+            // Commits a FoliageStrokeCommand. When submit_to_manager is true the command is
+            // executed/pushed to the shared Editor history and nullptr is returned; otherwise ownership returns to the caller.
             std::unique_ptr<FoliageStrokeCommand> EndStroke(SceneManagement::Scene &scene, bool submit_to_manager = true);
             void CancelStroke(SceneManagement::Scene &scene);
 

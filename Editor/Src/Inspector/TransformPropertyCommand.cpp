@@ -87,16 +87,46 @@ namespace Ailu::Editor
         return false;
     }
 
-    void TransformPropertyCommand::Apply(bool undo)
+    EditorCommandResult TransformPropertyCommand::Validate(EditorCommandContext &context)
+    {
+        const auto scene = _scene.lock();
+        if (scene == nullptr || _axis >= 3 || (context._scene != nullptr && context._scene != scene.get()))
+            return {false, "scene_revision_conflict", "The original Transform target is unavailable"};
+        return {true, {}, {}};
+    }
+
+    EditorCommandResult TransformPropertyCommand::Execute(EditorCommandContext &)
+    {
+        return Apply(false);
+    }
+
+    EditorCommandResult TransformPropertyCommand::Undo(EditorCommandContext &)
+    {
+        return Apply(true);
+    }
+
+    EditorCommandResult TransformPropertyCommand::Execute()
+    {
+        EditorCommandContext context;
+        return Execute(context);
+    }
+
+    EditorCommandResult TransformPropertyCommand::Undo()
+    {
+        EditorCommandContext context;
+        return Undo(context);
+    }
+
+    EditorCommandResult TransformPropertyCommand::Apply(bool undo)
     {
         auto scene = _scene.lock();
         if (scene == nullptr)
-            return;
+            return {false, "scene_revision_conflict", "The original Transform target is unavailable"};
         bool changed = false;
         for (const auto &target : _targets)
         {
             const auto entity = scene->FindEntity(target._guid);
-            if (!scene->IsValidEntity(entity))
+            if (!scene->IsValidEntity(entity) || scene->IsEntityPendingDelete(entity))
                 continue;
             auto *component = scene->GetRegister().GetComponent<ECS::TransformComponent>(entity);
             if (component != nullptr && component->SetLocalTransform(undo ? target._before : target._after))
@@ -107,8 +137,6 @@ namespace Ailu::Editor
         }
         if (changed)
             scene->MarkEdited();
+        return {true, {}, {}};
     }
-
-    void TransformPropertyCommand::Execute() { Apply(false); }
-    void TransformPropertyCommand::Undo() { Apply(true); }
 }

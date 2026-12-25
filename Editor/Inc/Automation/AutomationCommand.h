@@ -7,6 +7,7 @@
 #include "Automation/AutomationTypes.h"
 #include "Framework/Common/NonCopyable.h"
 #include "Framework/Core/Delegate.h"
+#include "Framework/Core/Containers/Vector.h"
 #include "Framework/Events/Event.h"
 #include "Scene/Scene.h"
 #include "Scene/Components/MeshComponents.h"
@@ -131,12 +132,17 @@ namespace Ailu
             bool CanRedo() const { return !_redo_stack.empty(); }
             size_t UndoCount() const { return _undo_stack.size(); }
             size_t RedoCount() const { return _redo_stack.size(); }
+            Vector<const IEditorCommand *> UndoViews() const;
+            Delegate<>::EventView BeforeHistoryChange() { return _before_history_change.GetEventView(); }
+            Delegate<>::EventView AfterHistoryNavigation() { return _after_history_navigation.GetEventView(); }
 
             Delegate<const AutomationPropertyChangedEvent &> &OnPropertyChanged() { return _on_property_changed; }
 
         private:
             EditorCommandContext MakeContext() const;
 
+            Delegate<> _before_history_change;
+            Delegate<> _after_history_navigation;
             std::deque<std::unique_ptr<IEditorCommand>> _undo_stack;
             std::deque<std::unique_ptr<IEditorCommand>> _redo_stack;
             Delegate<const AutomationPropertyChangedEvent &> _on_property_changed;

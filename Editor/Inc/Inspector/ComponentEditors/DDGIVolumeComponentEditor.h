@@ -3,6 +3,7 @@
 #define INSPECTOR_COMPONENTEDITORS_DDGIVOLUMECOMPONENTEDITOR_H
 
 #include "Inspector/IComponentEditor.h"
+#include "Inspector/ComponentEditCommand.h"
 
 namespace Ailu::Editor
 {
@@ -11,6 +12,9 @@ namespace Ailu::Editor
     public:
         void Build(ComponentEditorContext &context) override;
         void Refresh(ComponentEditorContext &context) override;
+
+    private:
+        ComponentEditSession _edit_session;
     };
 }
 

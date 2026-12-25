@@ -132,7 +132,7 @@ without recreating all bindings every frame. Popup callbacks reject changed sele
 Transform supports per-axis mixed values and absolute local-coordinate multi-edit. Its commands retain
 weak Scene ownership and entity GUIDs, resolve components for each application, and use existing setters
 plus interpolation reset and scene dirty tracking. Live input changes become one command on Return,
-focus loss, drag release or panel destruction. `CommandManager::BeforeHistoryChange()` lets an active
+focus loss, drag release or panel destruction. `EditorCommandManager::BeforeHistoryChange()` lets an active
 edit commit before Undo/Redo. Generic property commands also retain weak Scene ownership and entity GUIDs,
 and own value snapshots (including coupled animator state and dynamic arrays), never component addresses.
 Material parameter snapshots retain their original asset so reassignment cannot redirect Undo. UI input
@@ -140,6 +140,17 @@ constraints do not clamp restored snapshots. Serialized changes mark the scene/m
 runtime probe/bake/spawn actions stay transient. Existing component serialization coverage remains unchanged.
 Raw SceneMgr-owned play-mode copies retain direct editing without runtime pointers in Undo. Multi-selection
 component add/remove, entity enabled state and Prefab actions are currently unavailable.
+
+`EditorCommandManager` is the single Editor Undo/Redo history. Inspector property/transform/physics
+commands, Scene Settings, Scene Streaming, Foliage, Transform Gizmo, asset editors and Automation share one
+stack; the former `CommandManager` / `g_pCommandMgr` / `ICommand` system has been removed. Editor
+shortcuts and panel Undo/Redo actions route to `EditorCommandManager`; `EditorApp` explicitly clears it
+before Engine teardown so retained command snapshots release Asset/Scene resources. Custom component
+editors use `ComponentEditSession` / `ComponentStateCommand` to capture component or material snapshots,
+coalesce continuous edits until Return, focus loss, drag release, color-picker close, field switch, history
+navigation or panel destruction, and restore through weak Scene lifetime plus entity GUID. Serialized
+component/material edits mark the Scene or material asset dirty; runtime probe/bake/diagnostic actions stay
+transient. Components without a custom editor still use `ReflectedPropertyPanel` for single selection.
 
 ## Runtime-facing extension
 

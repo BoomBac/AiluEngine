@@ -637,17 +637,6 @@ namespace Ailu::Editor
     TerrainEditSession::TerrainEditSession(std::shared_ptr<TerrainHistoryBudget> history)
         : _history(history ? std::move(history) : SharedHistoryBudget()) {}
 
-    std::shared_ptr<TerrainHistoryBudget> TerrainEditSession::SharedHistoryBudget()
-    {
-        static auto s_history = std::make_shared<TerrainHistoryBudget>();
-        return s_history;
-    }
-
-    void ClearSharedTerrainHistory()
-    {
-        TerrainEditSession::SharedHistoryBudget()->_lineages.clear();
-    }
-
     void TerrainEditSession::ResetAccumulatedDiff()
     {
         _accumulated_height_blocks.clear();

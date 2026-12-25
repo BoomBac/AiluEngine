@@ -410,7 +410,13 @@ namespace Ailu
         f32 TransformGizmo::ComputeAxisParamS(Vector2f mouse_pos, const Vector3f &origin, const Vector3f &axisDir) const
         {
             // Mouse ray.
-            Ray ray = MakeGizmoMouseRay(_cam, mouse_pos);
+            return ProjectTranslationAxis(*_cam, mouse_pos, origin, axisDir);
+        }
+
+        f32 TransformGizmo::ProjectTranslationAxis(Render::Camera &camera, Vector2f mouse_pos,
+                                                   const Vector3f &origin, const Vector3f &axisDir)
+        {
+            Ray ray = MakeGizmoMouseRay(&camera, mouse_pos);
 
             f32 s = 0.0f, t = 0.0f;
             Vector3f c1, c2;
@@ -553,10 +559,11 @@ namespace Ailu
         void TransformGizmo::EndDrag()
         {
             auto *target = Target();
-            if (_is_dragging && _has_drag_start_transform && target != nullptr && g_pCommandMgr != nullptr &&
+            if (_is_dragging && _has_drag_start_transform && target != nullptr && _target_scene != nullptr &&
                 IsTransformChanged(_drag_start_local_transform, target->_local_transform))
             {
-                g_pCommandMgr->ExecuteCommand(MakeScope<TransformCommand>("TransformGizmo", target, _drag_start_local_transform));
+                EditorCommandManager::Get().ExecuteCommand(
+                    MakeScope<TransformCommand>(*_target_scene, _target_entity, _drag_start_local_transform));
             }
             _is_dragging = false;
             _drag_axis = -1;

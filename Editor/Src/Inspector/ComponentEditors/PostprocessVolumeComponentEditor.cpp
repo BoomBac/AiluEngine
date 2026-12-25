@@ -23,83 +23,128 @@ namespace Ailu
             if (component == nullptr || context._content == nullptr)
                 return;
 
+            _edit_session.Begin(context);
             const ComponentEditorContext editor_context = context;
+            const auto edit_volume = [this, editor_context](const String &key, const String &label, bool continuous, auto &&mutate)
+            {
+                return EditComponentSnapshot<ECS::PostprocessVolumeComponent>(
+                    _edit_session, editor_context, key, label, continuous, std::forward<decltype(mutate)>(mutate));
+            };
             auto *settings = &component->_settings;
             AddCheckBoxRow(context._content, "Global", component->_is_global)->_on_click +=
-                [editor_context](bool value)
+                [edit_volume](bool value)
             {
-                if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
+                edit_volume("global", "Global", false, [value](ECS::PostprocessVolumeComponent &volume) -> bool
                 {
-                    volume->_is_global = value;
-                    editor_context.MarkSceneDirty();
-                }
+                    if (volume._is_global == value)
+                        return false;
+                    volume._is_global = value;
+                    return true;
+                });
             };
             AddFloatInputRow(context._content, "Priority", std::to_string(component->_priority),
-                             [editor_context](f32 value)
+                             [edit_volume](f32 value)
             {
-                if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
+                if (!std::isfinite(value))
+                    return;
+                const i32 next = static_cast<i32>(value);
+                edit_volume("priority", "Priority", true, [next](ECS::PostprocessVolumeComponent &volume) -> bool
                 {
-                    volume->_priority = static_cast<i32>(value);
-                    editor_context.MarkSceneDirty();
-                }
+                    if (volume._priority == next)
+                        return false;
+                    volume._priority = next;
+                    return true;
+                });
             });
 
             AddCheckBoxRow(context._content, "Bloom", settings->_bloom._enabled)->_on_click +=
-                [editor_context](bool value)
+                [edit_volume](bool value)
             {
-                if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
+                edit_volume("bloom_enabled", "Bloom", false, [value](ECS::PostprocessVolumeComponent &volume) -> bool
                 {
-                    volume->_settings._bloom._enabled = value;
-                    editor_context.MarkSceneDirty();
-                }
+                    if (volume._settings._bloom._enabled == value)
+                        return false;
+                    volume._settings._bloom._enabled = value;
+                    return true;
+                });
             };
             AddFloatInputRow(context._content, "Bloom Intensity", std::format("{:.3f}", settings->_bloom._intensity),
-                             [editor_context](f32 value)
+                             [edit_volume](f32 value)
                              {
-                                 if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                                 {
-                                     volume->_settings._bloom._intensity = value;
-                                     editor_context.MarkSceneDirty();
-                                 }
+                                 if (!std::isfinite(value))
+                                     return;
+                                 const f32 next = value;
+                                 edit_volume("bloom_intensity", "Bloom Intensity", true,
+                                     [next](ECS::PostprocessVolumeComponent &volume) -> bool
+                                     {
+                                         if (volume._settings._bloom._intensity == next)
+                                             return false;
+                                         volume._settings._bloom._intensity = next;
+                                         return true;
+                                     });
                              });
             AddFloatInputRow(context._content, "Bloom Radius", std::format("{:.3f}", settings->_bloom._radius),
-                             [editor_context](f32 value)
+                             [edit_volume](f32 value)
                              {
-                                 if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                                 {
-                                     volume->_settings._bloom._radius = value;
-                                     editor_context.MarkSceneDirty();
-                                 }
+                                 if (!std::isfinite(value))
+                                     return;
+                                 const f32 next = value;
+                                 edit_volume("bloom_radius", "Bloom Radius", true,
+                                     [next](ECS::PostprocessVolumeComponent &volume) -> bool
+                                     {
+                                         if (volume._settings._bloom._radius == next)
+                                             return false;
+                                         volume._settings._bloom._radius = next;
+                                         return true;
+                                     });
                              });
             AddFloatInputRow(context._content, "Exposure", std::format("{:.3f}", settings->_tone_mapping._exposure),
-                             [editor_context](f32 value)
+                             [edit_volume](f32 value)
                              {
-                                 if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                                 {
-                                     volume->_settings._tone_mapping._exposure = value;
-                                     editor_context.MarkSceneDirty();
-                                 }
+                                 if (!std::isfinite(value))
+                                     return;
+                                 const f32 next = value;
+                                 edit_volume("exposure", "Exposure", true,
+                                     [next](ECS::PostprocessVolumeComponent &volume) -> bool
+                                     {
+                                         if (volume._settings._tone_mapping._exposure == next)
+                                             return false;
+                                         volume._settings._tone_mapping._exposure = next;
+                                         return true;
+                                     });
                              });
 
             AddFloatInputRow(context._content, "Output Gamma", std::format("{:.3f}", settings->_tone_mapping._gamma),
-                             [editor_context](f32 value)
+                             [edit_volume](f32 value)
                              {
-                                 if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                                 {
-                                     volume->_settings._tone_mapping._gamma = std::max(value, 0.01f);
-                                     editor_context.MarkSceneDirty();
-                                 }
+                                 if (!std::isfinite(value))
+                                     return;
+                                 const f32 next = std::max(value, 0.01f);
+                                 edit_volume("output_gamma", "Output Gamma", true,
+                                     [next](ECS::PostprocessVolumeComponent &volume) -> bool
+                                     {
+                                         if (volume._settings._tone_mapping._gamma == next)
+                                             return false;
+                                         volume._settings._tone_mapping._gamma = next;
+                                         return true;
+                                     });
                              });
 
             auto *tone_mapping = AddDropdownRow(context._content, "Tone Mapping", {"None", "ACES", "AgX", "Standard"});
             tone_mapping->SetSelectedIndex(static_cast<i32>(settings->_tone_mapping._mode), false);
-            tone_mapping->_on_selected_changed += [editor_context](i32 index)
+            tone_mapping->_on_selected_changed += [edit_volume](i32 index)
             {
-                if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                {
-                    volume->_settings._tone_mapping._mode = static_cast<Render::EToneMappingMode>(index);
-                    editor_context.MarkSceneDirty();
-                }
+                if (index < 0 || index > 3)
+                    return;
+                edit_volume("tone_mapping", "Tone Mapping", false,
+                    [index](ECS::PostprocessVolumeComponent &volume) -> bool
+                    {
+                        const auto next = static_cast<Render::EToneMappingMode>(index);
+                        if (volume._settings._tone_mapping._mode == next)
+                            return false;
+                        volume._settings._tone_mapping._mode = next;
+                        return true;
+                    });
             };
 
             auto *grading_panel = context._content->AddChild<UI::CollapsibleView>("Color Grading");
@@ -109,27 +154,35 @@ namespace Ailu
             auto *grading_content = grading_panel->GetContent()->AddChild<UI::VerticalBox>();
             grading_content->SetPadding(UI::Padding(2.0f, 2.0f, 2.0f, 2.0f));
             const auto &grading = settings->_color_grading;
-            AddCheckBoxRow(grading_content, "Enabled", grading._enabled)->_on_click += [editor_context](bool value)
+            AddCheckBoxRow(grading_content, "Enabled", grading._enabled)->_on_click += [edit_volume](bool value)
             {
-                if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                {
-                    volume->_settings._color_grading._enabled = value;
-                    editor_context.MarkSceneDirty();
-                }
+                edit_volume("grading_enabled", "Color Grading Enabled", false,
+                    [value](ECS::PostprocessVolumeComponent &volume) -> bool
+                    {
+                        if (volume._settings._color_grading._enabled == value)
+                            return false;
+                        volume._settings._color_grading._enabled = value;
+                        return true;
+                    });
             };
-            const auto add_grading_slider = [grading_content, editor_context](const String &label, f32 value,
+            const auto add_grading_slider = [grading_content, edit_volume](const String &label, f32 value,
                 f32 Render::ColorGradingSettings::*member, f32 minimum, f32 maximum, const String &tooltip)
             {
                 auto *slider = AddFloatSliderRow(grading_content, label, minimum, maximum, value,
-                    [editor_context, member, minimum, maximum](f32 new_value)
+                    [edit_volume, member, minimum, maximum, label](f32 new_value)
                 {
                     if (!std::isfinite(new_value))
                         return;
-                    if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                    {
-                        volume->_settings._color_grading.*member = std::clamp(new_value, minimum, maximum);
-                        editor_context.MarkSceneDirty();
-                    }
+                    const f32 next = std::clamp(new_value, minimum, maximum);
+                    edit_volume("grading_" + label, label, true,
+                        [member, next](ECS::PostprocessVolumeComponent &volume) -> bool
+                        {
+                            f32 &field = volume._settings._color_grading.*member;
+                            if (field == next)
+                                return false;
+                            field = next;
+                            return true;
+                        });
                 });
                 slider->SetTooltip(tooltip);
             };
@@ -144,40 +197,54 @@ namespace Ailu
                 Vector4f(grading._color_filter.x, grading._color_filter.y, grading._color_filter.z, 1.0f)));
             filter_button->SetTooltip("Linear RGB multipliers applied to the image.");
             const Weak<UI::Button> weak_filter_button = std::static_pointer_cast<UI::Button>(filter_button->SharedFromThis());
-            filter_button->OnMouseClick() += [editor_context, weak_filter_button](UI::UIEvent &event)
+            filter_button->OnMouseClick() += [this, edit_volume, editor_context, weak_filter_button](UI::UIEvent &event)
             {
                 auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>();
                 if (volume == nullptr)
                     return;
                 const auto &filter = volume->_settings._color_grading._color_filter;
                 ShowEditorColorPicker(event._current_target, Color(filter.x, filter.y, filter.z, 1.0f), "ColorGradingFilter",
-                    [editor_context, weak_filter_button](Color value)
+                    [edit_volume, editor_context, weak_filter_button](Color value)
                 {
-                    auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>();
-                    if (volume == nullptr || !std::isfinite(value.x) || !std::isfinite(value.y) || !std::isfinite(value.z))
+                    if (editor_context._is_current && !editor_context._is_current())
                         return;
-                    auto &filter = volume->_settings._color_grading._color_filter;
-                    filter = {std::clamp(value.x, 0.0f, 4.0f), std::clamp(value.y, 0.0f, 4.0f), std::clamp(value.z, 0.0f, 4.0f)};
-                    if (const auto button = weak_filter_button.lock())
-                        button->SetText(FormatColorButtonText(Vector4f(filter.x, filter.y, filter.z, 1.0f)));
-                    editor_context.MarkSceneDirty();
-                });
+                    if (!std::isfinite(value.x) || !std::isfinite(value.y) || !std::isfinite(value.z))
+                        return;
+                    const Vector3f next(std::clamp(value.x, 0.0f, 4.0f), std::clamp(value.y, 0.0f, 4.0f),
+                                        std::clamp(value.z, 0.0f, 4.0f));
+                    const bool edited = edit_volume("grading_color_filter", "Color Filter", true,
+                        [next](ECS::PostprocessVolumeComponent &volume) -> bool
+                        {
+                            if (volume._settings._color_grading._color_filter == next)
+                                return false;
+                            volume._settings._color_grading._color_filter = next;
+                            return true;
+                        });
+                    if (edited)
+                        if (const auto button = weak_filter_button.lock())
+                            button->SetText(FormatColorButtonText(Vector4f(next.x, next.y, next.z, 1.0f)));
+                }, _edit_session.MakeFinishCallback());
                 event._is_handled = true;
             };
 
-            const auto add_grading_vector = [grading_content, editor_context](const String &label, const Vector3f &value,
+            const auto add_grading_vector = [grading_content, edit_volume](const String &label, const Vector3f &value,
                 Vector3f Render::ColorGradingSettings::*member, f32 minimum, f32 maximum, const String &tooltip)
             {
                 const auto inputs = AddVec3InputRow(grading_content, label, std::format("{:.2f}", value.x), std::format("{:.2f}", value.y),
-                    std::format("{:.2f}", value.z), [editor_context, member, minimum, maximum](int axis, f32 new_value)
+                    std::format("{:.2f}", value.z), [edit_volume, member, minimum, maximum, label](int axis, f32 new_value)
                 {
-                    if (!std::isfinite(new_value))
+                    if (axis < 0 || axis > 2 || !std::isfinite(new_value))
                         return;
-                    if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                    {
-                        (volume->_settings._color_grading.*member)[axis] = std::clamp(new_value, minimum, maximum);
-                        editor_context.MarkSceneDirty();
-                    }
+                    const f32 next = std::clamp(new_value, minimum, maximum);
+                    edit_volume(std::format("grading_{}[{}]", label, axis), label, true,
+                        [member, axis, next](ECS::PostprocessVolumeComponent &volume) -> bool
+                        {
+                            Vector3f &field = volume._settings._color_grading.*member;
+                            if (field[axis] == next)
+                                return false;
+                            field[axis] = next;
+                            return true;
+                        });
                 });
                 for (auto *input : inputs)
                     input->SetTooltip(tooltip);
@@ -188,14 +255,16 @@ namespace Ailu
                 "Midtone brightness per channel. Values above 1 brighten midtones.");
             add_grading_vector("Gain RGB", grading._gain, &Render::ColorGradingSettings::_gain, 0.0f, 4.0f,
                 "Highlight multipliers per channel.");
-            AddButtonRow(grading_content, "Color Grading", "Reset")->OnMouseClick() += [editor_context](UI::UIEvent &event)
+            AddButtonRow(grading_content, "Color Grading", "Reset")->OnMouseClick() += [edit_volume, editor_context](UI::UIEvent &event)
             {
-                if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                {
-                    volume->_settings._color_grading = Render::ColorGradingSettings{};
-                    editor_context.MarkSceneDirty();
+                const bool edited = edit_volume("grading_reset", "Reset Color Grading", false,
+                    [](ECS::PostprocessVolumeComponent &volume) -> bool
+                    {
+                        volume._settings._color_grading = Render::ColorGradingSettings{};
+                        return true;
+                    });
+                if (edited)
                     editor_context.RequestRebuild();
-                }
                 event._is_handled = true;
             };
 
@@ -210,91 +279,124 @@ namespace Ailu
 
             Editor::AddFloatInputRow(auto_exposure_content, "Scene Luminance to cd/m2",
                 std::format("{:.3f}", auto_exposure->_scene_luminance_to_cd_m2),
-                [editor_context](f32 value)
+                [edit_volume](f32 value)
                 {
                     if (!std::isfinite(value) || value <= 0.0f)
                         return;
-                    if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                    {
-                        volume->_settings._auto_exposure._scene_luminance_to_cd_m2 = std::clamp(value, 1.0e-6f, 1.0e6f);
-                        editor_context.MarkSceneDirty();
-                    }
+                    const f32 next = std::clamp(value, 1.0e-6f, 1.0e6f);
+                    edit_volume("auto_exposure_luminance", "Scene Luminance to cd/m2", true,
+                        [next](ECS::PostprocessVolumeComponent &volume) -> bool
+                        {
+                            f32 &field = volume._settings._auto_exposure._scene_luminance_to_cd_m2;
+                            if (field == next)
+                                return false;
+                            field = next;
+                            return true;
+                        });
                 });
             Editor::AddFloatInputRow(auto_exposure_content, "Low Percentile (%)",
-                std::format("{:.2f}", auto_exposure->_low_percentile), [editor_context](f32 value)
+                std::format("{:.2f}", auto_exposure->_low_percentile), [edit_volume](f32 value)
                 {
                     if (!std::isfinite(value))
                         return;
-                    if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                    {
-                        volume->_settings._auto_exposure._low_percentile = std::clamp(value, 0.0f, 99.8f);
-                        editor_context.MarkSceneDirty();
-                    }
+                    const f32 next = std::clamp(value, 0.0f, 99.8f);
+                    edit_volume("auto_exposure_low_percentile", "Low Percentile (%)", true,
+                        [next](ECS::PostprocessVolumeComponent &volume) -> bool
+                        {
+                            f32 &field = volume._settings._auto_exposure._low_percentile;
+                            if (field == next)
+                                return false;
+                            field = next;
+                            return true;
+                        });
                 });
             Editor::AddFloatInputRow(auto_exposure_content, "High Percentile (%)",
-                std::format("{:.2f}", auto_exposure->_high_percentile), [editor_context](f32 value)
+                std::format("{:.2f}", auto_exposure->_high_percentile), [edit_volume](f32 value)
                 {
                     if (!std::isfinite(value))
                         return;
-                    if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                    {
-                        volume->_settings._auto_exposure._high_percentile = std::clamp(value, 0.1f, 100.0f);
-                        editor_context.MarkSceneDirty();
-                    }
+                    const f32 next = std::clamp(value, 0.1f, 100.0f);
+                    edit_volume("auto_exposure_high_percentile", "High Percentile (%)", true,
+                        [next](ECS::PostprocessVolumeComponent &volume) -> bool
+                        {
+                            f32 &field = volume._settings._auto_exposure._high_percentile;
+                            if (field == next)
+                                return false;
+                            field = next;
+                            return true;
+                        });
                 });
             Editor::AddFloatInputRow(auto_exposure_content, "Minimum EV",
-                std::format("{:.2f}", auto_exposure->_minimum_ev), [editor_context](f32 value)
+                std::format("{:.2f}", auto_exposure->_minimum_ev), [edit_volume](f32 value)
                 {
                     if (!std::isfinite(value))
                         return;
-                    if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                    {
-                        auto &ae = volume->_settings._auto_exposure;
-                        const f32 maximum_ev = std::isfinite(ae._maximum_ev)
-                            ? std::clamp(ae._maximum_ev, -23.9f, 24.0f) : 16.0f;
-                        ae._minimum_ev = std::clamp(value, -24.0f, maximum_ev - 0.1f);
-                        editor_context.MarkSceneDirty();
-                    }
+                    edit_volume("auto_exposure_minimum_ev", "Minimum EV", true,
+                        [value](ECS::PostprocessVolumeComponent &volume) -> bool
+                        {
+                            auto &ae = volume._settings._auto_exposure;
+                            const f32 maximum_ev = std::isfinite(ae._maximum_ev)
+                                ? std::clamp(ae._maximum_ev, -23.9f, 24.0f) : 16.0f;
+                            const f32 next = std::clamp(value, -24.0f, maximum_ev - 0.1f);
+                            if (ae._minimum_ev == next)
+                                return false;
+                            ae._minimum_ev = next;
+                            return true;
+                        });
                 });
             Editor::AddFloatInputRow(auto_exposure_content, "Maximum EV",
-                std::format("{:.2f}", auto_exposure->_maximum_ev), [editor_context](f32 value)
+                std::format("{:.2f}", auto_exposure->_maximum_ev), [edit_volume](f32 value)
                 {
                     if (!std::isfinite(value))
                         return;
-                    if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                    {
-                        auto &ae = volume->_settings._auto_exposure;
-                        const f32 minimum_ev = std::isfinite(ae._minimum_ev)
-                            ? std::clamp(ae._minimum_ev, -24.0f, 23.9f) : -12.0f;
-                        ae._maximum_ev = std::clamp(value, minimum_ev + 0.1f, 24.0f);
-                        editor_context.MarkSceneDirty();
-                    }
+                    edit_volume("auto_exposure_maximum_ev", "Maximum EV", true,
+                        [value](ECS::PostprocessVolumeComponent &volume) -> bool
+                        {
+                            auto &ae = volume._settings._auto_exposure;
+                            const f32 minimum_ev = std::isfinite(ae._minimum_ev)
+                                ? std::clamp(ae._minimum_ev, -24.0f, 23.9f) : -12.0f;
+                            const f32 next = std::clamp(value, minimum_ev + 0.1f, 24.0f);
+                            if (ae._maximum_ev == next)
+                                return false;
+                            ae._maximum_ev = next;
+                            return true;
+                        });
                 });
             const f32 brighten_speed = auto_exposure->_adaptation_speed_brighten >= 0.0f
                 ? auto_exposure->_adaptation_speed_brighten : auto_exposure->_adaptation_speed;
             Editor::AddFloatInputRow(auto_exposure_content, "Speed Brighten (EV/s)",
-                std::format("{:.2f}", brighten_speed), [editor_context](f32 value)
+                std::format("{:.2f}", brighten_speed), [edit_volume](f32 value)
                 {
                     if (!std::isfinite(value))
                         return;
-                    if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                    {
-                        volume->_settings._auto_exposure._adaptation_speed_brighten = std::clamp(value, 0.0f, 100.0f);
-                        editor_context.MarkSceneDirty();
-                    }
+                    const f32 next = std::clamp(value, 0.0f, 100.0f);
+                    edit_volume("auto_exposure_brighten", "Speed Brighten (EV/s)", true,
+                        [next](ECS::PostprocessVolumeComponent &volume) -> bool
+                        {
+                            f32 &field = volume._settings._auto_exposure._adaptation_speed_brighten;
+                            if (field == next)
+                                return false;
+                            field = next;
+                            return true;
+                        });
                 });
             const f32 darken_speed = auto_exposure->_adaptation_speed_darken >= 0.0f
                 ? auto_exposure->_adaptation_speed_darken : auto_exposure->_adaptation_speed;
             Editor::AddFloatInputRow(auto_exposure_content, "Speed Darken (EV/s)",
-                std::format("{:.2f}", darken_speed), [editor_context](f32 value)
+                std::format("{:.2f}", darken_speed), [edit_volume](f32 value)
                 {
                     if (!std::isfinite(value))
                         return;
-                    if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                    {
-                        volume->_settings._auto_exposure._adaptation_speed_darken = std::clamp(value, 0.0f, 100.0f);
-                        editor_context.MarkSceneDirty();
-                    }
+                    const f32 next = std::clamp(value, 0.0f, 100.0f);
+                    edit_volume("auto_exposure_darken", "Speed Darken (EV/s)", true,
+                        [next](ECS::PostprocessVolumeComponent &volume) -> bool
+                        {
+                            f32 &field = volume._settings._auto_exposure._adaptation_speed_darken;
+                            if (field == next)
+                                return false;
+                            field = next;
+                            return true;
+                        });
                 });
             auto *metering_mode = Editor::AddDropdownRow(
                 auto_exposure_content, "Metering", {"Average", "Center Weighted"});
@@ -302,15 +404,19 @@ namespace Ailu
                 static_cast<u8>(Render::EExposureMeteringMode::kCenterWeighted)
                 ? static_cast<i32>(auto_exposure->_metering_mode) : 0;
             metering_mode->SetSelectedIndex(metering_index, false);
-            metering_mode->_on_selected_changed += [editor_context](i32 index)
+            metering_mode->_on_selected_changed += [edit_volume](i32 index)
             {
                 if (index < 0 || index > 1)
                     return;
-                if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                {
-                    volume->_settings._auto_exposure._metering_mode = static_cast<Render::EExposureMeteringMode>(index);
-                    editor_context.MarkSceneDirty();
-                }
+                edit_volume("auto_exposure_metering", "Metering", false,
+                    [index](ECS::PostprocessVolumeComponent &volume) -> bool
+                    {
+                        const auto next = static_cast<Render::EExposureMeteringMode>(index);
+                        if (volume._settings._auto_exposure._metering_mode == next)
+                            return false;
+                        volume._settings._auto_exposure._metering_mode = next;
+                        return true;
+                    });
             };
 
             auto *depth_of_field_panel = context._content->AddChild<UI::CollapsibleView>("Depth of Field");
@@ -322,36 +428,48 @@ namespace Ailu
             depth_of_field_content->SetPadding(UI::Padding(2.0f, 2.0f, 2.0f, 2.0f));
             auto *depth_of_field = &settings->_depth_of_field;
             AddCheckBoxRow(depth_of_field_content, "Enabled", depth_of_field->_enabled)->_on_click +=
-                [editor_context](bool value)
+                [edit_volume](bool value)
             {
-                if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                {
-                    volume->_settings._depth_of_field._enabled = value;
-                    editor_context.MarkSceneDirty();
-                }
+                edit_volume("dof_enabled", "Depth of Field Enabled", false,
+                    [value](ECS::PostprocessVolumeComponent &volume) -> bool
+                    {
+                        if (volume._settings._depth_of_field._enabled == value)
+                            return false;
+                        volume._settings._depth_of_field._enabled = value;
+                        return true;
+                    });
             };
             Editor::AddFloatInputRow(depth_of_field_content, "Maximum CoC Diameter (px)",
-                std::format("{:.1f}", depth_of_field->_maximum_coc_diameter_px), [editor_context](f32 value)
+                std::format("{:.1f}", depth_of_field->_maximum_coc_diameter_px), [edit_volume](f32 value)
                 {
                     if (!std::isfinite(value))
                         return;
-                    if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                    {
-                        volume->_settings._depth_of_field._maximum_coc_diameter_px = std::clamp(value, 0.0f, 64.0f);
-                        editor_context.MarkSceneDirty();
-                    }
+                    const f32 next = std::clamp(value, 0.0f, 64.0f);
+                    edit_volume("dof_max_coc", "Maximum CoC Diameter (px)", true,
+                        [next](ECS::PostprocessVolumeComponent &volume) -> bool
+                        {
+                            f32 &field = volume._settings._depth_of_field._maximum_coc_diameter_px;
+                            if (field == next)
+                                return false;
+                            field = next;
+                            return true;
+                        });
                 });
             Editor::AddFloatInputRow(depth_of_field_content, "Aperture Blade Count",
-                std::to_string(depth_of_field->_aperture_blade_count), [editor_context](f32 value)
+                std::to_string(depth_of_field->_aperture_blade_count), [edit_volume](f32 value)
                 {
                     if (!std::isfinite(value))
                         return;
-                    if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                    {
-                        volume->_settings._depth_of_field._aperture_blade_count =
-                            std::clamp(static_cast<i32>(std::round(value)), 3, 9);
-                        editor_context.MarkSceneDirty();
-                    }
+                    const i32 next = std::clamp(static_cast<i32>(std::round(value)), 3, 9);
+                    edit_volume("dof_blade_count", "Aperture Blade Count", true,
+                        [next](ECS::PostprocessVolumeComponent &volume) -> bool
+                        {
+                            i32 &field = volume._settings._depth_of_field._aperture_blade_count;
+                            if (field == next)
+                                return false;
+                            field = next;
+                            return true;
+                        });
                 });
             auto *lens_flare_panel = context._content->AddChild<UI::CollapsibleView>("Lens Flare");
             lens_flare_panel->GetSlotAs<UI::LinearSlot>()
@@ -362,58 +480,77 @@ namespace Ailu
             lens_flare_content->SetPadding(UI::Padding(2.0f, 2.0f, 2.0f, 2.0f));
             auto *lens_flare = &settings->_lens_flare;
             AddCheckBoxRow(lens_flare_content, "Enabled", lens_flare->_enabled)->_on_click +=
-                [editor_context](bool value)
+                [edit_volume](bool value)
             {
-                if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                {
-                    volume->_settings._lens_flare._enabled = value;
-                    editor_context.MarkSceneDirty();
-                }
+                edit_volume("lens_flare_enabled", "Lens Flare Enabled", false,
+                    [value](ECS::PostprocessVolumeComponent &volume) -> bool
+                    {
+                        if (volume._settings._lens_flare._enabled == value)
+                            return false;
+                        volume._settings._lens_flare._enabled = value;
+                        return true;
+                    });
             };
             Editor::AddFloatInputRow(lens_flare_content, "Intensity",
-                std::format("{:.3f}", lens_flare->_intensity), [editor_context](f32 value)
+                std::format("{:.3f}", lens_flare->_intensity), [edit_volume](f32 value)
                 {
                     if (!std::isfinite(value))
                         return;
-                    if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                    {
-                        volume->_settings._lens_flare._intensity = std::max(value, 0.0f);
-                        editor_context.MarkSceneDirty();
-                    }
+                    const f32 next = std::max(value, 0.0f);
+                    edit_volume("lens_flare_intensity", "Lens Flare Intensity", true,
+                        [next](ECS::PostprocessVolumeComponent &volume) -> bool
+                        {
+                            f32 &field = volume._settings._lens_flare._intensity;
+                            if (field == next)
+                                return false;
+                            field = next;
+                            return true;
+                        });
                 });
             Editor::AddFloatInputRow(lens_flare_content, "Blades (0=Round)",
-                std::to_string(lens_flare->_aperture_blade_count), [editor_context](f32 value)
+                std::to_string(lens_flare->_aperture_blade_count), [edit_volume](f32 value)
                 {
                     if (!std::isfinite(value))
                         return;
-                    if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                    {
-                        const i32 requested_blade_count = static_cast<i32>(std::round(value));
-                        volume->_settings._lens_flare._aperture_blade_count = requested_blade_count < 3
-                            ? 0 : std::clamp(requested_blade_count, 3, 12);
-                        editor_context.MarkSceneDirty();
-                    }
+                    const i32 requested_blade_count = static_cast<i32>(std::round(value));
+                    const i32 next = requested_blade_count < 3 ? 0 : std::clamp(requested_blade_count, 3, 12);
+                    edit_volume("lens_flare_blades", "Lens Flare Blades", true,
+                        [next](ECS::PostprocessVolumeComponent &volume) -> bool
+                        {
+                            i32 &field = volume._settings._lens_flare._aperture_blade_count;
+                            if (field == next)
+                                return false;
+                            field = next;
+                            return true;
+                        });
                 });
             Editor::AddFloatInputRow(lens_flare_content, "Rotation (deg)",
-                std::format("{:.1f}", lens_flare->_aperture_rotation_degrees), [editor_context](f32 value)
+                std::format("{:.1f}", lens_flare->_aperture_rotation_degrees), [edit_volume](f32 value)
                 {
                     if (!std::isfinite(value))
                         return;
-                    if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                    {
-                        volume->_settings._lens_flare._aperture_rotation_degrees = std::clamp(value, -180.0f, 180.0f);
-                        editor_context.MarkSceneDirty();
-                    }
+                    const f32 next = std::clamp(value, -180.0f, 180.0f);
+                    edit_volume("lens_flare_rotation", "Lens Flare Rotation", true,
+                        [next](ECS::PostprocessVolumeComponent &volume) -> bool
+                        {
+                            f32 &field = volume._settings._lens_flare._aperture_rotation_degrees;
+                            if (field == next)
+                                return false;
+                            field = next;
+                            return true;
+                        });
                 });
             AddButtonRow(lens_flare_content, "Elements", "Add Element")->OnMouseClick() +=
-                [editor_context](UI::UIEvent &event)
+                [edit_volume, editor_context](UI::UIEvent &event)
             {
-                if (auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>(); volume != nullptr)
-                {
-                    volume->_settings._lens_flare._elements.emplace_back();
-                    editor_context.MarkSceneDirty();
+                const bool edited = edit_volume("lens_flare_add_element", "Add Lens Flare Element", false,
+                    [](ECS::PostprocessVolumeComponent &volume) -> bool
+                    {
+                        volume._settings._lens_flare._elements.emplace_back();
+                        return true;
+                    });
+                if (edited)
                     editor_context.RequestRebuild();
-                }
                 event._is_handled = true;
             };
 
@@ -423,31 +560,51 @@ namespace Ailu
                 const String prefix = std::format("Element {}", element_index);
                 auto *element_type = AddDropdownRow(lens_flare_content, prefix + " Type", element_types);
                 element_type->SetSelectedIndex(static_cast<i32>(lens_flare->_elements[element_index]._type), false);
-                element_type->_on_selected_changed += [element_index, editor_context](i32 index)
+                element_type->_on_selected_changed += [edit_volume, editor_context, element_index](i32 index)
                 {
-                    auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>();
-                    if (volume == nullptr || index < 0 || index > 1 || element_index >= volume->_settings._lens_flare._elements.size())
+                    if (index < 0 || index > 1)
                         return;
-                    volume->_settings._lens_flare._elements[element_index]._type =
-                        static_cast<Render::ELensFlareElementType>(index);
-                    editor_context.MarkSceneDirty();
-                    editor_context.RequestRebuild();
+                    const bool edited = edit_volume(std::format("lens_flare_element:{}:type", element_index),
+                        "Lens Flare Element Type", false,
+                        [element_index, index](ECS::PostprocessVolumeComponent &volume) -> bool
+                        {
+                            auto &elements = volume._settings._lens_flare._elements;
+                            if (element_index >= elements.size())
+                                return false;
+                            const auto next = static_cast<Render::ELensFlareElementType>(index);
+                            if (elements[element_index]._type == next)
+                                return false;
+                            elements[element_index]._type = next;
+                            return true;
+                        });
+                    if (edited)
+                        editor_context.RequestRebuild();
                 };
 
-                const auto add_element_float = [lens_flare_content, element_index, editor_context, prefix]
+                const auto add_element_float = [lens_flare_content, element_index, edit_volume, prefix]
                     (const String &label, f32 initial_value, f32 Render::LensFlareElementSettings::*member,
                      bool nonnegative)
                 {
                     Editor::AddFloatInputRow(lens_flare_content, prefix + " " + label,
                         std::format("{:.3f}", initial_value),
-                        [element_index, editor_context, member, nonnegative](f32 value)
+                        [element_index, edit_volume, member, nonnegative, label, prefix](f32 value)
                         {
-                            auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>();
-                            if (!std::isfinite(value) || volume == nullptr || element_index >= volume->_settings._lens_flare._elements.size())
+                            if (!std::isfinite(value))
                                 return;
-                            volume->_settings._lens_flare._elements[element_index].*member =
-                                nonnegative ? std::max(value, 0.0f) : value;
-                            editor_context.MarkSceneDirty();
+                            const f32 next = nonnegative ? std::max(value, 0.0f) : value;
+                            edit_volume(std::format("lens_flare_element:{}:{}", element_index, label),
+                                prefix + " " + label, true,
+                                [element_index, member, next](ECS::PostprocessVolumeComponent &volume) -> bool
+                                {
+                                    auto &elements = volume._settings._lens_flare._elements;
+                                    if (element_index >= elements.size())
+                                        return false;
+                                    f32 &field = elements[element_index].*member;
+                                    if (field == next)
+                                        return false;
+                                    field = next;
+                                    return true;
+                                });
                         });
                 };
                 const auto &element = lens_flare->_elements[element_index];
@@ -465,19 +622,30 @@ namespace Ailu
 
                 if (element._type == Render::ELensFlareElementType::kGhost)
                 {
-                    const auto add_ghost_range = [lens_flare_content, element_index, editor_context, prefix]
+                    const auto add_ghost_range = [lens_flare_content, element_index, edit_volume, prefix]
                         (const String &label, f32 initial_value,
                          f32 Render::LensFlareElementSettings::*member, f32 minimum, f32 maximum)
                     {
                         Editor::AddFloatInputRow(lens_flare_content, prefix + " " + label,
                             std::format("{:.3f}", initial_value),
-                            [element_index, editor_context, member, minimum, maximum](f32 value)
+                            [element_index, edit_volume, member, minimum, maximum, label, prefix](f32 value)
                             {
-                                auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>();
-                                if (!std::isfinite(value) || volume == nullptr || element_index >= volume->_settings._lens_flare._elements.size())
+                                if (!std::isfinite(value))
                                     return;
-                                volume->_settings._lens_flare._elements[element_index].*member = std::clamp(value, minimum, maximum);
-                                editor_context.MarkSceneDirty();
+                                const f32 next = std::clamp(value, minimum, maximum);
+                                edit_volume(std::format("lens_flare_element:{}:{}", element_index, label),
+                                    prefix + " " + label, true,
+                                    [element_index, member, next](ECS::PostprocessVolumeComponent &volume) -> bool
+                                    {
+                                        auto &elements = volume._settings._lens_flare._elements;
+                                        if (element_index >= elements.size())
+                                            return false;
+                                        f32 &field = elements[element_index].*member;
+                                        if (field == next)
+                                            return false;
+                                        field = next;
+                                        return true;
+                                    });
                             });
                     };
                     add_ghost_range("Ellipticity", element._ellipticity,
@@ -489,30 +657,51 @@ namespace Ailu
                     auto *ghost_profile_type = AddDropdownRow(lens_flare_content,
                         prefix + " Ghost Profile", ghost_profile_types);
                     ghost_profile_type->SetSelectedIndex(static_cast<i32>(element._ghost_profile_type), false);
-                    ghost_profile_type->_on_selected_changed += [element_index, editor_context](i32 index)
+                    ghost_profile_type->_on_selected_changed += [edit_volume, editor_context, element_index](i32 index)
                     {
-                        auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>();
-                        if (volume == nullptr || index < 0 || index > 2 || element_index >= volume->_settings._lens_flare._elements.size())
+                        if (index < 0 || index > 2)
                             return;
-                        volume->_settings._lens_flare._elements[element_index]._ghost_profile_type =
-                            static_cast<Render::ELensFlareGhostProfileType>(index);
-                        editor_context.MarkSceneDirty();
-                        editor_context.RequestRebuild();
+                        const bool edited = edit_volume(std::format("lens_flare_element:{}:ghost_profile", element_index),
+                            "Lens Flare Ghost Profile", false,
+                            [element_index, index](ECS::PostprocessVolumeComponent &volume) -> bool
+                            {
+                                auto &elements = volume._settings._lens_flare._elements;
+                                if (element_index >= elements.size())
+                                    return false;
+                                const auto next = static_cast<Render::ELensFlareGhostProfileType>(index);
+                                if (elements[element_index]._ghost_profile_type == next)
+                                    return false;
+                                elements[element_index]._ghost_profile_type = next;
+                                return true;
+                            });
+                        if (edited)
+                            editor_context.RequestRebuild();
                     };
 
-                    const auto add_profile_weight = [lens_flare_content, element_index, editor_context, prefix]
+                    const auto add_profile_weight = [lens_flare_content, element_index, edit_volume, prefix]
                         (const String &label, f32 initial_value,
                          f32 Render::LensFlareElementSettings::*member, f32 maximum)
                     {
                         Editor::AddFloatInputRow(lens_flare_content, prefix + " " + label,
                             std::format("{:.3f}", initial_value),
-                            [element_index, editor_context, member, maximum](f32 value)
+                            [element_index, edit_volume, member, maximum, label, prefix](f32 value)
                             {
-                                auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>();
-                                if (!std::isfinite(value) || volume == nullptr || element_index >= volume->_settings._lens_flare._elements.size())
+                                if (!std::isfinite(value))
                                     return;
-                                volume->_settings._lens_flare._elements[element_index].*member = std::clamp(value, 0.0f, maximum);
-                                editor_context.MarkSceneDirty();
+                                const f32 next = std::clamp(value, 0.0f, maximum);
+                                edit_volume(std::format("lens_flare_element:{}:{}", element_index, label),
+                                    prefix + " " + label, true,
+                                    [element_index, member, next](ECS::PostprocessVolumeComponent &volume) -> bool
+                                    {
+                                        auto &elements = volume._settings._lens_flare._elements;
+                                        if (element_index >= elements.size())
+                                            return false;
+                                        f32 &field = elements[element_index].*member;
+                                        if (field == next)
+                                            return false;
+                                        field = next;
+                                        return true;
+                                    });
                             });
                     };
                     add_profile_weight("Gaussian Weight", element._gaussian_weight,
@@ -528,39 +717,57 @@ namespace Ailu
                 auto *color_button = AddButtonRow(lens_flare_content, prefix + " Color",
                     FormatColorButtonText(lens_flare->_elements[element_index]._color, true));
                 const Weak<UI::Button> weak_color_button = std::static_pointer_cast<UI::Button>(color_button->SharedFromThis());
-                color_button->OnMouseClick() += [element_index, editor_context, weak_color_button]
+                color_button->OnMouseClick() += [this, edit_volume, editor_context, element_index, weak_color_button]
                     (UI::UIEvent &event)
                 {
                     auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>();
                     if (volume == nullptr || element_index >= volume->_settings._lens_flare._elements.size())
                         return;
                     ShowEditorColorPicker(event._current_target, Color(volume->_settings._lens_flare._elements[element_index]._color),
-                        std::format("LensFlareElementColor_{}", element_index), [element_index, editor_context, weak_color_button](Color value)
+                        std::format("LensFlareElementColor_{}", element_index),
+                        [edit_volume, editor_context, element_index, weak_color_button](Color value)
                     {
-                        auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>();
-                        if (volume == nullptr || element_index >= volume->_settings._lens_flare._elements.size())
+                        if (editor_context._is_current && !editor_context._is_current())
                             return;
-                        volume->_settings._lens_flare._elements[element_index]._color = value;
-                        if (const auto btn_locked = weak_color_button.lock())
-                            btn_locked->SetText(FormatColorButtonText(value, true));
-                        editor_context.MarkSceneDirty();
-                    });
+                        const bool edited = edit_volume(std::format("lens_flare_element:{}:color", element_index),
+                            "Lens Flare Element Color", true,
+                            [element_index, value](ECS::PostprocessVolumeComponent &volume) -> bool
+                            {
+                                auto &elements = volume._settings._lens_flare._elements;
+                                if (element_index >= elements.size())
+                                    return false;
+                                if (elements[element_index]._color.r == value.r && elements[element_index]._color.g == value.g &&
+                                    elements[element_index]._color.b == value.b && elements[element_index]._color.a == value.a)
+                                    return false;
+                                elements[element_index]._color = value;
+                                return true;
+                            });
+                        if (edited)
+                            if (const auto btn_locked = weak_color_button.lock())
+                                btn_locked->SetText(FormatColorButtonText(value, true));
+                    }, _edit_session.MakeFinishCallback());
                     event._is_handled = true;
                 };
 
                 AddButtonRow(lens_flare_content, prefix, "Remove")->OnMouseClick() +=
-                    [element_index, editor_context](UI::UIEvent &event)
+                    [edit_volume, editor_context, element_index](UI::UIEvent &event)
                 {
-                    auto *volume = editor_context.ResolveComponent<ECS::PostprocessVolumeComponent>();
-                    if (volume != nullptr && element_index < volume->_settings._lens_flare._elements.size())
-                    {
-                        volume->_settings._lens_flare._elements.erase(volume->_settings._lens_flare._elements.begin() + element_index);
-                        editor_context.MarkSceneDirty();
+                    const bool edited = edit_volume(std::format("lens_flare_remove:{}", element_index),
+                        "Remove Lens Flare Element", false,
+                        [element_index](ECS::PostprocessVolumeComponent &volume) -> bool
+                        {
+                            auto &elements = volume._settings._lens_flare._elements;
+                            if (element_index >= elements.size())
+                                return false;
+                            elements.erase(elements.begin() + element_index);
+                            return true;
+                        });
+                    if (edited)
                         editor_context.RequestRebuild();
-                    }
                     event._is_handled = true;
                 };
             }
+            _edit_session.BindContent(context._content);
         }
     }// namespace Editor
 }// namespace Ailu

@@ -24,7 +24,8 @@ namespace Ailu::Editor
         {
         public:
             VfxComponentPropertyCommand(SceneManagement::Scene &scene, ECS::Entity entity, String path, AutomationValue value)
-                : _scene_lifetime(scene.LifetimeReference()), _entity(entity), _command(MakeTarget(scene, entity), std::move(path), std::move(value))
+                : _scene_lifetime(scene.LifetimeReference()), _entity_guid(scene.GetEntityGuid(entity)),
+                  _command(MakeTarget(scene, entity), std::move(path), std::move(value))
             {
             }
 
@@ -60,8 +61,13 @@ namespace Ailu::Editor
             {
                 const auto lifetime = _scene_lifetime.lock();
                 auto *scene = lifetime ? lifetime->_scene : nullptr;
-                if (scene == nullptr || scene != context._scene || !scene->IsValidEntity(_entity) || scene->IsEntityPendingDelete(_entity) ||
-                    !scene->GetRegister().HasComponent<ECS::VfxComponent>(_entity))
+                if (scene == nullptr || scene != context._scene || _entity_guid.IsEmpty())
+                {
+                    return {false, "scene_revision_conflict", "The original VFX component is no longer available in the active scene"};
+                }
+                const auto entity = scene->FindEntity(_entity_guid);
+                if (!scene->IsValidEntity(entity) || scene->IsEntityPendingDelete(entity) ||
+                    !scene->GetRegister().HasComponent<ECS::VfxComponent>(entity))
                 {
                     return {false, "scene_revision_conflict", "The original VFX component is no longer available in the active scene"};
                 }
@@ -69,7 +75,7 @@ namespace Ailu::Editor
             }
 
             std::weak_ptr<SceneManagement::SceneLifetimeReference> _scene_lifetime;
-            ECS::Entity _entity = ECS::kInvalidEntity;
+            Guid _entity_guid = Guid::EmptyGuid();
             SetPropertyCommand _command;
         };
 

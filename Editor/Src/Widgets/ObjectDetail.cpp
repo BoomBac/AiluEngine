@@ -10,6 +10,7 @@
 #include "Common/EditorIconButton.h"
 #include "Common/EditorPopup.h"
 #include "Common/Undo.h"
+#include "Automation/AutomationCommand.h"
 #include "Common/SceneStreamingAuthoring.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Assets/PrefabAsset.h"
@@ -45,13 +46,14 @@ namespace Ailu
             bool EditPhysicsComponent(SceneManagement::Scene &scene, ECS::Entity entity, ECS::ComponentTypeId type, bool add)
             {
                 const auto owner = std::dynamic_pointer_cast<SceneManagement::Scene>(scene.SharedFromThis());
-                if (!owner || !g_pCommandMgr) return false;
+                if (!owner) return false;
                 if (type == ECS::CRigidBody::StaticComponentTypeId())
-                    g_pCommandMgr->ExecuteCommand(MakeScope<PhysicsComponentCommand<ECS::CRigidBody>>(owner, entity, add));
-                else if (type == ECS::CCollider::StaticComponentTypeId())
-                    g_pCommandMgr->ExecuteCommand(MakeScope<PhysicsComponentCommand<ECS::CCollider>>(owner, entity, add));
-                else return false;
-                return true;
+                    return EditorCommandManager::Get().ExecuteCommand(
+                        MakeScope<PhysicsComponentCommand<ECS::CRigidBody>>(owner, entity, add))._success;
+                if (type == ECS::CCollider::StaticComponentTypeId())
+                    return EditorCommandManager::Get().ExecuteCommand(
+                        MakeScope<PhysicsComponentCommand<ECS::CCollider>>(owner, entity, add))._success;
+                return false;
             }
 
             class ComponentDisclosureButton final : public UI::Button
@@ -500,14 +502,15 @@ namespace Ailu
                 const Guid guid = AssetSystem::Get().GetAssetGuid(&prefab);
                 auto session = AssetSystem::Get().Authoring().BeginEdit(guid);
                 auto working = session ? std::dynamic_pointer_cast<PrefabAssetDocument>(session->_working) : nullptr;
-                if (!working || !g_pCommandMgr)
+                if (!working)
                     return;
                 const auto before = CaptureAssetObject(session);
                 if (SceneManagement::PrefabSystem::UpdatePrefabDocument(scene, root, *working))
                 {
                     const auto after = CaptureAssetObject(session);
                     if (before != after)
-                        g_pCommandMgr->ExecuteCommand(MakeScope<AssetSnapshotCommand>(session, before, after, "Apply Prefab"));
+                        EditorCommandManager::Get().ExecuteCommand(
+                            MakeScope<AssetSnapshotCommand>(session, before, after, "Apply Prefab"));
                 }
             });
             _vb->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);

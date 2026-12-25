@@ -1115,9 +1115,10 @@ namespace Ailu
                 AutomationAssetService::Shutdown();
                 AutomationSceneStreamingService::Shutdown();
                 // Owning Undo snapshots must release project resources before ResourceMgr/graphics teardown.
-                EditorCommandManager::Get().Clear();
-                _automation_service.reset();
             }
+            EditorCommandManager::Get().Clear();
+            if (_automation_service)
+                _automation_service.reset();
             AssetPreviewGenerator::Shutdown();
             AssetTypeRegistry::Get().ClearProjectPreviews();
             if (_stage_imgui_attached)

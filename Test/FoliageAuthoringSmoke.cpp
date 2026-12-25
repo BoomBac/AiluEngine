@@ -34,10 +34,7 @@
 #include <iostream>
 #include <stdexcept>
 
-namespace Ailu::Editor
-{
-    CommandManager *g_pCommandMgr = nullptr;
-}
+
 
 namespace
 {

@@ -21,7 +21,7 @@ const class Ailu::Type* Ailu::StaticClass<class Ailu::Editor::RenderView>();
 //Class RenderView end...........................
 
 //Class SceneView begin...........................
-#define RENDERVIEW_GEN_H_77_GENERATED_BODY \
+#define RENDERVIEW_GEN_H_78_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_SceneView_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -37,7 +37,7 @@ const class Ailu::Type* Ailu::StaticClass<class Ailu::Editor::SceneView>();
 //Class SceneView end...........................
 
 //Class GameView begin...........................
-#define RENDERVIEW_GEN_H_238_GENERATED_BODY \
+#define RENDERVIEW_GEN_H_290_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_GameView_Type();\
                                 static const Type* GetPrivateStaticClass();\

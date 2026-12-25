@@ -71,6 +71,8 @@ namespace Ailu
             void SetSnapEnabled(bool enabled) { _snap_enabled = enabled; }
             bool IsSnapEnabled() const { return _snap_enabled; }
             void SetSceneViewFocused(bool focused) { _is_scene_view_focused = focused; }
+            static f32 ProjectTranslationAxis(Render::Camera &camera, Vector2f mouse_pos,
+                                              const Vector3f &origin, const Vector3f &axis);
         private:
             ECS::TransformComponent *Target() const;
             u32 PickAxis(Vector3f start, Vector3f dir) const;

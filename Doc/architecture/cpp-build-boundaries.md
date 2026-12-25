@@ -244,12 +244,18 @@ public moved calls are exported and retain the existing 4/16 defaults. SAH parti
 
 ## Undo, JSON reflection and serializer implementations
 
-Editor/Common/Undo.h declares the existing command contracts and retains complete Transform values, pointer-only Scene/component declarations,
-and the shared AssetEditSession declaration. Ordinary command/history operations and asset snapshot traversal belong to Editor/Src/Common/Undo.cpp.
-SceneQueuedCommand's constructor, destructor and defaulted move operations are out of line so its unique scene-command owner is destroyed only
-where ISceneCommand is complete. Asset snapshot traversal still walks BaseType up to, excluding, Object; it does not use the current-type-only helper.
-Editor and EditorTestHarness discover Undo.cpp through their source glob. Standalone tests compiling these Editor commands include Undo.cpp in
-their existing source sets, including the VFX/physics source lists reused by their dependent test targets.
+Editor/Common/Undo.h declares Editor command classes (`AssetEditCommand`, `AssetSnapshotCommand`,
+`TransformCommand`, `SceneQueuedCommand`, `FoliageStrokeCommand`) implementing `IEditorCommand` with stable
+Scene lifetime/entity GUID identities. `EditorCommandManager` is declared in
+Editor/Inc/Automation/AutomationCommand.h and is the single Editor history; its history implementation along
+with asset snapshot traversal belongs to Editor/Src/Common/Undo.cpp. `SceneQueuedCommand`'s constructor,
+destructor and defaulted move operations are out of line so its unique scene-command owner is destroyed only
+where `ISceneCommand` is complete. Asset snapshot traversal still walks `BaseType` up to, excluding,
+`Object`; it does not use the current-type-only helper. `TerrainEditSession.h` provides the inline shared
+terrain history budget access so `Undo.cpp` and standalone test binaries do not need to compile
+`TerrainEditSession.cpp`. Editor and EditorTestHarness discover Undo.cpp through their source glob.
+Standalone tests compiling these Editor commands include Undo.cpp in their existing source sets, including
+the VFX/physics source lists reused by their dependent test targets.
 
 JsonArchive.h includes the archive/value contracts without Type.h. Generic reflected branches and the out-of-line Object overloads reuse the
 exported current-Type-only property helpers implemented in Serialize.cpp. JsonArchive.cpp owns the SerializeObject custom branch and its existing

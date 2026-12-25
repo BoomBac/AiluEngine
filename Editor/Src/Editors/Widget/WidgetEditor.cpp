@@ -236,9 +236,8 @@ namespace Ailu
             bool _property_refresh_pending = false;
         };
 
-        class WidgetTreeEditCommand final : public ICommand
+        class WidgetTreeEditCommand final : public IEditorCommand
         {
-            DECLARE_COMMAND(WidgetTreeEdit)
         public:
             WidgetTreeEditCommand(Weak<WidgetEditSession> session, Ref<UI::UIElement> before_root,
                                   Ref<UI::UIElement> after_root, Guid before_selection, Guid after_selection)
@@ -247,35 +246,43 @@ namespace Ailu
             {
             }
 
-            void Execute() override
+            EditorCommandResult Validate(EditorCommandContext &) override
             {
-                // The edit has already been applied to the working tree before it is recorded.  Replacing that tree
+                const Ref<WidgetEditSession> session = _session.lock();
+                if (session == nullptr || session->_working_asset.expired())
+                    return {false, "widget_edit_unavailable", "The Widget edit session is unavailable"};
+                return {true, {}, {}};
+            }
+            EditorCommandResult Execute(EditorCommandContext &) override
+            {
+                // The edit has already been applied to the working tree before it is recorded. Replacing that tree
                 // here would invalidate editor pointers (notably _selected_element) during the current input event.
                 if (_is_initial_execute)
                 {
                     _is_initial_execute = false;
-                    return;
+                    return {true, {}, {}};
                 }
-                Apply(_after_root, _after_selection);
+                return Apply(_after_root, _after_selection);
             }
-
-            void Undo() override
+            EditorCommandResult Undo(EditorCommandContext &) override
             {
-                Apply(_before_root, _before_selection);
+                return Apply(_before_root, _before_selection);
             }
+            StringView Name() const override { return "WidgetTreeEdit"; }
 
         private:
-            void Apply(const Ref<UI::UIElement> &root, const Guid &selected_guid)
+            EditorCommandResult Apply(const Ref<UI::UIElement> &root, const Guid &selected_guid)
             {
                 Ref<WidgetEditSession> session = _session.lock();
                 if (session == nullptr)
-                    return;
+                    return {false, "widget_edit_unavailable", "The Widget edit session is unavailable"};
                 Ref<WidgetAsset> working_asset = session->_working_asset.lock();
                 if (working_asset == nullptr)
-                    return;
+                    return {false, "widget_edit_unavailable", "The Widget asset is unavailable"};
                 working_asset->SetRoot(CloneUIElementTree(root));
                 session->_selected_guid = selected_guid;
                 session->_refresh_pending = true;
+                return {true, {}, {}};
             }
 
         private:
@@ -287,9 +294,8 @@ namespace Ailu
             bool _is_initial_execute = true;
         };
 
-        class WidgetCanvasEditCommand final : public ICommand
+        class WidgetCanvasEditCommand final : public IEditorCommand
         {
-            DECLARE_COMMAND(WidgetCanvasEdit)
         public:
             WidgetCanvasEditCommand(Weak<WidgetEditSession> session, Guid element_guid, CanvasEditState before,
                                     CanvasEditState after)
@@ -297,39 +303,47 @@ namespace Ailu
             {
             }
 
-            void Execute() override
+            EditorCommandResult Validate(EditorCommandContext &) override
+            {
+                const Ref<WidgetEditSession> session = _session.lock();
+                if (session == nullptr || session->_working_asset.expired())
+                    return {false, "widget_edit_unavailable", "The Widget edit session is unavailable"};
+                return {true, {}, {}};
+            }
+            EditorCommandResult Execute(EditorCommandContext &) override
             {
                 if (_is_initial_execute)
                 {
                     _is_initial_execute = false;
-                    return;
+                    return {true, {}, {}};
                 }
-                Apply(_after);
+                return Apply(_after);
             }
-
-            void Undo() override
+            EditorCommandResult Undo(EditorCommandContext &) override
             {
-                Apply(_before);
+                return Apply(_before);
             }
+            StringView Name() const override { return "WidgetCanvasEdit"; }
 
         private:
-            void Apply(const CanvasEditState &state)
+            EditorCommandResult Apply(const CanvasEditState &state)
             {
                 Ref<WidgetEditSession> session = _session.lock();
                 if (session == nullptr)
-                    return;
+                    return {false, "widget_edit_unavailable", "The Widget edit session is unavailable"};
                 Ref<WidgetAsset> working_asset = session->_working_asset.lock();
                 if (working_asset == nullptr || working_asset->Root() == nullptr)
-                    return;
+                    return {false, "widget_edit_unavailable", "The Widget asset is unavailable"};
                 UI::UIElement *element = working_asset->Root()->FindChildByGuid(_element_guid);
                 auto *slot = element == nullptr ? nullptr : dynamic_cast<UI::CanvasSlot *>(element->GetSlot().get());
                 if (slot == nullptr)
-                    return;
+                    return {false, "widget_edit_conflict", "The Widget canvas element is unavailable"};
                 SetCanvasSlotValues(slot, state._position, state._size, state._size_to_content, state._anchor,
                                     state._use_anchor_layout, true);
                 session->_canvas_element_guid = _element_guid;
                 session->_canvas_edit_state = state;
                 session->_canvas_refresh_pending = true;
+                return {true, {}, {}};
             }
 
             Weak<WidgetEditSession> _session;
@@ -339,9 +353,8 @@ namespace Ailu
             bool _is_initial_execute = true;
         };
 
-        class WidgetPropertyEditCommand final : public ICommand
+        class WidgetPropertyEditCommand final : public IEditorCommand
         {
-            DECLARE_COMMAND(WidgetPropertyEdit)
         public:
             WidgetPropertyEditCommand(Weak<WidgetEditSession> session, Guid element_guid, String property_name,
                                       bool is_slot, String before, String after)
@@ -350,27 +363,34 @@ namespace Ailu
             {
             }
 
-            void Execute() override
+            EditorCommandResult Validate(EditorCommandContext &) override
+            {
+                const Ref<WidgetEditSession> session = _session.lock();
+                if (session == nullptr || session->_working_asset.expired())
+                    return {false, "widget_edit_unavailable", "The Widget edit session is unavailable"};
+                return {true, {}, {}};
+            }
+            EditorCommandResult Execute(EditorCommandContext &) override
             {
                 if (_is_initial_execute)
                 {
                     _is_initial_execute = false;
-                    return;
+                    return {true, {}, {}};
                 }
-                Apply(_after);
+                return Apply(_after);
             }
-
-            void Undo() override
+            EditorCommandResult Undo(EditorCommandContext &) override
             {
-                Apply(_before);
+                return Apply(_before);
             }
+            StringView Name() const override { return "WidgetPropertyEdit"; }
 
         private:
-            void Apply(const String &snapshot)
+            EditorCommandResult Apply(const String &snapshot)
             {
                 Ref<WidgetEditSession> session = _session.lock();
                 if (session == nullptr)
-                    return;
+                    return {false, "widget_edit_unavailable", "The Widget edit session is unavailable"};
                 Ref<WidgetAsset> working_asset = session->_working_asset.lock();
                 UI::UIElement *element = working_asset == nullptr || working_asset->Root() == nullptr ? nullptr :
                     working_asset->Root()->FindChildByGuid(_element_guid);
@@ -380,10 +400,10 @@ namespace Ailu
                     (_is_slot ? static_cast<UI::UISlot *>(instance)->GetType() : element->GetType());
                 PropertyInfo *property = FindPropertyInHierarchy(type, _property_name);
                 if (property == nullptr)
-                    return;
+                    return {false, "widget_edit_conflict", "The Widget property is unavailable"};
                 JsonArchive archive;
                 if (!archive.LoadFromString(snapshot))
-                    return;
+                    return {false, "widget_edit_conflict", "The Widget property snapshot is invalid"};
                 property->Deserialize(instance, archive);
                 property->NotifyObject(static_cast<Object *>(instance), PropertyInfo::EPropertyChangeSource::kUndo);
                 if (_is_slot)
@@ -395,6 +415,7 @@ namespace Ailu
                 session->_property_snapshot = snapshot;
                 session->_property_is_slot = _is_slot;
                 session->_property_refresh_pending = true;
+                return {true, {}, {}};
             }
 
             Weak<WidgetEditSession> _session;
@@ -1264,8 +1285,8 @@ namespace Ailu
                 return;
             const bool ctrl = Input::IsKeyDown(EKey::kLCONTROL) || Input::IsKeyDown(EKey::kRCONTROL) ||
                               Input::IsKeyDown(EKey::kCONTROL);
-            if (ctrl && Input::IsKeyDownAccurate(EKey::kZ) && g_pCommandMgr != nullptr) g_pCommandMgr->Undo();
-            if (ctrl && Input::IsKeyDownAccurate(EKey::kY) && g_pCommandMgr != nullptr) g_pCommandMgr->Redo();
+            if (ctrl && Input::IsKeyDownAccurate(EKey::kZ)) EditorCommandManager::Get().Undo();
+            if (ctrl && Input::IsKeyDownAccurate(EKey::kY)) EditorCommandManager::Get().Redo();
             if (ctrl && Input::IsKeyDownAccurate(EKey::kD)) DuplicateSelectedElement();
             if (Input::IsKeyDownAccurate(EKey::kF)) FitDesigner();
             if (Input::IsKeyDownAccurate(EKey::k1))
@@ -1497,19 +1518,14 @@ namespace Ailu
             if (after_root == nullptr)
                 return;
             const Guid after_selection = _selected_element == nullptr ? Guid::EmptyGuid() : _selected_element->GuidValue();
-            if (g_pCommandMgr != nullptr && _edit_session != nullptr)
+            if (_edit_session != nullptr)
             {
-                g_pCommandMgr->ExecuteCommand(std::make_unique<WidgetTreeEditCommand>(
+                EditorCommandManager::Get().ExecuteCommand(MakeScope<WidgetTreeEditCommand>(
                     _edit_session, std::move(before_root), std::move(after_root), before_selection, after_selection));
                 _edit_session->_selected_guid = after_selection;
                 _edit_session->_refresh_pending = true;
                 RefreshWorkingState();
                 return;
-            }
-            if (_edit_session != nullptr)
-            {
-                _edit_session->_selected_guid = after_selection;
-                _edit_session->_refresh_pending = true;
             }
             RefreshWorkingState();
         }
@@ -1791,7 +1807,7 @@ namespace Ailu
                         .Size({56.0f, 0.0f}).Margin({0.0f, 0.0f, 8.0f, 0.0f});
             _undo_button->OnMouseClick() += [](UI::UIEvent &event)
             {
-                if (g_pCommandMgr != nullptr) g_pCommandMgr->Undo();
+                EditorCommandManager::Get().Undo();
                 event._is_handled = true;
             };
 
@@ -1800,7 +1816,7 @@ namespace Ailu
                         .Size({56.0f, 0.0f}).Margin({0.0f, 0.0f, 8.0f, 0.0f});
             _redo_button->OnMouseClick() += [](UI::UIEvent &event)
             {
-                if (g_pCommandMgr != nullptr) g_pCommandMgr->Redo();
+                EditorCommandManager::Get().Redo();
                 event._is_handled = true;
             };
 
@@ -1994,11 +2010,8 @@ namespace Ailu
                                            slot->_use_anchor_layout};
             if (before == after)
                 return;
-            if (g_pCommandMgr != nullptr)
-            {
-                g_pCommandMgr->ExecuteCommand(std::make_unique<WidgetCanvasEditCommand>(
-                    _edit_session, element->GuidValue(), before, after));
-            }
+            EditorCommandManager::Get().ExecuteCommand(MakeScope<WidgetCanvasEditCommand>(
+                _edit_session, element->GuidValue(), before, after));
             MarkDirty();
         }
 
@@ -2029,11 +2042,8 @@ namespace Ailu
         {
             if (element == nullptr || _edit_session == nullptr || before == after)
                 return;
-            if (g_pCommandMgr != nullptr)
-            {
-                g_pCommandMgr->ExecuteCommand(std::make_unique<WidgetPropertyEditCommand>(
-                    _edit_session, element->GuidValue(), property_name, is_slot, std::move(before), std::move(after)));
-            }
+            EditorCommandManager::Get().ExecuteCommand(MakeScope<WidgetPropertyEditCommand>(
+                _edit_session, element->GuidValue(), property_name, is_slot, std::move(before), std::move(after)));
             MarkDirty();
         }
 

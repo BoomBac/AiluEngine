@@ -2,6 +2,7 @@
 #include "Framework/Common/Log.h"
 #include "Render/Shader.h"
 #include "Render/RenderingData.h"
+#include "Render/EnvironmentRuntimeData.h"
 #include "Render/RenderDefaults.h"
 #include "Framework/Common/EngineRuntime.h"
 #include "Render/PickPass.h"

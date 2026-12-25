@@ -240,13 +240,13 @@ namespace Ailu::Editor
             ResetStroke();
             return nullptr;
         }
-        auto command = std::make_unique<FoliageStrokeCommand>(&scene, entity, _entity_guid, std::move(before_snapshots),
+        auto command = std::make_unique<FoliageStrokeCommand>(scene, entity, _entity_guid, std::move(before_snapshots),
                                                               std::move(after_snapshots), _before_revision, after_revision);
         _last_committed_revision = after_revision;
         ResetStroke();
-        if (submit_to_manager && g_pCommandMgr != nullptr)
+        if (submit_to_manager)
         {
-            g_pCommandMgr->ExecuteCommand(std::move(command));
+            EditorCommandManager::Get().ExecuteCommand(std::move(command));
             return nullptr;
         }
         return command;

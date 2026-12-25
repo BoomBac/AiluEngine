@@ -224,16 +224,16 @@ namespace Ailu
             if (!_controller)
                 return;
             const bool ctrl = Input::IsKeyDown(EKey::kLCONTROL) || Input::IsKeyDown(EKey::kRCONTROL);
-            if (ctrl && Input::IsKeyDownAccurate(EKey::kZ) && g_pCommandMgr != nullptr)
+            if (ctrl && Input::IsKeyDownAccurate(EKey::kZ))
             {
-                g_pCommandMgr->Undo();
+                EditorCommandManager::Get().Undo();
                 ReadFromAsset();
                 RefreshGraphFromController();
                 RefreshAllUI();
             }
-            if (ctrl && Input::IsKeyDownAccurate(EKey::kY) && g_pCommandMgr != nullptr)
+            if (ctrl && Input::IsKeyDownAccurate(EKey::kY))
             {
-                g_pCommandMgr->Redo();
+                EditorCommandManager::Get().Redo();
                 ReadFromAsset();
                 RefreshGraphFromController();
                 RefreshAllUI();
@@ -335,10 +335,9 @@ namespace Ailu
                 {
                     const String before = _last_edit_snapshot;
                     _last_edit_snapshot = snapshot;
-                    if (g_pCommandMgr != nullptr)
-                        g_pCommandMgr->ExecuteCommand(std::make_unique<AssetSnapshotCommand>(
-                            GetEditSession(), before, snapshot, "Animation Controller Edit"));
-                    else
+                    const auto result = EditorCommandManager::Get().ExecuteCommand(MakeScope<AssetSnapshotCommand>(
+                        GetEditSession(), before, snapshot, "Animation Controller Edit"));
+                    if (!result._success)
                         MarkAssetDirty();
                 }
             }

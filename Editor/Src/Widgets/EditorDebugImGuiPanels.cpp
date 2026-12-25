@@ -1648,9 +1648,10 @@ namespace Ailu::Editor
             if (s_show_undo_view)
             {
                 ImGui::Begin("UndoView", &s_show_undo_view);
-                for (auto cmd: g_pCommandMgr->UndoViews())
+                for (const auto *cmd : EditorCommandManager::Get().UndoViews())
                 {
-                    ImGui::Text("%s", cmd->ToString().c_str());
+                    const StringView name = cmd->Name();
+                    ImGui::Text("%.*s", static_cast<int>(name.size()), name.data());
                 }
                 ImGui::End();
             }

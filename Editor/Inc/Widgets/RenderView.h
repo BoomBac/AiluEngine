@@ -62,6 +62,7 @@ namespace Ailu
         };
 
         class TransformGizmo;
+        class CloudCurveGesture;
         class TerrainAssetEditor;
         enum class ESceneView2DOrientation
         {
@@ -77,13 +78,65 @@ namespace Ailu
             GENERATED_BODY()
         public:
             SceneView();
+            ~SceneView() override;
             void Update(f32 dt) final;
             void TickBackground(f32 dt) override;
             void SetTerrainEditor(const Ref<TerrainAssetEditor> &editor);
             bool IsTerrainEditorBound(const TerrainAssetEditor *editor) const;
             bool TryGetTerrainHoverSample(TerrainSample &sample) const;
+            bool TryDeleteSelectedCloudRegion();
         private:
             bool TerrainBrushHit(Vector2f local_position, Vector2f &terrain_position, Vector3f &world_position) const;
+            bool BeginCloudHandle(Vector2f mouse_pos);
+            void MoveCloudHandle(Vector2f mouse_pos);
+            void DrawCloudHandles();
+            void BuildCloudRegionTools();
+            void CloseCloudRegionTools();
+            void UpdateCloudRegionTools();
+            void BuildCloudPaintTools();
+            void UpdateCloudPaintTools();
+            void DrawCloudPaintGuides();
+            void ToggleCloudPaintTopView();
+            void FinishCloudPaint(bool commit);
+            bool BeginCloudPaint(Vector2f mouse);
+            void MoveCloudPaint(Vector2f mouse);
+            struct CloudPaintState;
+            Scope<CloudPaintState> _cloud_paint;
+            UI::Button *_cloud_paint_button = nullptr;
+            UI::Border *_cloud_paint_panel = nullptr;
+            UI::Text *_cloud_paint_hint = nullptr;
+            UI::Image *_cloud_paint_map = nullptr;
+            UI::Text *_cloud_paint_map_label = nullptr;
+            bool _cloud_paint_consumed = false;
+            void SubmitCloudRegionAppearance(u32 field, const String &text);
+            bool BeginCloudBounds(Vector2f mouse_pos);
+            void MoveCloudBounds(Vector2f mouse_pos);
+            void FinishCloudBounds(bool commit);
+            struct CloudBoundsDrag;
+            Scope<CloudBoundsDrag> _cloud_bounds_drag;
+            UI::Button *_cloud_region_button = nullptr;
+            UI::Border *_cloud_region_panel = nullptr;
+            bool _cloud_region_lattice_mode = false;
+            UI::InputBlock *_cloud_region_inputs[3] = {};
+            ObjectId _cloud_region_panel_scene = kInvalidObjectId;
+            ECS::Entity _cloud_region_panel_entity = ECS::kInvalidEntity;
+            u32 _cloud_region_panel_index = 0u;
+            bool _cloud_bounds_consumed = false;
+            Scope<CloudCurveGesture> _cloud_gesture;
+            ObjectId _cloud_press_scene = kInvalidObjectId;
+            ECS::Entity _cloud_press_entity = ECS::kInvalidEntity;
+            Vector3f _cloud_press_pos;
+            Vector3f _cloud_press_right;
+            Vector3f _cloud_press_plane_hit;
+            f32 _cloud_press_axis = 0.0f;
+            f32 _cloud_press_thickness = 1.0f;
+            f32 _cloud_press_density_span = 1.0f;
+            u32 _cloud_press_region = 0u;
+            int _cloud_press_column = 0;
+            int _cloud_press_point = 0;
+            u8 _cloud_press_height = 0;
+            u8 _cloud_press_density = 0;
+            bool _cloud_press_consumed = false;
             void RequestTerrainBrushSample();
             void UpdateTerrainBrush(f32 dt);
             bool TerrainPressIsCurrent() const;
@@ -119,7 +172,6 @@ namespace Ailu
                 Vector3f _position;
                 SceneManagement::Scene *_scene = nullptr;
             };
-
             void UpdateCameraOutputSize(f32 dt, Render::Camera *camera = nullptr);
             void ProcessPendingPlaceActorSpawns();
             void BuildSceneToolbar();
@@ -154,8 +206,8 @@ namespace Ailu
             UI::Dropdown *_dropdown_2d_orientation = nullptr;
             UI::Button *_btn_perspective = nullptr;
             UI::Button *_btn_snap = nullptr;
-            UI::Button *_btn_taa_test = nullptr;
-            UI::Button *_btn_motion_vector_debug = nullptr;
+            struct CloudToolUi;
+            Scope<CloudToolUi> _cloud_tool_ui;
             UI::Button *_btn_camera_settings = nullptr;
             UI::Border *_camera_settings_panel = nullptr;
             UI::InputBlock *_camera_position_inputs[3] = {};
@@ -215,7 +267,7 @@ namespace Ailu
             bool _is_scene_toolbar_snap_cached = false;
             bool _is_scene_toolbar_state_dirty = true;
             u64 _scene_toolbar_theme_revision = 0u;
-            bool _is_motion_vector_debug_enabled = false;
+
             Vector2f _mouse_pos;
             Vector<PendingPlaceActorSpawn> _pending_place_actor_spawns;
             Vector2f _view_size = Vector2f::kZero;

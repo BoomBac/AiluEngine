@@ -238,21 +238,12 @@ namespace Ailu::Tests::AnimationEditorLifecycleSmoke
         // This isolated fixture owns its command history; the application's existing history is never cleared.
         struct FixtureHistory
         {
-            CommandManager *_previous;
-            std::unique_ptr<CommandManager> _history;
-            FixtureHistory() : _previous(g_pCommandMgr), _history(std::make_unique<CommandManager>()) { g_pCommandMgr = _history.get(); }
+            FixtureHistory() { EditorCommandManager::Get().Clear(); }
             ~FixtureHistory() { Release(); }
-            void Release()
-            {
-                if (_history)
-                {
-                    g_pCommandMgr = _previous;
-                    _history.reset();
-                }
-            }
+            void Release() { EditorCommandManager::Get().Clear(); }
         };
 
-        void CheckClosedHistory(EditorAutomationService &service, Receipt &receipt, const AssetRecord &asset, FixtureHistory &history,
+        void CheckClosedHistory(EditorAutomationService &service, Receipt &receipt, const AssetRecord &asset,
                                 const Value &before_body, const Value &saved_body, const ProbeState &state)
         {
             auto &resources = AssetSystem::Get();
@@ -265,7 +256,8 @@ namespace Ailu::Tests::AnimationEditorLifecycleSmoke
             const auto callbacks = state._callbacks;
             const auto file = AssetSystem::GetResSysPath(asset._uri);
             const String persisted = FileBytes(file);
-            receipt.Check(history._history && history._history->UndoViews().size() == 1u && !edit.IsDirty() && pins != 0u,
+            auto &commands = EditorCommandManager::Get();
+            receipt.Check(commands.UndoViews().size() == 1u && !edit.IsDirty() && pins != 0u,
                           "saved and closed Controller retains its real Undo command and edit-session demand");
             receipt.Check(!resources.ReloadAsset(asset._guid), "closed editor history remains a live edit consumer and blocks Reload");
             const auto after = resources.Authoring().EditState(asset._guid);
@@ -275,16 +267,18 @@ namespace Ailu::Tests::AnimationEditorLifecycleSmoke
                               Inspect(service, receipt, asset).at("animation") == saved_body && FileBytes(file) == persisted,
                           "history-blocked Reload preserves saved content, exact current, all revisions, callbacks, disk and demand");
             ++receipt._history_reload_rejections;
-            auto *command = dynamic_cast<AssetEditCommand *>(history._history->UndoViews().front());
+            const auto views = commands.UndoViews();
+            const auto *command = views.empty() ? nullptr : dynamic_cast<const AssetEditCommand *>(views.front());
             receipt.Check(command != nullptr, "fixture history holds the real strong-session AssetEditCommand");
-            const auto before_revision = command->BeforeRevision(), after_revision = command->AfterRevision();
-            history._history->Undo();
+            const auto before_revision = command != nullptr ? command->BeforeRevision() : 0u;
+            const auto after_revision = command != nullptr ? command->AfterRevision() : 0u;
+            commands.Undo();
             receipt.Check(Inspect(service, receipt, asset).at("animation") == before_body &&
                               resources.Authoring().EditState(asset._guid)._revision == before_revision &&
                               resources.Authoring().EditState(asset._guid)._saved_revision == edit._saved_revision &&
                               state._callbacks == callbacks && FileBytes(file) == persisted,
                           "actual closed-editor Undo restores complete pre-edit Controller content and command revision without writing saved bytes");
-            history._history->Redo();
+            commands.Redo();
             receipt.Check(Inspect(service, receipt, asset).at("animation") == saved_body &&
                               resources.Authoring().EditState(asset._guid)._revision == after_revision &&
                               resources.Authoring().EditState(asset._guid)._saved_revision == edit._saved_revision &&
@@ -434,9 +428,9 @@ namespace Ailu::Tests::AnimationEditorLifecycleSmoke
                 probe->Close();
                 receipt.Note("Close both editors while retaining any fixture-owned Undo history");
                 if constexpr (std::is_same_v<T, AnimationControllerEditor>)
-                    CheckClosedHistory(service, receipt, asset, history, patched_body, dirty_body, *state);
+                    CheckClosedHistory(service, receipt, asset, patched_body, dirty_body, *state);
                 else
-                    receipt.Check(history._history->UndoViews().empty(), "Clip/Blend direct edits do not invent command history consumers");
+                    receipt.Check(EditorCommandManager::Get().UndoViews().empty(), "Clip/Blend direct edits do not invent command history consumers");
                 history.Release();
                 receipt.Note("explicitly release only this fixture's own command history before real disk Reload");
                 ReloadClosed(receipt, asset);

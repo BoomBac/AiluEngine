@@ -580,6 +580,10 @@ namespace Ailu
             if (!DockManager::IsInitialized())
                 return;
             DockManager::Get().OnEvent(e);
+            if (e.GetEventType() == EEventType::kWindowLostFocus ||
+                (e.GetEventType() == EEventType::kKeyReleased &&
+                 static_cast<KeyReleasedEvent &>(e).GetKeyCode() == EKey::kDELETE))
+                _delete_key_held = false;
             if (e.GetEventType() == EEventType::kKeyPressed)
             {
                 auto &key_e = static_cast<KeyPressedEvent &>(e);
@@ -604,11 +608,11 @@ namespace Ailu
                     {
                         if (Input::IsKeyDownAccurate(EKey::kSHIFT))
                         {
-                            g_pCommandMgr->Redo();
+                            EditorCommandManager::Get().Redo();
                         }
                         else
                         {
-                            g_pCommandMgr->Undo();
+                            EditorCommandManager::Get().Undo();
                         }
                     }
                 }
@@ -628,20 +632,40 @@ namespace Ailu
                 }
                 if (key_e.GetKeyCode() == EKey::kDELETE)
                 {
-                    List<ECS::Entity> to_delete;
-                    for (auto e: Selection::SelectedEntities())
+                    // Text editing and modal widgets take priority. Do not delete multiple regions on key repeat.
+                    const auto *focused = UI::UIManager::Get()
+                        ? dynamic_cast<const UI::InputBlock *>(UI::UIManager::Get()->GetFocusedElement()) : nullptr;
+                    if (e.Handled() || (focused && focused->IsEditing()) ||
+                        (UI::UIManager::Get() && UI::UIManager::Get()->GetModalPopupWidget()))
+                        return;
+                    if (_delete_key_held)
                     {
-                        to_delete.push_back(e);
+                        e.SetHandled();
+                        return;
                     }
-                    for (auto &e: to_delete)
-                        SceneMgr::Get().ActiveScene()->RemoveObject(e);
-                    Selection::RemoveSlection();
+                    _delete_key_held = true;
+                    if (auto *view = dynamic_cast<SceneView *>(DockManager::Get().FindDockWindow(SceneView::StaticType()->FullName()));
+                        view && view->TryDeleteSelectedCloudRegion())
+                    {
+                        e.SetHandled();
+                        return;
+                    }
+                    auto *scene = SceneMgr::Get().ActiveScene();
+                    if (scene && !SceneMgr::Get().IsPlaying() && !SceneMgr::Get().IsSimulating())
+                    {
+                        const auto &selected = Selection::SelectedEntities();
+                        const Vector<ECS::Entity> to_delete(selected.begin(), selected.end());
+                        DeleteEntitiesWithUndo(*scene, to_delete);
+                    }
+                    e.SetHandled();
                 }
             }
         }
         void EditorLayer::OnUpdate(f32 dt)
         {
             PROFILE_BLOCK_CPU("EditorLayer::OnUpdate")
+            if (!Input::IsKeyDownAccurate(EKey::kDELETE))
+                _delete_key_held = false;
             MemoryDebugService::Get().Tick(dt);
             if (auto *task_service = EditorApp::GetEditor()->GetTaskService(); task_service != nullptr)
                 task_service->Tick();

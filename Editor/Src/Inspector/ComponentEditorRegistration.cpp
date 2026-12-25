@@ -1,3 +1,10 @@
+#include "Inspector/ComponentEditorHelpers.h"
+#include "Inspector/ComponentEditCommand.h"
+#include "Scene/Components/LocalVolumetricCloudComponent.h"
+#include "Render/Texture.h"
+#include "UI/ObjectAssetDropdown.h"
+#include <algorithm>
+#include <cmath>
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Inspector/ComponentEditors/TerrainComponentEditor.h"
 #include "Inspector/ComponentEditors/TransformComponentEditor.h"
@@ -31,6 +38,7 @@
 #include "Scene/Components/ScriptComponents.h"
 #include "Scene/Components/AudioComponents.h"
 #include "Scene/Components/TerrainComponents.h"
+#include "Scene/Components/WaterComponents.h"
 #include "Scene/Components/VfxComponents.h"
 #include "Scene/Components/SpriteComponents.h"
 
@@ -38,6 +46,46 @@ namespace Ailu
 {
     namespace Editor
     {
+        namespace
+        {
+            class LocalVolumetricCloudComponentEditor final : public IComponentEditor
+            {
+            public:
+                void Build(ComponentEditorContext &context) override
+                {
+                    using Component = ECS::LocalVolumetricCloudComponent;
+                    const auto *component = context.GetComponent<Component>();
+                    if (!component || !context._content)
+                        return;
+                    _session.Begin(context);
+                    auto *asset = AddObjectAssetDropdownRow(context._content, "Density Volume",
+                        Render::Texture3D::StaticType(), component->_density_texture);
+                    asset->_on_object_asset_selected += [this, context](const Guid &guid, const Ref<Object> &)
+                    {
+                        EditComponentMember<Component>(_session, context, "_density_texture", "Density Volume", false,
+                            &Component::_density_texture, [guid](Guid &field) { field = guid; });
+                    };
+                    AddFloatInputRow(context._content, "Density Multiplier", std::to_string(component->_density_multiplier),
+                        [this, context](f32 value)
+                        {
+                            if (std::isfinite(value))
+                                EditComponentMember<Component>(_session, context, "_density_multiplier", "Density Multiplier", true,
+                                    &Component::_density_multiplier, [value](f32 &field) { field = std::clamp(value, 0.0f, 16.0f); });
+                        });
+                    auto *follow = AddCheckBoxRow(context._content, "Follow Global Wind", component->_follow_global_wind);
+                    follow->_on_click += [this, context](bool enabled)
+                    {
+                        EditComponentMember<Component>(_session, context, "_follow_global_wind", "Follow Global Wind", false,
+                            &Component::_follow_global_wind, [enabled](bool &field) { field = enabled; });
+                    };
+                    _session.BindContent(context._content);
+                }
+
+            private:
+                ComponentEditSession _session;
+            };
+        }
+
         void RegisterComponentEditors()
         {
             auto &registry = ComponentEditorRegistry::Get();
@@ -50,6 +98,7 @@ namespace Ailu
 
             registry.RegisterCustom<ECS::StaticMeshComponent, StaticMeshComponentEditor>("Static Mesh", "Rendering", 210);
             registry.RegisterCustom<ECS::TerrainComponent, TerrainComponentEditor>("Terrain", "Rendering", 215);
+            registry.Register<ECS::WaterSurfaceComponent>("Water Surface", "Rendering", 216);
 
             registry.RegisterCustom<ECS::CLightProbe, LightProbeComponentEditor>("Light Probe", "Rendering", 220);
 
@@ -64,6 +113,8 @@ namespace Ailu
 
             registry.RegisterCustom<ECS::EnvironmentComponent, EnvironmentComponentEditor>("Environment", "Rendering", 225);
             registry.Register<ECS::WindGlobalComponent>("Wind Global", "Rendering", 226);
+            registry.RegisterCustom<ECS::LocalVolumetricCloudComponent, LocalVolumetricCloudComponentEditor>(
+                "Local Volumetric Cloud", "Rendering", 227);
 
             registry.RegisterCustom<ECS::CCamera, CameraComponentEditor>("Camera", "Rendering", 230);
 

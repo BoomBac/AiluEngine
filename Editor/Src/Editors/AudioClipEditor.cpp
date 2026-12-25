@@ -99,15 +99,15 @@ namespace Ailu
             if (Input::IsKeyDownAccurate(EKey::kSPACE))
                 PlayPreview();
             const bool ctrl = Input::IsKeyDown(EKey::kLCONTROL) || Input::IsKeyDown(EKey::kRCONTROL);
-            if (ctrl && Input::IsKeyDownAccurate(EKey::kZ) && g_pCommandMgr != nullptr)
+            if (ctrl && Input::IsKeyDownAccurate(EKey::kZ))
             {
-                g_pCommandMgr->Undo();
+                EditorCommandManager::Get().Undo();
                 _last_edit_snapshot = CaptureAssetObject(GetEditSession());
                 RefreshAllUI();
             }
-            if (ctrl && Input::IsKeyDownAccurate(EKey::kY) && g_pCommandMgr != nullptr)
+            if (ctrl && Input::IsKeyDownAccurate(EKey::kY))
             {
-                g_pCommandMgr->Redo();
+                EditorCommandManager::Get().Redo();
                 _last_edit_snapshot = CaptureAssetObject(GetEditSession());
                 RefreshAllUI();
             }
@@ -219,10 +219,9 @@ namespace Ailu
                 return;
             const String before = _last_edit_snapshot;
             _last_edit_snapshot = snapshot;
-            if (g_pCommandMgr != nullptr)
-                g_pCommandMgr->ExecuteCommand(std::make_unique<AssetSnapshotCommand>(
-                    GetEditSession(), before, snapshot, "Audio Clip Edit"));
-            else
+            const auto result = EditorCommandManager::Get().ExecuteCommand(MakeScope<AssetSnapshotCommand>(
+                GetEditSession(), before, snapshot, "Audio Clip Edit"));
+            if (!result._success)
                 MarkAssetDirty();
         }
 

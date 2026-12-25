@@ -77,7 +77,8 @@ namespace Ailu
         void UpdateEditorColorButton(UI::Button *button, const Color &color, bool show_srgb_text = false);
 
         void ShowEditorColorPicker(UI::UIElement *anchor, const Color &color, const String &name,
-                                          std::function<void(Color)> on_changed);
+                                   std::function<void(Color)> on_changed,
+                                   std::function<void()> on_closed = {});
 
         UI::HorizontalBox *AddPropertyRow(UI::UIElement *parent, const String &label,
                                                  UI::HorizontalBox **out_value_box = nullptr, f32 label_width = kPropLabelWidth);

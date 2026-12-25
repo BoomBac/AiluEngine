@@ -1,6 +1,7 @@
 #include "Widgets/FoliageToolPanel.h"
 #include "Common/Selection.h"
 #include "Common/Undo.h"
+#include "Automation/AutomationCommand.h"
 #include "Dock/DockManager.h"
 #include "Framework/Common/Log.h"
 #include "Framework/Common/StringUtils.h"
@@ -85,36 +86,52 @@ namespace Ailu::Editor
             }
         }
 
-        class FoliageBakePanelCommand final : public ICommand
+        class FoliageBakePanelCommand final : public IEditorCommand
         {
         public:
             FoliageBakePanelCommand(SceneManagement::Scene &scene, ECS::Entity entity, ECS::FoliageComponent before,
                                     ECS::FoliageComponent after)
-                : _scene(&scene), _entity(entity), _entity_guid(scene.GetEntityGuid(entity)), _before(std::move(before)),
-                  _after(std::move(after))
+                : _scene_lifetime(scene.LifetimeReference()), _scene_guid(scene.AssetGuid()), _entity(entity),
+                  _entity_guid(scene.GetEntityGuid(entity)), _before(std::move(before)), _after(std::move(after))
             {
             }
-            void Execute() override { Apply(false); }
-            void Undo() override { Apply(true); }
-            const String &ToString() const override
+            EditorCommandResult Validate(EditorCommandContext &context) override
             {
-                static String s_name = "FoliageScatterBake";
-                return s_name;
+                const auto lifetime = _scene_lifetime.lock();
+                auto *scene = lifetime != nullptr ? lifetime->_scene : nullptr;
+                if (scene == nullptr || scene->AssetGuid() != _scene_guid ||
+                    (context._scene != nullptr && context._scene != scene))
+                    return {false, "scene_revision_conflict", "The original Foliage target is unavailable"};
+                if (!scene->IsValidEntity(_entity) || scene->IsEntityPendingDelete(_entity))
+                    return {false, "scene_revision_conflict", "The original Foliage target is unavailable"};
+                const Guid *guid = scene->FindEntityGuid(_entity);
+                if (guid == nullptr || *guid != _entity_guid ||
+                    scene->GetRegister().GetComponent<ECS::FoliageComponent>(_entity) == nullptr)
+                    return {false, "scene_revision_conflict", "The original Foliage target is unavailable"};
+                return {true, {}, {}};
             }
+            EditorCommandResult Execute(EditorCommandContext &) override { return Apply(false); }
+            EditorCommandResult Undo(EditorCommandContext &) override { return Apply(true); }
+            StringView Name() const override { return "FoliageScatterBake"; }
 
         private:
-            void Apply(bool undo)
+            EditorCommandResult Apply(bool undo)
             {
-                if (_scene == nullptr || !_scene->IsValidEntity(_entity))
-                    return;
-                const Guid *guid = _scene->FindEntityGuid(_entity);
-                auto *component = _scene->GetRegister().GetComponent<ECS::FoliageComponent>(_entity);
+                const auto lifetime = _scene_lifetime.lock();
+                auto *scene = lifetime != nullptr ? lifetime->_scene : nullptr;
+                if (scene == nullptr || scene->AssetGuid() != _scene_guid || !scene->IsValidEntity(_entity) ||
+                    scene->IsEntityPendingDelete(_entity))
+                    return {false, "scene_revision_conflict", "The original Foliage target is unavailable"};
+                const Guid *guid = scene->FindEntityGuid(_entity);
+                auto *component = scene->GetRegister().GetComponent<ECS::FoliageComponent>(_entity);
                 if (guid == nullptr || *guid != _entity_guid || component == nullptr)
-                    return;
+                    return {false, "scene_revision_conflict", "The original Foliage target is unavailable"};
                 *component = undo ? _before : _after;
-                _scene->MarkDocumentEdited();
+                scene->MarkDocumentEdited();
+                return {true, {}, {}};
             }
-            SceneManagement::Scene *_scene = nullptr;
+            std::weak_ptr<SceneManagement::SceneLifetimeReference> _scene_lifetime;
+            Guid _scene_guid = Guid::EmptyGuid();
             ECS::Entity _entity = ECS::kInvalidEntity;
             Guid _entity_guid = Guid::EmptyGuid();
             ECS::FoliageComponent _before;
@@ -643,12 +660,12 @@ namespace Ailu::Editor
             Report("Bake failed: " + error);
             return;
         }
-        if (g_pCommandMgr != nullptr)
-            g_pCommandMgr->ExecuteCommand(std::make_unique<FoliageBakePanelCommand>(*scene, target, std::move(before), std::move(after)));
-        else
+        const auto command_result = EditorCommandManager::Get().ExecuteCommand(
+            MakeScope<FoliageBakePanelCommand>(*scene, target, std::move(before), std::move(after)));
+        if (!command_result._success)
         {
-            *component = std::move(after);
-            scene->MarkDocumentEdited();
+            Report("Bake failed: " + command_result._message);
+            return;
         }
         RefreshTarget(true);
         Report(std::format("Baked {} instances into recipe '{}' ({} chunks)", placements.size(), recipe_id, component->_chunks.size()));

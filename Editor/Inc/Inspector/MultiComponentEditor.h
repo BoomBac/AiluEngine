@@ -120,18 +120,21 @@ namespace Ailu::Editor
     Vector<InspectorField> BuildComponentInspectorFields(const ComponentEditorContext &context);
     u64 InspectorSchemaSignature(const ComponentEditorContext &context);
 
-    class InspectorPropertyCommand final : public ICommand
+    class InspectorPropertyCommand final : public IEditorCommand
     {
     public:
         InspectorPropertyCommand(const Ref<InspectorScene> &scene, Vector<Guid> guids, InspectorField field);
+        EditorCommandResult Validate(EditorCommandContext &context) override;
+        EditorCommandResult Execute(EditorCommandContext &context) override;
+        EditorCommandResult Undo(EditorCommandContext &context) override;
+        EditorCommandResult Execute();
+        EditorCommandResult Undo();
         bool Preview(const InspectorValue &value);
         bool HasChanges() const { return _changed; }
-        void Execute() override;
-        void Undo() override;
-        const String &ToString() const override { return _field._label; }
+        StringView Name() const override { return StringView(_field._label); }
     private:
         struct Target { Guid _guid; std::any _before; std::any _after; };
-        void Apply(bool undo);
+        EditorCommandResult Apply(bool undo);
         Weak<InspectorScene> _scene;
         InspectorField _field;
         Vector<Target> _targets;
@@ -183,7 +186,6 @@ namespace Ailu::Editor
         ComponentEditorContext _context;
         Scope<InspectorPropertyCommand> _pending_command;
         i32 _editing_binding = -1;
-        CommandManager *_command_manager = nullptr;
         u32 _history_subscription = 0;
         bool _refreshing = false;
         u64 _schema_signature = 0;

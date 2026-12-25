@@ -9,6 +9,7 @@
 #include "Common/Selection.h"
 #include "Common/EditorIconButton.h"
 #include "Common/Undo.h"
+#include "Automation/AutomationCommand.h"
 #include "Common/EditorPopup.h"
 #include "Common/CameraControllers.h"
 #include "EditorApp.h"
@@ -50,34 +51,44 @@ namespace Ailu
 
         namespace
         {
-            class SetSceneHudAssetCommand final : public ICommand
+            class SetSceneHudAssetCommand final : public IEditorCommand
             {
             public:
-                SetSceneHudAssetCommand(Scene *scene, Guid asset_guid)
-                    : _lifetime(scene != nullptr ? scene->LifetimeReference() : std::weak_ptr<SceneManagement::SceneLifetimeReference>{}),
-                      _scene(scene), _before(scene != nullptr ? scene->GameUIAssetGuid() : Guid::EmptyGuid()),
-                      _after(std::move(asset_guid))
+                SetSceneHudAssetCommand(Scene &scene, Guid asset_guid)
+                    : _lifetime(scene.LifetimeReference()), _scene_guid(scene.AssetGuid()),
+                      _before(scene.GameUIAssetGuid()), _after(std::move(asset_guid))
                 {
                 }
 
-                void Execute() override { Apply(_after); }
-                void Undo() override { Apply(_before); }
-                const String &ToString() const override { return s_name; }
-
-            private:
-                void Apply(const Guid &asset_guid)
+                EditorCommandResult Validate(EditorCommandContext &context) override
                 {
                     const auto lifetime = _lifetime.lock();
-                    Scene *scene = lifetime != nullptr && lifetime->_scene == _scene ? _scene : nullptr;
-                    if (scene == nullptr || scene->GameUIAssetGuid() == asset_guid)
-                        return;
+                    Scene *scene = lifetime != nullptr ? lifetime->_scene : nullptr;
+                    if (scene == nullptr || scene->AssetGuid() != _scene_guid ||
+                        (context._scene != nullptr && context._scene != scene))
+                        return {false, "scene_revision_conflict", "The original Scene is unavailable"};
+                    return {true, {}, {}};
+                }
+                EditorCommandResult Execute(EditorCommandContext &) override { return Apply(_after); }
+                EditorCommandResult Undo(EditorCommandContext &) override { return Apply(_before); }
+                StringView Name() const override { return "Set Scene HUD Asset"; }
+
+            private:
+                EditorCommandResult Apply(const Guid &asset_guid)
+                {
+                    const auto lifetime = _lifetime.lock();
+                    Scene *scene = lifetime != nullptr ? lifetime->_scene : nullptr;
+                    if (scene == nullptr || scene->AssetGuid() != _scene_guid)
+                        return {false, "scene_revision_conflict", "The original Scene is unavailable"};
+                    if (scene->GameUIAssetGuid() == asset_guid)
+                        return {true, {}, {}};
                     scene->SetGameUIAssetGuid(asset_guid);
                     scene->MarkEdited();
+                    return {true, {}, {}};
                 }
 
-                inline static const String s_name = "Set Scene HUD Asset";
                 std::weak_ptr<SceneManagement::SceneLifetimeReference> _lifetime;
-                Scene *_scene = nullptr;
+                Guid _scene_guid = Guid::EmptyGuid();
                 Guid _before = Guid::EmptyGuid();
                 Guid _after = Guid::EmptyGuid();
             };
@@ -427,8 +438,8 @@ namespace Ailu
                 auto &scene_mgr = SceneMgr::Get();
                 if (scene == nullptr || scene_mgr.IsPlaying() || scene_mgr.IsSimulating() || scene_mgr.IsTemporaryScene())
                     return;
-                if (scene->GameUIAssetGuid() != guid && g_pCommandMgr != nullptr)
-                    g_pCommandMgr->ExecuteCommand(MakeScope<SetSceneHudAssetCommand>(scene, guid));
+                if (scene->GameUIAssetGuid() != guid)
+                    EditorCommandManager::Get().ExecuteCommand(MakeScope<SetSceneHudAssetCommand>(*scene, guid));
             };
 
             auto *search_row = vb->AddChild<HorizontalBox>();
@@ -971,21 +982,24 @@ namespace Ailu
                 }});
             }
 
-            actions.push_back({"Delete", [scene, selected_entities, entity_name]()
+            // The confirmation may outlive both the scene and the original ECS handles.
+            Vector<Guid> delete_ids;
+            for (auto selected : selected_entities) delete_ids.push_back(scene->GetEntityGuid(selected));
+            const auto delete_scene = scene->LifetimeReference();
+            actions.push_back({"Delete", [delete_scene, delete_ids, entity_name]()
             {
-                const String message = selected_entities.size() > 1u
-                    ? std::format("Delete {} selected entities?", selected_entities.size())
+                const String message = delete_ids.size() > 1u
+                    ? std::format("Delete {} selected entities?", delete_ids.size())
                     : std::format("Delete '{}'?", entity_name);
                 EditorPopup::ShowConfirmAt(Input::GetGlobalMousePos(),
                     message,
-                    [scene, selected_entities]()
+                    [delete_scene, delete_ids]()
                     {
-                        for (ECS::Entity selected_entity : selected_entities)
-                        {
-                            Selection::RemoveSlection(selected_entity);
-                            if (scene->IsValidEntity(selected_entity))
-                                scene->RemoveObject(selected_entity);
-                        }
+                        auto owner = delete_scene.lock();
+                        if (!owner || !owner->_scene || owner->_scene != SceneMgr::Get().ActiveScene()) return;
+                        Vector<ECS::Entity> entities;
+                        for (const auto &id : delete_ids) entities.push_back(owner->_scene->FindEntity(id));
+                        DeleteEntitiesWithUndo(*owner->_scene, entities);
                     }, "Delete");
             }, true});
 
@@ -1158,8 +1172,8 @@ namespace Ailu
                     return;
             }
 
-            g_pCommandMgr->ExecuteCommand(MakeScope<SceneQueuedCommand>(
-                scene,
+            EditorCommandManager::Get().ExecuteCommand(MakeScope<SceneQueuedCommand>(
+                *scene,
                 MakeScope<SceneManagement::ReparentSceneCommand>(src_entity, new_parent, true)));
 
             _observed_structure_revision = scene->StructureRevision();

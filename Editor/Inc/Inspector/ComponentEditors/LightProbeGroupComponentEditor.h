@@ -2,6 +2,7 @@
 #define INSPECTOR_COMPONENTEDITORS_LIGHTPROBEGROUPCOMPONENTEDITOR_H
 
 #include "Inspector/IComponentEditor.h"
+#include "Inspector/ComponentEditCommand.h"
 
 namespace Ailu::UI
 {
@@ -18,6 +19,7 @@ namespace Ailu::Editor
 
     private:
         UI::Text *_bake_status = nullptr;
+        ComponentEditSession _edit_session;
     };
 }
 

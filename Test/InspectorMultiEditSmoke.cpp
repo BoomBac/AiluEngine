@@ -14,6 +14,8 @@
 #include "Inspector/ComponentEditors/TransformComponentEditor.h"
 #include "Inspector/ComponentEditors/CameraComponentEditor.h"
 #include "Inspector/ComponentEditors/LightComponentEditor.h"
+#include "Inspector/ComponentEditors/StaticMeshComponentEditor.h"
+#include "UI/ObjectAssetDropdown.h"
 #include "Inspector/ComponentEditorRegistry.h"
 #include "Inspector/ComponentEditorHelpers.h"
 #include "Inspector/MultiComponentEditor.h"
@@ -44,8 +46,6 @@
 
 using namespace Ailu;
 using namespace Ailu::Editor;
-
-namespace Ailu::Editor { CommandManager *g_pCommandMgr = nullptr; }
 
 static bool Failure(u32 line)
 {
@@ -110,12 +110,8 @@ static TControl *FindCameraControl(UI::UIElement &element, StringView key, bool 
 
 struct CommandManagerScope
 {
-    explicit CommandManagerScope(CommandManager *manager) : _previous(g_pCommandMgr)
-    {
-        g_pCommandMgr = manager;
-    }
-    ~CommandManagerScope() { g_pCommandMgr = _previous; }
-    CommandManager *_previous;
+    CommandManagerScope() { EditorCommandManager::Get().Clear(); }
+    ~CommandManagerScope() { EditorCommandManager::Get().Clear(); }
 };
 
 static bool CheckPropertyPanel()
@@ -187,7 +183,7 @@ static bool CheckMultiEdit()
     if (get(first)->GetLocalPosition() != Vector3f(10, 2, 3) ||
         get(second)->GetLocalPosition() != Vector3f(10, 2, 8) || scene->EditRevision() <= revision)
         return Failure(__LINE__);
-    CommandManager manager;
+    EditorCommandManager manager;
     manager.ExecuteCommand(std::move(command));
     if (manager.UndoViews().size() != 1)
         return Failure(__LINE__);
@@ -243,7 +239,7 @@ static bool CheckMultiEdit()
     manager.Redo();
     if (get(replacement)->GetLocalPosition() != Vector3f(99, 98, 97))
         return Failure(__LINE__);
-    CommandManager pending_manager;
+    EditorCommandManager pending_manager;
     auto pending = MakeScope<TransformPropertyCommand>(scene, Vector<ECS::Entity>{first},
         ETransformProperty::kPosition, 0);
     pending->Preview(25);
@@ -557,7 +553,8 @@ static bool CheckPhysicsConfiguration()
     InspectorPropertyCommand invalid(scene, guids, friction);
     if (invalid.Preview(double(-1)) || invalid.Preview(std::numeric_limits<double>::infinity()) ||
         scene->EditRevision() != revision || !scene->PrefabInstances()[0]._overrides.empty()) return Failure(__LINE__);
-    CommandManager manager;
+    CommandManagerScope history_scope;
+    auto &manager = EditorCommandManager::Get();
     auto change = MakeScope<InspectorPropertyCommand>(scene, guids, friction);
     if (!change->Preview(double(.3))) return Failure(__LINE__);
     manager.ExecuteCommand(std::move(change));
@@ -586,7 +583,6 @@ static bool CheckPhysicsConfiguration()
     registry.GetComponent<ECS::CRigidBody>(first)->_motion = EPhysics3DMotion::kDynamic;
     UI::VerticalBox panel;
     context._content = &panel;
-    g_pCommandMgr = &manager;
     bool passed = false;
     {
         MultiComponentEditor editor;
@@ -614,7 +610,6 @@ static bool CheckPhysicsConfiguration()
             passed &= registry.GetComponent<ECS::CRigidBody>(first)->_mass == 3;
         }
     }
-    g_pCommandMgr = nullptr;
     if (!passed) return Failure(__LINE__);
     registry.GetComponent<ECS::CRigidBody>(first)->_velocity = Vector3f(9);
     registry.SetComponentEnabled<ECS::CRigidBody>(first, false);
@@ -668,8 +663,8 @@ static bool CheckGenericPanel()
     registry.GetComponent<ECS::AudioSourceComponent>(second)->_volume = .7f;
     registry.SetComponentEnabled<ECS::AudioSourceComponent>(second, false);
     UI::VerticalBox panel;
-    CommandManager manager;
-    g_pCommandMgr = &manager;
+    CommandManagerScope history_scope;
+    auto &manager = EditorCommandManager::Get();
     bool current = true;
     bool passed = false;
     {
@@ -716,7 +711,6 @@ static bool CheckGenericPanel()
             passed &= registry.GetComponent<ECS::AudioSourceComponent>(first)->_volume == .6f;
         }
     }
-    g_pCommandMgr = nullptr;
     return passed;
 }
 
@@ -739,8 +733,8 @@ static bool CheckCameraInspectorUndo()
 
     const auto *info = ComponentEditorRegistry::Get().Find(ECS::CCamera::StaticComponentTypeId());
     if (info == nullptr) return Failure(__LINE__);
-    CommandManager manager;
-    CommandManagerScope command_manager_scope(&manager);
+    CommandManagerScope history_scope;
+    auto &manager = EditorCommandManager::Get();
     bool passed = true;
 
     UI::VerticalBox single_panel;
@@ -909,6 +903,19 @@ static bool CheckLightRadiusInspector()
         radius->SetValue(0.0f);
         if (radius->GetValue() != 0.0f || scene->EditRevision() <= revision || !accepts_cpu_profile())
             return Failure(__LINE__);
+        CommandManagerScope history_scope;
+        auto &manager = EditorCommandManager::Get();
+        manager.Undo(); // Commits the pending slider edit, then undoes it.
+        const f32 initial_radius = type == ECS::ELightType::kDirectional ? 0.265f : 0.05f;
+        const f32 restored_radius = type == ECS::ELightType::kDirectional
+            ? light(first)->_light._angular_radius : light(first)->_light._source_radius;
+        if (std::abs(restored_radius - initial_radius) > 0.0001f || accepts_cpu_profile())
+            return Failure(__LINE__);
+        manager.Redo();
+        const f32 redone_radius = type == ECS::ELightType::kDirectional
+            ? light(first)->_light._angular_radius : light(first)->_light._source_radius;
+        if (std::abs(redone_radius) > 0.0001f || !accepts_cpu_profile())
+            return Failure(__LINE__);
     }
     const auto second = scene->AddObject("SecondLight");
     scene->GetRegister().AddComponent<ECS::LightComponent>(second);
@@ -942,6 +949,114 @@ static bool CheckLightRadiusInspector()
         found = true;
     }
     return found;
+}
+
+static bool CheckStaticMeshEditorUndo()
+{
+    auto scene = MakeRef<SceneManagement::Scene>("StaticMeshEditorUndoSmoke", false);
+    const auto entity = scene->AddObject("Mesh");
+    auto &registry = scene->GetRegister();
+    registry.AddComponent<ECS::StaticMeshComponent>(entity);
+    auto material = MakeRef<Render::Material>();
+    material->SetCullMode(Render::ECullMode::kBack);
+    auto *component = registry.GetComponent<ECS::StaticMeshComponent>(entity);
+    component->_p_mats = {material};
+    component->_material_guids = {Guid::EmptyGuid()};
+    const auto *info = ComponentEditorRegistry::Get().Find(ECS::StaticMeshComponent::StaticComponentTypeId());
+    if (info == nullptr) return Failure(__LINE__);
+
+    CommandManagerScope history_scope;
+    auto &manager = EditorCommandManager::Get();
+    UI::VerticalBox panel;
+    ComponentEditorContext context;
+    context._scene = scene.get();
+    context._entity = entity;
+    context._entities = {entity};
+    context._component_info = info;
+    context._content = &panel;
+    context._is_current = [] { return true; };
+    u32 rebuild_count = 0u;
+    context._request_rebuild = [&rebuild_count] { ++rebuild_count; };
+    {
+        StaticMeshComponentEditor editor;
+        editor.Build(context);
+        Vector<UI::Dropdown *> material_dropdowns;
+        const auto collect = [&](auto &&self, UI::UIElement *element) -> void
+        {
+            if (auto *dropdown = dynamic_cast<UI::Dropdown *>(element);
+                dropdown != nullptr && dynamic_cast<UI::ObjectAssetDropdown *>(element) == nullptr)
+                material_dropdowns.push_back(dropdown);
+            for (const auto &child : element->GetChildren())
+                self(self, child.get());
+        };
+        collect(collect, &panel);
+        if (material_dropdowns.size() != 2u)
+            return Failure(__LINE__);
+        auto *surface_dropdown = material_dropdowns[0];
+        auto *cull_dropdown = material_dropdowns[1];
+        if (surface_dropdown->GetSelectedIndex() != static_cast<i32>(Render::ESurfaceType::kOpaque) ||
+            cull_dropdown->GetSelectedIndex() != static_cast<i32>(Render::ECullMode::kBack))
+            return Failure(__LINE__);
+
+        const auto scene_revision = scene->EditRevision();
+        cull_dropdown->SetSelectedIndex(static_cast<i32>(Render::ECullMode::kFront));
+        if (material->GetCullMode() != Render::ECullMode::kFront || manager.UndoViews().size() != 1u ||
+            scene->EditRevision() != scene_revision)
+            return Failure(__LINE__);
+        manager.Undo();
+        if (material->GetCullMode() != Render::ECullMode::kBack)
+            return Failure(__LINE__);
+        manager.Redo();
+        if (material->GetCullMode() != Render::ECullMode::kFront)
+            return Failure(__LINE__);
+    }
+    std::cout << "PASS static_mesh_editor: material cull edits Undo/Redo without Scene dirtying\n";
+    return true;
+}
+
+// Exercise the exact shared command used by the view and outliner, against an unsaved temporary scene.
+static bool CheckEntityDeleteUndo()
+{
+    using namespace Ailu::SceneManagement;
+    CommandManagerScope history;
+    auto scene=MakeRef<Scene>("Delete Undo Fixture",false);
+    auto &sm=SceneMgr::Get(); sm.OpenTemporaryScene(scene);
+    struct Close {SceneMgr &sm;~Close(){sm.CloseTemporaryScene();}} close{sm};
+    if(sm.ActiveScene()!=scene.get()) return Failure(__LINE__);
+    const auto a=scene->AddObject("A"), b=scene->AddObject("B"), c=scene->AddObject("C");
+    const auto child=scene->AddObject("Child"), grand=scene->AddObject("Grandchild");
+    if(!scene->Reparent(child,b,false) || !scene->Reparent(grand,child,false)) return Failure(__LINE__);
+    const Guid ga=scene->GetEntityGuid(a), gb=scene->GetEntityGuid(b), gc=scene->GetEntityGuid(c);
+    const Guid gchild=scene->GetEntityGuid(child), gg=scene->GetEntityGuid(grand);
+    auto &reg=scene->GetRegister();
+    auto *transform=reg.GetComponent<ECS::TransformComponent>(child);
+    const Transform before=transform->_local_transform;
+    transform->_local_transform._position.x=17.f;
+    scene->SetEntityEnabled(grand,false);
+    auto &manager=EditorCommandManager::Get();
+    if(!manager.ExecuteCommand(MakeScope<TransformCommand>(*scene,child,before))._success) return Failure(__LINE__);
+    if(!DeleteEntitiesWithUndo(*scene,{child,b,a,child}) || scene->FindEntity(ga)!=ECS::kInvalidEntity ||
+        scene->FindEntity(gb)!=ECS::kInvalidEntity || scene->FindEntity(gg)!=ECS::kInvalidEntity ||
+        scene->FindEntity(gc)!=c) return Failure(__LINE__);
+    auto exact=[&]{
+        const auto aa=scene->FindEntity(ga),bb=scene->FindEntity(gb),cc=scene->FindEntity(gchild),dd=scene->FindEntity(gg);
+        const auto *ar=reg.GetComponent<ECS::CHierarchy>(aa),*br=reg.GetComponent<ECS::CHierarchy>(bb);
+        const auto *cr=reg.GetComponent<ECS::CHierarchy>(cc),*dr=reg.GetComponent<ECS::CHierarchy>(dd);
+        return ar && br && cr && dr && reg.GetComponent<ECS::CHierarchy>(scene->SceneRoot())->_first_child==aa &&
+            ar->_next_sibling==bb && br->_next_sibling==c && br->_first_child==cc && cr->_parent==bb &&
+            cr->_first_child==dd && dr->_parent==cc && !dr->_enabled &&
+            reg.GetComponent<ECS::TransformComponent>(cc)->_local_transform._position.x==17.f;
+    };
+    if(!manager.Undo()._success || !exact() || !manager.Redo()._success || !manager.Undo()._success || !exact())
+        return Failure(__LINE__);
+    // Undo the preceding transform across the delete/restore boundary; the runtime entity changed.
+    if(!manager.Undo()._success ||
+        reg.GetComponent<ECS::TransformComponent>(scene->FindEntity(gchild))->_local_transform._position.x!=before._position.x ||
+        !manager.Redo()._success || !exact()) return Failure(__LINE__);
+    const auto restored_b=scene->FindEntity(gb);
+    reg.GetComponent<ECS::TagComponent>(restored_b)->_prefab_entity=Guid::Generate();
+    if(DeleteEntitiesWithUndo(*scene,{c,restored_b}) || !scene->IsValidEntity(c) || !exact()) return Failure(__LINE__);
+    return true;
 }
 
 int main(int argc, char **argv)
@@ -988,6 +1103,7 @@ int main(int argc, char **argv)
     };
     try
     {
+        run("entity_delete_undo", CheckEntityDeleteUndo);
         run("shared_editor_forms", CheckSharedEditorForms);
         run("transform", CheckMultiEdit);
         run("transform_panel", CheckPropertyPanel);
@@ -997,6 +1113,7 @@ int main(int argc, char **argv)
         run("camera_inspector_undo", CheckCameraInspectorUndo);
         run("physics", CheckPhysicsConfiguration);
         run("light_radius_inspector", CheckLightRadiusInspector);
+        run("static_mesh_editor", CheckStaticMeshEditorUndo);
         std::cout << (passed ? "PASS" : "FAIL")
             << ": Inspector mixed-value UI, multi-edit, undo/redo, serialization and lifetime\n";
     }

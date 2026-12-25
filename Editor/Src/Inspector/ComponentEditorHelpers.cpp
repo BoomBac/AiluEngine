@@ -253,14 +253,14 @@ namespace Ailu
         }
 
         void ShowEditorColorPicker(UI::UIElement *anchor, const Color &color, const String &name,
-                                          std::function<void(Color)> on_changed)
+                                   std::function<void(Color)> on_changed, std::function<void()> on_closed)
         {
             auto picker = MakeRef<UI::ColorPicker>(color);
             picker->Name(name);
             picker->GetSlot()->Size({320.0f, 240.0f});
             picker->OnValueChanged() += std::move(on_changed);
             const Vector4f rect = anchor->GetArrangeRect();
-            UI::UIManager::Get()->ShowPopupAt(rect.x, rect.y + rect.w, picker);
+            UI::UIManager::Get()->ShowPopupAt(rect.x, rect.y + rect.w, picker, std::move(on_closed));
         }
 
         UI::HorizontalBox *AddPropertyRow(UI::UIElement *parent, const String &label,

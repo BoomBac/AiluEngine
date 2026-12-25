@@ -2,6 +2,7 @@
 #include "Common/SceneStreamingAuthoring.h"
 #include "Assets/Documents/SceneDocuments.h"
 
+#include "Automation/AutomationCommand.h"
 #include "Common/Undo.h"
 #include "Scene/EntitySerializer.h"
 #include "Scene/Scene.h"
@@ -202,7 +203,7 @@ namespace Ailu::Editor
             }
         }
 
-        class SceneStreamingAuthoredStateCommand final : public ICommand
+        class SceneStreamingAuthoredStateCommand final : public IEditorCommand
         {
         public:
             SceneStreamingAuthoredStateCommand(Scene &scene, SceneStreamingAuthoredState before, SceneStreamingAuthoredState after)
@@ -211,25 +212,43 @@ namespace Ailu::Editor
             {
             }
 
-            void Execute() override { Apply(_after); }
-            void Undo() override { Apply(_before); }
-            const String &ToString() const override { return s_name; }
+            EditorCommandResult Validate(EditorCommandContext &context) override
+            {
+                const auto lifetime = _lifetime.lock();
+                Scene *scene = lifetime != nullptr ? lifetime->_scene : nullptr;
+                if (scene == nullptr || scene->AssetGuid() != _scene_guid || !SceneStreamingAuthoring::IsEditable(*scene) ||
+                    (context._scene != nullptr && context._scene != scene))
+                    return {false, "scene_streaming_conflict", "The original Scene is not an editable active Scene"};
+                String error;
+                SceneStreamingAuthoredState current;
+                if (!SceneStreamingAuthoring::CaptureState(*scene, current, &error))
+                    return {false, "scene_streaming_conflict", error};
+                if (!SameState(current, _expected))
+                    return {false, "scene_streaming_conflict", "Streaming authoring state changed before the command was applied"};
+                return {true, {}, {}};
+            }
+            EditorCommandResult Execute(EditorCommandContext &) override { return Apply(_after); }
+            EditorCommandResult Undo(EditorCommandContext &) override { return Apply(_before); }
+            StringView Name() const override { return "SceneStreamingAuthoredState"; }
 
         private:
-            void Apply(const SceneStreamingAuthoredState &state)
+            EditorCommandResult Apply(const SceneStreamingAuthoredState &state)
             {
                 const auto lifetime = _lifetime.lock();
                 Scene *scene = lifetime != nullptr ? lifetime->_scene : nullptr;
                 if (scene == nullptr || scene->AssetGuid() != _scene_guid || !SceneStreamingAuthoring::IsEditable(*scene))
-                    return;
+                    return {false, "scene_streaming_conflict", "The original Scene is not an editable active Scene"};
                 String error;
                 SceneStreamingAuthoredState current;
-                if (!SceneStreamingAuthoring::CaptureState(*scene, current, &error) || !SameState(current, _expected))
-                    return;
+                if (!SceneStreamingAuthoring::CaptureState(*scene, current, &error))
+                    return {false, "scene_streaming_conflict", error};
+                if (!SameState(current, _expected))
+                    return {false, "scene_streaming_conflict", "Streaming authoring state changed before the command was applied"};
                 if (!SceneStreamingAuthoring::ApplyState(*scene, state, &error))
-                    return;
+                    return {false, "scene_streaming_conflict", error};
                 if (!SceneStreamingAuthoring::CaptureState(*scene, _expected, &error))
                     _expected = state;
+                return {true, {}, {}};
             }
 
             std::weak_ptr<SceneManagement::SceneLifetimeReference> _lifetime;
@@ -237,10 +256,7 @@ namespace Ailu::Editor
             SceneStreamingAuthoredState _expected;
             SceneStreamingAuthoredState _before;
             SceneStreamingAuthoredState _after;
-            static const String s_name;
         };
-
-        const String SceneStreamingAuthoredStateCommand::s_name = "SceneStreamingAuthoredState";
     }
 
     bool SceneStreamingAuthoring::IsEditable(const Scene &scene, String *error)
@@ -529,7 +545,7 @@ namespace Ailu::Editor
         return true;
     }
 
-    std::unique_ptr<ICommand> SceneStreamingAuthoring::MakeNativeStateCommand(
+    std::unique_ptr<IEditorCommand> SceneStreamingAuthoring::MakeNativeStateCommand(
         Scene &scene, const SceneStreamingAuthoredState &before, const SceneStreamingAuthoredState &after, String *error)
     {
         if (!IsEditable(scene, error))

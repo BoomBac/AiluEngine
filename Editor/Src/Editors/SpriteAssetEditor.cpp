@@ -64,10 +64,9 @@ namespace Ailu
         // =====================================================================
         class SpriteAssetEditCommand : public AssetEditCommand
         {
-            DECLARE_COMMAND(SpriteAssetEdit)
         public:
             SpriteAssetEditCommand(SpriteAssetEditor *editor, const SpriteAssetEditData &old_data, const SpriteAssetEditData &new_data)
-                : AssetEditCommand(editor ? editor->GetEditSession() : nullptr),
+                : AssetEditCommand(editor ? editor->GetEditSession() : nullptr, "SpriteAssetEdit"),
                   _editor(editor ? std::dynamic_pointer_cast<SpriteAssetEditor>(editor->SharedFromThis()) : nullptr),
                   _old_data(old_data), _new_data(new_data)
             {
@@ -344,8 +343,8 @@ namespace Ailu
 
             const bool ctrl = Input::IsKeyDown(EKey::kLCONTROL) || Input::IsKeyDown(EKey::kRCONTROL);
 
-            if (ctrl && Input::IsKeyDownAccurate(EKey::kZ)) { if (g_pCommandMgr) g_pCommandMgr->Undo(); }
-            if (ctrl && Input::IsKeyDownAccurate(EKey::kY)) { if (g_pCommandMgr) g_pCommandMgr->Redo(); }
+            if (ctrl && Input::IsKeyDownAccurate(EKey::kZ)) { EditorCommandManager::Get().Undo(); }
+            if (ctrl && Input::IsKeyDownAccurate(EKey::kY)) { EditorCommandManager::Get().Redo(); }
             if (Input::IsKeyDownAccurate(EKey::kF)) FitTexture();
             if (Input::IsKeyDownAccurate(EKey::k1)) { if (_preview) _preview->ResetZoom(); RefreshPreview(); }
             if (Input::IsKeyDownAccurate(EKey::kG)) {
@@ -430,11 +429,11 @@ namespace Ailu
                 return;
 
             ValidateEditingData();
-            if (mark_dirty && _editing != _original && HasAsset() && g_pCommandMgr)
+            if (mark_dirty && _editing != _original && HasAsset())
             {
                 const SpriteAssetEditData old_data = _original;
                 const SpriteAssetEditData new_data = _editing;
-                g_pCommandMgr->ExecuteCommand(std::make_unique<SpriteAssetEditCommand>(this, old_data, new_data));
+                EditorCommandManager::Get().ExecuteCommand(MakeScope<SpriteAssetEditCommand>(this, old_data, new_data));
                 return;
             }
             WriteToAsset();
@@ -1241,11 +1240,11 @@ namespace Ailu
 
             _btn_undo = toolbar->AddChild<UI::Button>("Undo");
             _btn_undo->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size(Vector2f(48.0f, 0.0f)).Margin(Vector4f(0.0f, 0.0f, 2.0f, 0.0f));
-            _btn_undo->OnMouseClick() += [this](UI::UIEvent& e) { if (g_pCommandMgr) g_pCommandMgr->Undo(); e._is_handled = true; };
+            _btn_undo->OnMouseClick() += [this](UI::UIEvent& e) { EditorCommandManager::Get().Undo(); e._is_handled = true; };
 
             _btn_redo = toolbar->AddChild<UI::Button>("Redo");
             _btn_redo->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size(Vector2f(48.0f, 0.0f)).Margin(Vector4f(0.0f, 0.0f, 8.0f, 0.0f));
-            _btn_redo->OnMouseClick() += [this](UI::UIEvent& e) { if (g_pCommandMgr) g_pCommandMgr->Redo(); e._is_handled = true; };
+            _btn_redo->OnMouseClick() += [this](UI::UIEvent& e) { EditorCommandManager::Get().Redo(); e._is_handled = true; };
 
             _btn_toolbar_add = toolbar->AddChild<UI::Button>("Add");
             _btn_toolbar_add->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill)
@@ -1570,9 +1569,9 @@ namespace Ailu
                         {
                             SpriteAssetEditData data = _editing;
                             data._texture = guid;
-                            if (g_pCommandMgr)
-                                g_pCommandMgr->ExecuteCommand(std::make_unique<SpriteAssetEditCommand>(this, _editing, data));
-                            else
+                            const auto result = EditorCommandManager::Get().ExecuteCommand(
+                                MakeScope<SpriteAssetEditCommand>(this, _editing, data));
+                            if (!result._success)
                             {
                                 ApplyEditData(data);
                                 if (HasAsset())
@@ -1619,9 +1618,9 @@ namespace Ailu
             _btn_clear_tex->OnMouseClick() += [this](UI::UIEvent& e) {
                 SpriteAssetEditData data = _editing;
                 data._texture = Guid::EmptyGuid();
-                if (g_pCommandMgr)
-                    g_pCommandMgr->ExecuteCommand(std::make_unique<SpriteAssetEditCommand>(this, _editing, data));
-                else
+                const auto result = EditorCommandManager::Get().ExecuteCommand(
+                    MakeScope<SpriteAssetEditCommand>(this, _editing, data));
+                if (!result._success)
                 {
                     ApplyEditData(data);
                     if (HasAsset())
@@ -1808,8 +1807,9 @@ namespace Ailu
                 if (!_editor || _editor->_drag_mode == SpriteEditorDragMode::kNone) return;
                 auto mode = _editor->_drag_mode;
                 _editor->_drag_mode = SpriteEditorDragMode::kNone;
-                if (mode != SpriteEditorDragMode::kPanView && _editor->_editing != _editor->_drag_start_data && g_pCommandMgr)
-                    g_pCommandMgr->ExecuteCommand(std::make_unique<SpriteAssetEditCommand>(_editor, _editor->_drag_start_data, _editor->_editing));
+                if (mode != SpriteEditorDragMode::kPanView && _editor->_editing != _editor->_drag_start_data)
+                    EditorCommandManager::Get().ExecuteCommand(
+                        MakeScope<SpriteAssetEditCommand>(_editor, _editor->_drag_start_data, _editor->_editing));
                 _editor->RefreshAllUI();
             };
 

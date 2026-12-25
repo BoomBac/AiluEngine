@@ -36,11 +36,6 @@ using namespace Ailu::Editor;
 using namespace Ailu::SceneManagement;
 namespace fs = std::filesystem;
 
-namespace Ailu::Editor
-{
-    CommandManager *g_pCommandMgr = nullptr;
-}
-
 namespace
 {
     u32 s_checks = 0u;
@@ -185,16 +180,16 @@ namespace
         override_settings._policy = static_cast<u8>(EEntityStreamingPolicy::kAlwaysLoaded);
         state_b._root_overrides.insert_or_assign(manual_root, override_settings);
 
-        CommandManager native_commands;
-        g_pCommandMgr = &native_commands;
+        auto &native_commands = EditorCommandManager::Get();
+        native_commands.Clear();
         try
         {
             auto command_a = SceneStreamingAuthoring::MakeNativeStateCommand(scene, before, state_a, &error);
             Require(command_a != nullptr, "create shared native command A: " + error);
-            native_commands.ExecuteCommand(std::move(command_a));
+            Require(native_commands.ExecuteCommand(std::move(command_a))._success, "execute shared native command A");
             auto command_b = SceneStreamingAuthoring::MakeNativeStateCommand(scene, state_a, state_b, &error);
             Require(command_b != nullptr, "create shared native command B: " + error);
-            native_commands.ExecuteCommand(std::move(command_b));
+            Require(native_commands.ExecuteCommand(std::move(command_b))._success, "execute shared native command B");
 
             native_commands.Undo();
             native_commands.Undo();
@@ -226,10 +221,10 @@ namespace
         }
         catch (...)
         {
-            g_pCommandMgr = nullptr;
+            native_commands.Clear();
             throw;
         }
-        g_pCommandMgr = nullptr;
+        native_commands.Clear();
     }
 
     void CheckBatchPolicyPatchPreservesRootExceptions(Scene &scene, const Guid &manual_root, const Guid &distance_root)
