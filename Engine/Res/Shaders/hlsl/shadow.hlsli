@@ -197,8 +197,29 @@ float2 CascadePcssRotation(float2 pixel_position, float2 stream_offset)
     return float2(cosine, sine);
 }
 
-float2 CascadeReceiverDepthGradient(int cascade_index, float3 world_dx, float3 world_dy)
+// At grazing incidence the geometric receiver plane is almost parallel to a light ray.
+// Its projected UV Jacobian becomes ill-conditioned: a sub-texel depth error can invent
+// a huge blocker separation and hence a many-texel PCSS penumbra. Use a geometric (not
+// normal-mapped) incidence test and retain the original gradient on well-conditioned planes.
+float2 CascadeReceiverDepthGradient(int cascade_index, float3 world_dx, float3 world_dy,
+                                    out float receiver_plane_weight)
 {
+    receiver_plane_weight = 0.0f;
+    const float3 receiver_normal = cross(world_dx, world_dy);
+    const float normal_length_sq = dot(receiver_normal, receiver_normal);
+    const float3 depth_axis = _DirectionalShadowMatrix[cascade_index][2].xyz;
+    const float depth_axis_length_sq = dot(depth_axis, depth_axis);
+    if (normal_length_sq <= 1e-20f || depth_axis_length_sq <= 1e-20f)
+        return 0.0f;
+
+    const float incidence = saturate(abs(dot(receiver_normal, depth_axis)) *
+        rsqrt(normal_length_sq) * rsqrt(depth_axis_length_sq));
+    // Fade between a stable reconstruction-only PCF and ordinary PCSS over approximately
+    // 0.6 to 1.7 degrees from grazing. Do not evaluate an unbounded plane at the tangent.
+    receiver_plane_weight = smoothstep(0.01f, 0.03f, incidence);
+    if (receiver_plane_weight <= 0.0f)
+        return 0.0f;
+
     float3 shadow_dx = mul(_DirectionalShadowMatrix[cascade_index], float4(world_dx, 0.0f)).xyz;
     float3 shadow_dy = mul(_DirectionalShadowMatrix[cascade_index], float4(world_dy, 0.0f)).xyz;
     float2 uv_dx = shadow_dx.xy * float2(0.5f, -0.5f);
@@ -206,9 +227,59 @@ float2 CascadeReceiverDepthGradient(int cascade_index, float3 world_dx, float3 w
     float determinant = uv_dx.x * uv_dy.y - uv_dx.y * uv_dy.x;
     if (abs(determinant) < 1e-4f * max(length(uv_dx) * length(uv_dy), 1e-20f))
     {
+        receiver_plane_weight = 0.0f;
         return 0.0f;
     }
-    return float2(uv_dy.y * shadow_dx.z - uv_dx.y * shadow_dy.z, uv_dx.x * shadow_dy.z - uv_dy.x * shadow_dx.z) / determinant;
+    const float2 gradient = float2(uv_dy.y * shadow_dx.z - uv_dx.y * shadow_dy.z,
+        uv_dx.x * shadow_dy.z - uv_dy.x * shadow_dx.z) / determinant;
+    // Finite derivative guard at depth discontinuities, also bounded by the physical
+    // projected tangent slope at the accepted grazing limit.
+    const float world_extent = 2.0f * sqrt(max(_DirectionalShadowSplit[cascade_index].w, 1e-6f));
+    const float max_gradient = world_extent * sqrt(depth_axis_length_sq) *
+        sqrt(max(0.0f, 1.0f - incidence * incidence)) / max(incidence, 0.01f);
+    if (!all(isfinite(gradient)))
+    {
+        receiver_plane_weight = 0.0f;
+        return 0.0f;
+    }
+    // The analytic plane bound and finite differences can differ slightly due to float
+    // rounding. Limit only the magnitude (retain the original direction).
+    return gradient * min(1.0f, (max_gradient + 1e-6f) / max(length(gradient), 1e-6f));
+}
+
+float SampleCascadeGrazingPcf(float2 shadow_uv, float receiver_depth, int cascade_index)
+{
+    const float2 texel_size = _DirectionalShadowMapParams.xy;
+    const float2 filter_radius = texel_size * _DirectionalShadowMapParams.z;
+    const float world_extent = 2.0f * sqrt(max(_DirectionalShadowSplit[cascade_index].w, 1e-6f));
+    const float depth_scale = length(_DirectionalShadowMatrix[cascade_index][2].xyz);
+    // A quarter of a shadow texel in world-space, converted to this cascade's device
+    // depth. No singular slope extrapolation and no globally inflated user bias.
+    const float safe_bias = max(1e-6f, 0.25f * world_extent * max(texel_size.x, texel_size.y) * depth_scale);
+#if defined(_REVERSED_Z)
+    const float comparison_depth = receiver_depth + safe_bias;
+#else
+    const float comparison_depth = receiver_depth - safe_bias;
+#endif
+    float visibility = 0.0f;
+    [unroll]
+    for (int i = 0; i < 16; ++i)
+    {
+        float2 sample_uv = shadow_uv + cascadePoissonDisk[i] * filter_radius;
+        if (any(sample_uv < 0.0f) || any(sample_uv > 1.0f))
+        {
+            visibility += 1.0f;
+            continue;
+        }
+        sample_uv = clamp(sample_uv, texel_size * 0.5f, 1.0f - texel_size * 0.5f);
+        float comparison = _MainLightShadowMap.SampleCmpLevelZero(g_ShadowSampler,
+            float3(sample_uv, cascade_index), comparison_depth).r;
+#if defined(_REVERSED_Z)
+        comparison = 1.0f - comparison;
+#endif
+        visibility += comparison;
+    }
+    return visibility / 16.0f;
 }
 
 float SampleCascadePcss(float2 shadow_uv, float receiver_depth, int cascade_index, float angular_radius_degrees, float2 depth_gradient,
@@ -244,6 +315,8 @@ float SampleCascadePcss(float2 shadow_uv, float receiver_depth, int cascade_inde
             continue;
         }
         float plane_depth = receiver_depth + dot(depth_gradient, sample_uv - shadow_uv);
+        if (plane_depth < 0.0f || plane_depth > 1.0f)
+            continue;
         float separation = DeviceDepthToLogic(plane_depth) - DeviceDepthToLogic(sample_depth);
         if (separation > 1e-6f)
         {
@@ -320,8 +393,16 @@ float ApplyCascadeShadow(float nl, float3 cam_pos, float3 world_pos, float shado
 			shadow_uv.x = shadow_coord.x * 0.5f + 0.5f;
 			shadow_uv.y = shadow_coord.y * -0.5f + 0.5f;
 #if AILU_DIRECTIONAL_SHADOW_PCSS
-            float2 depth_gradient = CascadeReceiverDepthGradient(cascade_index, world_dx, world_dy);
-            float visibility = SampleCascadePcss(shadow_uv, depth, cascade_index, angular_radius_degrees, depth_gradient, pixel_position);
+            float receiver_plane_weight;
+            float2 depth_gradient = CascadeReceiverDepthGradient(cascade_index, world_dx, world_dy,
+                receiver_plane_weight);
+            [branch] if (receiver_plane_weight <= 0.0f)
+                return lerp(1.0f, SampleCascadeGrazingPcf(shadow_uv, depth, cascade_index), atten);
+            float visibility = SampleCascadePcss(shadow_uv, depth, cascade_index, angular_radius_degrees,
+                depth_gradient, pixel_position);
+            [branch] if (receiver_plane_weight < 1.0f)
+                visibility = lerp(SampleCascadeGrazingPcf(shadow_uv, depth, cascade_index),
+                    visibility, receiver_plane_weight);
             return lerp(1.0f, visibility, atten);
 #else
 			float shadow_factor = 0.0;

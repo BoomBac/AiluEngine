@@ -195,6 +195,9 @@ FoliagePSInput FoliageGBufferVSMain(StandardVSInput v)
 
 FoliageGBufferOutput FoliageGBufferPSMain(FoliagePSInput input, bool is_front_face : SV_IsFrontFace) : SV_TARGET
 {
+    // Evaluate before alpha/dither clipping and the per-pixel normal guard.
+    float3 dpdx = ddx_fine(input.world_pos);
+    float3 dpdy = ddy_fine(input.world_pos);
     const float2 albedo_uv = ResolveMaterialUV(input.uv0, _AlbedoTexUV, _TextureUVTransformMask, 0u);
     const float2 normal_uv = ResolveMaterialUV(input.uv0, _NormalTexUV, _TextureUVTransformMask, 1u);
     const float2 roughness_uv = ResolveMaterialUV(input.uv0, _RoughnessTexUV, _TextureUVTransformMask, 2u);
@@ -230,9 +233,12 @@ FoliageGBufferOutput FoliageGBufferPSMain(FoliagePSInput input, bool is_front_fa
     const float shading_nv = dot(normal_ws, view_dir);
     if (shading_nv < 0.05f)
     {
-        float3 geometric_normal = cross(ddx(input.world_pos), ddy(input.world_pos));
+        float dx2 = dot(dpdx, dpdx);
+        float dy2 = dot(dpdy, dpdy);
+        // Test the derivative angle rather than world-space pixel area.
+        float3 geometric_normal = (dx2 > 1e-30f && dy2 > 1e-30f) ? cross(dpdx * rsqrt(dx2), dpdy * rsqrt(dy2)) : float3(0,0,0);
         const float geometric_normal_length_sq = dot(geometric_normal, geometric_normal);
-        if (geometric_normal_length_sq > 1e-12f)
+        if (geometric_normal_length_sq > 1e-8f)
         {
             geometric_normal *= rsqrt(geometric_normal_length_sq);
             if (dot(geometric_normal, view_dir) < 0.0f)
