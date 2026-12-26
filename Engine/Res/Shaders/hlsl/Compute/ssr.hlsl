@@ -4,6 +4,7 @@
 #pragma kernel SSRTemporalAccum
 
 #include "cs_common.hlsli"
+#include "../snow_surface_optics.hlsli"
 
 CBUFFER_START(SSR_CB)
     float4 _SSRParams;        // x: max roughness, y: roughness fade start, z: thickness, w: half-res flag
@@ -129,7 +130,7 @@ SSRGeometry SSRLoadGeometry(uint2 pixel, uint2 full_size)
     geometry.normal = normalize(UnpackNormal(packed_normal));
     geometry.roughness = _GBuffer1.Load(int3(coordinate, 0)).w;
     geometry.metallic = _GBuffer2.Load(int3(coordinate, 0)).w;
-    geometry.dielectric_specular = _GBuffer3.Load(int3(coordinate, 0)).a;
+    geometry.dielectric_specular = DecodeSurfaceF0(_GBuffer3.Load(int3(coordinate, 0)).a);
     geometry.valid = true;
     return geometry;
 }
@@ -192,7 +193,7 @@ bool SSRIsReflectivePixel(uint2 pixel, float max_roughness)
         return false;
     if (irradiance_data.a < 0.0f)
         return false;
-    if (irradiance_data.a <= 0.0f && specular_metallic.w <= 0.0f)
+    if (DecodeSurfaceF0(irradiance_data.a) <= 0.0f && specular_metallic.w <= 0.0f)
         return false;
     return true;
 }
@@ -464,7 +465,7 @@ void SSRTrace(CSInput input)
     const float4 irradiance_data = _GBuffer3.Load(int3(int2(full_pixel), 0));
     const float roughness = color_roughness.w;
     const float metallic = specular_metallic.w;
-    const float dielectric_specular = irradiance_data.a;
+    const float dielectric_specular = DecodeSurfaceF0(irradiance_data.a);
     const bool invalid = out_of_bounds || depth == kZFar || roughness > max_roughness || dielectric_specular < 0.0f ||
                          (dielectric_specular <= 0.0f && metallic <= 0.0f);
     if (WaveActiveAllTrue(invalid))

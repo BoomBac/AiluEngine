@@ -1808,6 +1808,15 @@ namespace Ailu::Render
             }
             for (const auto &entry : _common_uint_cache)
                 copy_value(entry._property_id, &entry._value, sizeof(entry._value));
+            // Reflected snow-only slot: leave the six StandardLit slots and masks unchanged.
+            static const ShaderPropertyId s_snow_sampler = ShaderPropertyRegistry::Get().Intern("_SnowCrystalTexSamplerIndex");
+            if (layout->Find(s_snow_sampler) != nullptr)
+            {
+                static const ShaderPropertyId s_snow_texture = ShaderPropertyRegistry::Get().Intern("_SnowCrystalTex");
+                const u32 sampler_index = GetTextureSamplerIndex(s_snow_texture);
+                copy_value(s_snow_sampler, &sampler_index, sizeof(sampler_index));
+            }
+
             if (_has_standard_texture_bindings)
             {
                 if (_is_standard_lit)

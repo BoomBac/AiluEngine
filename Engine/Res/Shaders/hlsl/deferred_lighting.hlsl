@@ -9,12 +9,29 @@
 //Queue: Opaque
 //multi_compile _ DEBUG_NORMAL DEBUG_ALBEDO DEBUG_WORLDPOS DEBUG_GI
 //multi_compile _ STATIC_DIFFUSE_PROBE_GPU
+//multi_compile _ AL_SNOW_OPTICS AL_SNOW_GLINT
+//pass end::
+//pass begin::
+//name: deferred_lighting_stencil
+//vert: FullscreenVSMain
+//pixel: DeferredLightingPSMain
+//ZTest: Always
+//ZWrite: Off
+//Cull: Back
+//Stencil: {Ref:0,Comp:NotEqual,Pass:Keep}
+//Queue: Opaque
+//multi_compile _ DEBUG_NORMAL DEBUG_ALBEDO DEBUG_WORLDPOS DEBUG_GI
+//multi_compile _ STATIC_DIFFUSE_PROBE_GPU
+//multi_compile _ AL_SNOW_OPTICS AL_SNOW_GLINT
 //pass end::
 //Properties
 //{
 //}
 //info end
 
+#if defined(AL_SNOW_GLINT)
+#define AL_SNOW_OPTICS 1
+#endif
 #include "common.hlsli"
 #include "input.hlsli"
 #include "cbuffer.hlsli"
@@ -233,9 +250,15 @@ float4 DeferredLightingPSMain(FullScreenPSInput input) : SV_TARGET
 {
 	//float2 gbuf0 = _GBuffer0.SampleLevel(g_LinearWrapSampler,input.uv,0).xy;
 	float2 gbuf0 = SAMPLE_TEXTURE2D_LOD(_GBuffer0, g_LinearClampSampler, input.uv,0).xy;
+#if defined(AL_SNOW_OPTICS)
+	float4 gbuf1 = _GBuffer1.Load(int3(int2(input.position.xy),0)); // snow roughness encoding is discrete
+	float4 gbuf2 = _GBuffer2.Load(int3(int2(input.position.xy),0)); // discrete snow payload
+	float4 environment_data = _GBuffer3.Load(int3(int2(input.position.xy), 0)); // Material encoding must not be bilinearly interpolated.
+#else
 	float4 gbuf1 = _GBuffer1.Sample(g_LinearWrapSampler,input.uv);
 	float4 gbuf2 = _GBuffer2.Sample(g_LinearWrapSampler,input.uv);
 	float4 environment_data = SAMPLE_TEXTURE2D_LOD(_GBuffer3, g_LinearClampSampler, input.uv, 0);
+#endif
     float3 environment_irradiance = environment_data.rgb;
 	float3 diffuse_irradiance = environment_irradiance;
 	float depth = SAMPLE_TEXTURE2D_LOD(_CameraDepthTexture,g_LinearWrapSampler,input.uv,0).r;
@@ -253,6 +276,29 @@ float4 DeferredLightingPSMain(FullScreenPSInput input) : SV_TARGET
 	surface_data.specular = 1.0.xxx;
 	surface_data.anisotropy = 0.0f;
 	const bool is_foliage_subsurface = environment_data.a < 0.0f;
+#if defined(AL_SNOW_OPTICS)
+	const bool snow_optics = IsSnowSurfaceEncoding(environment_data.a);
+    if(snow_optics) surface_data.roughness = surface_data.roughness * surface_data.roughness; // GBuffer snow roughness is perceptual.
+    const float2 payload_rg = gbuf2.rg;
+#if defined(AL_SNOW_GLINT)
+    const bool crystal_mode = IsSnowCrystalEncoding(environment_data.a);
+#endif
+    const bool filtered_snow_normal = snow_optics && any(payload_rg > 0.0f);
+#if defined(AL_SNOW_GLINT)
+    const float3 payload_normal = filtered_snow_normal ? UnpackNormal(saturate((payload_rg * 255.0f - 1.0f) / 253.0f)) : surface_data.wnormal;
+    const float3 diffuse_normal = crystal_mode ? surface_data.wnormal : payload_normal;
+    const float crystal_area = DecodeSnowCrystalArea(environment_data.a);
+#else
+    const float3 diffuse_normal = filtered_snow_normal ? UnpackNormal(saturate((payload_rg * 255.0f - 1.0f) / 253.0f)) : surface_data.wnormal;
+#endif
+	const float dielectric_specular = is_foliage_subsurface ? 0.04f : DecodeSurfaceF0(environment_data.a);
+	const float3 subsurface_color = is_foliage_subsurface ? gbuf2.rgb : 0.0f.xxx;
+	const float subsurface_strength = is_foliage_subsurface ? -environment_data.a : 0.0f;
+	surface_data.emssive = (is_foliage_subsurface || snow_optics) ? 0.0f.xxx : gbuf2.rgb;
+	OrthonormalBasis(surface_data.wnormal,surface_data.tangent,surface_data.bitangent);
+	float3 surfel_irradiance;
+	const bool has_surfel_irradiance = SampleSurfelIrradiance(world_pos, diffuse_normal, surfel_irradiance);
+#else
 	const float dielectric_specular = is_foliage_subsurface ? 0.04f : environment_data.a;
 	const float3 subsurface_color = is_foliage_subsurface ? gbuf2.rgb : 0.0f.xxx;
 	const float subsurface_strength = is_foliage_subsurface ? -environment_data.a : 0.0f;
@@ -260,18 +306,27 @@ float4 DeferredLightingPSMain(FullScreenPSInput input) : SV_TARGET
 	OrthonormalBasis(surface_data.wnormal,surface_data.tangent,surface_data.bitangent);
 	float3 surfel_irradiance;
 	const bool has_surfel_irradiance = SampleSurfelIrradiance(world_pos, surface_data.wnormal, surfel_irradiance);
+#endif
 	if (has_surfel_irradiance)
 	    diffuse_irradiance = surfel_irradiance;
 	float3 ddgi_irradiance;
 	const bool has_ddgi_irradiance = !has_surfel_irradiance &&
+#if defined(AL_SNOW_OPTICS)
+	    SampleDDGIIrradiance(world_pos, diffuse_normal, ddgi_irradiance);
+#else
 	    SampleDDGIIrradiance(world_pos, surface_data.wnormal, ddgi_irradiance);
+#endif
 	if (has_ddgi_irradiance)
 	    diffuse_irradiance = ddgi_irradiance;
 	bool has_static_probe_irradiance = false;
 	#if defined(STATIC_DIFFUSE_PROBE_GPU)
 	    float3 static_probe_irradiance;
 	    if (!has_surfel_irradiance && !has_ddgi_irradiance &&
+#if defined(AL_SNOW_OPTICS)
+	        SampleStaticDiffuseProbeIrradiance(world_pos, diffuse_normal, static_probe_irradiance))
+#else
 	        SampleStaticDiffuseProbeIrradiance(world_pos, surface_data.wnormal, static_probe_irradiance))
+#endif
 	    {
 	        diffuse_irradiance = static_probe_irradiance;
 	        has_static_probe_irradiance = true;
@@ -308,10 +363,28 @@ float4 DeferredLightingPSMain(FullScreenPSInput input) : SV_TARGET
                 _SurfaceCloudAtlasU, _SurfaceCloudAtlasV, _SurfaceCloudAtlasBounds.x);
         }
         float3 solar_air=AtmosphereMainSunTransmission(world_pos.xyz);
+#if defined(AL_SNOW_OPTICS)
+        float3 light;
+        // Separate literal branches allow DXC to specialize the heavy snow path.
+        [branch] if(snow_optics)
+            light = CalculateLightPBR(surface_data, world_pos.xyz, input.uv, diffuse_irradiance,
+                environment_irradiance, has_diffuse_gi, 1.0, dielectric_specular, 0.0f.xxx, 0.0f,
+#if defined(AL_SNOW_GLINT)
+                _SkipSpecularIBL != 0, cloud_solar_visibility, solar_air, true, diffuse_normal, crystal_area, payload_normal);
+#else
+                _SkipSpecularIBL != 0, cloud_solar_visibility, solar_air, true, diffuse_normal);
+#endif
+        else
+            light = CalculateLightPBR(surface_data, world_pos.xyz, input.uv, diffuse_irradiance,
+                environment_irradiance, has_diffuse_gi, 1.0, dielectric_specular, subsurface_color, subsurface_strength,
+                _SkipSpecularIBL != 0, cloud_solar_visibility, solar_air, false);
+        light = max(0.0f, light);
+#else
         float3 light = max(0.0, CalculateLightPBR(surface_data, world_pos.xyz, input.uv, diffuse_irradiance,
                                                  environment_irradiance, has_diffuse_gi, 1.0, dielectric_specular,
                                                  subsurface_color, subsurface_strength, _SkipSpecularIBL != 0,
                                                  cloud_solar_visibility, solar_air));
+#endif
 	light += surface_data.emssive;
 	//light = LinearEyeDepth(depth,_ProjectionParams.z,_ProjectionParams.y).xxxx;
     //light = Linear01Depth(depth,_ZBufferParams).xxxx;

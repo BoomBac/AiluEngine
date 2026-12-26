@@ -1,0 +1,19 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "cf4c32dd-8517-416a-a1a8-dd1f4490a3d7",
+    "_asset_type": "Ailu::Render::Texture2D",
+    "_asset_name": "T_SnowRoughness",
+    "_dependencies": []
+  },
+  "_file": "T_SnowRoughness.png",
+  "_import_setting": {
+    "_content": "kData",
+    "_is_srgb": false,
+    "_generate_mipmap": true,
+    "_is_readable": false,
+    "_max_size": "k1024x1024",
+    "_compression": "kBc4",
+    "_compression_quality": "kHigh"
+  }
+}

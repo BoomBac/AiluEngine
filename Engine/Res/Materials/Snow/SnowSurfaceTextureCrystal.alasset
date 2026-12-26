@@ -1,0 +1,356 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "de473710-984e-46fa-9512-1fa8a78eb903",
+    "_asset_type": "Ailu::Render::Material",
+    "_asset_name": "SnowSurfaceTextureCrystal",
+    "_dependencies": [
+      {
+        "_guid": "60fb44b6-864f-4c6a-b49b-f4b26829b57d",
+        "_type": "kRuntime"
+      },
+      {
+        "_guid": "d31a2cd6-9768-47ff-b8d2-a989c170dfb2",
+        "_type": "kRuntime"
+      },
+      {
+        "_guid": "cf4c32dd-8517-416a-a1a8-dd1f4490a3d7",
+        "_type": "kRuntime"
+      },
+      {
+        "_guid": "563aadb0-7eb1-4d9a-b0ff-4a07ac3d53e2",
+        "_type": "kRuntime"
+      }
+    ]
+  },
+  "_shader_guid": "60fb44b6-864f-4c6a-b49b-f4b26829b57d",
+  "_keywords": [
+    "AL_SNOW_GLINT"
+  ],
+  "_uint_properties": [
+    {
+      "_name": "_MaterialID",
+      "_value": 0
+    },
+    {
+      "_name": "_SamplerMask",
+      "_value": 0
+    },
+    {
+      "_name": "_cull",
+      "_value": 2
+    },
+    {
+      "_name": "_surface",
+      "_value": 0
+    },
+    {
+      "_name": "_UseSourceDielectric",
+      "_value": 1
+    },
+    {
+      "_name": "_RoughnessChannel",
+      "_value": 0
+    },
+    {
+      "_name": "_AlbedoMultiplyRoughnessR",
+      "_value": 0
+    }
+  ],
+  "_float_properties": [
+    {
+      "_name": "_AlphaCulloff",
+      "_value": 0
+    },
+    {
+      "_name": "_Anisotropy",
+      "_value": 0
+    },
+    {
+      "_name": "_AttenuationDistance",
+      "_value": 0
+    },
+    {
+      "_name": "_IOR",
+      "_value": 1.31
+    },
+    {
+      "_name": "_MetallicValue",
+      "_value": 0
+    },
+    {
+      "_name": "_RoughnessValue",
+      "_value": 0.86
+    },
+    {
+      "_name": "_Transmission",
+      "_value": 0
+    },
+    {
+      "_name": "_SnowSurfaceOptics",
+      "_value": 1.0
+    },
+    {
+      "_name": "_SnowCrystalStrength",
+      "_value": 1.0
+    },
+    {
+      "_name": "_SnowDiffuseFootprintMM",
+      "_value": 4.0
+    },
+    {
+      "_name": "_SnowNormalStrength",
+      "_value": 0.5833333333333334
+    },
+    {
+      "_name": "_SnowCrystalTextureMode",
+      "_value": 1.0
+    },
+    {
+      "_name": "_SnowCrystalGrainScale",
+      "_value": 1.0
+    }
+  ],
+  "_vector_properties": [
+    {
+      "_name": "_AlbedoValue",
+      "_value": [
+        0.9357410269336821,
+        0.9357410269336821,
+        0.9357410269336821,
+        1
+      ]
+    },
+    {
+      "_name": "_SpecularValue",
+      "_value": [
+        0.14286875503396332,
+        0.14286875503396332,
+        0.14286875503396332,
+        1
+      ]
+    },
+    {
+      "_name": "_AttenuationColor",
+      "_value": [
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "_name": "_EmissionValue",
+      "_value": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "_name": "_NormalHeightParameters",
+      "_value": [
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "_name": "_NormalTexUV",
+      "_value": [
+        1.953125,
+        1.953125,
+        0,
+        0
+      ]
+    },
+    {
+      "_name": "_RoughnessTexUV",
+      "_value": [
+        1.953125,
+        1.953125,
+        0,
+        0
+      ]
+    }
+  ],
+  "_int_vector_properties": [],
+  "_texture_properties": [
+    {
+      "_name": "_AlbedoTex",
+      "_texture_guid": "",
+      "_sampling": {
+        "_override_sampler": false,
+        "_sampler_desc": {
+          "_filter": "kTrilinear",
+          "_address_u": "kRepeat",
+          "_address_v": "kRepeat",
+          "_address_w": "kRepeat",
+          "_max_anisotropy": 16,
+          "_mip_bias": 0.0,
+          "_min_lod": 0.0,
+          "_max_lod": 3.4028234663852886e+38,
+          "_border_color": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "_apply_view_mip_bias": true
+      }
+    },
+    {
+      "_name": "_EmissionTex",
+      "_texture_guid": "",
+      "_sampling": {
+        "_override_sampler": false,
+        "_sampler_desc": {
+          "_filter": "kTrilinear",
+          "_address_u": "kRepeat",
+          "_address_v": "kRepeat",
+          "_address_w": "kRepeat",
+          "_max_anisotropy": 16,
+          "_mip_bias": 0.0,
+          "_min_lod": 0.0,
+          "_max_lod": 3.4028234663852886e+38,
+          "_border_color": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "_apply_view_mip_bias": true
+      }
+    },
+    {
+      "_name": "_MetallicTex",
+      "_texture_guid": "",
+      "_sampling": {
+        "_override_sampler": false,
+        "_sampler_desc": {
+          "_filter": "kTrilinear",
+          "_address_u": "kRepeat",
+          "_address_v": "kRepeat",
+          "_address_w": "kRepeat",
+          "_max_anisotropy": 16,
+          "_mip_bias": 0.0,
+          "_min_lod": 0.0,
+          "_max_lod": 3.4028234663852886e+38,
+          "_border_color": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "_apply_view_mip_bias": true
+      }
+    },
+    {
+      "_name": "_NormalTex",
+      "_texture_guid": "d31a2cd6-9768-47ff-b8d2-a989c170dfb2",
+      "_sampling": {
+        "_override_sampler": true,
+        "_sampler_desc": {
+          "_filter": "kAnisotropic",
+          "_address_u": "kRepeat",
+          "_address_v": "kRepeat",
+          "_address_w": "kRepeat",
+          "_max_anisotropy": 8,
+          "_mip_bias": 0.0,
+          "_min_lod": 0.0,
+          "_max_lod": 3.4028234663852886e+38,
+          "_border_color": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "_apply_view_mip_bias": false
+      }
+    },
+    {
+      "_name": "_RoughnessTex",
+      "_texture_guid": "cf4c32dd-8517-416a-a1a8-dd1f4490a3d7",
+      "_sampling": {
+        "_override_sampler": true,
+        "_sampler_desc": {
+          "_filter": "kAnisotropic",
+          "_address_u": "kRepeat",
+          "_address_v": "kRepeat",
+          "_address_w": "kRepeat",
+          "_max_anisotropy": 8,
+          "_mip_bias": 0.0,
+          "_min_lod": 0.0,
+          "_max_lod": 3.4028234663852886e+38,
+          "_border_color": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "_apply_view_mip_bias": false
+      }
+    },
+    {
+      "_name": "_SpecularTex",
+      "_texture_guid": "",
+      "_sampling": {
+        "_override_sampler": false,
+        "_sampler_desc": {
+          "_filter": "kTrilinear",
+          "_address_u": "kRepeat",
+          "_address_v": "kRepeat",
+          "_address_w": "kRepeat",
+          "_max_anisotropy": 16,
+          "_mip_bias": 0.0,
+          "_min_lod": 0.0,
+          "_max_lod": 3.4028234663852886e+38,
+          "_border_color": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "_apply_view_mip_bias": true
+      }
+    },
+    {
+      "_name": "_SnowCrystalTex",
+      "_texture_guid": "563aadb0-7eb1-4d9a-b0ff-4a07ac3d53e2",
+      "_sampling": {
+        "_override_sampler": true,
+        "_sampler_desc": {
+          "_filter": "kAnisotropic",
+          "_address_u": "kRepeat",
+          "_address_v": "kRepeat",
+          "_address_w": "kRepeat",
+          "_max_anisotropy": 8,
+          "_mip_bias": 0.0,
+          "_min_lod": 0.0,
+          "_max_lod": 3.4028234663852886e+38,
+          "_border_color": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "_apply_view_mip_bias": false
+      }
+    }
+  ],
+  "_color_properties": [
+    "_AlbedoValue",
+    "_AttenuationColor",
+    "_EmissionValue",
+    "_SpecularValue"
+  ]
+}

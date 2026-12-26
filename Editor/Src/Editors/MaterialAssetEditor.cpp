@@ -288,6 +288,23 @@ namespace Ailu::Editor
         if (_property_root == nullptr || _material == nullptr)
             return;
         _property_root->ClearChildren();
+        // Standard Lit already carries an explicit dielectric F0 in GBuffer3.a.
+        // Expose the existing source switch without introducing a shading-model or
+        // changing the legacy default. The Specular color's R channel supplies F0.
+        if (_material->IsStandardLit() && _material->GetUint("_UseSourceDielectric") != static_cast<u32>(-1))
+        {
+            auto *row = AddAssetPropertyRow(_property_root, "Dielectric F0 Source", 132.0f);
+            auto *source = row->AddChild<UI::Dropdown>(Vector<String>{"Default / IOR", "Material Specular (R)"});
+            source->SetSelectedIndex(_material->GetUint("_UseSourceDielectric") != 0u ? 1 : 0, false);
+            source->_on_selected_changed += [this](i32 index)
+            {
+                if (_material == nullptr || !_material->IsStandardLit())
+                    return;
+                _material->SetInt("_UseSourceDielectric", index == 1 ? 1 : 0);
+                MarkDirty();
+                RefreshPreview();
+            };
+        }
         for (auto *property : _material->GetShaderProperty())
             if (property != nullptr)
                 BuildProperty(_property_root, *property);

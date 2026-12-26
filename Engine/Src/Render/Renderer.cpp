@@ -587,6 +587,10 @@ namespace Ailu::Render
         _last_resolved_view_config = ResolveViewConfig(cam, rendering_data._view._request, rendering_data);
         rendering_data._view._config = _last_resolved_view_config;
         const auto &view_config = rendering_data._view._config;
+        _lighting_pass->SetupSkyMask(view_config._purpose == ERenderPurpose::kCamera && view_config._render_sky &&
+            view_config._is_lit && !view_config._is_wireframe && !view_config._is_debug_voxel &&
+            !rendering_data._view._request._override_background && _sky_pass->IsActive() &&
+            _sky_pass->CanRenderBackground(rendering_data));
         _terrain_renderer->PrepareView(rendering_data);
         _foliage_renderer->PrepareView(rendering_data);
         if (view_config._purpose != ERenderPurpose::kCamera)

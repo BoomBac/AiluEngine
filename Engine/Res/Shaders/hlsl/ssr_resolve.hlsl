@@ -24,6 +24,7 @@
 #include "input.hlsli"
 #include "cbuffer.hlsli"
 #include "lighting.hlsli"
+#include "snow_surface_optics.hlsli"
 #include "fullscreen_quad.hlsli"
 
 PerMaterialCBufferBegin
@@ -56,7 +57,8 @@ float4 SSRResolvePSMain(FullScreenPSInput input) : SV_TARGET
     const float roughness = gbuf1.w;
     const float metallic = gbuf2.w;
     const bool is_foliage_subsurface = environment_data.a < 0.0f;
-    const float dielectric_specular = is_foliage_subsurface ? 0.04f : environment_data.a;
+    const bool snow_optics = IsSnowSurfaceEncoding(environment_data.a);
+    const float dielectric_specular = is_foliage_subsurface ? 0.04f : DecodeSurfaceF0(environment_data.a);
 
     const float lod = roughness * PREFILTER_CUBEMAP_NUM;
     const float3 environment_reflection = RotateEnvironmentDirection(reflect(-view_dir, normal));
@@ -71,10 +73,10 @@ float4 SSRResolvePSMain(FullScreenPSInput input) : SV_TARGET
         specular_radiance = specular_radiance * (1.0f - ssr_confidence) + ssr_sample.rgb;
     }
     const float nv = saturate(dot(view_dir, normal));
-    const float2 lut = SAMPLE_TEXTURE2D_LOD(IBLLut, g_LinearClampSampler, float2(nv, roughness), 0.0).xy;
+    const float2 lut = SAMPLE_TEXTURE2D_LOD(IBLLut, g_LinearClampSampler, float2(nv, snow_optics ? 1.0f - roughness : roughness), 0.0).xy;
     const float ao = SAMPLE_TEXTURE2D(_OcclusionTex, g_LinearClampSampler, uv).r;
     const float3 specular = specular_radiance * EnvBRDF(metallic, albedo, lut, dielectric_specular);
-    return float4(specular * ao * GetPreExposure(), 0.0f);
+    return float4(specular * (1.0f - DecodeSnowCrystalArea(environment_data.a)) * ao * GetPreExposure(), 0.0f);
 }
 
 float4 SSRDebugPSMain(FullScreenPSInput input) : SV_TARGET

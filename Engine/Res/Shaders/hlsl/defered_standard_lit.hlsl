@@ -8,6 +8,7 @@
 //Stencil: {Ref:1,Comp:Always,Pass:Replace}
 //multi_compile _ ALPHA_TEST
 //multi_compile _ EMISSION_TEXTURE_FACTOR
+//multi_compile _ AL_SNOW_OPTICS AL_SNOW_GLINT
 //pass end::
 //pass begin::
 //name: ShadowCaster
@@ -74,6 +75,13 @@
 //	_RoughnessValue("Roughness",Range(0,1)) = 0
 //	_MetallicValue("Metallic",Range(0,1)) = 0
 //	_Anisotropy("Anisotropy",Range(0,1)) = 0
+//	_SnowSurfaceOptics("Snow Optics (0 Off, 1 On)",Range(0,1)) = 0
+//	_SnowCrystalStrength("Snow Crystal Strength",Range(0,1.5)) = 0
+//	_SnowDiffuseFootprintMM("Snow Diffuse Footprint (mm)",Range(0,30)) = 0
+//	_SnowNormalStrength("Snow Normal Strength",Range(0,1)) = 0.5833333
+//	_SnowCrystalTextureMode("Snow Texture Crystal (0 V3, 1 T1)",Range(0,1)) = 0
+//	_SnowCrystalGrainScale("Snow Crystal Grain Scale",Range(0.25,4)) = 1
+//	_SnowCrystalTex("Snow Crystal Moments (linear)",Texture2D) = "black"
 //	_IOR("IOR",Range(0,3)) = 1
 //	_Transmission("Transmission",Range(0,1)) = 0
 	//	_AttenuationColor("Attenuation Color",Color) = (1,1,1,1)
@@ -82,6 +90,9 @@
 //info end
 
 #define AL_SCENE_PRIMITIVE 1
+#if defined(AL_SNOW_GLINT)
+#define AL_SNOW_OPTICS 1
+#endif
 #include "standard_lit_common.hlsli"
 #include "primitive.hlsli"
 #include "lighting.hlsli"
@@ -146,13 +157,22 @@ GBuffer GBufferPSMain(StandardPSInput input, bool is_front_face : SV_IsFrontFace
 		//surface_data.albedo.rgb = Checkerboard(input.uv0, 20);
 	}
 	OrientSurfaceToFace(surface_data, is_front_face);
+#if defined(AL_SNOW_OPTICS)
+    ApplySnowCrystalRoughness(input, surface_data);
+#endif
 	const float3 view_dir = normalize(_CameraPos.xyz - input.world_pos);
 	const float shading_nv = dot(surface_data.wnormal, view_dir);
+	// Derivatives must be evaluated before the per-pixel shading-normal branch.
+	float3 dpdx = ddx_fine(input.world_pos);
+	float3 dpdy = ddy_fine(input.world_pos);
 	if (is_front_face && shading_nv < 0.05f)
 	{
-		float3 geometric_normal = cross(ddx(input.world_pos), ddy(input.world_pos));
+		float dx2 = dot(dpdx, dpdx);
+		float dy2 = dot(dpdy, dpdy);
+		// Test the derivative angle rather than world-space pixel area.
+		float3 geometric_normal = (dx2 > 1e-30f && dy2 > 1e-30f) ? cross(dpdx * rsqrt(dx2), dpdy * rsqrt(dy2)) : float3(0,0,0);
 		const float geometric_normal_length_sq = dot(geometric_normal, geometric_normal);
-		if (geometric_normal_length_sq > 1e-12f)
+		if (geometric_normal_length_sq > 1e-8f)
 		{
 			geometric_normal *= rsqrt(geometric_normal_length_sq);
 			if (dot(geometric_normal, view_dir) < 0.0f)
@@ -171,7 +191,54 @@ GBuffer GBufferPSMain(StandardPSInput input, bool is_front_face : SV_IsFrontFace
 #endif
 	GBuffer output;
         output.surface_primitive = input.primitive_index + 1u;
+#if defined(AL_SNOW_GLINT)
+    const bool snow_crystal_mode = UseSnowCrystalOptics(surface_data);
+    float3 diffuse_normal = EvaluateSnowDiffuseNormal(input, surface_data, is_front_face);
+    if (snow_crystal_mode) {
+        const float3 geometric = normalize(input.normal)*(is_front_face ? 1.0f : -1.0f);
+        surface_data.wnormal = SnowScaleNormal(normalize(lerp(surface_data.wnormal,diffuse_normal,0.5f)),geometric);
+        diffuse_normal = surface_data.wnormal;
+    }
+    float3 crystal_normal; float crystal_area;
+    EvaluateSnowCrystalMaterial(input,surface_data,crystal_normal,crystal_area);
+#endif
 	output.packed_normal = PackNormal(surface_data.wnormal);
+#if defined(AL_SNOW_OPTICS)
+	// Snow tag stores perceptual roughness for SSR/RT; other surfaces retain old semantics.
+	output.color_roughness = float4(surface_data.albedo.rgb, UseSnowSurfaceOptics(surface_data) ? sqrt(saturate(surface_data.roughness)) : surface_data.roughness);
+	//output.specular_metallic = float4(surface_data.specular, surface_data.metallic);
+        const bool has_diffuse_footprint = HasSnowDiffuseFootprint(surface_data);
+#if !defined(AL_SNOW_GLINT)
+        const float3 diffuse_normal = EvaluateSnowDiffuseNormal(input, surface_data, is_front_face);
+#endif
+        // Snow is non-emissive. Reserve RG=(0,0) for no independent normal; B stays
+        // zero so legacy RT readers interpreting it as anisotropy are not perturbed.
+        output.specular_metallic = float4(surface_data.emssive.rgb, surface_data.metallic);
+#if defined(AL_SNOW_GLINT)
+        [branch] if(snow_crystal_mode)
+        {
+            const float2 packed_crystal = (1.0f + 253.0f * PackNormal(crystal_normal)) / 255.0f;
+            output.specular_metallic = float4(packed_crystal,0.0f,0.0f);
+        }
+        else if(has_diffuse_footprint)
+#else
+        [branch] if(has_diffuse_footprint)
+#endif
+        {
+            const float2 packed_diffuse = (1.0f + 253.0f * PackNormal(diffuse_normal)) / 255.0f;
+            output.specular_metallic = float4(packed_diffuse, 0.0f, 0.0f);
+        }
+        const PrimitiveData primitive = g_primitive_data[input.primitive_index];
+        float3 irradiance = EvaluateEnvironmentIrradiance(diffuse_normal);
+        if (HasPrimitiveStaticGI(primitive))
+            irradiance = EvaluatePrimitiveStaticIrradiance(primitive, diffuse_normal);
+        const float f0 = ResolveDielectricSpecular(surface_data);
+#if defined(AL_SNOW_GLINT)
+        output.irradiance = half4(irradiance, snow_crystal_mode ? (_SnowCrystalTextureMode >= 0.5f ? EncodeSnowTextureCrystal(f0,crystal_area) : EncodeSnowCrystal(f0,crystal_area)) : (UseSnowSurfaceOptics(surface_data) ? EncodeSnowSurfaceF0(f0) : f0));
+#else
+        output.irradiance = half4(irradiance, UseSnowSurfaceOptics(surface_data) ? EncodeSnowSurfaceF0(f0) : f0);
+#endif
+#else
 	output.color_roughness = float4(surface_data.albedo.rgb, surface_data.roughness);
 	//output.specular_metallic = float4(surface_data.specular, surface_data.metallic);
         output.specular_metallic = float4(surface_data.emssive.rgb, surface_data.metallic);
@@ -180,6 +247,7 @@ GBuffer GBufferPSMain(StandardPSInput input, bool is_front_face : SV_IsFrontFace
         if (HasPrimitiveStaticGI(primitive))
             irradiance = EvaluatePrimitiveStaticIrradiance(primitive, surface_data.wnormal);
         output.irradiance = half4(irradiance, ResolveDielectricSpecular(surface_data));
+#endif
 	return output;
 }
 

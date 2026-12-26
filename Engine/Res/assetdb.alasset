@@ -1,6 +1,36 @@
 {
   "assets": [
     {
+      "guid": "563aadb0-7eb1-4d9a-b0ff-4a07ac3d53e2",
+      "path": "engine://Materials/Snow/T_SnowCrystalMoments.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "de473710-984e-46fa-9512-1fa8a78eb903",
+      "path": "engine://Materials/Snow/SnowSurfaceTextureCrystal.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "d0780464-aa13-4558-91cf-92dea30fe067",
+      "path": "engine://Materials/Snow/SnowSurfaceOptics.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "d31a2cd6-9768-47ff-b8d2-a989c170dfb2",
+      "path": "engine://Materials/Snow/T_SnowMicroNormal.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "cf4c32dd-8517-416a-a1a8-dd1f4490a3d7",
+      "path": "engine://Materials/Snow/T_SnowRoughness.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "6c1c4e3d-deef-4911-be80-dc882af66d01",
+      "path": "engine://Materials/Snow/SnowSurface.alasset",
+      "type": "Ailu::Render::Material"
+    },
+    {
       "guid": "92879439-aed7-4aa5-bff2-cd0597de285e",
       "path": "engine://Vfx/DefaultParticle.alasset",
       "type": "Ailu::VfxAsset"
@@ -629,6 +659,11 @@
       "guid": "ee264c89-4943-40af-a557-e79086e84085",
       "path": "engine://Textures/Water/T_Water_Caustics.alasset",
       "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "5f8c569a-82b1-4f6f-a9db-be9ce5d22332",
+      "path": "engine://Materials/Snow/SnowSurfaceCrystal.alasset",
+      "type": "Ailu::Render::Material"
     },
     {
       "guid": "38754bf9-63c2-4715-84bd-77699f419e11",

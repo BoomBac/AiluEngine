@@ -1,0 +1,19 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "563aadb0-7eb1-4d9a-b0ff-4a07ac3d53e2",
+    "_asset_type": "Ailu::Render::Texture2D",
+    "_asset_name": "T_SnowCrystalMoments",
+    "_dependencies": []
+  },
+  "_file": "SnowCrystalMoments2048_BC7HQ_12mips.dds",
+  "_import_setting": {
+    "_content": "kData",
+    "_is_srgb": false,
+    "_generate_mipmap": false,
+    "_is_readable": false,
+    "_max_size": "k2048x2048",
+    "_compression": "kBc7",
+    "_compression_quality": "kHigh"
+  }
+}

@@ -11,6 +11,7 @@
 //multi_compile _ EMISSION_TEXTURE_FACTOR
 //multi_compile _ LINEAR_ALPHA
 //multi_compile _ PER_OBJECT_CB
+//multi_compile _ AL_SNOW_OPTICS AL_SNOW_GLINT
 //pass end::
 //pass begin::
 //name: ShadowCaster
@@ -33,6 +34,7 @@
 //multi_compile _ EMISSION_TEXTURE_FACTOR
 //multi_compile _ LINEAR_ALPHA
 //multi_compile _ PER_OBJECT_CB
+//multi_compile _ AL_SNOW_OPTICS AL_SNOW_GLINT
 //pass end::
 //Properties
 //{
@@ -55,6 +57,13 @@
 //	_RoughnessValue("Roughness",Range(0,1)) = 0
 //	_MetallicValue("Metallic",Range(0,1)) = 0
 //	_Anisotropy("Anisotropy",Range(0,1)) = 0
+//	_SnowSurfaceOptics("Snow Optics (0 Off, 1 On)",Range(0,1)) = 0
+//	_SnowCrystalStrength("Snow Crystal Strength",Range(0,1.5)) = 0
+//	_SnowDiffuseFootprintMM("Snow Diffuse Footprint (mm)",Range(0,30)) = 0
+//	_SnowNormalStrength("Snow Normal Strength",Range(0,1)) = 0.5833333
+//	_SnowCrystalTextureMode("Snow Texture Crystal (0 V3, 1 T1)",Range(0,1)) = 0
+//	_SnowCrystalGrainScale("Snow Crystal Grain Scale",Range(0.25,4)) = 1
+//	_SnowCrystalTex("Snow Crystal Moments (linear)",Texture2D) = "black"
 //	_IOR("IOR",Range(0,3)) = 1
 //	_Transmission("Transmission",Range(0,1)) = 0
 	//	_AttenuationColor("Attenuation Color",Color) = (1,1,1,1)
@@ -63,6 +72,9 @@
 //info end
 
 //PER_OBJECT_CB：资产预览等非场景绘制路径没有 scene primitive 缓冲，切回 per-object cbuffer
+#if defined(AL_SNOW_GLINT)
+#define AL_SNOW_OPTICS 1
+#endif
 #if defined(PER_OBJECT_CB)
 #include "standard_lit_common.hlsli"
 #include "lighting.hlsli"
@@ -110,6 +122,9 @@ float4 ForwardPSMain(StandardPSInput input, bool is_front_face : SV_IsFrontFace)
 	SurfaceData surface_data;
 	InitSurfaceData(input, surface_data);
     OrientSurfaceToFace(surface_data, is_front_face);
+#if defined(AL_SNOW_OPTICS)
+    ApplySnowCrystalRoughness(input, surface_data);
+#endif
 	float alpha = surface_data.albedo.a;
 #ifndef LINEAR_ALPHA
 	alpha = pow(alpha,0.4545);
@@ -117,11 +132,31 @@ float4 ForwardPSMain(StandardPSInput input, bool is_front_face : SV_IsFrontFace)
 #ifdef ALPHA_TEST
 	clip(alpha - _AlphaCulloff);
 #endif
+#if defined(AL_SNOW_OPTICS)
+#if defined(AL_SNOW_GLINT)
+    float3 diffuse_normal = EvaluateSnowDiffuseNormal(input, surface_data, is_front_face);
+    if (UseSnowCrystalOptics(surface_data)) {
+        const float3 geometric = normalize(input.normal)*(is_front_face ? 1.0f : -1.0f);
+        surface_data.wnormal = SnowScaleNormal(normalize(lerp(surface_data.wnormal,diffuse_normal,0.5f)), geometric);
+        diffuse_normal = surface_data.wnormal;
+    }
+    float3 crystal_normal; float crystal_area;
+    EvaluateSnowCrystalMaterial(input,surface_data,crystal_normal,crystal_area);
+#else
+    const float3 diffuse_normal = EvaluateSnowDiffuseNormal(input, surface_data, is_front_face);
+#endif
+    float3 irradiance = EvaluateEnvironmentIrradiance(diffuse_normal);
+#else
     float3 irradiance = EvaluateEnvironmentIrradiance(surface_data.wnormal);
+#endif
 #if !defined(PER_OBJECT_CB)
     const PrimitiveData primitive = g_primitive_data[input.primitive_index];
     if (HasPrimitiveStaticGI(primitive))
+#if defined(AL_SNOW_OPTICS)
+        irradiance = EvaluatePrimitiveStaticIrradiance(primitive, diffuse_normal);
+#else
         irradiance = EvaluatePrimitiveStaticIrradiance(primitive, surface_data.wnormal);
+#endif
 #endif
     float2 screen_uv = input.position.xy * _ScreenParams.xy;
     float transmission = saturate(_Transmission) * (1.0 - saturate(surface_data.metallic));
@@ -133,9 +168,26 @@ float4 ForwardPSMain(StandardPSInput input, bool is_front_face : SV_IsFrontFace)
     transmission *= glass_width > 1 && glass_height > 1 ? 1.0 : 0.0;
 #endif
     float dielectric_specular = ResolveDielectricSpecular(surface_data);
+#if defined(AL_SNOW_OPTICS)
+    float3 light;
+    [branch] if(UseSnowSurfaceOptics(surface_data))
+        light = CalculateLightPBR(surface_data, input.world_pos, input.uv0, irradiance, irradiance,
+            false, 1.0f - transmission, dielectric_specular, 0.0f.xxx, 0.0f, false, 1.0f,
+#if defined(AL_SNOW_GLINT)
+            AtmosphereMainSunTransmission(input.world_pos), true, diffuse_normal, crystal_area, crystal_normal);
+#else
+            AtmosphereMainSunTransmission(input.world_pos), true, diffuse_normal);
+#endif
+    else
+        light = CalculateLightPBR(surface_data, input.world_pos, input.uv0, irradiance, irradiance,
+            false, 1.0f - transmission, dielectric_specular, 0.0f.xxx, 0.0f, false, 1.0f,
+            AtmosphereMainSunTransmission(input.world_pos), false);
+    light = max(0.0f, light);
+#else
     float3 light = max(0.0, CalculateLightPBR(surface_data, input.world_pos, input.uv0, irradiance, irradiance,
                                             false, 1.0 - transmission, dielectric_specular,
                                             0.0.xxx, 0.0, false, 1.0, AtmosphereMainSunTransmission(input.world_pos)));
+#endif
     light += surface_data.emssive;
     float view_depth = mul(_MatrixV, float4(input.world_pos, 1.0f)).z;
     if (transmission > 0.0)

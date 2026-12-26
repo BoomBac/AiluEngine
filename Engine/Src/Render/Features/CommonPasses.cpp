@@ -670,6 +670,44 @@ namespace Ailu::Render
 
     void Ailu::Render::DeferredLightingPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)
     {
+        // Exactly the opaque list consumed by DeferredGeometryPass, before instancing batches.
+        // A view with no visible, tagged snow compiles/runs the ordinary lighting variant.
+        // Recompute each view (including probe/camera) rather than retaining scene-global state.
+        static const String snow_keyword = "AL_SNOW_OPTICS";
+        static const String crystal_keyword = "AL_SNOW_GLINT";
+        // Priority 0: normal; 1: original snow optics; 2: crystalline snow.
+        // The GLINT lighting variant decodes both snow tags in mixed views,
+        // while an optics-only view executes the original V2 shader.
+        const u8 snow_variant = [&]() -> u8
+        {
+            if (rendering_data._view._cull_results == nullptr)
+                return 0u;
+            u8 mode = 0u;
+            Material *previous = nullptr;
+            for (const auto &[queue, objects] : *rendering_data._view._cull_results)
+            {
+                if (queue >= Shader::kRenderQueueTransparent)
+                    break;
+                for (const auto &object : objects)
+                {
+                    Material *material = object._material;
+                    if (material == nullptr || material == previous)
+                        continue;
+                    previous = material;
+                    const auto *shader = material->GetActiveShader();
+                    if (shader == nullptr)
+                        continue;
+                    const auto &keywords = material->SavedKeyworkds();
+                    if (keywords.contains(crystal_keyword) && shader->IsKeywordValid(0u, crystal_keyword) &&
+                        material->GetFloat("_SnowSurfaceOptics") >= 0.5f)
+                        return 2u;
+                    if (mode == 0u && keywords.contains(snow_keyword) && shader->IsKeywordValid(0u, snow_keyword) &&
+                        material->GetFloat("_SnowSurfaceOptics") >= 0.5f)
+                        mode = 1u;
+                }
+            }
+            return mode;
+        }();
         static const bool surface_cloud_shadows_enabled = []
         {
             const char *setting = std::getenv("AILU_CLOUD_SURFACE_SHADOWS");
@@ -679,6 +717,46 @@ namespace Ailu::Render
         const bool m4_surface_enabled = !env || env->_is_texture_source || env->_clouds._m4_surface_shadow;
         const auto cloud_solar_atlas = surface_cloud_shadows_enabled && m4_surface_enabled
             ? rendering_data._rg_handles._fog_cloud_solar_atlas : FogCloudSolarAtlas{};
+        // Only skip background when a sky producer is scheduled and resources are defined.
+        // Unknown/custom GBuffer writers retain the original full-screen pass.
+        const bool sky_resources_valid = env != nullptr && (env->_is_texture_source ?
+            rendering_data._rg_handles._environment_sky.IsValid() && rendering_data._rg_handles._environment_background.IsValid() :
+            rendering_data._rg_handles._camera_sky_view_lut.IsValid() && rendering_data._rg_handles._environment_transmittance_lut.IsValid());
+        RHI::TextureDesc depth_desc;
+        const bool stencil_target = graph.GetPhysicalTextureDesc(rendering_data._rg_handles._depth_target, depth_desc) &&
+            RHI::HasAnyFlags(RHI::GetFormatInfo(depth_desc._format)._aspects, RHI::EFormatAspect::kStencil);
+        // Profiling escape hatch: both candidates run in the same executable and scene.
+        static const bool stencil_mask_enabled = []
+        {
+            const char *value = std::getenv("AILU_DEFERRED_STENCIL");
+            return value == nullptr || std::string_view(value) != "0";
+        }();
+        const bool stencil_mask = stencil_mask_enabled && _sky_mask && sky_resources_valid && stencil_target && [&]()
+        {
+            if (rendering_data._view._cull_results == nullptr)
+                return false;
+            Material *previous = nullptr;
+            for (const auto &[queue, objects] : *rendering_data._view._cull_results)
+            {
+                if (queue >= Shader::kRenderQueueTransparent)
+                    break;
+                for (const auto &object : objects)
+                {
+                    auto *material = object._material;
+                    if (material == nullptr || material == previous)
+                        continue;
+                    previous = material;
+                    const auto *shader = material->GetActiveShader();
+                    if (shader == nullptr || shader->PassCount() == 0)
+                        return false;
+                    const auto &stencil = shader->PipelineDepthStencilState(0u);
+                    if (!stencil._b_front_stencil || stencil._stencil_ref_value == 0 ||
+                        stencil._stencil_test_func != ECompareFunc::kAlways || stencil._stencil_test_pass_op != EStencilOp::kReplace)
+                        return false;
+                }
+            }
+            return true;
+        }();
         const bool use_shadow_maps = rendering_data._view._shadow_set != nullptr;
         const auto &surfel_lighting = rendering_data._rg_handles._surfel_lighting;
         Ref<GPUBuffer> surfel_buffer = surfel_lighting._buffer;
@@ -697,7 +775,8 @@ namespace Ailu::Render
                           builder.Read(rendering_data._rg_handles._gbuffers[1]);
                           builder.Read(rendering_data._rg_handles._gbuffers[2]);
                           builder.Read(rendering_data._rg_handles._gbuffers[3]);
-                          builder.Read(rendering_data._rg_handles._depth_target);
+                          builder.Read(rendering_data._rg_handles._depth_target, stencil_mask ?
+                              EResourceUsage::kReadSRV | EResourceUsage::kReadDSV : EResourceUsage::kReadSRV);
                           if (cloud_solar_atlas._texture.IsValid())
                               builder.Read(cloud_solar_atlas._texture, EResourceUsage::kReadSRV);
                           if (rendering_data._rg_handles._environment_transmittance_lut.IsValid())
@@ -725,10 +804,24 @@ namespace Ailu::Render
                               builder.Read(surfel_buffer_handle, EResourceUsage::kReadSRV);
                           rendering_data._rg_handles._color_target = builder.Write(rendering_data._rg_handles._color_target);
                       },
-                          [this, surfel_buffer_handle, surfel_count, cloud_solar_atlas](RDG::RenderGraph &graph,
+                          [this, surfel_buffer_handle, surfel_count, cloud_solar_atlas, snow_variant, stencil_mask](RDG::RenderGraph &graph,
                                  CommandBuffer *cmd,
                                  const RenderPassContext &data)
                       {
+                            // Change the material before binding/recording. DrawFullScreenQuad captures the variant state.
+                            if (snow_variant == 2u)
+                            {
+                                _p_lighting_material->DisableKeyword("AL_SNOW_OPTICS");
+                                _p_lighting_material->EnableKeyword("AL_SNOW_GLINT");
+                            }
+                            else
+                            {
+                                _p_lighting_material->DisableKeyword("AL_SNOW_GLINT");
+                                if (snow_variant == 1u)
+                                    _p_lighting_material->EnableKeyword("AL_SNOW_OPTICS");
+                                else
+                                    _p_lighting_material->DisableKeyword("AL_SNOW_OPTICS");
+                            }
                             _p_lighting_material->SetInt("_override_background", data._view._request._override_background ? 1 : 0);
                             _p_lighting_material->SetInt("_SkipSpecularIBL", data._rg_handles._ssr_active ? 1 : 0);
                             _p_lighting_material->SetVector("_background_color", data._view._request._background_color);
@@ -785,8 +878,21 @@ namespace Ailu::Render
                             _p_lighting_material->SetBuffer("_SurfelBuffer", surfel_data);
                             _p_lighting_material->SetInt("_SurfelCount", static_cast<i32>(surfel_count));
                             cmd->SetRenderTargetLoadAction(data._rg_handles._color_target, ELoadStoreAction::kNotCare);
-                            cmd->SetRenderTarget(data._rg_handles._color_target);
-                            cmd->DrawFullScreenQuad(_p_lighting_material.get());
+                            const auto *shader = _p_lighting_material->GetActiveShader();
+                            const bool mask_ready = stencil_mask && shader && shader->PassCount() > 1 &&
+                                shader->GetVariantState(1u, _p_lighting_material->ActiveVariantHash(1u)) == EShaderVariantState::kReady;
+                            if (mask_ready)
+                            {
+                                // Every untouched background pixel has a defined HDR value even on a cold sky PSO.
+                                cmd->SetRenderTargetReadOnlyDepth(data._rg_handles._color_target, data._rg_handles._depth_target);
+                                cmd->ClearRenderTarget(Colors::kBlack);
+                                cmd->DrawFullScreenQuad(_p_lighting_material.get(), 1u);
+                            }
+                            else
+                            {
+                                cmd->SetRenderTarget(data._rg_handles._color_target);
+                                cmd->DrawFullScreenQuad(_p_lighting_material.get());
+                            }
                       }
         );
     }
@@ -809,6 +915,17 @@ namespace Ailu::Render
         _p_cbuffer = ConstantBuffer::Create(sizeof(CBufferPerObjectData));
         _p_cbuffer->SetData(reinterpret_cast<u8 *>(&world_mat), sizeof(Matrix4x4f));
         _event = static_cast<ERenderPassEvent>(static_cast<u16>(ERenderPassEvent::kBeforeSkybox) + 25u);
+    }
+
+    bool SkyPass::CanRenderBackground(const RenderPassContext &data) const
+    {
+        const auto *env = data._scene_data._environment;
+        if (env == nullptr || !env->_render_sky || !Mesh::s_sphere.lock())
+            return false;
+        const auto &material = env->_is_texture_source ? _p_texture_material : _p_skybox_material;
+        const auto *shader = material ? material->GetActiveShader() : nullptr;
+        return shader && shader->PassCount() > 0 &&
+            shader->GetVariantState(0u, material->ActiveVariantHash(0u)) == EShaderVariantState::kReady;
     }
 
     void Ailu::Render::SkyPass::OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data)

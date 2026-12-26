@@ -109,8 +109,10 @@ namespace Ailu
             DeferredLightingPass();
             void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
             Ref<Material> _p_lighting_material;
+            void SetupSkyMask(bool enabled) { _sky_mask = enabled; }
 
         private:
+            bool _sky_mask = false;
             Ref<Texture2D> _brdf_lut;
             AssetRef<ComputeShader> _brdflut_gen;
             Ref<RenderTexture> _dummy_main_light_shadow_map;
@@ -125,6 +127,7 @@ namespace Ailu
             SkyPass();
             void OnRecordRenderGraph(RDG::RenderGraph &graph, RenderPassContext &rendering_data) final;
             void Setup(bool clear_first) { _is_clear = clear_first; }
+            bool CanRenderBackground(const RenderPassContext &data) const;
 
         private:
             Ref<Material> _p_skybox_material;
