@@ -195,6 +195,7 @@ namespace Ailu::RHI
             range._base_layer < view_range._base_layer || range._base_layer - view_range._base_layer >= view_range._layer_count ||
             range._layer_count > view_range._layer_count - (range._base_layer - view_range._base_layer)) return "Access exceeds texture view range";
         const auto access = desc._access;
+        if (view._read_only_depth_stencil && HasAnyFlags(access, EAccessType::kDepthStencilWrite)) return "Cannot write a read-only DSV";
         const bool matches = view._type == EViewType::kSampled ? access == EAccessType::kShaderRead :
             view._type == EViewType::kStorage ? HasAnyFlags(access, EAccessType::kStorageWrite | EAccessType::kStorageRead) :
             view._type == EViewType::kColorAttachment ?
@@ -296,7 +297,7 @@ namespace Ailu::RHI
         if (desc._load_op != ELoadOp::kLoad && desc._load_op != ELoadOp::kClear && desc._load_op != ELoadOp::kDontCare)
             return "Invalid attachment load operation";
         if (desc._store_op != EStoreOp::kStore && desc._store_op != EStoreOp::kDontCare) return "Invalid attachment store operation";
-        if (desc._read_only && (desc._view._type != EViewType::kDepthStencil || desc._load_op != ELoadOp::kLoad ||
+        if ((desc._read_only || desc._view._read_only_depth_stencil) && (desc._view._type != EViewType::kDepthStencil || desc._load_op != ELoadOp::kLoad ||
             desc._store_op != EStoreOp::kStore)) return "Read-only attachments require a preserved depth/stencil view";
         if (desc._load_op == ELoadOp::kClear)
         {

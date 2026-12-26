@@ -188,6 +188,10 @@ namespace Ailu::RHI::DX12
             desc._depth_stencil._front = {depth._stencil_test_func, AdaptStencil(depth._stencil_test_fail_op),
                                          AdaptStencil(depth._stencil_depth_test_fail_op), AdaptStencil(depth._stencil_test_pass_op)};
             desc._depth_stencil._back = desc._depth_stencil._front;
+            if (depth._stencil_test_fail_op == Render::EStencilOp::kKeep &&
+                depth._stencil_depth_test_fail_op == Render::EStencilOp::kKeep &&
+                depth._stencil_test_pass_op == Render::EStencilOp::kKeep)
+                desc._depth_stencil._stencil_write_mask = 0u;
         }
         const auto &blend = initializer._blend_state;
         // The legacy enum ordinals are an authoring ABI; keep this bridge explicit and checked by the common validator.

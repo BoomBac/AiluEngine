@@ -266,6 +266,12 @@ namespace
             const auto dsv = format == EPixelFormat::kD16Unorm ? DXGI_FORMAT_D16_UNORM : format == EPixelFormat::kD24UnormS8Uint ?
                 DXGI_FORMAT_D24_UNORM_S8_UINT : format == EPixelFormat::kD32Float ? DXGI_FORMAT_D32_FLOAT : DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
             results.Expect(native._dsv.Format == dsv && native._dsv.ViewDimension == D3D12_DSV_DIMENSION_TEXTURE2D, "VIEW-03 typed DSV distinct from SRV");
+            results.Expect(native._dsv.Flags == D3D12_DSV_FLAG_NONE, "Writable DSV retains default flags");
+            view._read_only_depth_stencil = true;
+            native = TextureView(gpu._device, resource, view);
+            const auto flags = HasAnyFlags(GetFormatInfo(format)._aspects, EFormatAspect::kStencil) ?
+                D3D12_DSV_FLAG_READ_ONLY_DEPTH | D3D12_DSV_FLAG_READ_ONLY_STENCIL : D3D12_DSV_FLAG_READ_ONLY_DEPTH;
+            results.Expect(native._dsv.Flags == flags && native._dsv.Format == dsv, "Read-only DSV uses explicit native flags");
         }
         resource = {};
         resource._format = EPixelFormat::kRGBA8Unorm;

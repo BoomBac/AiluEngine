@@ -147,6 +147,22 @@ namespace Ailu::Tests
                   "M2 resource reads create one Graph ordering edge independent of pass names");
             graph.EndFrame();
         }
+        {
+            RDG::RenderGraph graph;
+            const auto depth = graph.CreateResource(TextureDesc(8, 8, ERenderTargetFormat::kDepth), "Deferred stencil depth");
+            RDG::RGHandle produced{};
+            graph.AddPass("Stencil producer", RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
+            {
+                produced = builder.Write(depth, EResourceUsage::kDSV);
+            }, {});
+            graph.AddPass("Stencil and SRV reader", RDG::PassDesc(), [&](RDG::RenderGraphBuilder &builder)
+            {
+                builder.Read(produced, EResourceUsage::kReadDSV | EResourceUsage::kReadSRV);
+            }, {});
+            check(graph.Compile() && graph.GetCompileStats()._dependency_edge_count == 1u,
+                  "Combined read-only DSV/SRV usage is a single dependency on the depth producer");
+            graph.EndFrame();
+        }
         pool.FrameCleanup();
         context.EndFrame();
         context.WaitForGpu();

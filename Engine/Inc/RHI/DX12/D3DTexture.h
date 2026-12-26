@@ -153,6 +153,7 @@ namespace Ailu::RHI::DX12
         void ReadBackAsync(std::function<void(void *)> callback, u16 mipmap, u16 array_slice = 0, Render::ECubemapFace face = Render::ECubemapFace::kUnknown) final;
         D3D12_CPU_DESCRIPTOR_HANDLE *TargetCPUHandle(Render::RHICommandBuffer *cmd, u16 index);
         D3D12_CPU_DESCRIPTOR_HANDLE *TargetCPUHandle(Render::RHICommandBuffer *cmd, RHI::ViewHandle handle);
+        D3D12_CPU_DESCRIPTOR_HANDLE *ReadOnlyDepthCPUHandle(Render::RHICommandBuffer *cmd);
         
     private:
         void UploadImpl(Render::GraphicsContext* ctx,Render::RHICommandBuffer* rhi_cmd,Render::UploadParams* params) final;

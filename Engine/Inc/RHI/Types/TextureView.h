@@ -31,6 +31,7 @@ namespace Ailu::RHI
         // Only 3D storage/color attachment views select W slices. These are never array subresources.
         std::uint32_t _first_w_slice = 0;
         std::uint32_t _w_slice_count = 1;
+        bool _read_only_depth_stencil = false;
         bool operator==(const TextureViewDesc &) const noexcept = default;
     };
 
@@ -76,6 +77,7 @@ namespace Ailu::RHI
         if (const char *error = ValidateTextureDesc(resource)) return error;
         if (desc._type != EViewType::kSampled && desc._type != EViewType::kStorage && desc._type != EViewType::kColorAttachment &&
             desc._type != EViewType::kDepthStencil) return "Invalid texture view type";
+        if (desc._read_only_depth_stencil && desc._type != EViewType::kDepthStencil) return "Read-only depth/stencil flag requires DSV";
         const auto &range = desc._range;
         if (range._mip_count == 0 || range._base_mip >= resource._mip_levels || range._mip_count > resource._mip_levels - range._base_mip)
             return "Texture view mip range exceeds resource";
@@ -158,7 +160,7 @@ namespace Ailu::RHI
         combine(static_cast<std::uint32_t>(desc._type)); combine(static_cast<std::uint32_t>(desc._dimension));
         combine(static_cast<std::uint32_t>(desc._format)); combine(static_cast<std::uint32_t>(desc._range._aspect));
         combine(desc._range._base_mip); combine(desc._range._mip_count); combine(desc._range._base_layer); combine(desc._range._layer_count);
-        combine(desc._first_w_slice); combine(desc._w_slice_count);
+        combine(desc._first_w_slice); combine(desc._w_slice_count); combine(desc._read_only_depth_stencil ? 1u : 0u);
         return static_cast<std::size_t>(hash);
     }
 }

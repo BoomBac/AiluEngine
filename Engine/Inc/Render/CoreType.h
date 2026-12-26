@@ -29,6 +29,7 @@ namespace Ailu
             kIndirectArgument = 1 << 6,// 间接绘制参数
             kAccelStructRead = 1 << 7,  // 光追加速结构读取
             kVertexBuffer = 1 << 8,     // IA vertex buffer
+            kReadDSV = 1 << 10,
             kAccelStructWrite = 1 << 9  // 光追加速结构构建/更新
         };
 

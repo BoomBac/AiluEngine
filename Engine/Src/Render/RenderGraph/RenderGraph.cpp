@@ -77,7 +77,8 @@ namespace Ailu
                 constexpr u32 k_read_mask = static_cast<u32>(EResourceUsage::kReadSRV) |
                                              static_cast<u32>(EResourceUsage::kCopySrc) |
                                              static_cast<u32>(EResourceUsage::kIndirectArgument) |
-                                             static_cast<u32>(EResourceUsage::kVertexBuffer);
+                                             static_cast<u32>(EResourceUsage::kVertexBuffer) |
+                                             static_cast<u32>(EResourceUsage::kReadDSV);
                 constexpr u32 k_known_mask = k_write_mask | k_read_mask |
                                               static_cast<u32>(EResourceUsage::kAccelStructRead);
 
@@ -124,6 +125,8 @@ namespace Ailu
                 else
                 {
                     u32 state_bits = 0u;
+                    if (HasUsage(usage, EResourceUsage::kReadDSV))
+                        state_bits |= static_cast<u32>(EResourceState::kDepthRead);
                     if (HasUsage(usage, EResourceUsage::kReadSRV))
                         state_bits |= static_cast<u32>(EResourceState::kAllShaderResource);
                     if (HasUsage(usage, EResourceUsage::kCopySrc))
@@ -724,6 +727,11 @@ namespace Ailu
 
                 if (!node->_is_tex)
                 {
+                    if (HasUsage(access._usage, EResourceUsage::kReadDSV))
+                    {
+                        LOG_ERROR("RenderGraph validation failed: pass={}, buffer={} cannot be a depth attachment", pass->_name, node->_name);
+                        is_valid = false;
+                    }
                     if (!access._all_sub_resources)
                     {
                         LOG_ERROR("RenderGraph validation failed: pass={}, buffer={} cannot use a subresource range",
@@ -774,7 +782,8 @@ namespace Ailu
                                   pass->_name, node->_name);
                         is_valid = false;
                     }
-                    if (HasUsage(access._usage, EResourceUsage::kDSV) && !RHI::HasAnyFlags(desc._usage, RHI::ETextureUsage::kDepthStencilAttachment))
+                    if ((HasUsage(access._usage, EResourceUsage::kDSV) || HasUsage(access._usage, EResourceUsage::kReadDSV)) &&
+                        !RHI::HasAnyFlags(desc._usage, RHI::ETextureUsage::kDepthStencilAttachment))
                     {
                         LOG_ERROR("RenderGraph validation failed: pass={}, texture={} is not a depth target",
                                   pass->_name, node->_name);
@@ -1772,6 +1781,8 @@ namespace Ailu
                     tokens.emplace_back("WriteRTV");
                 if (HasUsage(usage, EResourceUsage::kDSV))
                     tokens.emplace_back("Depth");
+                if (HasUsage(usage, EResourceUsage::kReadDSV))
+                    tokens.emplace_back("DepthRead");
                 if (HasUsage(usage, EResourceUsage::kCopySrc))
                     tokens.emplace_back("CopySrc");
                 if (HasUsage(usage, EResourceUsage::kCopyDst))

@@ -139,6 +139,15 @@ namespace
         Check(ValidateAccess(depth_read, depth) == nullptr, "Stencil plane independent access");
         auto depth_view = DefaultTextureViewDesc(depth, EViewType::kDepthStencil);
         Check(ValidateAccess(depth_read, depth, depth_view) == nullptr, "DSV contains stencil plane access");
+        auto read_only_view = depth_view;
+        read_only_view._read_only_depth_stencil = true;
+        Check(ValidateAccess(depth_read, depth, read_only_view) == nullptr, "Read-only DSV accepts stencil reads");
+        auto depth_write = depth_read; depth_write._access = EAccessType::kDepthStencilWrite;
+        Check(ValidateAccess(depth_write, depth, read_only_view) != nullptr, "Read-only DSV rejects writes");
+        Check(!CanonicalTextureViewEqual(depth_view, read_only_view) && CanonicalTextureViewHash(depth_view) != CanonicalTextureViewHash(read_only_view),
+              "Read-only DSV uses a different descriptor cache identity");
+        auto bad_view = DefaultTextureViewDesc(depth); bad_view._read_only_depth_stencil = true;
+        Check(ValidateTextureViewDesc(bad_view, depth) != nullptr, "Read-only depth/stencil flag is not valid on SRV");
         TextureDesc resolve_source; resolve_source._sample_count = 4; resolve_source._usage = ETextureUsage::kCopySource;
         Check(ValidateAccess(Access(EAccessType::kResolveRead, EPipelineStage::kResolve), resolve_source) == nullptr, "MSAA resolve source");
         resolve_source._sample_count = 1;
@@ -263,6 +272,10 @@ namespace
         Check(ValidateRenderPassAttachment(attachment, depth) == nullptr, "Preserved read-only DSV");
         attachment._load_op = ELoadOp::kClear;
         Check(ValidateRenderPassAttachment(attachment, depth) != nullptr, "Reject clearing read-only DSV");
+        attachment._read_only = false; attachment._view._read_only_depth_stencil = true;
+        Check(ValidateRenderPassAttachment(attachment, depth) != nullptr, "Reject clearing a read-only DSV descriptor");
+        attachment._load_op = ELoadOp::kLoad;
+        Check(ValidateRenderPassAttachment(attachment, depth) == nullptr, "Read-only descriptor preserves attachment");
     }
 }
 

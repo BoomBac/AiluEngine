@@ -1345,6 +1345,13 @@ namespace Ailu::RHI::DX12
         return _view_cache.TargetCPUHandle(handle, _p_d3dres, static_cast<D3DCommandBuffer *>(cmd));
     }
 
+    D3D12_CPU_DESCRIPTOR_HANDLE *D3DRenderTexture::ReadOnlyDepthCPUHandle(RHICommandBuffer *cmd)
+    {
+        auto desc = RHI::DefaultTextureViewDesc(GetPhysicalTextureDesc(), RHI::EViewType::kDepthStencil);
+        desc._read_only_depth_stencil = true;
+        return TargetCPUHandle(cmd, GetOrCreateTextureView(desc));
+    }
+
     D3D12_CPU_DESCRIPTOR_HANDLE *D3DRenderTexture::TargetCPUHandle(RHICommandBuffer *cmd, u16 index)
     {
         if (index == 0) { index = _depth_bit > 0 ? kMainDSVIndex : kMainRTVIndex; }

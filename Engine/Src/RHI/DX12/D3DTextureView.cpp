@@ -100,6 +100,12 @@ namespace Ailu::RHI::DX12
         {
             auto &d = native._dsv;
             d.Format = format;
+            if (view._read_only_depth_stencil)
+            {
+                d.Flags = D3D12_DSV_FLAG_READ_ONLY_DEPTH;
+                if (HasAnyFlags(r._aspect, EFormatAspect::kStencil))
+                    d.Flags |= D3D12_DSV_FLAG_READ_ONLY_STENCIL;
+            }
             switch (view._dimension)
             {
             case ETextureViewDimension::k1D: d.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE1D; d.Texture1D.MipSlice = r._base_mip; break;
@@ -329,7 +335,8 @@ namespace Ailu::RHI::DX12
             return nullptr;
         ResourceAccessDesc access;
         const bool color = entry->_desc._type == EViewType::kColorAttachment;
-        access._access = color ? EAccessType::kColorAttachmentWrite : EAccessType::kDepthStencilWrite;
+        access._access = color ? EAccessType::kColorAttachmentWrite :
+            entry->_desc._read_only_depth_stencil ? EAccessType::kDepthStencilRead : EAccessType::kDepthStencilWrite;
         access._stages = color ? EPipelineStage::kColorAttachment : EPipelineStage::kDepthStencil;
         access._texture_range = entry->_desc._range;
         RequireTextureViewAccess(resource, cmd, access);

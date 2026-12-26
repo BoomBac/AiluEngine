@@ -857,6 +857,9 @@ DX12 texture and buffer cache entries retain their exact native resources, inclu
 Binding retains those resources in the command and copies staging SRV/UAV/CBV descriptors through the existing M1 recording/Fence protocol.
 Clearing a cache invalidates borrowed handles without invalidating already-recorded native references and immutable descriptor copies.
 RTV/DSV CPU descriptors are consumed during native recording; the command retains the resource through GPU completion.
+A read-only depth/stencil view has a distinct `TextureViewDesc::_read_only_depth_stencil` cache identity; the native DSV uses
+READ_ONLY_DEPTH and (when present) READ_ONLY_STENCIL. Read-only target commands require DepthRead, preserve the contents,
+and reject depth/stencil writes through the typed access contract. A simultaneous SRV uses the graph-declared combined read state.
 Legacy texture selectors and ImGui handles remain adapters to these caches; the ImGui bridge still requires an explicit ImGui recording owner.
 Texture wrappers derive default views from the physical description through `DefaultLegacyTextureViewDesc`; the wrapper supplies a single-group-array
 hint for one-layer 2D arrays and one-cube cube arrays, whose shader view types cannot be recovered from physical layer count alone.

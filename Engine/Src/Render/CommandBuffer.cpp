@@ -717,7 +717,7 @@ namespace Ailu::Render
             _commands.push_back(cmd);
         }
 
-        void SetRenderTarget(RenderTexture *color, RenderTexture *depth)
+        void SetRenderTarget(RenderTexture *color, RenderTexture *depth, bool read_only_depth_stencil = false)
         {
             auto cmd = CommandPool::Get().Alloc<CommandSetTarget>();
             UnsubmittedCommand packet_owner(cmd);
@@ -731,6 +731,7 @@ namespace Ailu::Render
             cmd->_depth_target = GetResourceHandle(depth);
             cmd->_color_indices[0] = 0u;
             cmd->_depth_index = 0u;
+            cmd->_read_only_depth_stencil = read_only_depth_stencil;
             if (_viewports[0].width != 0u)
             {
                 cmd->_viewports[0] = _viewports[0];
@@ -745,7 +746,7 @@ namespace Ailu::Render
             packet_owner.release();
             if (color && GetLoadAction(color) == ELoadStoreAction::kClear)
                 ClearRenderTarget(Colors::kBlack);
-            if (depth && GetLoadAction(depth) == ELoadStoreAction::kClear)
+            if (!read_only_depth_stencil && depth && GetLoadAction(depth) == ELoadStoreAction::kClear)
                 ClearRenderTarget(kZFar, 0u);
         }
         void SetRenderTarget(RenderTexture *color, u16 index = 0u)
@@ -846,6 +847,10 @@ namespace Ailu::Render
         void SetRenderTarget(RDG::RGHandle color, RDG::RGHandle depth)
         {
             SetRenderTarget(_render_graph->Resolve<RenderTexture>(color), _render_graph->Resolve<RenderTexture>(depth));
+        }
+        void SetRenderTargetReadOnlyDepth(RDG::RGHandle color, RDG::RGHandle depth)
+        {
+            SetRenderTarget(_render_graph->Resolve<RenderTexture>(color), _render_graph->Resolve<RenderTexture>(depth), true);
         }
         void SetRenderTarget(RDG::RGHandle color, u16 index)
         {
@@ -1717,6 +1722,10 @@ namespace Ailu::Render
     {
         [[maybe_unused]] auto mutation_scope = _impl->GuardMutation();
         _impl->SetRenderTarget(color, depth);
+    }
+    void CommandBuffer::SetRenderTargetReadOnlyDepth(RDG::RGHandle color, RDG::RGHandle depth)
+    {
+        _impl->SetRenderTargetReadOnlyDepth(color, depth);
     }
     void CommandBuffer::SetRenderTarget(RDG::RGHandle color, u16 index)
     {

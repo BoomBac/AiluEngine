@@ -85,7 +85,7 @@ namespace Ailu::Render::RDG
             return static_cast<uint32_t>(_usage & (EResourceUsage::kReadSRV |
                                                    EResourceUsage::kCopySrc | EResourceUsage::kIndirectArgument |
                                                    EResourceUsage::kAccelStructRead |
-                                                   EResourceUsage::kVertexBuffer)) != 0;
+                                                   EResourceUsage::kVertexBuffer | EResourceUsage::kReadDSV)) != 0;
         }
     };
 

@@ -167,6 +167,7 @@ namespace Ailu
         void SetRenderTarget(RTHandle color, u16 index = 0u);
         void SetRenderTargets(const Vector<RTHandle> &colors, RTHandle depth);
         void SetRenderTarget(RDG::RGHandle color, RDG::RGHandle depth);
+        void SetRenderTargetReadOnlyDepth(RDG::RGHandle color, RDG::RGHandle depth);
         void SetRenderTarget(RDG::RGHandle color, u16 index = 0u);
         void SetRenderTargets(const Vector<RDG::RGHandle> &colors, RDG::RGHandle depth);
         /// @brief 立即生效

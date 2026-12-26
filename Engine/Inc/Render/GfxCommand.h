@@ -94,6 +94,7 @@ namespace Ailu::Render
         Array<u16, RenderConstants::kMaxMRTNum> _color_indices;
         Array<Rect, RenderConstants::kMaxMRTNum> _viewports;
         u16 _depth_index;
+        bool _read_only_depth_stencil = false;
         bool _is_scissor_rect;
     };
     enum EClearFlag

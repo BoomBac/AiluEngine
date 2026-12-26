@@ -130,6 +130,9 @@ are rejected even when their logical versions differ. Non-overlapping mip/array 
 `Builder.Read` declares a logical input version. Preserving RTV/UAV contents uses the matching `kWriteRTV`/`kWriteUAV` access;
 it must not claim an SRV sample merely to retain a producer dependency. Passes performing occlusion depth tests also declare
 and bind the actual depth attachment, with a command-local Load override when its existing contents must survive.
+A pass that only tests depth/stencil declares `kReadDSV` instead of the writable `kDSV`. Combined `kReadDSV | kReadSRV`
+expresses simultaneous depth/stencil attachment read and shader read for one logical input version, with no new writer.
+The graph maps it to DepthRead | AllShaderResource; the command binds a read-only DSV and must not clear or write it.
 
 `Export` returns a borrowed physical resource; it does not transfer ownership. Exporting a transient keeps its existing
 graph/frame-pool lease until `EndFrame`. The caller cannot retain that borrow across pool reuse. Imported wrappers must

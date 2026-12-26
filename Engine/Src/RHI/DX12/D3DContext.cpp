@@ -2756,7 +2756,8 @@ namespace Ailu::RHI::DX12
                     auto drt = static_cast<D3DRenderTexture *>(depth_target);
                     d3dcmd->SetActiveRenderTarget(depth_target);
                     d3dcmd->_color_count = 0u;
-                    d3dcmd->_depth = drt->TargetCPUHandle(d3dcmd, set_cmd->_depth_index);
+                    d3dcmd->_depth = set_cmd->_read_only_depth_stencil ? drt->ReadOnlyDepthCPUHandle(d3dcmd) :
+                        drt->TargetCPUHandle(d3dcmd, set_cmd->_depth_index);
                     const Rect viewport = D3DConvertUtils::ClampViewportToTarget(
                             set_cmd->_viewports[0], depth_target->Width(), depth_target->Height());
                     d3dcmd->_scissors[0] = D3DConvertUtils::ToD3DRect(viewport);
@@ -2777,7 +2778,8 @@ namespace Ailu::RHI::DX12
                 bool is_depth_valid = depth_target != nullptr;
                 d3dcmd->_depth =
                         is_depth_valid
-                                ? static_cast<D3DRenderTexture *>(depth_target)->TargetCPUHandle(d3dcmd, set_cmd->_depth_index)
+                                ? (set_cmd->_read_only_depth_stencil ? static_cast<D3DRenderTexture *>(depth_target)->ReadOnlyDepthCPUHandle(d3dcmd) :
+                                   static_cast<D3DRenderTexture *>(depth_target)->TargetCPUHandle(d3dcmd, set_cmd->_depth_index))
                                 : nullptr;
                 u32 target_width = is_depth_valid ? depth_target->Width() : UINT32_MAX;
                 u32 target_height = is_depth_valid ? depth_target->Height() : UINT32_MAX;
