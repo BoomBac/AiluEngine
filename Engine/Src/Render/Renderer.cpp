@@ -108,6 +108,11 @@ namespace Ailu::Render
         };
         _p_context = g_pGfxContext;
         Profiler::Initialize();
+        // RenderDefaults has published its initial shader variants and joined its
+        // asset-load jobs. Drain at this Main-thread startup boundary before
+        // renderer features enqueue another batch (the queue remains bounded).
+        // Use the same submission-pause contract as the regular frame boundary.
+        _p_context->ProcessPendingShaderUpdates();
         _rd_graph = nullptr;
         _rd_graph = AL_NEW(RDG::RenderGraph);
         _shadowcast_pass = MakeScope<ShadowCastPass>(&_shadow_system);

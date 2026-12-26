@@ -96,6 +96,9 @@ namespace Ailu::Render
             resources.LoadSnapshot<Shader>(path);
             keep_builtin(path);
         }
+        // Built-in shader assets publish one notification per ready variant. Consume the completed
+        // rendering-shader batch on Main before loading the editor/debug batch (bounded queue).
+        GraphicsContext::Get().ProcessPendingShaderUpdates();
         for (const auto &path : shader_paths)
         {
             resources.LoadSnapshot<Shader>(path);

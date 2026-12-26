@@ -167,6 +167,9 @@ namespace Ailu
                 Shutdown();
                 return false;
             }
+            // RenderDefaults can publish hundreds of shader variants before project services.
+            // Drain at the completed owner-thread bootstrap boundary, before Gizmo/UI load their shaders.
+            _graphics->ProcessPendingShaderUpdates();
         }
         log_initialize_stage("resource_system");
         MemoryDebugService::Get().RecordLifecycleMarker("engine_ready", cpu_only ? "base_cpu_only" : "base");
