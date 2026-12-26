@@ -1,5 +1,8 @@
 # M4-P2：Shot_01 显示、光照与墙面一致性
 
+> 2026-12-26用户要求交接，当前暂停。恢复入口：[HANDOFF-shading-20261226.md](HANDOFF-shading-20261226.md)。
+> 当前HEAD已为15f8bf0d；下文cc73183d是启动时基线。当前源码已有实现但尚未完成本小步专项验收，不能照旧记录重复实现或误报PASS。
+
 ## Purpose / Scope
 
 用户于 2026-12-24 授权继续修整体偏亮及墙面材质差异，分别确认显示变换、光照、UDIM 的影响，保持快速预览 20s 目标，最后用 Shot_01 同投影复验。
@@ -15,7 +18,7 @@ UDIM 必须有实际 tile/UV 证明，保留原文件与现有 512px 准备/原�
 
 ## Baseline
 
-- 当前 HEAD cc73183d，已有大量其他 subsystem dirty work。
+- 启动时 HEAD cc73183d；交接时15f8bf0d，存在大量其他 subsystem dirty work，保留全部现状。
 - 源 I:/Downloads/the_shed/the_shed.blend，SHA fe6294a8 开头。
 - 当前有效 Engine 基线 SHP24-a01/s/scene_0，Eevee 参考 ShedShot01_Eevee_Resume04；相机 JSON 在 ShedPreviewFix_20261216_02。
 - 实际投影 1536×768、vertical FOV53.701626、ReverseProjectionX=true。
@@ -38,8 +41,9 @@ LiveLinkSession/Control/ReuseCache，Blender scene_sync/light_sync/material_sync
 - [x] 核对当前源码、旧图、源场景与原二进制。
 - [x] CPU 源/实际绑定诊断：两砖墙是 FILE，源图/wire/实际纹理一致；真实多 tile 在屋顶/木条。
 - [x] 精确 Filmic OCIO oracle 可用；源无 volume，Engine 默认 VolumetricFog 仍可运行，需独立测量。
+- [x] 交接只读核对：Filmic固定LUT/模式4、AO乘法flag、UDIM别名及Sun半角修复已在源码。
 - [ ] 同投影显示/太阳/环境/雾独立对照。
-- [ ] 批量实施与最小充分验证。
+- [ ] 完成实现审查、场景范围无雾契约及最小充分验证；SamplerSmoke的旧256字节断言需审查。
 - [ ] build-debug、安装副本、原生纯计时与最终同投影对照。
 
 ## Decision Log
@@ -60,11 +64,14 @@ Sun 导出 radius 当前取 shadow_soft_size，而消费的是度半角；源5°
 
 ## Known Follow-ups / Blockers
 
-完整 Blender closure/光传输不保证逐像素一致；稳定20s、首显示像素与完整M4持久化仍需各自证据。当前无用户信息阻塞；GPU由root串行使用，子代理只做CPU。
+完整 Blender closure/光传输不保证逐像素一致；稳定20s、首显示像素与完整M4持久化仍需各自证据。
+SHD24-d01因PP `_is_global`不在可检查接口中而FAIL，stages为空；恢复/自有进程退出通过，未证明独立因素影响。
+部署仍为旧25模块，源码26模块；当前SamplerSmoke仍有256字节断言，新AO字段需完整布局/default/GPU回归。砖墙黑块完整GPU成因及来源无雾override未解决。
+交接时无Editor/Blender/SamplerSmoke进程、无可管理活跃agent；恢复后重新检查，不据此推断以后GPU空闲。
 
 ## Outcomes
 
-执行中；不能将 CPU 节点证明或旧截图当本轮修复验收。
+暂停交接；源码存在不等于当前版本专项验收，不能将 CPU 节点证明、通用构建或旧截图/17.98s当本轮修复通过。
 
 ## Resume Protocol
 

@@ -48,3 +48,23 @@ Shot_01 对照的 220 项真实包/当前材质/连续帧断言通过，旧 prod
 - `Plugins/BlenderLiveLink/Inc/LiveLinkReuseCache.h`、`Src/LiveLinkSession.cpp`：wire 校验与材质参数应用。
 - `Engine/Res/Shaders/hlsl/standard_lit_common.hlsli`、`blender_dust.hlsl`：GPU 通道选择和加法发光。
 - `Test/BlenderPreviewRoutingSmoke.py`、`Test/BlenderLiveLinkReuseSmoke.cpp`、`Test/SamplerSmoke.cpp`：相应证据入口。
+
+## 后续外观任务的源码机制与交接边界（2026-12-26）
+
+本段是后续实现快照，前述17.98s及220项验证仍对应旧版本，不覆盖本段。当前HEAD15f8bf0d，用户要求整理交接，未为本段补跑实验。
+
+当前源码的Filmic使用固定OCIO log shaper、33³ tetrahedral与4096点曲线，3D查表被扁平为1089×33 RGBA32F二维数据，保留轴序和点读取语义。
+这避免运行时OCIO依赖及每次同步生成LUT，代价是两个固定资产与显示pass额外查表；输出转回display-linear，最终输出编码保持一次。
+具体数据/生成器/独立oracle见Engine/Res/Textures/Filmic、Tools/GenerateBlenderFilmic.py和Test/AnalyzeBlenderFilmic.py。CPU数据可用不代表GPU数值或场景外观通过。
+
+木板Base Color源表达式是diffuse乘ARM.R。源码新flag复用roughness已有采样的R，避免新图片读取、PNG编码及额外源纹理；这与只对间接光乘AO不同。
+明确代价为标准CB尾部新字段，原偏移应保留、D3D对齐预计增加到512字节。当前SamplerSmoke旧256断言仍需处理，完整默认值/序列化/GPU行为不能只靠改断言确认。
+
+UDIM代码对有界且无跨tile面的情况分material/submesh alias，直接引用对应tile源并减整数UV坐标，不生成大atlas或烘焙图。
+优势是复用现有512准备与后台升级；成本是额外材质/slot和真实tile文件解码，mesh/prototype/merge、缓存及增量身份必须一起证明。实际新源数与20s影响尚未用当前版本原生跑完。
+两砖墙原本是FILE，不能用这项机制解释或宣称修复其黑块。
+
+显示、太阳、IBL、Fog的分因素捕获SHD24-d01在PP可检查字段缺失处失败，stage为空；源无volume仍不代表引擎默认Fog关闭。
+当前不能给各因素贡献百分比；不应降光能或改全局Fog掩盖差异。当前安装/发行包仍旧版本，也不能将旧安装的测试算新源码收益。
+
+完整状态、恢复顺序和证据位置见 `Doc/exec-plans/active/AiluEngine_BlenderLink_Performance_ExecPlan/preview-streaming/HANDOFF-shading-20261226.md`。

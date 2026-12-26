@@ -416,3 +416,24 @@ Eevee参考04有效：1536×768，实际投影与Engine绝对尺度误差<3e-7�
 最终19项provenance/恢复审计通过：五轮runner均PASS（完成/退出/恢复，不含另列性能与视觉门槛）、全部自有进程退出0、共享状态恢复、原生日志D3D error0。
 报告及四张实际图：F:/AiluEngine/TestArtifacts/ShedPreviewFix_20261216_02/visual-report.md；verification.json与material-assertions/assertions.json保留原始判据。
 性能笔记已更新实际机制、证据等级和边界。本指定修复与对照小步收尾；下一步为显示管线/UDIM等剩余差异的分通道定位，稳定20s与完整M4/持久化另验，不自动扩展本轮范围。
+
+### 整体偏亮/墙面后续任务交接（2026-12-26，PAUSED）
+
+用户随后授权继续修偏亮/墙面、分别确认显示/光照/UDIM影响并保持20s，最后Shot_01对照；本轮当前又要求“整理一下交接文档”，据此暂停实施/构建/测试。
+完整状态与可复制继续提示词：[HANDOFF-shading-20261226.md](HANDOFF-shading-20261226.md)，细化计划m2-shading-parity.md。
+
+只读事实：旧来源Filmic被拒后无global PP，resolver为None而非ACES；源Sun50/三AREA117.81、World8，未发现能量单位错误证据；
+源无volume但Engine内建Fog仍可运行。两砖墙是FILE，source/wire/实际binding及UV一致，黑块GPU成因尚未定位；木板丢diffuse*ARM.R，屋顶/木条存在真多tile首图复用问题。
+CPU证据：ShedDisplayLighting_20261224_01与ShedUdimDiagnosis_20261224_01，源SHA未变。
+
+当前HEAD15f8bf0d（启动时cc73183d）。Filmic固定LUT/模式4（cee1be9a）、AO/UDIM/source同步（65516131）及Sun半角已存在源码，不能再按“尚未写”恢复。
+但没有本小步当前二进制的完整专项验收；SamplerSmoke仍有256字节旧布局断言，场景范围无雾override未实现。当前约155项dirty全部保留，
+LiveLinkSession/LiveLinkStaging四处FovH→VerticalFov衔接也保留。当前26日二进制SHA及其与24日旧验收的版本边界见交接。
+
+分因素GPU尝试SHD24-d01=FAIL：Diagnostic property is not inspectable: PostprocessVolumeComponent._is_global。
+shading_result.stages=[]，不能宣称None/ACES/AgX/Sun/IBL/Fog对照完成。restored=true、共享恢复失败0、自有进程退出，Editor0/NodeCapture1。
+后续先修正确的typed Automation字段/诊断接口，不吞检查；当前无新视觉通过证据。
+
+部署差异：发行ZIP仍e22e503f开头旧包；源码26.py、安装25.py，7模块内容不同且preview_udim缺失。以后验证后重新打包/备份更新安装副本，不能只重编DLL。
+原blend交接重hash仍fe6294a8...c6e1。交接时无Editor/Blender/SamplerSmoke，无活跃子代理；本次仅文档与只读核对，不继续修复/测试或部署。
+旧20.802/17.981s与220checks仅上轮版本事实；当前外观/稳定20s/完整M4保持OPEN。性能笔记追加后续源码机制和未验证边界。
