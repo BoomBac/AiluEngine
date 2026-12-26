@@ -327,7 +327,7 @@ namespace Ailu
         camera.Aspect(_aspect);
         camera.Far(_far_clip);
         camera.Near(_near_clip);
-        camera.FovH(_fov_h);
+        camera.VerticalFov(_fov_h);
         camera.PhysicalSettings(_physical_camera_settings);
         camera.Size(_size);
         camera.SetLocalViewAxes(_local_forward, _local_up);

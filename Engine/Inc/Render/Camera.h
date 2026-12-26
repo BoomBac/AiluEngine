@@ -201,10 +201,9 @@ namespace Ailu
             protected:
                 Vector3f _up;
             public:
-                void FovH(const float &value) { SetVerticalFov(value); }
-                const float &FovH() const { return _fov_h; }
-                void VerticalFov(f32 value) { SetVerticalFov(value); }
-                f32 VerticalFov() const { return _fov_h; }
+                // Vertical perspective angle in degrees; horizontal scale follows Aspect().
+                void VerticalFov(f32 value);
+                f32 VerticalFov() const { return _vertical_fov_degrees; }
 
                 const PhysicalCameraSettings &PhysicalSettings() const { return _physical_camera_settings; }
                 void PhysicalSettings(const PhysicalCameraSettings &settings);
@@ -217,7 +216,7 @@ namespace Ailu
                 static f32 ComputeFocalLength(f32 sensor_height_mm, f32 vertical_fov_degrees);
 
             protected:
-                float _fov_h;
+                float _vertical_fov_degrees;
                 PhysicalCameraSettings _physical_camera_settings;
             //Orthographic only
             public:
@@ -257,7 +256,7 @@ namespace Ailu
                 ++_temporal_history_reset_revision;
             }
             u64 GetTemporalHistoryResetRevision() const { return _temporal_history_reset_revision; }
-            void SetLens(float fovh, float aspect, float nz, float fz);
+            void SetLens(float vertical_fov_degrees, float aspect, float nz, float fz);
             void SetLocalViewAxes(const Vector3f& forward, const Vector3f& up)
             {
                 _local_forward = Normalize(forward);
@@ -423,7 +422,6 @@ namespace Ailu
             void CalculateCullingFrustum();
             void CalculateRenderRayCorners();
             void ProcessJitter(u64 frame_index);
-            void SetVerticalFov(f32 value);
 
         private:
             bool _is_custom_vp = false;

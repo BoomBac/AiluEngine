@@ -405,7 +405,7 @@ namespace Ailu
                 f32 distance_to_origin_plane = std::abs(DotProduct(camera->Position(), direction));
                 if (distance_to_origin_plane <= 0.01f)
                     return camera->Size() > 0.0f ? camera->Size() : kDefault2DCameraSize;
-                return std::max(0.05f, distance_to_origin_plane * 2.0f * std::tan(camera->FovH() * k2Radius * 0.5f));
+                return std::max(0.05f, distance_to_origin_plane * 2.0f * std::tan(camera->VerticalFov() * k2Radius * 0.5f));
             }
         }
         #pragma region RenderView
@@ -3972,7 +3972,7 @@ namespace Ailu
                 {
                     if (const auto parsed = StringUtils::ParseFloat(value); parsed.has_value())
                     {
-                        camera->FovH(std::clamp(parsed.value(), 1.0f, 179.0f));
+                        camera->VerticalFov(std::clamp(parsed.value(), 1.0f, 179.0f));
                         camera->MarkDirty();
                         camera->RecalculateMatrix(true);
                     }
@@ -4287,7 +4287,7 @@ namespace Ailu
 
             UpdateSceneCameraTransformSettings();
             if (_camera_fov_input != nullptr)
-                _camera_fov_input->SetContent(std::format("{:.2f}", camera->FovH()), false);
+                _camera_fov_input->SetContent(std::format("{:.2f}", camera->VerticalFov()), false);
             const Render::PhysicalCameraSettings physical_settings = camera->PhysicalSettings();
             const bool is_perspective = camera->Type() == Render::ECameraType::kPerspective;
             const bool is_physical_lens = is_perspective &&
@@ -4321,7 +4321,7 @@ namespace Ailu
                 _camera_vertical_fov_status->SetVisible(is_physical_lens);
                 _camera_vertical_fov_status->GetSlotAs<UI::LinearSlot>()
                         .Size({0.0f, is_physical_lens ? 22.0f : 0.0f});
-                _camera_vertical_fov_status->SetText(std::format("Vertical FOV: {:.2f} deg", camera->FovH()));
+                _camera_vertical_fov_status->SetText(std::format("Vertical FOV: {:.2f} deg", camera->VerticalFov()));
             }
             if (_camera_lens_projection_dropdown != nullptr)
             {
@@ -4793,7 +4793,7 @@ namespace Ailu
                     _canvas_camera_controller.Drag(_mouse_pos, _view_size);
                 return;
             }
-            Camera::sCurrent->FovH(_camera_controller->_camera_fov_h);
+            Camera::sCurrent->VerticalFov(_camera_controller->_camera_vertical_fov_degrees);
             Camera::sCurrent->Near(_camera_controller->_camera_near);
             Camera::sCurrent->Far(_camera_controller->_camera_far);
             if (!Input::IsKeyDown(EKey::kRBUTTON))

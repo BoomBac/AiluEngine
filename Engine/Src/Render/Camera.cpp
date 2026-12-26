@@ -197,7 +197,7 @@ namespace Ailu::Render
         static Camera cam(16.0F / 9.0F);
         cam.Position(Vector3f::kZero);
         cam.Rotation(Quaternion());
-        cam.SetLens(1.57f, 16.f / 9.f, 0.01f, 5000.f);
+        cam.SetLens(90.0f, 16.f / 9.f, 0.01f, 5000.f);
         Camera::sCurrent = &cam;
         return &cam;
     }
@@ -290,7 +290,7 @@ namespace Ailu::Render
     {
     }
 
-    Camera::Camera(float aspect, float near_clip, float far_clip, ECameraType camera_type) : _aspect(aspect), _near_clip(near_clip), _far_clip(far_clip), _camera_type(camera_type), _fov_h(60.0f),
+    Camera::Camera(float aspect, float near_clip, float far_clip, ECameraType camera_type) : _aspect(aspect), _near_clip(near_clip), _far_clip(far_clip), _camera_type(camera_type), _vertical_fov_degrees(60.0f),
                                                                                                           _forward(Vector3f::kForward), _right(Vector3f::kRight), _up(Vector3f::kUp)
     {
         MarkDirty();
@@ -325,7 +325,7 @@ namespace Ailu::Render
         _forward = source._forward;
         _right = source._right;
         _up = source._up;
-        _fov_h = source._fov_h;
+        _vertical_fov_degrees = source._vertical_fov_degrees;
         _physical_camera_settings = source._physical_camera_settings;
         _size = source._size;
         _layer_mask = source._layer_mask;
@@ -426,9 +426,9 @@ namespace Ailu::Render
         {
             const f32 fov_degrees = ComputeVerticalFov(_physical_camera_settings._sensor_height_mm,
                                                        _physical_camera_settings._focal_length_mm);
-            if (_fov_h != fov_degrees)
+            if (_vertical_fov_degrees != fov_degrees)
             {
-                _fov_h = fov_degrees;
+                _vertical_fov_degrees = fov_degrees;
                 MarkDirty();
                 MarkTemporalHistoryReset();
             }
@@ -473,7 +473,7 @@ namespace Ailu::Render
                                                   _physical_camera_settings._exposure_compensation_ev);
     }
 
-    void Camera::SetVerticalFov(f32 value)
+    void Camera::VerticalFov(f32 value)
     {
         const f32 fov_degrees = ClampFinite(value, 60.0f, kMinimumFovDegrees, kMaximumFovDegrees);
         if (_physical_camera_settings._lens_projection_mode == ELensProjectionMode::kPhysicalFocalLength)
@@ -483,9 +483,9 @@ namespace Ailu::Render
             PhysicalSettings(settings);
             return;
         }
-        if (_fov_h == fov_degrees)
+        if (_vertical_fov_degrees == fov_degrees)
             return;
-        _fov_h = fov_degrees;
+        _vertical_fov_degrees = fov_degrees;
         MarkDirty();
         MarkTemporalHistoryReset();
     }
@@ -521,7 +521,7 @@ namespace Ailu::Render
     void Camera::RebuildCameraMatrices()
     {
         if (_camera_type == ECameraType::kPerspective)
-            BuildPerspectiveFovLHMatrix(_proj_matrix_no_jitter, _fov_h * k2Radius, _aspect, _near_clip, _far_clip);
+            BuildPerspectiveFovLHMatrix(_proj_matrix_no_jitter, _vertical_fov_degrees * k2Radius, _aspect, _near_clip, _far_clip);
         else
         {
             float left = -_size * 0.5f;
@@ -556,10 +556,10 @@ namespace Ailu::Render
         CalculateRenderRayCorners();
     }
 
-    void Camera::SetLens(float fovy, float aspect, float nz, float fz)
+    void Camera::SetLens(float vertical_fov_degrees, float aspect, float nz, float fz)
     {
         const bool projection_range_changed = _aspect != aspect || _near_clip != nz || _far_clip != fz;
-        SetVerticalFov(fovy);
+        VerticalFov(vertical_fov_degrees);
         _aspect = aspect;
         _near_clip = nz;
         _far_clip = fz;

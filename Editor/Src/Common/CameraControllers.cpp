@@ -113,7 +113,7 @@ namespace Ailu::Editor
 
         if (!_restore_projection_pending)
         {
-            _projection_before_align = {_p_camera->Type(), _camera_fov_h, _camera_near, _camera_far,
+            _projection_before_align = {_p_camera->Type(), _camera_vertical_fov_degrees, _camera_near, _camera_far,
                                         _p_camera->Size(), _p_camera->Aspect(), _p_camera->ProjectionOffset(),
                                         _p_camera->ReverseProjectionX(), _p_camera->LockAspect()};
             _restore_projection_pending = true;
@@ -121,13 +121,13 @@ namespace Ailu::Editor
         const Vector3f forward = camera.Rotation() * camera.LocalForward();
         const Vector3f up = camera.Rotation() * camera.LocalUp();
         const Quaternion rotation = Quaternion::LookRotation(forward, up);
-        _camera_fov_h = camera.FovH();
+        _camera_vertical_fov_degrees = camera.VerticalFov();
         _camera_near = camera.Near();
         _camera_far = camera.Far();
         _is_receive_input = camera.Type() == Render::ECameraType::kPerspective;
         _p_camera->SetLocalViewAxes(Vector3f::kForward, Vector3f::kUp);
         _p_camera->Type(camera.Type());
-        _p_camera->FovH(_camera_fov_h);
+        _p_camera->VerticalFov(_camera_vertical_fov_degrees);
         _p_camera->Near(_camera_near);
         _p_camera->Far(_camera_far);
         _p_camera->Size(camera.Size());
@@ -145,12 +145,12 @@ namespace Ailu::Editor
             return false;
 
         const auto &state = _projection_before_align;
-        _camera_fov_h = state._fov;
+        _camera_vertical_fov_degrees = state._fov;
         _camera_near = state._near;
         _camera_far = state._far;
         _is_receive_input = state._type == Render::ECameraType::kPerspective;
         _p_camera->Type(state._type);
-        _p_camera->FovH(_camera_fov_h);
+        _p_camera->VerticalFov(_camera_vertical_fov_degrees);
         _p_camera->Near(_camera_near);
         _p_camera->Far(_camera_far);
         _p_camera->Size(state._size);

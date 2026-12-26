@@ -2308,7 +2308,7 @@ namespace Ailu
             const auto& previous = camera_component->_camera;
             if (previous.LocalForward() == local_forward && previous.LocalUp() == local_up && previous.ReverseProjectionX()
                 && previous.ProjectionOffset() == projection_offset && previous.LockAspect() && previous.Type() == camera_type
-                && previous.FovH() == safe_fov && previous.Aspect() == safe_aspect && previous.Size() == safe_size
+                && previous.VerticalFov() == safe_fov && previous.Aspect() == safe_aspect && previous.Size() == safe_size
                 && previous.Near() == safe_near && previous.Far() == safe_far)
                 return true;
         }
@@ -2322,7 +2322,7 @@ namespace Ailu
         camera.ProjectionOffset(projection_offset);
         camera.LockAspect(true);
         camera.Type(camera_type);
-        camera.FovH(safe_fov);
+        camera.VerticalFov(safe_fov);
         camera.Aspect(safe_aspect);
         camera.Size(safe_size);
         camera.Near(safe_near);

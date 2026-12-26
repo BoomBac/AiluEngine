@@ -663,7 +663,7 @@ namespace Ailu
                 AutomationValue(rotation.z), AutomationValue(rotation.w)}));
             result.emplace("pitch_degrees", AutomationValue(controller._rotation.x));
             result.emplace("yaw_degrees", AutomationValue(controller._rotation.y));
-            result.emplace("fov_degrees", AutomationValue(camera.FovH()));
+            result.emplace("fov_degrees", AutomationValue(camera.VerticalFov()));
             result.emplace("reverse_projection_x", AutomationValue(camera.ReverseProjectionX()));
             result.emplace("aa_mode", AutomationValue(static_cast<i32>(camera._anti_aliasing)));
             result.emplace("fsr_enabled", AutomationValue(
@@ -750,7 +750,7 @@ namespace Ailu
             Vector3f position = controller._target_pos;
             f32 pitch = controller._rotation.x;
             f32 yaw = controller._rotation.y;
-            f32 fov = camera->FovH();
+            f32 fov = camera->VerticalFov();
             f32 orthographic_size = camera->Size();
             i64 aa_mode = static_cast<i32>(camera->_anti_aliasing);
             i64 projection_type = static_cast<i32>(camera->Type());
@@ -845,14 +845,14 @@ namespace Ailu
                 controller.SetTargetPosition(position, true);
                 controller.SetTargetRotation(pitch, yaw, true);
             }
-            controller._camera_fov_h = fov;
-            camera->FovH(fov);
+            controller._camera_vertical_fov_degrees = fov;
+            camera->VerticalFov(fov);
             camera->_anti_aliasing = static_cast<Render::EAntiAliasing>(aa_mode);
             if (arguments.contains("physical_settings"))
             {
                 camera->PhysicalSettings(physical_settings);
                 if (!arguments.contains("fov_degrees"))
-                    fov = camera->FovH();
+                    fov = camera->VerticalFov();
             }
             if (arguments.contains("fsr_enabled"))
             {

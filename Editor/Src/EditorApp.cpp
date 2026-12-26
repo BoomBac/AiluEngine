@@ -501,7 +501,7 @@ namespace Ailu
             _p_scene_camera->Name("SceneCamera");
             _p_scene_camera->Position(_editor_config._position);
             _p_scene_camera->Rotation(_editor_config._rotation);
-            _p_scene_camera->FovH(_editor_config._fov);
+            _p_scene_camera->VerticalFov(_editor_config._fov);
             _p_scene_camera->Aspect(_editor_config._aspect);
             _p_scene_camera->Near(_editor_config._near);
             _p_scene_camera->Far(_editor_config._far);
@@ -532,7 +532,7 @@ namespace Ailu
             //_editor_config._viewport_size = Vector2UInt((u32)_p_editor_layer->_p_scene_view->Size().x, (u32)_p_editor_layer->_p_scene_view->Size().y);
             _editor_config._position = Camera::sCurrent->Position();
             _editor_config._rotation = Vector4f(Camera::sCurrent->Rotation().x, Camera::sCurrent->Rotation().y, Camera::sCurrent->Rotation().z, Camera::sCurrent->Rotation().w);
-            _editor_config._fov = Camera::sCurrent->FovH();
+            _editor_config._fov = Camera::sCurrent->VerticalFov();
             _editor_config._aspect = Camera::sCurrent->Aspect();
             _editor_config._near = Camera::sCurrent->Near();
             _editor_config._far = Camera::sCurrent->Far();

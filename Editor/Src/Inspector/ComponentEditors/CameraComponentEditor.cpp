@@ -157,7 +157,7 @@ namespace Ailu
                         Editor::AddPropertyRow(context._content, label, &value_box);
                         value_box->AddChild<UI::Text>(value);
                     };
-                    add_read_only_row("Vertical FOV", std::format("{:.2f} deg", comp->_camera.FovH()));
+                    add_read_only_row("Vertical FOV", std::format("{:.2f} deg", comp->_camera.VerticalFov()));
                 }
                 else
                 {

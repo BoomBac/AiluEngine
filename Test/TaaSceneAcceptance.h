@@ -112,7 +112,7 @@ public:
         if (sample == 214u)
         {
             _phase = "fov";
-            _camera.FovH(70.f);
+            _camera.VerticalFov(70.f);
             _expected_current_only = true;
         }
         if (sample == 230u)
@@ -138,7 +138,7 @@ public:
             {
                 _phase = "control_reset";
                 _camera.Type(ECameraType::kPerspective);
-                _camera.FovH(60.f);
+                _camera.VerticalFov(60.f);
                 _camera.Position({0.f, 0.f, -5.f});
                 _camera.Rotation(Quaternion());
                 _camera.MarkTemporalHistoryReset();

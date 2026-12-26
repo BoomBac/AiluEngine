@@ -879,10 +879,10 @@ namespace Ailu
                         return true;
                     });
                 AddField<ECS::CCamera>(desc, "_camera._fov_h", "FOV", EAutomationValueType::kFloat, "Camera",
-                                       [](const ECS::CCamera &c) { return ToAutomationValue(c._camera.FovH()); },
+                                       [](const ECS::CCamera &c) { return ToAutomationValue(c._camera.VerticalFov()); },
                                        [](ECS::CCamera &c, const AutomationValue &v)
                                        {
-                                           c._camera.FovH(ToFloat(v));
+                                           c._camera.VerticalFov(ToFloat(v));
                                            return true;
                                        });
                 AddCameraPhysicalFloatField(desc, "physical_settings.sensor_width_mm", "Sensor Width (mm)",

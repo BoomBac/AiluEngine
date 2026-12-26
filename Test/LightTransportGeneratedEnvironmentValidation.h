@@ -157,7 +157,7 @@ namespace Ailu::Tests
             light._light._light_dir = Vector4f(0.2f, -0.9f, 0.1f, 0.0f);
 
             EnvironmentSystem environment_system;
-            environment_system.Update(*scene);
+            environment_system.Update(*scene, 0u);
             RenderPassContext data{};
             data._scene_data._environment = &environment_system.Runtime();
             data._scene_data._mainlight_world_position = Vector4f(0.2f, -0.9f, 0.1f, 0.0f);
@@ -195,7 +195,7 @@ namespace Ailu::Tests
         auto &fallback_component = empty_texture_scene->GetRegister().AddComponent<ECS::EnvironmentComponent>(fallback_entity);
         fallback_component._source = ECS::EEnvironmentSource::kTexture;
         EnvironmentSystem fallback_system;
-        fallback_system.Update(*empty_texture_scene);
+        fallback_system.Update(*empty_texture_scene, 0u);
         const auto fallback_runtime = fallback_system.Runtime();
         LT::CpuEnvironmentSnapshot fallback_snapshot;
         check(fallback_runtime._sky_cubemap != nullptr &&

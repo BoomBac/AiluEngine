@@ -200,7 +200,7 @@ namespace Ailu
                     if (destination.LocalForward() != value.LocalForward() || destination.LocalUp() != value.LocalUp()
                         || destination.ReverseProjectionX() != value.ReverseProjectionX()
                         || destination.ProjectionOffset() != value.ProjectionOffset() || destination.LockAspect() != value.LockAspect()
-                        || destination.Type() != value.Type() || destination.FovH() != value.FovH() || destination.Aspect() != value.Aspect()
+                        || destination.Type() != value.Type() || destination.VerticalFov() != value.VerticalFov() || destination.Aspect() != value.Aspect()
                         || destination.Size() != value.Size() || destination.Near() != value.Near() || destination.Far() != value.Far())
                     {
                         destination.SetLocalViewAxes(value.LocalForward(), value.LocalUp());
@@ -208,7 +208,7 @@ namespace Ailu
                         destination.ProjectionOffset(value.ProjectionOffset());
                         destination.LockAspect(value.LockAspect());
                         destination.Type(value.Type());
-                        destination.FovH(value.FovH());
+                        destination.VerticalFov(value.VerticalFov());
                         destination.Aspect(value.Aspect());
                         destination.Size(value.Size());
                         destination.Near(value.Near());

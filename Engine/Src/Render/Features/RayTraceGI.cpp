@@ -154,7 +154,7 @@ namespace Ailu
                     hasher.Add(camera.Aspect());
                     hasher.Add(camera.Near());
                     hasher.Add(camera.Far());
-                    hasher.Add(camera.FovH());
+                    hasher.Add(camera.VerticalFov());
                     hasher.Add(camera.Size());
                     const Matrix4x4f &projection = camera.GetProjNoJitter();
                     for (u32 row = 0u; row < 4u; ++row)

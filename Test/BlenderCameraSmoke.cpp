@@ -97,7 +97,7 @@ int main(int argc, char** argv)
             camera.ReverseProjectionX(true);
             camera.LockAspect(true);
             camera.Aspect(payload["aspect"].GetFloat());
-            camera.FovH(payload["fov_y_degrees"].GetFloat());
+            camera.VerticalFov(payload["fov_y_degrees"].GetFloat());
             camera.Size(payload["ortho_size"].GetFloat());
             camera.ProjectionOffset(Vector2f(payload["projection_offset"][0].GetFloat(), payload["projection_offset"][1].GetFloat()));
             camera.Near(payload["near_clip"].GetFloat());
@@ -133,7 +133,7 @@ int main(int argc, char** argv)
             scene_camera.SetPixelSize(width, height);
             scene_camera.OutputSize(width, height);
             Editor::FirstPersonCameraController controller(&scene_camera);
-            controller._camera_fov_h = 70.0f;
+            controller._camera_vertical_fov_degrees = 70.0f;
             controller._camera_near = 0.03f;
             controller._camera_far = 500.0f;
             Require(!controller.RestoreProjection(), "Projection restored without Align");
@@ -141,7 +141,7 @@ int main(int argc, char** argv)
             controller.Interpolate(0.5f);
             Require(Magnitude(scene_camera.Forward() - camera.Forward()) < 1e-5f, "Aligned view forward mismatch");
             Require(Magnitude(scene_camera.Up() - camera.Up()) < 1e-5f, "Aligned view up mismatch");
-            Require(controller._camera_fov_h == camera.FovH(), "Aligned controller FOV mismatch");
+            Require(controller._camera_vertical_fov_degrees == camera.VerticalFov(), "Aligned controller FOV mismatch");
             Require(controller._camera_near == camera.Near() && controller._camera_far == camera.Far(),
                     "Aligned controller clipping mismatch");
             scene_camera.SetPixelSize(width + 64u, height + 64u);
@@ -185,7 +185,7 @@ int main(int argc, char** argv)
             controller.Interpolate(0.5f);
             Require(scene_camera.Position() == aligned_position && Magnitude(scene_camera.Forward() - aligned_forward) < 1e-5f &&
                     Magnitude(scene_camera.Up() - level_up) < 1e-5f, "Interpolation reintroduced roll after restore");
-            Require(scene_camera.Type() == original_type && scene_camera.FovH() == 70.0f &&
+            Require(scene_camera.Type() == original_type && scene_camera.VerticalFov() == 70.0f &&
                     scene_camera.Near() == 0.03f && scene_camera.Far() == 500.0f && scene_camera.Size() == 23.0f,
                     "Original viewport lens was not restored");
             Require(scene_camera.LockAspect() == original_lock_aspect && scene_camera.Aspect() == original_aspect &&

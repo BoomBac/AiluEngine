@@ -173,12 +173,40 @@ namespace
         SceneCameraComponentDocument legacy;
         SerializerWrapper<SceneCameraComponentDocument>::Deserialize(&legacy, legacy_reader, &name);
         Camera legacy_camera(16.0f / 9.0f, 0.1f, 100.0f, ECameraType::kPerspective);
-        legacy_camera.FovH(legacy._fov_h);
+        legacy_camera.VerticalFov(legacy._fov_h);
         legacy_camera.PhysicalSettings(legacy._physical_camera_settings);
-        Require(legacy_camera.FovH() == 41.25f &&
+        Require(legacy_camera.VerticalFov() == 41.25f &&
                     legacy._physical_camera_settings._lens_projection_mode == ELensProjectionMode::kLegacyFov &&
                     legacy._physical_camera_settings._exposure_mode == EExposureMode::kLegacyManual,
                 "legacy camera documents must keep their FOV and default new modes to legacy");
+    }
+
+    void CheckVerticalFovContract()
+    {
+        constexpr f32 angle = 50.0f;
+        for (const f32 aspect : {16.0f / 9.0f, 1.0f, 9.0f / 16.0f})
+        {
+            Camera camera(aspect, 0.1f, 100.0f, ECameraType::kPerspective);
+            camera.VerticalFov(angle);
+            camera.RecalculateMatrix(true);
+            const auto &projection = camera.GetProjNoJitter();
+            const f32 vertical = 2.0f * std::atan(1.0f / projection[1][1]) * Math::kRadToDeg;
+            Require(std::abs(camera.VerticalFov() - angle) < 0.0001f &&
+                        std::abs(vertical - angle) < 0.0001f &&
+                        std::abs(projection[0][0] * aspect - projection[1][1]) < 0.0001f,
+                    "VerticalFov must remain a degree-valued vertical angle for all aspect ratios");
+            const u64 revision = camera.GetTemporalHistoryResetRevision();
+            camera.VerticalFov(angle);
+            Require(camera.GetTemporalHistoryResetRevision() == revision,
+                    "setting the same vertical FOV must not reset temporal history");
+            camera.SetLens(60.0f, aspect, 0.1f, 100.0f);
+            Require(camera.VerticalFov() == 60.0f, "SetLens consumes vertical degrees");
+        }
+        Camera *previous_current = Camera::sCurrent;
+        Camera *fallback = Camera::GetDefaultCamera();
+        const bool default_uses_degrees = fallback->VerticalFov() == 90.0f;
+        Camera::sCurrent = previous_current;
+        Require(default_uses_degrees, "default camera must use 90 degrees, not 1.57 radians as degrees");
     }
 
     void CheckPhotometricCalibration()
@@ -380,7 +408,7 @@ namespace
             snapshot->OutputSize(32u, 32u);
             snapshot->PrepareRenderFrame(40u);
             Require(snapshot->Type() == ECameraType::kPerspective && snapshot->ProjectionOffset() == Vector2f::kZero &&
-                        !snapshot->ReverseProjectionX() && std::abs(snapshot->FovH() - 90.0f) < 0.001f &&
+                        !snapshot->ReverseProjectionX() && std::abs(snapshot->VerticalFov() - 90.0f) < 0.001f &&
                         std::abs(snapshot->GetProjNoJitter()[0][0] - 1.0f) < 0.001f &&
                         std::abs(snapshot->GetProjNoJitter()[1][1] - 1.0f) < 0.001f,
                     "cubemap snapshots must use canonical unmirrored 90-degree perspective even from an orthographic source");
@@ -422,6 +450,7 @@ int main()
         CheckCubemapSnapshotProjection();
         CheckFirstFrameHandles();
         CheckPhysicalCameraOracles();
+        CheckVerticalFovContract();
         CheckPhotometricCalibration();
         CheckHistory(ECameraType::kPerspective);
         CheckHistory(ECameraType::kOrthographic);

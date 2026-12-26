@@ -340,7 +340,7 @@ namespace Ailu
             else
             {
                 f32 dist = Magnitude(camera.Position() - target_pos);
-                f32 fov_y = camera.FovH() / camera.Aspect();
+                f32 fov_y = camera.VerticalFov();
                 f32 screen_h = (f32) camera.OutputSize().y;
                 return 2.0f * dist * tanf(fov_y * 0.5f * k2Radius) * (desired_pixels / screen_h);
             }

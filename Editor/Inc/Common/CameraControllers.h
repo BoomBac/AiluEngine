@@ -57,7 +57,7 @@ namespace Ailu
             f32 _cur_move_speed = _base_camera_move_speed;
             f32 _camera_wander_speed = 0.6f;
             f32 _lerp_speed_multifactor = 0.75f;
-            f32 _camera_fov_h = 60.0f;
+            f32 _camera_vertical_fov_degrees = 60.0f;
             f32 _camera_near = 0.01f;
             f32 _camera_far = 1000.0f;
 

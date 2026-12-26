@@ -126,7 +126,7 @@ def AnalyzeRegisteredWall(root, validation):
               "method": ("Project fixed wall samples with recorded camera quaternion and positions; "
                          "interpolate pose by completed capture count. Pose association is approximate, "
                          "within RPC/render latency."),
-              "projection": "Use actual engine PerspectiveFovLH vertical FOV formula, despite FovH property name",
+              "projection": "Use actual engine PerspectiveFovLH vertical FOV formula",
               "sequences": {}}
     for capture in validation["captures"]:
         suffixes = ["motion_raw", "motion_resolved", "temporal_start", "_raw"]

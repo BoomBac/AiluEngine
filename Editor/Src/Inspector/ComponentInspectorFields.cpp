@@ -128,7 +128,7 @@ namespace Ailu::Editor
                 return c && c->_camera.Type() == Render::ECameraType::kOrthographic ?
                     size_read(scene, entity) : std::nullopt;
             };
-            CAMERA_FIELD("fov", "Fov", FovH, FovH);
+            CAMERA_FIELD("fov", "Vertical FOV", VerticalFov, VerticalFov);
             auto fov_read = fields.back()._read;
             fields.back()._read = [fov_read](InspectorScene &scene, ECS::Entity entity) -> std::optional<InspectorValue>
             {

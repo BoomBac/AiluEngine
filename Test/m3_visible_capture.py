@@ -93,7 +93,7 @@ def CameraFor(objects, reference, closeup):
     fill = 0.75
     tangent = math.tan(math.radians(original_fov) * 0.5)
     distance = max(0.2, near * 2) - float(z.min())
-    # FovH is a legacy API name: Camera::FovH calls SetVerticalFov; the projection uses this value as vertical FOV.
+    # Camera::VerticalFov uses degrees; the projection derives horizontal FOV from aspect.
     if abs(tangent - 1 / projection[1, 1]) > 1e-5:
         raise ValueError('Reference fov_degrees does not match its actual vertical projection')
     required = max(float(np.max(np.abs(x) / ((z + distance) * aspect))), float(np.max(np.abs(y) / (z + distance)))) / fill
@@ -109,7 +109,7 @@ def CameraFor(objects, reference, closeup):
     return {'camera': camera, 'objects': [item['guid'] for item in objects], 'target_center': center.tolist(),
             'forward': forward.tolist(), 'nearest_bounds_depth': float((z + distance).min()), 'reference_near_clip': near,
             'reference_fov_degrees': original_fov, 'validation_fov_degrees': fov,
-            'fov_convention': 'vertical degrees; legacy Camera::FovH API delegates to SetVerticalFov',
+            'fov_convention': 'vertical degrees; Camera::VerticalFov',
             'planned_ndc_bounds': np.concatenate((projected.min(axis=0), projected.max(axis=0))).tolist(),
             'acceptance': 'Per-object closeup is required; common camera is framing context only' if not closeup else 'Requires actual GBuffer coverage'}
 

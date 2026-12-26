@@ -392,7 +392,7 @@ namespace Ailu::Render
              Math::DotProduct(camera_forward, _previous_forward) < 0.5f ||
              Math::DotProduct(camera_up, _previous_up) < 0.5f ||
              static_cast<u8>(camera.Type()) != _previous_projection_type ||
-             std::abs(camera.FovH() - _previous_fov) > 1.0f ||
+             std::abs(camera.VerticalFov() - _previous_fov) > 1.0f ||
              std::abs(camera.Aspect() - _previous_aspect) > 1.0e-3f ||
              std::abs(camera.Near() - _previous_near) > std::max(_previous_near, 1.0e-3f) * 0.1f ||
              std::abs(camera.Far() - _previous_far) > std::max(_previous_far, 1.0e-3f) * 0.1f);
@@ -472,7 +472,7 @@ namespace Ailu::Render
         const f32 current_underside_fill = _params._cloud_underside_fill;
         const bool current_unified_sun = _params._unified_cloud_sun_scattering;
         const bool current_low_sun_shadow = _params._low_sun_cloud_self_shadow;
-        const f32 current_fov = camera.FovH();
+        const f32 current_fov = camera.VerticalFov();
         const f32 current_aspect = camera.Aspect();
         const f32 current_near = camera.Near();
         const f32 current_far = camera.Far();

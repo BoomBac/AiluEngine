@@ -62,8 +62,8 @@ namespace Ailu
         if (ResolveTransform() != nullptr) SetWorldTransform(GetPosition(), rotation);
     }
     Vector3f ScriptCamera::GetForward() const { const auto *camera = Resolve(); return camera != nullptr ? camera->Forward() : Vector3f::kForward; }
-    f32 ScriptCamera::GetFov() const { const auto *camera = Resolve(); return camera != nullptr ? camera->FovH() : 0.0f; }
-    void ScriptCamera::SetFov(f32 fov) const { if (auto *camera = Resolve()) { camera->FovH(fov); camera->MarkDirty(); camera->RecalculateMatrix(); } }
+    f32 ScriptCamera::GetFov() const { const auto *camera = Resolve(); return camera != nullptr ? camera->VerticalFov() : 0.0f; }
+    void ScriptCamera::SetFov(f32 fov) const { if (auto *camera = Resolve()) { camera->VerticalFov(fov); camera->MarkDirty(); camera->RecalculateMatrix(); } }
     f32 ScriptCamera::GetNearClip() const { const auto *camera = Resolve(); return camera != nullptr ? camera->Near() : 0.0f; }
     void ScriptCamera::SetNearClip(f32 near_clip) const { if (auto *camera = Resolve()) { camera->Near(near_clip); camera->MarkDirty(); camera->RecalculateMatrix(); } }
     f32 ScriptCamera::GetFarClip() const { const auto *camera = Resolve(); return camera != nullptr ? camera->Far() : 0.0f; }

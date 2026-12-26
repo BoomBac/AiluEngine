@@ -230,7 +230,7 @@ namespace Ailu::Render
             Vector3f _position = Vector3f::kZero;
             Vector3f _forward = Vector3f::kForward;
             Vector3f _up = Vector3f::kUp;
-            f32 _fov_h = 0.0f;
+            f32 _vertical_fov_degrees = 0.0f;
             f32 _aspect = 0.0f;
             f32 _near = 0.0f;
             f32 _far = 0.0f;
@@ -1067,7 +1067,7 @@ namespace Ailu::Render
             const Vector3f camera_delta = camera->Position() - history._position;
             const bool hzb_history_continuous = history._valid && history._last_frame + 1u == frame_index &&
                 history._width == view_w && history._height == view_h &&
-                std::abs(history._fov_h - camera->FovH()) < 1.0e-3f &&
+                std::abs(history._vertical_fov_degrees - camera->VerticalFov()) < 1.0e-3f &&
                 std::abs(history._aspect - camera->Aspect()) < 1.0e-4f &&
                 std::abs(history._near - camera->Near()) < 1.0e-4f &&
                 std::abs(history._far - camera->Far()) < 1.0e-3f &&
@@ -1099,7 +1099,7 @@ namespace Ailu::Render
             history._position = cam_pos;
             history._forward = camera->Forward();
             history._up = camera->Up();
-            history._fov_h = camera->FovH();
+            history._vertical_fov_degrees = camera->VerticalFov();
             history._aspect = camera->Aspect();
             history._near = camera->Near();
             history._far = camera->Far();

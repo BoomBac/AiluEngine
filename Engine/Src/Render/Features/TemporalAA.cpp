@@ -168,7 +168,7 @@ namespace Ailu::Render
         const f32 far_delta = std::abs(camera.Far() - history._previous_far);
         const bool projection_discontinuity =
             static_cast<u8>(camera.Type()) != history._projection_type ||
-            std::abs(camera.FovH() - history._previous_fov) > kProjectionCutFovDegrees ||
+            std::abs(camera.VerticalFov() - history._previous_fov) > kProjectionCutFovDegrees ||
             std::abs(camera.Aspect() - history._previous_aspect) > 1.0e-3f ||
             near_delta > std::max(history._previous_near, 1.0e-3f) * kProjectionCutRelativeRange ||
             far_delta > std::max(history._previous_far, 1.0e-3f) * kProjectionCutRelativeRange;
@@ -297,7 +297,7 @@ namespace Ailu::Render
         const Vector3f camera_position = camera->Position();
         const Vector3f camera_forward = camera->Forward();
         const Vector3f camera_up = camera->Up();
-        const f32 camera_fov = camera->FovH();
+        const f32 camera_fov = camera->VerticalFov();
         const f32 camera_near = camera->Near();
         const f32 camera_far = camera->Far();
         const f32 camera_aspect = camera->Aspect();

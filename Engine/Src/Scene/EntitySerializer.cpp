@@ -1185,7 +1185,7 @@ namespace Ailu::SceneManagement
             entity_doc._camera_component._aspect = camera->_camera.Aspect();
             entity_doc._camera_component._far_clip = camera->_camera.Far();
             entity_doc._camera_component._near_clip = camera->_camera.Near();
-            entity_doc._camera_component._fov_h = camera->_camera.FovH();
+            entity_doc._camera_component._fov_h = camera->_camera.VerticalFov();
             entity_doc._camera_component._physical_camera_settings = camera->_camera.PhysicalSettings();
             entity_doc._camera_component._size = camera->_camera.Size();
             entity_doc._camera_component._local_forward = camera->_camera.LocalForward();

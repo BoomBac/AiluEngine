@@ -28,7 +28,7 @@ namespace
     void BuildCascadeFrustumCorners(const Camera &camera, f32 cascade_near, f32 cascade_far,
                                     std::array<Vector3f, 8> &corners)
     {
-        const f32 tan_half_fov = tanf(camera.FovH() * k2Radius * 0.5f);
+        const f32 tan_half_fov = tanf(camera.VerticalFov() * k2Radius * 0.5f);
         const f32 near_half_height = tan_half_fov * cascade_near;
         const f32 near_half_width = near_half_height * camera.Aspect();
         const f32 far_half_height = tan_half_fov * cascade_far;

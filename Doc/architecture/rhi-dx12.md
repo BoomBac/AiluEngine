@@ -527,8 +527,7 @@ FSR context creation declares inverted depth when `SystemInfo::kReverseZ` is ena
 The RG SR pass declares its color/depth/motion inputs as `kReadSRV` (`kAllShaderResource`). FSR registers these inputs
 with `FFX_API_RESOURCE_STATE_PIXEL_COMPUTE_READ`, matching both native shader-read bits at the SDK boundary. Output
 remains UAV. This declaration does not replace capture/replay verification of the SDK's internal transitions.
-The shared SR frame snapshot takes radians from `Camera::VerticalFov()` directly. The legacy `FovH()` accessor now
-aliases vertical FOV; converting it from horizontal using aspect would disagree with the actual projection matrix.
+The shared SR frame snapshot takes radians from the sole `Camera::VerticalFov()` accessor directly. The legacy scene archive key remains `_fov_h`; the stored value is vertical degrees, not horizontal.
 
 DX12 depth-stencil conversion keeps `DepthEnable` enabled whenever depth writes are requested, including
 `ZTest: Always` / `ZWrite: On`. Unconditional depth-copy passes must still enable the depth stage to write `SV_Depth`;
