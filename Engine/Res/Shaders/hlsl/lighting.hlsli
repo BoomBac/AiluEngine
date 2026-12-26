@@ -133,7 +133,9 @@ LightData GetSpotLight(uint index,float3 world_pos)
 {
 	LightData light = (LightData)0;
 	light.light_pos = _SpotLights[index]._LightPos;
-	light.light_dir = -normalize(_SpotLights[index]._LightDir);
+	// Spot cone attenuation still uses the emitter axis; BRDF incidence is the surface-to-light ray.
+	const float3 to_light = light.light_pos - world_pos;
+	light.light_dir = to_light * rsqrt(max(dot(to_light, to_light), 1e-12f));
 	light.light_color = GetSpotLightIrridance(index, world_pos);
 	light.shadow_atten = 1.0;
 	return light;

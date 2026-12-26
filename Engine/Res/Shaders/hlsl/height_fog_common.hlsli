@@ -35,16 +35,20 @@ float HeightFogOneMinusExp(float x)
 }
 // Exact integral for a linear exponent, including both clamped tails.
 // Symmetric in direction; the horizontal limit never divides by a tiny falloff.
-float HeightFogIntegrateLinearExponent(float ea,float eb,float ds)
+float HeightFogIntegrateLinearExponentClamped(float ea,float eb,float ds,float minExponent,float maxExponent)
 {
     float lo=min(ea,eb),hi=max(ea,eb),span=hi-lo;
-    if(span<1e-3f) return ds*exp(clamp(.5f*(lo+hi),kHeightFogExpMin,kHeightFogExpMax));
-    float lowWidth=max(min(hi,kHeightFogExpMin)-lo,0.f);
-    float highWidth=max(hi-max(lo,kHeightFogExpMax),0.f);
-    float ca=max(lo,kHeightFogExpMin),cb=min(hi,kHeightFogExpMax);
-    float integral=lowWidth*exp(kHeightFogExpMin)+highWidth*exp(kHeightFogExpMax);
+    if(span<1e-3f) return ds*exp(clamp(.5f*(lo+hi),minExponent,maxExponent));
+    float lowWidth=max(min(hi,minExponent)-lo,0.f);
+    float highWidth=max(hi-max(lo,maxExponent),0.f);
+    float ca=max(lo,minExponent),cb=min(hi,maxExponent);
+    float integral=lowWidth*exp(minExponent)+highWidth*exp(maxExponent);
     if(cb>ca) integral+=exp(cb)*HeightFogOneMinusExp(cb-ca);
     return ds*integral/span;
+}
+float HeightFogIntegrateLinearExponent(float ea,float eb,float ds)
+{
+    return HeightFogIntegrateLinearExponentClamped(ea,eb,ds,kHeightFogExpMin,kHeightFogExpMax);
 }
 float HeightFogTauHeights(float ha,float hb,float ds)
 {
