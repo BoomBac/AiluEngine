@@ -14,6 +14,12 @@ must remain in RenderGraph so resource lifetime and transitions cover the actual
 The cubemap generation pass owns a validated builtin cube mesh Ref throughout recording/execution; callbacks do not
 depend on locking a mutable global weak mesh snapshot at draw time.
 
+### Punctual light transport and photometric profiles
+
+Local surface Point/Spot direct lighting applies the shared base height-fog light-to-point Beer-Lambert transmission once, after the geometric shadow gate. The resolved per-view base enable is owned by VolumetricFog (`_HeightFogLayer0.w`, zero when unavailable or base debug-disabled); legacy M4 excludes its legacy global base, hybrid uses the authored layers and shell. Camera-prefix compositing remains separate. Local volumes, aerosol and atmospheric-proper light-ray extinction are not substituted with this analytic approximation.
+
+An optional LM-63 Type C IES profile (asset identity and an owner-group AssetRef) provides measured angular candela. The imported immutable float atlas has a typed photometric header; owner scene preparation checks readiness/metadata, derives the rotated local -Y/C0 +X/C90 +Z frame and retains the texture snapshot for the fenced frame. Independent appended scene-CB arrays preserve existing punctual light stride. Absolute mode uses measured cd/683 times authored tint and multiplier; relative mode normalizes to authored peak cd or integrated lm/W. No extra texture sample for unassigned profiles, no double cone normalization. The raster PBR/simple, local Froxel and lit snowflake paths share one angular lookup. Wide distributions require Point's cube-shadow; Spot profiles must fit its existing authored cone and 90-degree shadow frustum. Unready, incompatible, invalid or unsupported profiles fall back to the legacy light with diagnostic. Ray/path tracing and area/directional IES are not covered by this first raster implementation. Explicit finite emitter near-field photometry is not modeled.
+
 ### Mesh stream ingestion
 
 Mesh::CreateFromStreams borrows four tightly packed little-endian float32 attribute streams and per-submesh uint32 index byte ranges
@@ -1311,3 +1317,11 @@ remain at the base pose. The translated world-to-volume affine is shared by came
 rays, self-shadowing and the solar atlas; the VDB grid itself never wraps or warps.
 A NOAA region only advects as a whole when its coverage-wind option is enabled;
 painted coverage overrides and region boundaries remain fixed in world space.
+
+### Punctual fog incident transmittance
+
+Point and spot froxel source evaluates the same finite range and spot cone as surface lighting, then actual geometric shadow, then the incident transmittance of the authored base height medium. The path is light-to-sample, not the camera prefix; the per-cell integration still uses source = incident * phase * sigma_s/sigma_t and extinction once. Planar hybrid uses the exact shared two-layer exponent integral; spherical hybrid clips the light segment to the same atmosphere shell as EvaluateFogMedium and uses the existing bounded radial-chord integral. Legacy non-M4 uses its original .01 density scale and [-10,10] exponent clamps. Zero/disabled base medium returns unit transmittance. M4 without hybrid and local-only debug exclude base medium consistently. With hybrid and local/aerosol scattering, base incident attenuation is applied once to all source contributions; incident extinction of those additional volumes/aerosols and atmospheric proper is not solved by this change. There is no new texture, pass, or generic light raymarch; ordinary surface lighting is unchanged.
+
+### Screen HDR Glare
+
+ScreenGlareSettings is a reflected, scene-authored optional postprocess (default disabled; missing legacy property remains disabled), independent of existing Bloom and sun LensFlare. The source is clean pre-bloom radiance in pre-exposed HDR, with scene-linear threshold/knee converted once using current pre-exposure, before ToneMapping. Quarter-resolution ghost prefilter, regular/reversed/warped ghosts, chromatic displacement, star, streak and progressive normalized wide halo are gated by each component strength; zero total strength returns before loading any shader or allocating resources. The Art-directed redistribution toggle redistributes star/halo only and does not imply whole-lens energy conservation. Inspector and automation fields share authored settings; no new default visual effect.
