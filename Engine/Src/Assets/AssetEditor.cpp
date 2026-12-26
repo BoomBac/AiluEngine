@@ -3297,6 +3297,9 @@ namespace Ailu
 		}
 		auto ext = p.extension().string();
         const auto volume_extension = StringUtils::ToLower(ext);
+        if (TextureImportSetting::IsHdrSourceExtension(ext))
+            ext = volume_extension;
+        const auto inferred_texture_setting = TextureImportSetting::DefaultForSourceExtension(ext);
         if (volume_extension == ".vdb" || volume_extension == ".ailuvolume")
         {
             // Fail before touching either catalog or project files on conversion, validation or URI errors.
@@ -3517,7 +3520,7 @@ namespace Ailu
         else if (AssetSystem::kHDRImageExt.contains(ext) || AssetSystem::kLDRImageExt.contains(ext))
         {
             auto tex_import_setting = dynamic_cast<const TextureImportSetting *>(resolved_setting);
-            tex_import_setting = tex_import_setting ? tex_import_setting : &TextureImportSetting::Default();
+            tex_import_setting = tex_import_setting ? tex_import_setting : &inferred_texture_setting;
             auto tex = _system.LoadExternalTexture(res_copy_path, *tex_import_setting);
             if (tex == nullptr)
             {
@@ -3639,7 +3642,7 @@ namespace Ailu
             else if (std::dynamic_pointer_cast<Texture>(output._object))
             {
                 const auto *typed = dynamic_cast<const TextureImportSetting *>(resolved_setting);
-                SetImportSetting(output._record._guid, typed ? *typed : TextureImportSetting::Default());
+                SetImportSetting(output._record._guid, typed ? *typed : inferred_texture_setting);
             }
             AssetLoadResult candidate;
             candidate._object = output._object;

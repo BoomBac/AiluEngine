@@ -173,6 +173,88 @@ namespace
         std::array<float, 4> exr_value{};
         std::memcpy(exr_value.data(), decoded._pixel_data.data(), sizeof(exr_value));
         Require(exr_value == hdr_value, "independent EXR fixture preserves channel ordering and HDR values");
+
+        // New-import defaults must keep HDR radiance in the imported, persisted artifact, not just DecodeExternal.
+        for (const auto *extension : {".hdr", ".HDR", ".HdR", ".exr", ".EXR", ".eXr"})
+        {
+            const auto inferred = TextureImportSetting::DefaultForSourceExtension(extension);
+            Require(inferred._content == ETextureContent::kHdr && !inferred._is_srgb,
+                    "HDR and EXR default imports are linear HDR regardless of extension case");
+        }
+        const auto ldr = TextureImportSetting::DefaultForSourceExtension(".png");
+        Require(ldr._content == TextureImportSetting::Default()._content &&
+                ldr._is_srgb == TextureImportSetting::Default()._is_srgb,
+                "ordinary color texture defaults stay unchanged");
+
+        TextureImporter importer;
+        TextureArtifact imported;
+        auto inferred = TextureImportSetting::DefaultForSourceExtension(".HdR");
+        inferred._compression = ETextureCompression::kNone;
+        Require(importer.Import(hdr_path.wstring(), inferred, imported) &&
+                imported._desc._format == EALGFormat::kALGFormatR32G32B32A32_FLOAT,
+                "uncompressed imported Radiance artifact must remain RGBA32F");
+        // The independently encoded EXR is 1x1; no mip chain is required for its one texel.
+        auto inferred_exr = inferred;
+        inferred_exr._generate_mipmap = false;
+        Require(importer.Import(exr_path.wstring(), inferred_exr, imported) &&
+                imported._desc._format == EALGFormat::kALGFormatR32G32B32A32_FLOAT,
+                "uncompressed imported EXR artifact must remain RGBA32F");
+        auto explicit_color = inferred;
+        explicit_color._content = ETextureContent::kColor;
+        Require(importer.Import(hdr_path.wstring(), explicit_color, imported) &&
+                imported._desc._format == EALGFormat::kALGFormatR8G8B8A8_UNORM,
+                "explicit color override deliberately retains existing UNORM contract");
+
+        // A night sky can be much darker than one UNORM8 step.
+        const std::array<float, 4> low_sky{7.0e-5f, 7.0e-5f, 7.0e-5f, 1.0f};
+        for (size_t y = 0u; y < hdr->height; ++y)
+            for (size_t x = 0u; x < hdr->width; ++x)
+                std::memcpy(hdr->pixels + y * hdr->rowPitch + x * sizeof(low_sky), low_sky.data(), sizeof(low_sky));
+        const auto sky_path = root / "night-sky.HdR";
+        Require(SUCCEEDED(DirectX::SaveToHDRFile(*hdr, sky_path.c_str())), "save low radiance HDR fixture");
+        Require(importer.Import(sky_path.wstring(), inferred, imported), "import low radiance as HDR");
+        float low_actual = 0.0f;
+        std::memcpy(&low_actual, imported._pixel_data.data(), sizeof(low_actual));
+        Require(low_actual > 6.9e-5f && low_actual < 7.1e-5f, "low HDR sky radiance survives RGBA32F artifact");
+        Require(importer.Import(sky_path.wstring(), explicit_color, imported) && imported._pixel_data[0] == 0u,
+                "explicit UNORM demonstrates previous low sky quantization to zero");
+        // The default Auto compression path must preserve the near-black signal and values above one.
+        const auto automatic = TextureImportSetting::DefaultForSourceExtension(".hdr");
+        const auto decode_auto_first = [](TextureArtifact &artifact) {
+            float value = 0.0f;
+            if (artifact._desc._format == EALGFormat::kALGFormatBC6H_UF16)
+            {
+                DirectX::Image compressed{};
+                compressed.width = artifact._desc._width;
+                compressed.height = artifact._desc._height;
+                compressed.format = DXGI_FORMAT_BC6H_UF16;
+                Require(SUCCEEDED(DirectX::ComputePitch(compressed.format, compressed.width, compressed.height,
+                                                        compressed.rowPitch, compressed.slicePitch)), "BC6H source pitch");
+                compressed.pixels = artifact._pixel_data.data() + artifact._subresources[0]._offset;
+                DirectX::ScratchImage decoded_auto;
+                Require(SUCCEEDED(DirectX::Decompress(compressed, DXGI_FORMAT_R32G32B32A32_FLOAT, decoded_auto)),
+                        "decompress actual default HDR BC6H artifact");
+                std::memcpy(&value, decoded_auto.GetImage(0u, 0u, 0u)->pixels, sizeof(value));
+            }
+            else
+            {
+                Require(artifact._desc._format == EALGFormat::kALGFormatR32G32B32A32_FLOAT,
+                        "default HDR import uses floating-point format");
+                std::memcpy(&value, artifact._pixel_data.data(), sizeof(value));
+            }
+            return value;
+        };
+        Require(importer.Import(sky_path.wstring(), automatic, imported), "default Auto import low HDR sky");
+        const auto compressed_low = decode_auto_first(imported);
+        std::cout << "HDR Auto format=" << static_cast<u32>(imported._desc._format)
+                  << " low=" << compressed_low << " uncompressed=" << low_actual << '\n';
+        Require(compressed_low > 0.0f && std::abs(compressed_low / low_actual - 1.0f) < 0.10f,
+                "default Auto preserves low HDR signal within 10 percent");
+        Require(importer.Import(hdr_path.wstring(), automatic, imported), "default Auto import bright HDR");
+        const auto compressed_high = decode_auto_first(imported);
+        std::cout << "HDR Auto high=" << compressed_high << " uncompressed=" << kDecodedHdrValue[0] << '\n';
+        Require(compressed_high > 1.0f && std::abs(compressed_high / kDecodedHdrValue[0] - 1.0f) < 0.10f,
+                "default Auto retains values above one within 10 percent");
         DirectX::ScratchImage checker;
         Require(SUCCEEDED(checker.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, 2u, 2u, 1u, 1u)), "create sRGB checker");
         const auto *checker_image = checker.GetImage(0u, 0u, 0u);

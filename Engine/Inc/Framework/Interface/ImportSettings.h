@@ -106,6 +106,25 @@ namespace Ailu
             static TextureImportSetting s_default;
             return s_default;
         }
+        // Source-aware defaults for new imports only. Stored or explicitly authored settings are not rewritten.
+        static bool IsHdrSourceExtension(StringView extension)
+        {
+            if (extension.size() != 4u || extension[0] != '.')
+                return false;
+            const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c; };
+            const char a = lower(extension[1]), b = lower(extension[2]), c = lower(extension[3]);
+            return (a == 'h' && b == 'd' && c == 'r') || (a == 'e' && b == 'x' && c == 'r');
+        }
+        static TextureImportSetting DefaultForSourceExtension(StringView extension)
+        {
+            auto setting = Default();
+            if (IsHdrSourceExtension(extension))
+            {
+                setting._content = ETextureContent::kHdr;
+                setting._is_srgb = false;
+            }
+            return setting;
+        }
         APROPERTY(Category = "Texture"; Order = 0)
         ETextureContent _content = ETextureContent::kColor;
         APROPERTY(Category = "Texture"; Order = 1)

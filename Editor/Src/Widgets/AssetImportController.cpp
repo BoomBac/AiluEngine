@@ -40,7 +40,7 @@ namespace Ailu
                 const String ext = fs::path(sys_path).extension().string();
                 if (ext == ".fbx" || ext == ".FBX")
                     return EImportPopupType::kMesh;
-                if (AssetSystem::kHDRImageExt.contains(ext) || AssetSystem::kLDRImageExt.contains(ext))
+                if (TextureImportSetting::IsHdrSourceExtension(ext) || AssetSystem::kLDRImageExt.contains(ext))
                     return EImportPopupType::kTexture;
                 return EImportPopupType::kDirect;
             }
@@ -243,7 +243,8 @@ namespace Ailu
             {
             case EImportPopupType::kTexture:
             {
-                auto setting = std::make_shared<TextureImportSetting>(TextureImportSetting::Default());
+                auto setting = std::make_shared<TextureImportSetting>(
+                    TextureImportSetting::DefaultForSourceExtension(fs::path(item._sys_path).extension().string()));
                 EditorPopup::ShowDialogAt(_popup_pos, "AssetBrowserTextureImportPrompt",
                                           std::format("Import Texture: {}", file_name), {320.0f, 180.0f},
                                           [setting, file_name](UI::VerticalBox *content, UI::Text *)
