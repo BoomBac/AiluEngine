@@ -443,6 +443,7 @@ initializer._str_to_enum_lut["kColor"] = 0;
 initializer._str_to_enum_lut["kNormal"] = 1;
 initializer._str_to_enum_lut["kData"] = 2;
 initializer._str_to_enum_lut["kHdr"] = 3;
+initializer._str_to_enum_lut["kLightProfile"] = 4;
 s_enum_type_ETextureContent = std::make_unique<Ailu::Enum>(initializer);
 Ailu::Enum::RegisterEnum(s_enum_type_ETextureContent.get());
 }

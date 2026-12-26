@@ -21,7 +21,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::ImportSetting>()
 //Struct ImportSetting end...........................
 
 //Struct TextureImportSetting begin...........................
-#define IMPORTSETTINGS_GEN_H_101_GENERATED_BODY \
+#define IMPORTSETTINGS_GEN_H_102_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_TextureImportSetting_Type();\
                                 static const Type* GetPrivateStaticClass();\
@@ -37,7 +37,7 @@ AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::TextureImportSet
 //Struct TextureImportSetting end...........................
 
 //Struct MeshImportSetting begin...........................
-#define IMPORTSETTINGS_GEN_H_129_GENERATED_BODY \
+#define IMPORTSETTINGS_GEN_H_166_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_MeshImportSetting_Type();\
                                 static const Type* GetPrivateStaticClass();\

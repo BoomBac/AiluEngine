@@ -55,7 +55,8 @@ namespace Ailu
         kColor,
         kNormal,
         kData,
-        kHdr
+        kHdr,
+        kLightProfile
     };
 
     AENUM()
@@ -115,10 +116,27 @@ namespace Ailu
             const char a = lower(extension[1]), b = lower(extension[2]), c = lower(extension[3]);
             return (a == 'h' && b == 'd' && c == 'r') || (a == 'e' && b == 'x' && c == 'r');
         }
+        static bool IsIesSourceExtension(StringView extension)
+        {
+            if (extension.size() != 4u || extension[0] != '.') return false;
+            const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c; };
+            return lower(extension[1]) == 'i' && lower(extension[2]) == 'e' && lower(extension[3]) == 's';
+        }
+        void EnforceLightProfileSettings()
+        {
+            _content = ETextureContent::kLightProfile;
+            _is_srgb = false;
+            _generate_mipmap = false;
+            _is_readable = true;
+            _compression = ETextureCompression::kNone;
+            _max_size = ETextureMaxSize::k1024x1024;
+        }
         static TextureImportSetting DefaultForSourceExtension(StringView extension)
         {
             auto setting = Default();
-            if (IsHdrSourceExtension(extension))
+            if (IsIesSourceExtension(extension))
+                setting.EnforceLightProfileSettings();
+            else if (IsHdrSourceExtension(extension))
             {
                 setting._content = ETextureContent::kHdr;
                 setting._is_srgb = false;

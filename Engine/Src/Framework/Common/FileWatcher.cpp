@@ -248,7 +248,7 @@ namespace Ailu
             reload_rt_shader_count = ReloadRayTracingShaderDependencies(sys_path);
         }
 
-        if (HasExtension(sys_path, {L".png", L".tga", L".jpg", L".jpeg", L".exr", L".hdr", L".dds"}))
+        if (HasExtension(sys_path, {L".png", L".tga", L".jpg", L".jpeg", L".exr", L".hdr", L".dds", L".ies"}))
             reload_tex2d_count = ReloadTextureDependencies(sys_path);
 
         if (HasExtension(sys_path, {L".lua"}))

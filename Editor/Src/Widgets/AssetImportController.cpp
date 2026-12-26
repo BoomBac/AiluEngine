@@ -40,7 +40,7 @@ namespace Ailu
                 const String ext = fs::path(sys_path).extension().string();
                 if (ext == ".fbx" || ext == ".FBX")
                     return EImportPopupType::kMesh;
-                if (TextureImportSetting::IsHdrSourceExtension(ext) || AssetSystem::kLDRImageExt.contains(ext))
+                if (TextureImportSetting::IsHdrSourceExtension(ext) || TextureImportSetting::IsIesSourceExtension(ext) || AssetSystem::kLDRImageExt.contains(ext))
                     return EImportPopupType::kTexture;
                 return EImportPopupType::kDirect;
             }
@@ -253,6 +253,13 @@ namespace Ailu
                                               file_text->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kAuto);
                                               file_text->_horizontal_align = EAlignment::kLeft;
 
+                                              if (setting->_content == ETextureContent::kLightProfile)
+                                              {
+                                                  auto *note = content->AddChild<Text>("LM-63 Type C: linear float, no compression or mips");
+                                                  note->SetAutoWrap(true);
+                                                  note->GetSlotAs<LinearSlot>().SizePolicy(ESizePolicy::kFill, ESizePolicy::kAuto);
+                                                  return;
+                                              }
                                               auto *srgb = EditorPopup::AddCheckBoxRow(content, "sRGB", setting->_is_srgb);
                                               srgb->_on_click += [setting](bool checked)
                                               {

@@ -3,6 +3,7 @@
 #include "Framework/Common/StringConversion.h"
 #include "Framework/Common/Profiler.h"
 #include "Assets/TextureImporter.h"
+#include "IesPhotometry.h"
 #include "pch.h"
 #include <DirectXTex.h>
 #include <algorithm>
@@ -640,6 +641,30 @@ namespace Ailu
             }
             return true;
         }
+        bool ImportIesArtifact(const WString &path, const TextureImportSetting &setting, TextureArtifact &out)
+        {
+            if (setting._content != ETextureContent::kLightProfile || setting._is_srgb || setting._generate_mipmap ||
+                setting._compression != ETextureCompression::kNone || !setting._is_readable || static_cast<size_t>(setting._max_size)<kIesBakeHeight)
+            {
+                LOG_ERROR(L"IES requires light profile, linear readable RGBA32F, no mips/compression, max size >=1024: {}", path);
+                return false;
+            }
+            std::vector<float> pixels; std::string error;
+            if (!DecodeIesLightProfile(std::filesystem::path(path), pixels, error))
+            {
+                LOG_ERROR("IES decode failed: {}", error);
+                return false;
+            }
+            DirectX::ScratchImage decoded;
+            if (FAILED(decoded.Initialize2D(DXGI_FORMAT_R32G32B32A32_FLOAT,kIesBakeWidth,kIesBakeHeight,1u,1u))) return false;
+            const auto *dst=decoded.GetImage(0u,0u,0u);
+            if (!dst) return false;
+            const size_t row_bytes=kIesBakeWidth*4u*sizeof(float);
+            if (dst->rowPitch != row_bytes) return false; // canonical tightly-packed header/data layout
+            for(size_t y=0;y<kIesBakeHeight;++y)
+                std::memcpy(dst->pixels+y*dst->rowPitch,pixels.data()+y*kIesBakeWidth*4u,row_bytes);
+            return BuildArtifact(decoded,setting,DXGI_FORMAT_R32G32B32A32_FLOAT,out);
+        }
     }
 
     bool TextureImporter::DecodeRgba8(const WString &source_path, TextureArtifact &out_artifact)
@@ -689,6 +714,8 @@ namespace Ailu
         PROFILE_BLOCK_CPU("texture.decode_external");
         out_artifact = {};
         const String extension = StringUtils::ToLowerAscii(ToChar(std::filesystem::path(source_path).extension().wstring()));
+        if (extension == ".ies") return ImportIesArtifact(source_path,setting,out_artifact);
+        if (setting._content == ETextureContent::kLightProfile) return false;
         if (extension != ".dds" && extension != ".hdr" && extension != ".exr" && extension != ".png" &&
             extension != ".jpg" && extension != ".jpeg" && extension != ".tga") return false;
         DirectX::ScratchImage decoded;
@@ -758,6 +785,8 @@ namespace Ailu
         if (max_dimension == 0u || max_dimension > 16384u || source_path.empty() || source_path.find(L'\0') != WString::npos)
             return false;
         const String extension = StringUtils::ToLowerAscii(ToChar(std::filesystem::path(source_path).extension().wstring()));
+        if (extension == ".ies") return ImportIesArtifact(source_path,setting,out_artifact);
+        if (setting._content == ETextureContent::kLightProfile) return false;
         if (extension != ".dds" && extension != ".hdr" && extension != ".exr" && extension != ".png" &&
             extension != ".jpg" && extension != ".jpeg" && extension != ".tga")
             return false;
@@ -848,6 +877,13 @@ namespace Ailu
         if (error_code)
             return false;
         const String extension = StringUtils::ToLowerAscii(ToChar(std::filesystem::path(source_path).extension().wstring()));
+        if (extension == ".ies")
+        {
+            if (file_bytes == 0 || file_bytes > 64u*1024u*1024u) return false;
+            out_peak_bytes=static_cast<u64>(file_bytes)*3u+32u*1024u*1024u;
+            return true;
+        }
+        if (setting._content == ETextureContent::kLightProfile) return false;
         DirectX::TexMetadata metadata{};
         bool measured_exr_preview = false;
         HRESULT result = E_FAIL;
@@ -971,6 +1007,8 @@ namespace Ailu
         // through this gate before concurrent worker decoders enter the existing WIC path.
         InitializeWicFactory();
         const String extension = su::ToLower(ToChar(std::filesystem::path(source_path).extension().wstring()));
+        if (extension == ".ies") return ImportIesArtifact(source_path,setting,out_artifact);
+        if (setting._content == ETextureContent::kLightProfile) return false;
         DirectX::ScratchImage decoded;
         const HRESULT load_result = LoadSourceImage(source_path, extension, decoded);
         if (FAILED(load_result))

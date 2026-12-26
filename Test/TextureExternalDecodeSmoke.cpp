@@ -404,6 +404,35 @@ namespace
         reject_unsupported(bgra, "unsupported-bgra.png");
     }
 
+    void CheckIesProfile(const fs::path &root)
+    {
+        const auto path = root / "synthetic-isotropic.ies";
+        { std::ofstream f(path); f << "IESNA:LM-63-2002\n[TEST] synthetic\nTILT=NONE\n"
+            "1 -1 2 3 1 1 2 0.1 0.1 0.1\n1 1 10\n0 90 180\n0\n10 10 10\n"; }
+        const auto settings = TextureImportSetting::DefaultForSourceExtension(".IES");
+        Require(settings._content == ETextureContent::kLightProfile && !settings._is_srgb && !settings._generate_mipmap &&
+                settings._compression == ETextureCompression::kNone, "IES defaults exact float linear no mip/BC");
+        TextureArtifact artifact;
+        TextureImporter importer;
+        Require(importer.Import(path.wstring(), settings, artifact), "LM63 absolute photometric import");
+        Require(artifact._desc._width == 361u && artifact._desc._height == 722u && artifact._desc._mip_count == 1u &&
+                artifact._desc._format == EALGFormat::kALGFormatR32G32B32A32_FLOAT, "exact photometric atlas format and dimensions");
+        const auto read = [&artifact](u32 x,u32 y)
+        {
+            std::array<float,4> v{};
+            std::memcpy(v.data(), artifact._pixel_data.data()+artifact._subresources[0]._offset+(y*361u+x)*sizeof(v), sizeof(v));
+            return v;
+        };
+        const auto header=read(0,0);
+        Require(header[0]==731249.f && std::abs(header[1]-20.f*4.f*3.14159265358979323846f)<.01f && header[2]==20.f && header[3]==180.f,
+                "header magic, exact integrated lumens, multiplied peak cd and support");
+        for (const auto x : {0u,90u,360u}) for (const auto y : {1u,360u,721u})
+            Require(read(x,y)[0]==20.f, "isotropic table is periodic and multiplier applied exactly once");
+        const auto bad=root/"unsupported-tilt.ies";
+        { std::ofstream f(bad); f << "IESNA:LM-63-2002\nTILT=INCLUDE\n1 1 1 3 1 1 2 0 0 0\n"; }
+        Require(!importer.Import(bad.wstring(),settings,artifact), "unimplemented tilt rejects");
+    }
+
     void CheckLtc(const fs::path &source_root)
     {
         TextureImportSetting settings;
@@ -442,6 +471,7 @@ int wmain(int argc, wchar_t **argv)
         CheckHdrAndSrgbMips(root);
         CheckCompressedAndInvalid(root);
         CheckCanonicalImportedPng(root);
+        CheckIesProfile(root);
         CheckLtc(source_root);
         std::cout << "TextureExternalDecodeSmoke PASS checks=" << s_checks << '\n';
     }

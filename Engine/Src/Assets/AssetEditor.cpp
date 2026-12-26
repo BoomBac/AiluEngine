@@ -3297,9 +3297,17 @@ namespace Ailu
 		}
 		auto ext = p.extension().string();
         const auto volume_extension = StringUtils::ToLower(ext);
-        if (TextureImportSetting::IsHdrSourceExtension(ext))
+        if (TextureImportSetting::IsHdrSourceExtension(ext) || TextureImportSetting::IsIesSourceExtension(ext))
             ext = volume_extension;
-        const auto inferred_texture_setting = TextureImportSetting::DefaultForSourceExtension(ext);
+        auto inferred_texture_setting = TextureImportSetting::DefaultForSourceExtension(ext);
+        const bool is_ies = TextureImportSetting::IsIesSourceExtension(ext);
+        if (is_ies)
+        {
+            inferred_texture_setting._is_copy = setting._is_copy;
+            inferred_texture_setting._name_id = setting._name_id;
+            inferred_texture_setting._is_reimport = setting._is_reimport;
+            resolved_setting = &inferred_texture_setting;
+        }
         if (volume_extension == ".vdb" || volume_extension == ".ailuvolume")
         {
             // Fail before touching either catalog or project files on conversion, validation or URI errors.
@@ -3375,14 +3383,14 @@ namespace Ailu
             }
             return texture;
         }
-        if (ext.empty() || (!AssetSystem::kHDRImageExt.contains(ext) && !AssetSystem::kLDRImageExt.contains(ext) &&
+        if (ext.empty() || (!AssetSystem::kHDRImageExt.contains(ext) && !AssetSystem::kLDRImageExt.contains(ext) && !is_ies &&
                             !AssetSystem::kMeshExt.contains(ext) && !AssetSystem::kAudioExt.contains(ext)))
 		{
 			LOG_ERROR("Path {} is not a supported file!", PathUtils::ToUtf8(sys_path));
 			return nullptr;
 		}
 		auto res_copy_path = dir / p.filename();
-        if (AssetSystem::kHDRImageExt.contains(ext) || AssetSystem::kLDRImageExt.contains(ext) || AssetSystem::kAudioExt.contains(ext))
+        if (AssetSystem::kHDRImageExt.contains(ext) || AssetSystem::kLDRImageExt.contains(ext) || is_ies || AssetSystem::kAudioExt.contains(ext))
         {
             const String destination_uri = _system.GetAssetUri(dir / Path(p.stem().wstring() + L".alasset"));
             String normalized, error;
@@ -3517,7 +3525,7 @@ namespace Ailu
 				queue_asset(imported_asset_path, clip);
 			}
 		}
-        else if (AssetSystem::kHDRImageExt.contains(ext) || AssetSystem::kLDRImageExt.contains(ext))
+        else if (AssetSystem::kHDRImageExt.contains(ext) || AssetSystem::kLDRImageExt.contains(ext) || is_ies)
         {
             auto tex_import_setting = dynamic_cast<const TextureImportSetting *>(resolved_setting);
             tex_import_setting = tex_import_setting ? tex_import_setting : &inferred_texture_setting;
