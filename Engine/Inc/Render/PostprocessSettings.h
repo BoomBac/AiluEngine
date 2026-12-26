@@ -245,6 +245,89 @@ namespace Render
         Vector<LensFlareElementSettings> _elements;
     };
 
+    // Independent HDR glare. Zero component intensity skips its rendering branch.
+    ASTRUCT()
+    struct AILU_API ScreenGlareSettings
+    {
+        GENERATED_BODY()
+
+        APROPERTY()
+        bool _enabled = false;
+
+        APROPERTY()
+        f32 _intensity = 1.0f;
+
+        APROPERTY()
+        f32 _threshold_scene = 0.01562f;
+
+        APROPERTY()
+        f32 _knee_scene = 0.01171f;
+
+        APROPERTY()
+        f32 _regular = 0.14f;
+
+        APROPERTY()
+        f32 _reversed = 0.19f;
+
+        APROPERTY()
+        f32 _warped = 0.15f;
+
+        APROPERTY()
+        i32 _ghost_count = 3;
+
+        APROPERTY()
+        f32 _ghost_start = 0.55f;
+
+        APROPERTY()
+        f32 _ghost_exponent = 0.7f;
+
+        APROPERTY()
+        f32 _ghost_dimmer = 0.6f;
+
+        APROPERTY()
+        f32 _vignette = 0.65f;
+
+        APROPERTY()
+        f32 _warp_x = 1.2f;
+
+        APROPERTY()
+        f32 _warp_y = 0.9f;
+
+        APROPERTY()
+        f32 _chromatic = 0.0045f;
+
+        APROPERTY()
+        f32 _star = 0.455f;
+
+        APROPERTY()
+        f32 _star_angle = 35.0f;
+
+        APROPERTY()
+        f32 _star_half_life_px = 24.0f;
+
+        APROPERTY()
+        i32 _star_rounds = 3;
+
+        APROPERTY()
+        f32 _streak = 0.15f;
+
+        APROPERTY()
+        f32 _streak_angle = 0.0f;
+
+        APROPERTY()
+        f32 _streak_length_px = 24.0f;
+
+        APROPERTY()
+        f32 _wide_halo = 0.195f;
+
+        APROPERTY()
+        f32 _halo_radius_px = 40.0f;
+
+        APROPERTY()
+        bool _redistribute_star_halo = true;
+
+    };
+
     AILU_API f32 ResolveSceneLuminanceToCdM2(const AutoExposureSettings &settings);
 
     ASTRUCT()
@@ -269,6 +352,9 @@ namespace Render
 
         APROPERTY()
         ColorGradingSettings _color_grading;
+
+        APROPERTY()
+        ScreenGlareSettings _screen_glare;
     };
 
     AILU_API PostprocessSettings ResolvePostprocessSettings(const SceneManagement::Scene &scene);

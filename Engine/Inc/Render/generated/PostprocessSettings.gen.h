@@ -116,8 +116,24 @@ template<>
 AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::Render::LensFlareSettings>();
 //Struct LensFlareSettings end...........................
 
+//Struct ScreenGlareSettings begin...........................
+#define POSTPROCESSSETTINGS_GEN_H_252_GENERATED_BODY \
+                            private: \
+                                friend const Type* Z_Construct_ScreenGlareSettings_Type();\
+                                static const Type* GetPrivateStaticClass();\
+                            public:\
+                                static const Type *StaticType() {return GetPrivateStaticClass();};\
+                                const Type  *GetType();
+                            namespace Ailu {class Type;}
+namespace Ailu::Render{
+struct ScreenGlareSettings ;
+}
+template<>
+AILU_API const class Ailu::Type* Ailu::StaticClass<struct Ailu::Render::ScreenGlareSettings>();
+//Struct ScreenGlareSettings end...........................
+
 //Struct PostprocessSettings begin...........................
-#define POSTPROCESSSETTINGS_GEN_H_253_GENERATED_BODY \
+#define POSTPROCESSSETTINGS_GEN_H_336_GENERATED_BODY \
                             private: \
                                 friend const Type* Z_Construct_PostprocessSettings_Type();\
                                 static const Type* GetPrivateStaticClass();\

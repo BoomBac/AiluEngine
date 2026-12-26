@@ -29,6 +29,11 @@ namespace Ailu::Render
         DepthOfFieldPass _depth_of_field;
         SunVisibilityPass _sun_visibility;
         LensFlarePass _lens_flare;
+        // Independent glare records transient targets and uses no persistent history.
+        RDG::RGHandle RecordScreenGlare(RDG::RenderGraph &graph, RDG::RGHandle clean_color,
+            RDG::RGHandle composed_color, const RenderPassContext &data, const ScreenGlareSettings &settings);
+        Ref<Shader> _screen_glare_shader;
+        Vector<Ref<Material>> _screen_glare_materials;
         BloomPass _bloom;
         ToneMappingPass _tone_mapping;
         Ref<Shader> _overlay_depth_shader;

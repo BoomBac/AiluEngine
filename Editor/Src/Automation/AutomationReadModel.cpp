@@ -1417,6 +1417,65 @@ namespace Ailu
                             static_cast<i32>(std::round(value.AsFloat())), 3, 9);
                         return true;
                     });
+                const auto add_glare_bool = [&](StringView path, StringView display_name, bool Render::ScreenGlareSettings::*member)
+                {
+                    AddField<ECS::PostprocessVolumeComponent>(desc, path, display_name, EAutomationValueType::kBool, "Screen HDR Glare",
+                        [member](const ECS::PostprocessVolumeComponent &component)
+                        {
+                            return AutomationValue(component._settings._screen_glare.*member);
+                        }, [member](ECS::PostprocessVolumeComponent &component, const AutomationValue &value)
+                        {
+                            if (!value.IsBool())
+                                return false;
+                            component._settings._screen_glare.*member = value.AsBool();
+                            return true;
+                        });
+                };
+                const auto add_glare_number = [&]<typename T>(StringView path, StringView display_name,
+                    T Render::ScreenGlareSettings::*member, f32 minimum, f32 maximum)
+                {
+                    AddField<ECS::PostprocessVolumeComponent>(desc, path, display_name,
+                        std::is_integral_v<T> ? EAutomationValueType::kInteger : EAutomationValueType::kFloat, "Screen HDR Glare",
+                        [member](const ECS::PostprocessVolumeComponent &component)
+                        {
+                            return AutomationValue(component._settings._screen_glare.*member);
+                        }, [member, minimum, maximum](ECS::PostprocessVolumeComponent &component, const AutomationValue &value)
+                        {
+                            if (!value.IsNumber() || !std::isfinite(value.AsFloat()))
+                                return false;
+                            const f32 bounded = std::clamp(static_cast<f32>(value.AsFloat()), minimum, maximum);
+                            if constexpr (std::is_integral_v<T>)
+                                component._settings._screen_glare.*member = static_cast<T>(std::round(bounded));
+                            else
+                                component._settings._screen_glare.*member = static_cast<T>(bounded);
+                            return true;
+                        });
+                };
+                add_glare_bool("_settings._screen_glare._enabled", "Enabled", &Render::ScreenGlareSettings::_enabled);
+                add_glare_number("_settings._screen_glare._intensity", "Intensity", &Render::ScreenGlareSettings::_intensity, 0.0f, 4.0f);
+                add_glare_number("_settings._screen_glare._threshold_scene", "Threshold Scene", &Render::ScreenGlareSettings::_threshold_scene, 0.0f, 100.0f);
+                add_glare_number("_settings._screen_glare._knee_scene", "Knee Scene", &Render::ScreenGlareSettings::_knee_scene, 1e-06f, 100.0f);
+                add_glare_number("_settings._screen_glare._regular", "Regular", &Render::ScreenGlareSettings::_regular, 0.0f, 2.0f);
+                add_glare_number("_settings._screen_glare._reversed", "Reversed", &Render::ScreenGlareSettings::_reversed, 0.0f, 2.0f);
+                add_glare_number("_settings._screen_glare._warped", "Warped", &Render::ScreenGlareSettings::_warped, 0.0f, 2.0f);
+                add_glare_number("_settings._screen_glare._ghost_count", "Ghost Count", &Render::ScreenGlareSettings::_ghost_count, 1.0f, 6.0f);
+                add_glare_number("_settings._screen_glare._ghost_start", "Ghost Start", &Render::ScreenGlareSettings::_ghost_start, 0.1f, 3.0f);
+                add_glare_number("_settings._screen_glare._ghost_exponent", "Ghost Exponent", &Render::ScreenGlareSettings::_ghost_exponent, 0.1f, 2.0f);
+                add_glare_number("_settings._screen_glare._ghost_dimmer", "Ghost Dimmer", &Render::ScreenGlareSettings::_ghost_dimmer, 0.0f, 1.0f);
+                add_glare_number("_settings._screen_glare._vignette", "Vignette", &Render::ScreenGlareSettings::_vignette, 0.0f, 1.0f);
+                add_glare_number("_settings._screen_glare._warp_x", "Warp X", &Render::ScreenGlareSettings::_warp_x, 0.1f, 4.0f);
+                add_glare_number("_settings._screen_glare._warp_y", "Warp Y", &Render::ScreenGlareSettings::_warp_y, 0.1f, 4.0f);
+                add_glare_number("_settings._screen_glare._chromatic", "Chromatic", &Render::ScreenGlareSettings::_chromatic, 0.0f, 0.05f);
+                add_glare_number("_settings._screen_glare._star", "Star", &Render::ScreenGlareSettings::_star, 0.0f, 1.0f);
+                add_glare_number("_settings._screen_glare._star_angle", "Star Angle", &Render::ScreenGlareSettings::_star_angle, -180.0f, 180.0f);
+                add_glare_number("_settings._screen_glare._star_half_life_px", "Star Half Life Px", &Render::ScreenGlareSettings::_star_half_life_px, 1.0f, 128.0f);
+                add_glare_number("_settings._screen_glare._star_rounds", "Star Rounds", &Render::ScreenGlareSettings::_star_rounds, 1.0f, 3.0f);
+                add_glare_number("_settings._screen_glare._streak", "Streak", &Render::ScreenGlareSettings::_streak, 0.0f, 2.0f);
+                add_glare_number("_settings._screen_glare._streak_angle", "Streak Angle", &Render::ScreenGlareSettings::_streak_angle, -180.0f, 180.0f);
+                add_glare_number("_settings._screen_glare._streak_length_px", "Streak Length Px", &Render::ScreenGlareSettings::_streak_length_px, 1.0f, 128.0f);
+                add_glare_number("_settings._screen_glare._wide_halo", "Wide Halo", &Render::ScreenGlareSettings::_wide_halo, 0.0f, 1.0f);
+                add_glare_number("_settings._screen_glare._halo_radius_px", "Halo Radius Px", &Render::ScreenGlareSettings::_halo_radius_px, 1.0f, 200.0f);
+                add_glare_bool("_settings._screen_glare._redistribute_star_halo", "Redistribute Star Halo", &Render::ScreenGlareSettings::_redistribute_star_halo);
                 registry.Register(std::move(desc));
             }
 

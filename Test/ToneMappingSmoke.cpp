@@ -2,8 +2,10 @@
 #include "Framework/Common/Log.h"
 #include "Framework/Common/CrashHandler.h"
 #include "Framework/Common/AssetSystem.h"
+#include <Windows.h>
 #include "Platform/WinWindow.h"
 #include "Render/GraphicsContext.h"
+#include "Render/RenderPipeline.h"
 #include "Render/Texture.h"
 #include "Render/CommandBuffer.h"
 #include "Render/Shader.h"
@@ -246,6 +248,20 @@ static void CheckToneMapping(ToneMappingApplication &app, const std::filesystem:
         authored._tone_mapping._mode = static_cast<EToneMappingMode>(mode);
         authored._tone_mapping._exposure = 0.5f;
         authored._tone_mapping._gamma = 0.410058f;
+        Require(!authored._screen_glare._enabled, "Screen HDR Glare must be disabled by default");
+        authored._screen_glare._enabled = true;
+        authored._screen_glare._intensity = 0.75f;
+        authored._screen_glare._regular = 0.0f;
+        authored._screen_glare._reversed = 0.25f;
+        authored._screen_glare._warped = 0.5f;
+        authored._screen_glare._ghost_count = 4;
+        authored._screen_glare._chromatic = 0.008f;
+        authored._screen_glare._star = 0.2f;
+        authored._screen_glare._star_rounds = 2;
+        authored._screen_glare._streak = 0.0f;
+        authored._screen_glare._wide_halo = 0.45f;
+        authored._screen_glare._halo_radius_px = 94.0f;
+        authored._screen_glare._redistribute_star_halo = false;
         const String name = "postprocess";
         JsonArchive writer;
         SerializerWrapper<PostprocessSettings>::Serialize(&authored, writer, &name);
@@ -258,6 +274,13 @@ static void CheckToneMapping(ToneMappingApplication &app, const std::filesystem:
         Require(loaded._tone_mapping._mode == authored._tone_mapping._mode &&
             loaded._tone_mapping._exposure == 0.5f &&
             std::abs(loaded._tone_mapping._gamma - 0.410058f) < 0.0001f, "ToneMapping enum/exposure roundtrip failed");
+        const auto &glare = loaded._screen_glare;
+        Require(glare._enabled && glare._intensity == 0.75f && glare._regular == 0.0f &&
+            glare._reversed == 0.25f && glare._warped == 0.5f && glare._ghost_count == 4 &&
+            std::abs(glare._chromatic - 0.008f) < 0.0001f && std::abs(glare._star - 0.2f) < 0.0001f &&
+            glare._star_rounds == 2 && glare._streak == 0.0f && std::abs(glare._wide_halo - 0.45f) < 0.0001f &&
+            glare._halo_radius_px == 94.0f && !glare._redistribute_star_halo,
+            "Screen HDR Glare settings serialization failed");
         PrefabEntityDocument prefab;
         prefab._entity._has_postprocess_volume_component = true;
         prefab._entity._postprocess_volume_component._settings = authored;
@@ -269,6 +292,10 @@ static void CheckToneMapping(ToneMappingApplication &app, const std::filesystem:
         Require(prefab_reader.LoadFromString(prefab_json), "Prefab entity JSON parse failed");
         PrefabEntityDocument reopened;
         SerializerWrapper<PrefabEntityDocument>::Deserialize(&reopened, prefab_reader, &name);
+        Require(reopened._entity._postprocess_volume_component._settings._screen_glare._enabled &&
+            reopened._entity._postprocess_volume_component._settings._screen_glare._ghost_count == 4 &&
+            reopened._entity._postprocess_volume_component._settings._screen_glare._halo_radius_px == 94.0f,
+            "Screen HDR Glare prefab serialization failed");
         Require(reopened._entity._has_postprocess_volume_component &&
             reopened._entity._postprocess_volume_component._settings._tone_mapping._mode ==
                 authored._tone_mapping._mode,

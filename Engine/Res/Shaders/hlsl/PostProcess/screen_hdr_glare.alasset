@@ -1,0 +1,12 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "38754bf9-63c2-4715-84bd-77699f419e11",
+        "_asset_type": "Ailu::Render::Shader",
+        "_asset_name": "screen_hdr_glare",
+        "_dependencies": []
+    },
+    "_file": "screen_hdr_glare.hlsl",
+    "_vs_entry": "FullscreenVSMain",
+    "_ps_entry": "GlarePrefilterPS"
+}

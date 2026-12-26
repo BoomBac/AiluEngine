@@ -8,6 +8,7 @@
 #include "UI/UIFramework.h"
 
 #include <algorithm>
+#include <type_traits>
 #include <cmath>
 
 using namespace Ailu;
@@ -471,6 +472,74 @@ namespace Ailu
                             return true;
                         });
                 });
+            auto *glare_panel = context._content->AddChild<UI::CollapsibleView>("Screen HDR Glare");
+            glare_panel->GetSlotAs<UI::LinearSlot>()
+                .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
+            glare_panel->SetCollapsed(true);
+            auto *glare_content = static_cast<UI::VerticalBox *>(glare_panel->GetContent()->AddChild<UI::VerticalBox>());
+            glare_content->SetPadding(UI::Padding(2.0f, 2.0f, 2.0f, 2.0f));
+            const auto &glare_settings = settings->_screen_glare;
+            const auto add_glare_bool = [glare_content, edit_volume, &glare_settings](const String &label, bool Render::ScreenGlareSettings::*member)
+            {
+                AddCheckBoxRow(glare_content, label, glare_settings.*member)->_on_click +=
+                    [edit_volume, member, label](bool value)
+                {
+                    edit_volume("screen_glare_" + label, label, false, [member, value](ECS::PostprocessVolumeComponent &volume)
+                    {
+                        auto &field = volume._settings._screen_glare.*member;
+                        if (field == value)
+                            return false;
+                        field = value;
+                        return true;
+                    });
+                };
+            };
+            const auto add_glare_float = [glare_content, edit_volume, &glare_settings](const String &label, auto member, f32 lo, f32 hi)
+            {
+                Editor::AddFloatInputRow(glare_content, label, std::format("{:.4f}", static_cast<f32>(glare_settings.*member)),
+                    [edit_volume, member, label, lo, hi](f32 value)
+                {
+                    if (!std::isfinite(value))
+                        return;
+                    edit_volume("screen_glare_" + label, label, true, [member, value, lo, hi](ECS::PostprocessVolumeComponent &volume)
+                    {
+                        auto &field = volume._settings._screen_glare.*member;
+                        using T = std::remove_reference_t<decltype(field)>;
+                        const T next = static_cast<T>(std::clamp(value, lo, hi));
+                        if (field == next)
+                            return false;
+                        field = next;
+                        return true;
+                    });
+                });
+            };
+            using GlareField = Render::ScreenGlareSettings;
+            add_glare_bool("Enabled", &GlareField::_enabled);
+            add_glare_float("Intensity", &GlareField::_intensity, 0.0f, 4.0f);
+            add_glare_float("Threshold Scene", &GlareField::_threshold_scene, 0.0f, 100.0f);
+            add_glare_float("Knee Scene", &GlareField::_knee_scene, 1e-06f, 100.0f);
+            add_glare_float("Regular", &GlareField::_regular, 0.0f, 2.0f);
+            add_glare_float("Reversed", &GlareField::_reversed, 0.0f, 2.0f);
+            add_glare_float("Warped", &GlareField::_warped, 0.0f, 2.0f);
+            add_glare_float("Ghost Count", &GlareField::_ghost_count, 1.0f, 6.0f);
+            add_glare_float("Ghost Start", &GlareField::_ghost_start, 0.1f, 3.0f);
+            add_glare_float("Ghost Exponent", &GlareField::_ghost_exponent, 0.1f, 2.0f);
+            add_glare_float("Ghost Dimmer", &GlareField::_ghost_dimmer, 0.0f, 1.0f);
+            add_glare_float("Vignette", &GlareField::_vignette, 0.0f, 1.0f);
+            add_glare_float("Warp X", &GlareField::_warp_x, 0.1f, 4.0f);
+            add_glare_float("Warp Y", &GlareField::_warp_y, 0.1f, 4.0f);
+            add_glare_float("Chromatic", &GlareField::_chromatic, 0.0f, 0.05f);
+            add_glare_float("Star", &GlareField::_star, 0.0f, 1.0f);
+            add_glare_float("Star Angle", &GlareField::_star_angle, -180.0f, 180.0f);
+            add_glare_float("Star Half Life Px", &GlareField::_star_half_life_px, 1.0f, 128.0f);
+            add_glare_float("Star Rounds", &GlareField::_star_rounds, 1.0f, 3.0f);
+            add_glare_float("Streak", &GlareField::_streak, 0.0f, 2.0f);
+            add_glare_float("Streak Angle", &GlareField::_streak_angle, -180.0f, 180.0f);
+            add_glare_float("Streak Length Px", &GlareField::_streak_length_px, 1.0f, 128.0f);
+            add_glare_float("Wide Halo", &GlareField::_wide_halo, 0.0f, 1.0f);
+            add_glare_float("Halo Radius Px", &GlareField::_halo_radius_px, 1.0f, 200.0f);
+            add_glare_bool("Redistribute Star Halo", &GlareField::_redistribute_star_halo);
+
             auto *lens_flare_panel = context._content->AddChild<UI::CollapsibleView>("Lens Flare");
             lens_flare_panel->GetSlotAs<UI::LinearSlot>()
                 .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
