@@ -1277,7 +1277,7 @@ namespace Ailu
             if (_background_brush._type != EUIBrushType::kNone && _background_brush._tint.a > 0.0f)
             {
                 UIBrush background_brush = _background_brush;
-                if (background_brush._type == EUIBrushType::kBackdropBlur && _backdrop_source_rect.z > 1.0f &&
+                if (IsBackdropBrushType(background_brush._type) && _backdrop_source_rect.z > 1.0f &&
                     _backdrop_source_rect.w > 1.0f)
                 {
                     background_brush._uv_rect = {

@@ -195,7 +195,7 @@ Inspector 组件头有真实 disclosure、标题、启停与菜单；折叠/移�
 不能把整个网格项涂成巨大选中色块。悬停轻阴影参考 0 2px 8px、黑色 alpha .12，不影响布局或替代选中外环。
 路径、搜索、网格/列表、滚动及拖放沿用同一模型；重排到 header 时不能复制出第二套控件状态。
 
-SceneView 浮条与状态小牌：Light 背景为 surface alpha .94，Dark 为 surface alpha .90，边线 border。
+SceneView 浮条（左侧工具栏、Cloud Region、右侧 Camera 及其面板）共享视口玻璃效果：实际视口纹理模糊 + theme surface 独立 tint 层（亮色主题 alpha .60、暗色主题 alpha .88），边线 border；获取当前主题 accent（B1 Dark 青、B1 Light 橙）及可读的 on-accent、文字和交互颜色，不固定蓝色。亮色玻璃增加背景透出，并局部加强次级文字对比，避免低亮度背景影响阅读；不改变全局工具栏主题。默认模式 3：大面板采用磨砂材质，局部亮度极端时只增加必要 tint，以约1px柔和边缘高光、约3px内阴影及7px外阴影表达轮廓；小工具栏使用同一圆角 SDF 路径，默认最大5px像素级法向偏移，内侧约9px（受短边40%限制）将原视口纹理混入共享模糊，局部边缘 tint 降低以呈现较清晰的光学轮廓；平滑混合相邻边法线消除内部等距线硬折痕。中心 UV、tint 不变，文字/控件不折射。`_viewport_lens_offset_px` 可热切换1.5（旧柔和模式）至8px，推荐5px。EditorStyle 的 `_viewport_glass_mode` 支持 0=传统平玻璃、1=大面板、2=小工具栏、3=两者（默认），仅影响 SceneView 浮层。主题热切换须刷新存量浮层和控件；背景源或高级材质不可用时回退到不透明主题 surface。状态小牌保留 Light surface alpha .94 / Dark .90。
 浮条轻阴影参考 0 2px 10px、黑色 alpha .20；不得扩展为所有面板阴影。
 控件必须位于画面内部，画面 inset、渲染输出尺寸、拾取坐标、overlay 位置同步；不能只挪显示图像而保留旧输入区域。
 

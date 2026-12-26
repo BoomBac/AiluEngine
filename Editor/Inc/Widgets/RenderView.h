@@ -208,6 +208,7 @@ namespace Ailu
             UI::Button *_btn_snap = nullptr;
             struct CloudToolUi;
             Scope<CloudToolUi> _cloud_tool_ui;
+            UI::Border *_camera_toolbar_bg = nullptr;
             UI::Button *_btn_camera_settings = nullptr;
             UI::Border *_camera_settings_panel = nullptr;
             UI::InputBlock *_camera_position_inputs[3] = {};

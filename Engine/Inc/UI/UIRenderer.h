@@ -262,6 +262,7 @@ namespace Ailu
             u32 _cur_widget_block_index = 0u;
             Ref<Material> _default_material;
             Ref<Material> _shadow_material;
+            Ref<Material> _viewport_glass_material;
             Ref<Material> _texture_cache_composite_material;
             Ref<Material> _texture_cache_alpha_composite_material;
             Ref<Material> _texture_cache_ui_material;

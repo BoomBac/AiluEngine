@@ -1092,6 +1092,7 @@ namespace Ailu
             const auto &new_brush = target->_background;
             const bool compatible_brush = old_brush._type == new_brush._type &&
                 old_brush._texture == new_brush._texture && old_brush._texture_guid == new_brush._texture_guid &&
+                old_brush._lens_offset_px == new_brush._lens_offset_px &&
                 old_brush._uv_rect == new_brush._uv_rect && old_brush._slice_margin._l == new_brush._slice_margin._l &&
                 old_brush._slice_margin._t == new_brush._slice_margin._t && old_brush._slice_margin._r == new_brush._slice_margin._r &&
                 old_brush._slice_margin._b == new_brush._slice_margin._b;

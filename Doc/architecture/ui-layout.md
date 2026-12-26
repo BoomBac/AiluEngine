@@ -338,6 +338,20 @@ the same transparent, borderless overrides as their initial instances.
 The main Workspace tab bar owns a deferred Reset Layout button and a width-dependent drag hint. Reset uses DockManager's
 existing backup/reset request; it does not mutate the Dock tree inside the input callback. SceneView reserves a 12px
 inset in the source image, output sizing and overlay positions together; GameView retains zero inset.
+SceneView glass uses an explicit opt-in brush type (`kBackdropGlassPanel` or `kBackdropGlassLens`) and
+`ui_viewport_glass` material, while existing color, texture, backdrop and text shaders are unchanged.
+Both use the existing per-source frame blur cache; no extra render target or blur dispatch is created.
+The strengthened lens binds the original viewport as a second source; only its narrow interior bevel samples it.
+The raw source must not alias the UI output attachment; otherwise the existing blurred texture is used.
+`UIBrush::_lens_offset_px` supplies the screen-pixel strength, with EditorStyle `_viewport_lens_offset_px`
+clamped to 1.5-8; 1.5 keeps the previous single blurred sample, 5 is the default. The smooth side-normal
+blend avoids the signed-distance medial-axis gradient flip inside rectangular corners.
+The specialized quad expands only its painted geometry for a small outer shadow, bounded by source UV coverage;
+layout, clipping ownership and hit-testing remain the existing Border/Canvas contract.
+The glass material uses the existing border-thickness vertex channel as per-material SDF/lens parameters.
+These draw nodes retain the backdrop flag, so the dynamic glass is neither cached as a static widget texture nor warped as a window preview.
+Its tint is integrated in the backdrop shader; the live child controls are painted afterwards without refraction.
+The EditorStyle mode can independently disable the panel or lens material and preserve the plain glass path.
 The viewport status displays current projection, entity count and selection. Narrow Output uses time/level/message
 columns; full details remain available through the existing context menu and expanded view.
 B1 disables full-frame focus borders through EditorStyle while retaining tab accent rules. The optional field defaults

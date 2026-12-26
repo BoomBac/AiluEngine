@@ -1,4 +1,6 @@
 {
+    "_viewport_glass_mode": 3,
+    "_viewport_lens_offset_px": 5,
     "_ui_emphasis_font_atlas": "editor://Fonts/IBMPlexSansSemiBold/atlas.png",
     "_ui_emphasis_font_metrics": "editor://Fonts/IBMPlexSansSemiBold/atlas.json",
     "_ui_monospace_font_atlas": "editor://Fonts/IBMPlexMono/atlas.png",

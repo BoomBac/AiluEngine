@@ -1,0 +1,12 @@
+{
+  "_header": {
+    "_guid": "0e4df866-8095-47fd-8d19-ffe1c59d6611",
+    "_asset_name": "ui_viewport_glass",
+    "_dependencies": [],
+    "_format_version": 1,
+    "_asset_type": "Ailu::Render::Shader"
+  },
+  "_file": "ui_viewport_glass.hlsl",
+  "_vs_entry": "VSMain",
+  "_ps_entry": "PSMain"
+}

@@ -1,4 +1,6 @@
 {
+    "_viewport_glass_mode": 3,
+    "_viewport_lens_offset_px": 5,
     "_ui_font_mode": "dynamic_hinted",
     "_ui_font_hinting": "auto_light",
     "_ui_font_ttf": "editor://Fonts/IBMPlexSans/IBMPlexSans-Regular.ttf",

@@ -26,6 +26,7 @@
 #include "EditorApp.h"
 #include "Framework/Events/LayerStack.h"
 #include "Common/EditorTheme.h"
+#include "Common/EditorStyle.h"
 #include "Widgets/EditorLayer.h"
 #include "Widgets/PlaceActor.h"
 #include "Common/Selection.h"
@@ -92,6 +93,10 @@ namespace Ailu
             constexpr f32 kSceneToolbarSmallButtonWidth = 66.0f;
             constexpr f32 kSceneToolbarDropdownWidth = 56.0f;
             constexpr f32 kSceneToolbarButtonGap = 4.0f;
+            constexpr f32 kCameraSettingsButtonWidth = 92.0f;
+            constexpr f32 kCameraSettingsPanelWidth = 344.0f;
+            constexpr f32 kCameraSettingsPanelHeight = 480.0f;
+            constexpr f32 kSceneViewportToolGap = 9.0f;
             const Vector2f kPreviewRTSize = Vector2f(320.0f, 180.0f) * 0.8f;
             const Vector2f kSunVisibilityDebugSize(168.0f, 64.0f);
             constexpr f32 kSunVisibilityDebugRightMargin = 12.0f;
@@ -150,62 +155,119 @@ namespace Ailu
                 return visual;
             }
 
-            // Viewport overlay colors are local to the scene, independent of the application light/dark theme.
-            const Color kViewportSurface(.022f, .035f, .051f, .97f);
-            const Color kViewportTrack(.010f, .016f, .024f, .98f);
-            const Color kViewportBorder(.055f, .080f, .110f, .65f);
-            const Color kViewportActive(.041f, .097f, .159f, 1.f);
-            const Color kViewportText(.82f, .87f, .92f, 1.f);
-            const Color kViewportMuted(.42f, .49f, .56f, 1.f);
+            // Viewport overlays derive live colors from the application theme in linear space.
+            // Glass opacity is presentation-only; hue remains that of the current theme.
+            Color ViewportSurface() { Color c = g_editor_ui_theme._colors._surface; c.a = 1.f; return c; }
+            Color ViewportTrack() { return g_editor_ui_theme._colors._surface_pressed; }
+            Color ViewportBorder() { Color c = g_editor_ui_theme._colors._border; c.a = .85f; return c; }
+            Color ViewportActive() { return g_editor_ui_theme._colors._accent; }
+            Color ViewportText() { return g_editor_ui_theme._colors._text_primary; }
+            bool IsLightViewportSurface(const Color &surface)
+            {
+                return surface.r*.2126f + surface.g*.7152f + surface.b*.0722f > .5f;
+            }
+            Color ViewportMuted()
+            {
+                const Color text = ViewportText(), surface = ViewportSurface();
+                // Preserve label contrast over the more transparent light glass; dark is unchanged.
+                const f32 surface_mix = IsLightViewportSurface(surface) ? .06f : .14f;
+                return Color(std::lerp(text.r,surface.r,surface_mix),std::lerp(text.g,surface.g,surface_mix),
+                             std::lerp(text.b,surface.b,surface_mix),1.f);
+            }
+            Color ViewportOnAccent() { return ViewportSurface(); }
+            Color ViewportHover(bool active = false) { return active ? ViewportActive() : g_editor_ui_theme._colors._surface_hovered; }
+            Color ViewportDisabled() { return g_editor_ui_theme._colors._text_disabled; }
 
-            void StyleViewportCard(UI::Border *border, Color color = kViewportSurface, f32 radius = 7.0f)
+            void StyleViewportCard(UI::Border *border, Color color = ViewportSurface(), f32 radius = 7.0f)
             {
                 if (!border) return;
                 auto &style = border->GetStyleOverride();
                 style.SetBackground(MakeSceneToolbarBrush(color));
-                style.SetBorderColor(color.a > 0.0f ? kViewportBorder : Colors::kTransparent);
+                style.SetBorderColor(color.a > 0.0f ? ViewportBorder() : Colors::kTransparent);
                 style.SetBorderWidth(color.a > 0.0f ? 1.0f : 0.0f);
                 style.SetCornerRadius(radius);
                 border->InvalidateStyle(EStyleInvalidation::kPaintOnly);
             }
 
             // A single blurred source is shared by every overlay through UIRenderer's frame cache.
-            // Paint the slate tint separately: multiplying the blur texture by a dark tint
-            // would make text contrast depend directly on the scene's brightness.
-            UI::Border *AddViewportGlassTint(UI::Border *frame)
+            // Paint the themed tint separately so the scene cannot determine text contrast.
+            Color ViewportGlassTint()
             {
-                auto *tint = frame->AddChild<UI::Border>();
-                tint->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
-                Color surface = kViewportSurface;
-                surface.a = .82f;
+                Color surface = ViewportSurface();
+                surface.a = IsLightViewportSurface(surface) ? .60f : .88f;
+                return surface;
+            }
+
+            void RefreshViewportGlassTint(UI::Border *tint)
+            {
+                if (!tint) return;
+                Color surface = ViewportGlassTint();
                 auto &style = tint->GetStyleOverride();
                 style.SetBackground(MakeSceneToolbarBrush(surface));
                 style.SetBorderWidth(0.f);
                 style.SetCornerRadius(6.f);
+                tint->InvalidateStyle(EStyleInvalidation::kPaintOnly);
+            }
+
+            UI::Border *AddViewportGlassTint(UI::Border *frame)
+            {
+                auto *tint = frame->AddChild<UI::Border>();
+                tint->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
+                RefreshViewportGlassTint(tint);
                 return tint;
             }
 
-            void UpdateViewportGlass(UI::Border *frame, Render::Texture *source, const Vector4f &source_rect)
+            void RefreshViewportGlassTheme(UI::Border *frame)
+            {
+                if (!frame) return;
+                StyleViewportCard(frame);
+                if (!frame->GetChildren().empty())
+                    RefreshViewportGlassTint(dynamic_cast<UI::Border *>(frame->GetChildren().front().get()));
+            }
+
+            void UpdateViewportGlass(UI::Border *frame, Render::Texture *source, const Vector4f &source_rect, bool toolbar)
             {
                 if (frame == nullptr) return;
                 auto &style = frame->GetStyleOverride();
                 // The first child fills the exact inner rectangle that Border draws, accounting for its outline.
                 const Vector4f rect = frame->GetChildren().empty() ? frame->GetArrangeRect() :
                     frame->GetChildren().front()->GetArrangeRect();
-                UIBrush next = MakeSceneToolbarBrush(kViewportSurface);
+                UIBrush next = MakeSceneToolbarBrush(ViewportSurface());
                 if (frame->IsVisible() && source && source_rect.z > 1.f && source_rect.w > 1.f &&
                     rect.z > 1.f && rect.w > 1.f)
                 {
-                    next._type = EUIBrushType::kBackdropBlur;
+                    const bool advanced = (g_editor_style._viewport_glass_mode & (toolbar ? 2u : 1u)) != 0u;
+                    next._type = advanced ? (toolbar ? EUIBrushType::kBackdropGlassLens : EUIBrushType::kBackdropGlassPanel)
+                                          : EUIBrushType::kBackdropBlur;
                     next._texture = source;
-                    next._tint = Colors::kWhite;
+                    next._tint = advanced ? ViewportGlassTint() : Colors::kWhite;
+                    if (next._type == EUIBrushType::kBackdropGlassLens)
+                        next._lens_offset_px = std::clamp(g_editor_style._viewport_lens_offset_px, 1.5f, 8.f);
                     next._uv_rect = {(rect.x-source_rect.x)/source_rect.z,(rect.y-source_rect.y)/source_rect.w,
                                      rect.z/source_rect.z,rect.w/source_rect.w};
+                }
+                // Advanced material composes surface tint itself; the tint border
+                // remains a layout host for unwarped text and controls.
+                if (!frame->GetChildren().empty())
+                {
+                    if (auto *tint = dynamic_cast<UI::Border *>(frame->GetChildren().front().get()))
+                    {
+                        Color tint_color = ViewportGlassTint();
+                        if (next._type == EUIBrushType::kBackdropGlassLens || next._type == EUIBrushType::kBackdropGlassPanel)
+                            tint_color.a = 0.f;
+                        auto &tint_style = tint->GetStyleOverride();
+                        if (tint_style._background._tint != tint_color)
+                        {
+                            tint_style.SetBackground(MakeSceneToolbarBrush(tint_color));
+                            tint->InvalidateStyle(EStyleInvalidation::kPaintOnly);
+                        }
+                    }
                 }
                 const auto &old = style._background;
                 if (!style.HasOverride(EUIControlVisualOverride::kBackground) ||
                     old._type != next._type || old._texture != next._texture ||
-                    old._uv_rect != next._uv_rect || old._tint != next._tint)
+                    old._uv_rect != next._uv_rect || old._tint != next._tint ||
+                    old._lens_offset_px != next._lens_offset_px)
                 {
                     style.SetBackground(next);
                     frame->InvalidateStyle(EStyleInvalidation::kPaintOnly);
@@ -227,9 +289,9 @@ namespace Ailu
                     const f32 diameter = 14.f;
                     const Vector4f circle{_arrange_rect.x+(_arrange_rect.z-diameter)*.5f,
                                           _arrange_rect.y+(_arrange_rect.w-diameter)*.5f,diameter,diameter};
-                    const Color ink = IsHovered() || IsPressed() ? kViewportText : kViewportMuted;
+                    const Color ink = IsHovered() || IsPressed() ? ViewportOnAccent() : ViewportMuted();
                     if (IsHovered() || IsPressed())
-                        renderer.DrawQuad(circle,_matrix,MakeSceneToolbarBrush(kViewportActive),Vector4f(diameter*.5f));
+                        renderer.DrawQuad(circle,_matrix,MakeSceneToolbarBrush(ViewportActive()),Vector4f(diameter*.5f));
                     renderer.DrawBorder(circle,_matrix,Vector4f(1.f),Vector4f(diameter*.5f),ink);
                     constexpr f32 font_size = 10.f;
                     auto *font = UI::TextRenderer::GetFont(UI::EUIFontRole::kBody);
@@ -245,13 +307,13 @@ namespace Ailu
             {
                 if (!button) return;
                 auto &style = button->GetStyleOverride();
-                const auto bg = active ? kViewportActive : Colors::kTransparent;
-                const auto border = active ? kViewportBorder : Colors::kTransparent;
-                style.SetNormal(MakeSceneToolbarButtonVisual(bg, border, active ? kViewportText : kViewportMuted));
-                style.SetHovered(MakeSceneToolbarButtonVisual(Color(.048f,.073f,.103f,.96f), kViewportBorder, kViewportText));
-                style.SetPressed(MakeSceneToolbarButtonVisual(kViewportActive, kViewportBorder, kViewportText));
-                style.SetFocused(MakeSceneToolbarButtonVisual(bg, kViewportBorder, kViewportText));
-                style.SetDisabled(MakeSceneToolbarButtonVisual(Colors::kTransparent, Colors::kTransparent, Color(.16f,.20f,.24f,1.f)));
+                const auto bg = active ? ViewportActive() : Colors::kTransparent;
+                const auto border = active ? ViewportBorder() : Colors::kTransparent;
+                style.SetNormal(MakeSceneToolbarButtonVisual(bg, border, active ? ViewportOnAccent() : ViewportMuted()));
+                style.SetHovered(MakeSceneToolbarButtonVisual(ViewportHover(active), ViewportBorder(), active ? ViewportOnAccent() : ViewportText()));
+                style.SetPressed(MakeSceneToolbarButtonVisual(ViewportActive(), ViewportBorder(), ViewportOnAccent()));
+                style.SetFocused(MakeSceneToolbarButtonVisual(bg, ViewportActive(), active ? ViewportOnAccent() : ViewportText()));
+                style.SetDisabled(MakeSceneToolbarButtonVisual(Colors::kTransparent, Colors::kTransparent, ViewportDisabled()));
                 style.SetPadding(UI::Padding(5.0f, 0.0f, 5.0f, 0.0f));
                 style.SetMinSize(Vector2f(24.0f, 24.0f));
                 style.SetFontSize(12.0f);
@@ -261,13 +323,13 @@ namespace Ailu
             void StyleViewportSlider(UI::Slider *slider)
             {
                 auto &style = slider->GetStyleOverride();
-                auto blank = MakeSceneToolbarButtonVisual(Colors::kTransparent, Colors::kTransparent, kViewportText);
+                auto blank = MakeSceneToolbarButtonVisual(Colors::kTransparent, Colors::kTransparent, ViewportText());
                 style.SetNormal(blank); style.SetHovered(blank); style.SetPressed(blank); style.SetFocused(blank);
-                style.SetTrackBackground(MakeSceneToolbarBrush(kViewportTrack));
-                style.SetTrackFill(MakeSceneToolbarBrush(Color(.105f,.235f,.365f,1.f)));
-                style.SetThumb(MakeSceneToolbarBrush(Color(.56f,.67f,.76f,1.f)));
-                style.SetThumbHovered(MakeSceneToolbarBrush(kViewportText));
-                style.SetThumbPressed(MakeSceneToolbarBrush(kViewportText));
+                style.SetTrackBackground(MakeSceneToolbarBrush(ViewportTrack()));
+                style.SetTrackFill(MakeSceneToolbarBrush(ViewportActive()));
+                style.SetThumb(MakeSceneToolbarBrush(ViewportMuted()));
+                style.SetThumbHovered(MakeSceneToolbarBrush(ViewportText()));
+                style.SetThumbPressed(MakeSceneToolbarBrush(ViewportText()));
                 style.SetThumbSize({13.0f,13.0f});
                 style.SetTrackThickness(6.0f);
                 style.SetTrackCornerRadius(3.0f);
@@ -280,15 +342,56 @@ namespace Ailu
             void StyleViewportInput(UI::InputBlock *input)
             {
                 auto &style = input->GetStyleOverride();
-                style.SetNormal(MakeSceneToolbarButtonVisual(Colors::kTransparent, Colors::kTransparent,kViewportText));
-                style.SetHovered(MakeSceneToolbarButtonVisual(kViewportTrack,kViewportBorder,kViewportText));
-                style.SetFocused(MakeSceneToolbarButtonVisual(kViewportTrack,kViewportActive,kViewportText));
+                style.SetNormal(MakeSceneToolbarButtonVisual(Colors::kTransparent, Colors::kTransparent,ViewportText()));
+                style.SetHovered(MakeSceneToolbarButtonVisual(ViewportTrack(),ViewportBorder(),ViewportText()));
+                style.SetFocused(MakeSceneToolbarButtonVisual(ViewportTrack(),ViewportActive(),ViewportText()));
                 style.SetPadding(UI::Padding(3.0f,1.0f,3.0f,1.0f));
                 style.SetMinSize({40.f,24.f});
                 style.SetFontSize(12.f);
                 style.SetFontRole(UI::EUIFontRole::kMonospace);
                 input->SetTextRightAligned(true);
                 input->InvalidateStyle();
+            }
+
+            void StyleViewportCheckBox(UI::CheckBox *checkbox)
+            {
+                auto &style = checkbox->GetStyleOverride();
+                auto blank = MakeSceneToolbarButtonVisual(Colors::kTransparent, Colors::kTransparent, ViewportText());
+                style.SetNormal(blank); style.SetHovered(blank); style.SetPressed(blank);
+                style.SetFocused(MakeSceneToolbarButtonVisual(Colors::kTransparent, ViewportText(), ViewportText()));
+                style.SetDisabled(blank);
+                style.SetChecked(MakeSceneToolbarBrush(ViewportActive()));
+                style.SetCheckedHovered(MakeSceneToolbarBrush(ViewportActive()));
+                style.SetCheckedPressed(MakeSceneToolbarBrush(ViewportActive()));
+                style.SetDisabledMark(MakeSceneToolbarBrush(ViewportBorder()));
+                style.SetMarkColor(ViewportSurface());
+                style.SetPadding(UI::Padding(2.f));
+                checkbox->SetSwitchAppearance(true);
+                checkbox->InvalidateStyle();
+            }
+
+            void StyleViewportScroll(UI::ScrollView *scroll)
+            {
+                UIControlVisual transparent_scroll_visual;
+                transparent_scroll_visual._background._type = EUIBrushType::kNone;
+                auto &scroll_style = scroll->GetStyleOverride();
+                scroll_style.SetNormal(transparent_scroll_visual);
+                scroll_style.SetHovered(transparent_scroll_visual);
+                scroll_style.SetFocused(transparent_scroll_visual);
+                scroll_style.SetDisabled(transparent_scroll_visual);
+                UIScrollBarStyle scrollbar;
+                scrollbar._track = MakeSceneToolbarBrush(ViewportTrack());
+                scrollbar._track_hovered = scrollbar._track;
+                scrollbar._track_disabled = scrollbar._track;
+                scrollbar._thumb = MakeSceneToolbarBrush(ViewportBorder());
+                scrollbar._thumb_hovered = MakeSceneToolbarBrush(ViewportMuted());
+                scrollbar._thumb_pressed = MakeSceneToolbarBrush(ViewportText());
+                scrollbar._thumb_disabled = MakeSceneToolbarBrush(ViewportBorder());
+                scrollbar._thickness = 6.f;
+                scrollbar._track_corner_radius = scrollbar._thumb_corner_radius = 3.f;
+                scroll_style.SetVerticalScrollbar(scrollbar);
+                scroll_style.SetScrollbarSpacing(4.f);
+                scroll->InvalidateStyle();
             }
 
             void StyleViewportToolControls(UI::UIElement *element)
@@ -298,12 +401,20 @@ namespace Ailu
                 else if (auto *slider = dynamic_cast<UI::Slider *>(element)) StyleViewportSlider(slider);
                 else if (auto *button = dynamic_cast<UI::Button *>(element)) StyleViewportButton(button);
                 else if (auto *dropdown = dynamic_cast<UI::Dropdown *>(element)) StyleViewportButton(dropdown);
+                else if (auto *checkbox = dynamic_cast<UI::CheckBox *>(element)) StyleViewportCheckBox(checkbox);
                 else
                 {
+                    if (auto *scroll = dynamic_cast<UI::ScrollView *>(element)) StyleViewportScroll(scroll);
+                    if (auto *border = dynamic_cast<UI::Border *>(element))
+                    {
+                        if (border->Name() == "SceneViewportTrack") StyleViewportCard(border,ViewportTrack(),5.f);
+                        else if (border->Name() == "SceneViewportDivider") StyleViewportCard(border,ViewportBorder(),0.f);
+                    }
                     if (auto *text = dynamic_cast<UI::Text *>(element))
                     {
-                        text->_color = kViewportMuted;
-                        text->GetStyleOverride().SetContentColor(kViewportMuted);
+                        const Color ink = text->Name() == "SceneCameraSettingsTitle" ? ViewportText() : ViewportMuted();
+                        text->_color = ink;
+                        text->GetStyleOverride().SetContentColor(ink);
                         text->InvalidateStyle();
                     }
                     for (const auto &child : element->GetChildren()) StyleViewportToolControls(child.get());
@@ -312,37 +423,7 @@ namespace Ailu
 
             void ApplySceneToolbarButtonStyle(Button *button, bool active)
             {
-                if (button == nullptr)
-                    return;
-
-                const auto &colors = g_editor_ui_theme._colors;
-                const bool camera_button = button->Name() == "SceneCameraSettings";
-                if (!camera_button)
-                {
-                    StyleViewportButton(button, active);
-                    return;
-                }
-                const Color normal_bg = camera_button ? colors._surface : active ? colors._accent : Colors::kTransparent;
-                const Color hovered_bg = colors._surface_hovered;
-                const Color pressed_bg = colors._surface_pressed;
-                const Color border = camera_button ? colors._border : Colors::kTransparent;
-                // Active accent surfaces use the theme surface as the on-accent ink so the
-                // same code stays legible on the dark cyan and light orange palettes.
-                const Color text = active ? colors._surface : colors._text_primary;
-
-                auto &style = button->GetStyleOverride();
-                style._normal = MakeSceneToolbarButtonVisual(normal_bg, border, text);
-                style._hovered = MakeSceneToolbarButtonVisual(hovered_bg, border, colors._text_primary);
-                style._pressed = MakeSceneToolbarButtonVisual(pressed_bg, border, colors._text_primary);
-                style._focused = MakeSceneToolbarButtonVisual(normal_bg, border, text);
-                style._padding = Padding(8.0f, 0.0f, 8.0f, 0.0f);
-                style._min_size = Vector2f(kSceneToolbarButtonWidth, 24.0f);
-                style._font_size = 12.0f;
-                style._override_mask = (u32)EUIButtonStyleOverride::kNormal | (u32)EUIButtonStyleOverride::kHovered |
-                                       (u32)EUIButtonStyleOverride::kPressed | (u32)EUIButtonStyleOverride::kFocused |
-                                       (u32)EUIButtonStyleOverride::kPadding | (u32)EUIButtonStyleOverride::kMinSize |
-                                       (u32)EUIButtonStyleOverride::kFontSize;
-                button->InvalidateStyle();
+                StyleViewportButton(button, active);
             }
 
             void ApplySceneToolbarSmallButtonStyle(Button *button, bool active)
@@ -1134,7 +1215,8 @@ namespace Ailu
                 exit->SetVisible(false);
                 for (auto *button : {header,help,exit}) StyleViewportButton(button);
                 tab_frame = canvas->AddChild<UI::Border>();
-                StyleViewportCard(tab_frame,kViewportTrack,5.f);
+                tab_frame->Name("SceneViewportTrack");
+                StyleViewportCard(tab_frame,ViewportTrack(),5.f);
                 tab_frame->SetPadding(UI::Padding(2.f));
                 tab_frame->SetVisible(false);
                 tabs = tab_frame->AddChild<UI::HorizontalBox>();
@@ -3324,12 +3406,21 @@ namespace Ailu
             if (_scene_toolbar_theme_revision != g_editor_ui_theme.Revision())
             {
                 _scene_toolbar_theme_revision = g_editor_ui_theme.Revision();
-                ApplySceneToolbarButtonStyle(_btn_2d, false);
-                ApplySceneToolbarButtonStyle(_btn_perspective, false);
-                ApplySceneToolbarSmallButtonStyle(_btn_snap, false);
-                StyleViewportButton(_dropdown_2d_orientation);
+                RefreshViewportGlassTheme(_scene_toolbar_bg);
+                RefreshViewportGlassTheme(_camera_toolbar_bg);
+                RefreshViewportGlassTheme(_camera_settings_panel);
+                StyleViewportToolControls(_scene_toolbar);
+                StyleViewportToolControls(_camera_settings_panel);
                 ApplySceneToolbarButtonStyle(_btn_camera_settings, _camera_settings_panel != nullptr && _camera_settings_panel->IsVisible());
-                if (_cloud_tool_ui) _cloud_tool_ui->last_mode = -1;
+                if (_cloud_tool_ui)
+                {
+                    RefreshViewportGlassTheme(_cloud_tool_ui->frame);
+                    StyleViewportToolControls(_cloud_tool_ui->canvas);
+                    StyleViewportButton(_cloud_tool_ui->box,!_cloud_region_lattice_mode);
+                    StyleViewportButton(_cloud_tool_ui->lattice,_cloud_region_lattice_mode);
+                    _cloud_tool_ui->last_mode = -1;
+                    _cloud_tool_ui->StyleMode(*this);
+                }
                 ApplySunVisibilityDebugStyle(_sun_visibility_debug_frame, _sun_visibility_debug_label);
                 _is_scene_toolbar_state_dirty = true;
             }
@@ -3616,7 +3707,8 @@ namespace Ailu
             };
 
             auto *snap_separator = _scene_toolbar->AddChild<UI::Border>();
-            StyleViewportCard(snap_separator, Color(.064f,.090f,.125f,.65f),0.f);
+            snap_separator->Name("SceneViewportDivider");
+            StyleViewportCard(snap_separator,ViewportBorder(),0.f);
             snap_separator->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed,UI::ESizePolicy::kFill)
                 .Size({1.f,24.f}).Margin(UI::Padding(1.f,3.f,7.f,3.f));
             _btn_snap = _scene_toolbar->AddChild<EditorIconButton>(EEditorIcon::Grid, "Snap",13.f);
@@ -3690,7 +3782,7 @@ namespace Ailu
                 auto *label = row->AddChild<UI::Text>(text);
                 tool.labels[row_index++] = label;
                 label->FontSize(12.f);
-                label->GetStyleOverride().SetContentColor(kViewportMuted);
+                label->GetStyleOverride().SetContentColor(ViewportMuted());
                 label->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFixed,UI::ESizePolicy::kFill).Size({91.f,30.f});
                 return row;
             };
@@ -3716,11 +3808,13 @@ namespace Ailu
                 };
             }
             auto *separator = content->AddChild<UI::Border>();
-            StyleViewportCard(separator,Color(.060f,.088f,.110f,.65f),0.f);
+            separator->Name("SceneViewportDivider");
+            StyleViewportCard(separator,ViewportBorder(),0.f);
             separator->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill,UI::ESizePolicy::kFixed).Size({0.f,1.f}).Margin(UI::Padding(0.f,5.f,0.f,5.f));
             auto *controls = make_row("Controls");
             auto *seg = controls->AddChild<UI::Border>();
-            StyleViewportCard(seg,kViewportTrack,5.f);
+            seg->Name("SceneViewportTrack");
+            StyleViewportCard(seg,ViewportTrack(),5.f);
             seg->SetPadding(UI::Padding(2.f));
             seg->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill,UI::ESizePolicy::kFill).FillRate(1.f);
             auto *mode_row = seg->AddChild<UI::HorizontalBox>();
@@ -3860,11 +3954,17 @@ namespace Ailu
 
         void SceneView::BuildSceneCameraSettings()
         {
-            _btn_camera_settings = _view_canvas->AddChild<EditorIconButton>(EEditorIcon::Camera, "Camera");
+            _camera_toolbar_bg = _view_canvas->AddChild<UI::Border>();
+            _camera_toolbar_bg->Name("SceneCameraToolbar");
+            StyleViewportCard(_camera_toolbar_bg);
+            auto *toolbar_tint = AddViewportGlassTint(_camera_toolbar_bg);
+            auto *toolbar = toolbar_tint->AddChild<UI::HorizontalBox>();
+            toolbar->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
+            toolbar->SetPadding(UI::Padding(6.f, 3.f, 6.f, 3.f));
+            _btn_camera_settings = toolbar->AddChild<EditorIconButton>(EEditorIcon::Camera, "Camera", 13.f);
             _btn_camera_settings->Name("SceneCameraSettings");
-            _btn_camera_settings->GetSlotAs<UI::CanvasSlot>()
-                    .Position({12.0f, kSceneToolbarTop})
-                    .Size({92.0f, 28.0f});
+            _btn_camera_settings->GetSlotAs<UI::LinearSlot>()
+                    .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
             ApplySceneToolbarButtonStyle(_btn_camera_settings, false);
             _btn_camera_settings->OnMouseClick() += [this](UI::UIEvent &e)
             {
@@ -3878,45 +3978,34 @@ namespace Ailu
             };
 
             _camera_settings_panel = _view_canvas->AddChild<UI::Border>();
-            _camera_settings_panel->GetSlotAs<UI::CanvasSlot>()
-                    .Position({12.0f, kSceneToolbarTop + 34.0f})
-                    .Size({276.0f, 348.0f});
-            _camera_settings_panel->Thickness(1.0f);
-            _camera_settings_panel->CornerRadius(5.0f);
-            _camera_settings_panel->_bg_color = Color(0.06f, 0.07f, 0.09f, 0.94f);
-            _camera_settings_panel->_border_color = Color(1.0f, 1.0f, 1.0f, 0.20f);
-            _camera_settings_panel->GetStyleOverride().SetBackground(MakeSceneToolbarBrush(_camera_settings_panel->_bg_color));
-            _camera_settings_panel->GetStyleOverride().SetBorderColor(_camera_settings_panel->_border_color);
-            _camera_settings_panel->GetStyleOverride().SetBorderWidth(1.0f);
-            _camera_settings_panel->GetStyleOverride().SetCornerRadius(5.0f);
-
-            auto *settings_scroll = _camera_settings_panel->AddChild<UI::ScrollView>();
+            _camera_settings_panel->Name("SceneCameraSettingsPanel");
+            StyleViewportCard(_camera_settings_panel);
+            auto *glass_tint = AddViewportGlassTint(_camera_settings_panel);
+            auto *settings_scroll = glass_tint->AddChild<UI::ScrollView>();
             settings_scroll->GetSlotAs<UI::LinearSlot>()
                     .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill);
-            UIControlVisual transparent_scroll_visual;
-            transparent_scroll_visual._background._type = EUIBrushType::kNone;
-            auto &scroll_style = settings_scroll->GetStyleOverride();
-            scroll_style.SetNormal(transparent_scroll_visual);
-            scroll_style.SetHovered(transparent_scroll_visual);
-            scroll_style.SetFocused(transparent_scroll_visual);
-            scroll_style.SetDisabled(transparent_scroll_visual);
+            StyleViewportScroll(settings_scroll);
             auto *content = settings_scroll->AddChild<UI::VerticalBox>();
             content->SetPadding(UI::Padding(10.0f, 8.0f, 10.0f, 8.0f));
             content->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
             auto *title = content->AddChild<UI::Text>("Scene Camera");
-            title->FontSize(15.0f);
+            title->Name("SceneCameraSettingsTitle");
+            title->FontSize(13.0f);
             title->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size({0.0f, 24.0f});
             auto add_vector_row = [content](const String &label, UI::InputBlock **inputs)
             {
                 auto *row = content->AddChild<UI::HorizontalBox>();
                 row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size({0.0f, 28.0f});
-                row->AddChild<UI::Text>(label)->GetSlotAs<UI::LinearSlot>()
-                        .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size({58.0f, 0.0f});
+                auto *field_label = row->AddChild<UI::Text>(label);
+                field_label->FontSize(12.f);
+                field_label->SetTooltip(label);
+                field_label->GetSlotAs<UI::LinearSlot>()
+                        .SizePolicy(UI::ESizePolicy::kFixed, UI::ESizePolicy::kFill).Size({66.0f, 0.0f});
                 for (u32 axis = 0; axis < 3; ++axis)
                 {
                     auto *input = row->AddChild<UI::InputBlock>("0.00");
                     input->GetSlotAs<UI::LinearSlot>()
-                            .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill).FillRate(1.0f);
+                            .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill).FillRate(1.0f).Margin(UI::Padding(2.f, 2.f, 2.f, 2.f));
                     inputs[axis] = input;
                 }
             };
@@ -3957,7 +4046,10 @@ namespace Ailu
                 if (out_row != nullptr)
                     *out_row = row;
                 row->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFixed).Size({0.0f, 28.0f});
-                row->AddChild<UI::Text>(label)->GetSlotAs<UI::LinearSlot>()
+                auto *field_label = row->AddChild<UI::Text>(label);
+                field_label->FontSize(12.f);
+                field_label->SetTooltip(label);
+                field_label->GetSlotAs<UI::LinearSlot>()
                         .SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kFill).FillRate(1.0f);
                 auto *input = row->AddChild<UI::InputBlock>(value);
                 input->GetSlotAs<UI::LinearSlot>()
@@ -4050,10 +4142,10 @@ namespace Ailu
             _camera_aperture_input = add_float_row("Aperture (f/)", "4.00", &_camera_aperture_row);
             _camera_shutter_input = add_float_row("Shutter (seconds)", "0.016667", &_camera_shutter_row);
             _camera_iso_input = add_float_row("ISO", "100", &_camera_iso_row);
-            _camera_exposure_compensation_input = add_float_row("Exposure Compensation (EV)", "0.00",
+            _camera_exposure_compensation_input = add_float_row("Exposure Comp. (EV)", "0.00",
                     &_camera_exposure_compensation_row);
             _camera_focus_distance_input = add_float_row(
-                    "Focus Distance (m; used by DOF)", "10.00", &_camera_focus_distance_row);
+                    "Focus Distance (m)", "10.00", &_camera_focus_distance_row);
             bind_physical_input(_camera_aperture_input, [](Render::PhysicalCameraSettings &settings, f32 value)
             {
                 settings._aperture_f_number = value;
@@ -4206,6 +4298,16 @@ namespace Ailu
                     camera->_postprocess_enabled = enabled;
             };
 
+            StyleViewportToolControls(content);
+            title->GetStyleOverride().SetContentColor(ViewportText());
+            title->InvalidateStyle();
+            for (auto *status : {_camera_ev100_status, _camera_exposure_multiplier_status, _camera_mip_bias_status})
+            {
+                status->FontSize(11.f);
+                status->SetAutoWrap(true);
+                status->GetSlotAs<UI::LinearSlot>().SizePolicy(UI::ESizePolicy::kFill, UI::ESizePolicy::kAuto);
+            }
+            _camera_focus_distance_input->SetTooltip("Focus distance in metres, used by depth of field");
             _camera_settings_panel->SetVisible(false);
         }
 
@@ -4277,6 +4379,13 @@ namespace Ailu
             content->MoveChild(_camera_sr_row, insert_index);
             content->MoveChild(_camera_sr_status, insert_index + 1);
             content->MoveChild(_camera_sr_reason, insert_index + 2);
+            StyleViewportToolControls(_camera_sr_row);
+            StyleViewportToolControls(_camera_sr_status);
+            StyleViewportToolControls(_camera_sr_reason);
+            _camera_sr_status->FontSize(11.f);
+            _camera_sr_status->SetAutoWrap(true);
+            _camera_sr_reason->FontSize(11.f);
+            _camera_sr_reason->SetAutoWrap(true);
         }
 
         void SceneView::UpdateSceneCameraSettings()
@@ -4528,20 +4637,24 @@ namespace Ailu
             _scene_toolbar_bg->GetSlotAs<UI::CanvasSlot>()
                     .Position({kSceneToolbarLeft + _view_inset, kSceneToolbarTop + _view_inset})
                     .Size({toolbar_width, kSceneToolbarHeight});
-            constexpr f32 kCameraSettingsButtonWidth = 92.0f;
-            constexpr f32 kCameraSettingsPanelWidth = 276.0f;
-            constexpr f32 kSceneViewRightMargin = 12.0f;
-            if (_btn_camera_settings != nullptr)
+            const f32 right_margin = std::min(kSceneToolbarLeft, _view_size.x * .05f);
+            if (_camera_toolbar_bg != nullptr)
             {
-                const f32 button_x = std::max(0.0f, _view_size.x - kCameraSettingsButtonWidth - kSceneViewRightMargin);
-                _btn_camera_settings->GetSlotAs<UI::CanvasSlot>()
-                        .Position({button_x + _view_inset, kSceneToolbarTop + _view_inset});
+                const f32 width = std::min(kCameraSettingsButtonWidth, std::max(1.f, _view_size.x - 2.f * right_margin));
+                const f32 button_x = std::max(0.0f, _view_size.x - width - right_margin);
+                _camera_toolbar_bg->GetSlotAs<UI::CanvasSlot>()
+                    .Position({button_x + _view_inset, kSceneToolbarTop + _view_inset})
+                    .Size({width, kSceneToolbarHeight});
             }
             if (_camera_settings_panel != nullptr)
             {
-                const f32 panel_x = std::max(0.0f, _view_size.x - kCameraSettingsPanelWidth - kSceneViewRightMargin);
+                const f32 width = std::min(kCameraSettingsPanelWidth, std::max(1.f, _view_size.x - 2.f * right_margin));
+                const f32 panel_x = std::max(0.0f, _view_size.x - width - right_margin);
+                const f32 panel_y = kSceneToolbarTop + kSceneToolbarHeight + kSceneViewportToolGap;
+                const f32 height = std::min(kCameraSettingsPanelHeight, std::max(1.f, _view_size.y - panel_y - kSceneToolbarLeft));
                 _camera_settings_panel->GetSlotAs<UI::CanvasSlot>()
-                        .Position({panel_x + _view_inset, kSceneToolbarTop + 34.0f + _view_inset});
+                    .Position({panel_x + _view_inset, panel_y + _view_inset})
+                    .Size({width, height});
             }
             if (_sun_visibility_debug_frame != nullptr)
             {
@@ -4573,30 +4686,17 @@ namespace Ailu
             if (_scene_toolbar_bg == nullptr || _source == nullptr)
                 return;
             const Vector4f source_rect = _source->GetArrangeRect();
-            UpdateViewportGlass(_scene_toolbar_bg,main_target,source_rect);
+            UpdateViewportGlass(_scene_toolbar_bg,main_target,source_rect,true);
             if (_cloud_tool_ui)
-                UpdateViewportGlass(_cloud_tool_ui->frame,main_target,source_rect);
-            if (main_target == nullptr)
-                return;
-            if (_dropdown_2d_orientation != nullptr)
-                _dropdown_2d_orientation->SetPopupBackdrop(main_target, source_rect);
-            if (_camera_aa_dropdown != nullptr)
-                _camera_aa_dropdown->SetPopupBackdrop(main_target, source_rect);
-            const Vector4f toolbar_rect = _scene_toolbar_bg->GetArrangeRect();
-            if (source_rect.z <= 1.0f || source_rect.w <= 1.0f || toolbar_rect.z <= 1.0f || toolbar_rect.w <= 1.0f)
-                return;
-
-            if (_camera_settings_panel != nullptr && _camera_settings_panel->IsVisible())
-            {
-                const Vector4f panel_rect = _camera_settings_panel->GetArrangeRect();
-                if (panel_rect.z > 1.0f && panel_rect.w > 1.0f)
-                {
-                    auto &panel_style = _camera_settings_panel->GetStyleOverride();
-                    panel_style.SetBackground(MakeSceneToolbarBrush(g_editor_ui_theme._colors._surface));
-                    panel_style.SetBorderColor(g_editor_ui_theme._colors._border);
-                    _camera_settings_panel->InvalidateStyle(EStyleInvalidation::kPaintOnly);
-                }
-            }
+                UpdateViewportGlass(_cloud_tool_ui->frame,main_target,source_rect,!_cloud_tool_ui->exit->IsVisible());
+            UpdateViewportGlass(_camera_toolbar_bg,main_target,source_rect,true);
+            UpdateViewportGlass(_camera_settings_panel,main_target,source_rect,false);
+            // Make every camera dropdown use the same viewport source. Clearing a
+            // missing source also prevents a stale pointer after render target replacement.
+            for (auto *dropdown : {_dropdown_2d_orientation, _camera_aa_dropdown,
+                                   _camera_lens_projection_dropdown, _camera_exposure_mode_dropdown,
+                                   _camera_upsampling_dropdown, _camera_sr_quality_dropdown})
+                if (dropdown) dropdown->SetPopupBackdrop(main_target, source_rect);
         }
         void SceneView::UpdateSceneToolbarState()
         {

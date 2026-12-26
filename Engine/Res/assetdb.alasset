@@ -206,6 +206,11 @@
       "type": "Ailu::Render::ComputeShader"
     },
     {
+      "guid": "0e4df866-8095-47fd-8d19-ffe1c59d6611",
+      "path": "engine://Shaders/hlsl/ui_viewport_glass.alasset",
+      "type": "Ailu::Render::Shader"
+    },
+    {
       "guid": "4f6e2fa4-c9af-4800-9ff9-70874abfbd50",
       "path": "engine://Materials/StandardPBR.alasset",
       "type": "Ailu::Render::Material"

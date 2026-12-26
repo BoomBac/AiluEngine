@@ -105,6 +105,12 @@ namespace Ailu
                 return s_id;
             }
 
+            const ShaderPropertyId &LensSourcePropertyId()
+            {
+                static const ShaderPropertyId s_id = ShaderPropertyRegistry::Get().Intern("_LensSourceTex");
+                return s_id;
+            }
+
             const ShaderPropertyId &MsdfPxRangePropertyId()
             {
                 static const ShaderPropertyId s_id = ShaderPropertyRegistry::Get().Intern("_MsdfPxRange");
@@ -155,6 +161,16 @@ namespace Ailu
                                                  "UIShadowMaterial");
             _shadow_material->SetFloat(ShadowSpreadPropertyId(), kWindowShadowSpread);
             _shadow_material->SetVector(ColorPropertyId(), Colors::kWhite);
+            auto glass_shader = AssetSystem::Get().GetHandle<Shader>("Shaders/hlsl/ui_viewport_glass.alasset").ResolveMutableSnapshot();
+            if (!glass_shader)
+                glass_shader = AssetSystem::Get().LoadSnapshot<Shader>("Shaders/hlsl/ui_viewport_glass.alasset");
+            if (glass_shader)
+            {
+                _viewport_glass_material = MakeRef<Material>(glass_shader.get(), "UIViewportGlass");
+                _viewport_glass_material->SetTexture(MainTexPropertyId(), Render::Texture::s_p_default_white);
+                _viewport_glass_material->SetTexture(LensSourcePropertyId(), Render::Texture::s_p_default_white);
+                _viewport_glass_material->SetVector(ColorPropertyId(), Colors::kWhite);
+            }
             _backdrop_blur_cs = AssetSystem::Get().Load<ComputeShader>("Shaders/hlsl/Compute/blur.alasset");
             const auto backdrop_blur_cs_snapshot = _backdrop_blur_cs.Get();
             _backdrop_blur_x_kernel = backdrop_blur_cs_snapshot->FindKernel("blur_x");
@@ -664,6 +680,7 @@ namespace Ailu
         void UIRenderer::Record(CommandBuffer *cmd, RenderTexture *scene_color, RenderTexture *scene_target)
         {
             PROFILE_BLOCK_CPU("UIRenderer::Record")
+            PROFILE_BLOCK_GPU(cmd, "UI.Record")
             struct UiRecordCleanup
             {
                 Vector<RTHandle> &_pending_releases;
@@ -976,6 +993,44 @@ namespace Ailu
                 return;
             }
             auto color = brush._tint;
+            Vector4f uv_rect = brush._uv_rect;
+            auto *main_texture = brush._texture ? brush._texture : Texture::s_p_default_white;
+            bool backdrop = IsBackdropBrushType(brush._type);
+            const bool glass_lens = brush._type == EUIBrushType::kBackdropGlassLens;
+            const bool glass_panel = brush._type == EUIBrushType::kBackdropGlassPanel;
+            if (glass_panel || glass_lens)
+            {
+                if (_viewport_glass_material && brush._texture && rect.z > 1.f && rect.w > 1.f &&
+                    uv_rect.z > 0.f && uv_rect.w > 0.f)
+                {
+                    const Vector2f uv_per_unit{uv_rect.z / rect.z, uv_rect.w / rect.w};
+                    // Expand the draw geometry, not the layout/hit region. Keep sampling
+                    // and shadow within the actual source rectangle on narrow viewports.
+                    const f32 requested_spread = glass_lens ? 4.f : 7.f;
+                    const f32 spread = std::clamp(std::min({requested_spread,
+                        uv_rect.x / uv_per_unit.x, uv_rect.y / uv_per_unit.y,
+                        (1.f - uv_rect.x - uv_rect.z) / uv_per_unit.x,
+                        (1.f - uv_rect.y - uv_rect.w) / uv_per_unit.y}), 0.f, requested_spread);
+                    rect = {rect.x - spread, rect.y - spread, rect.z + 2.f*spread, rect.w + 2.f*spread};
+                    uv_rect = {uv_rect.x - spread*uv_per_unit.x, uv_rect.y - spread*uv_per_unit.y,
+                        uv_rect.z + 2.f*spread*uv_per_unit.x, uv_rect.w + 2.f*spread*uv_per_unit.y};
+                    // The specialized glass material interprets this existing vertex
+                    // channel as spread, lens offset, lens band, and mode, not a border.
+                    const f32 lens_offset = glass_lens && std::isfinite(brush._lens_offset_px)
+                        ? std::clamp(brush._lens_offset_px, 1.5f, 8.f) : 1.5f;
+                    const f32 lens_band = 4.5f + (lens_offset - 1.5f) * 1.3f;
+                    border_thickness = {spread, glass_lens ? lens_offset : 0.f, lens_band, glass_lens ? 1.f : 0.f};
+                    material = _viewport_glass_material.get();
+                }
+                else
+                {
+                    // Missing shader/source must never leave illegible transparent controls.
+                    backdrop = false;
+                    main_texture = Texture::s_p_default_white;
+                    color.a = 1.f;
+                    material = _default_material.get();
+                }
+            }
             u32 cur_vert_num = cb->CurrentVertNum(), cur_index_num = cb->CurrentIndexNum();
             cb->_pos_buf[cur_vert_num] = {rect.xy, depth};
             cb->_pos_buf[cur_vert_num + 1] = {rect.x + rect.z, rect.y, depth};
@@ -985,10 +1040,10 @@ namespace Ailu
             TransformCoord(cb->_pos_buf[cur_vert_num + 1], matrix);
             TransformCoord(cb->_pos_buf[cur_vert_num + 2], matrix);
             TransformCoord(cb->_pos_buf[cur_vert_num + 3], matrix);
-            cb->_uv_buf[cur_vert_num] = brush._uv_rect.xy;
-            cb->_uv_buf[cur_vert_num + 1] = {brush._uv_rect.x + brush._uv_rect.z, brush._uv_rect.y};
-            cb->_uv_buf[cur_vert_num + 2] = {brush._uv_rect.x, brush._uv_rect.y + brush._uv_rect.w};
-            cb->_uv_buf[cur_vert_num + 3] = {brush._uv_rect.x + brush._uv_rect.z, brush._uv_rect.y + brush._uv_rect.w};
+            cb->_uv_buf[cur_vert_num] = uv_rect.xy;
+            cb->_uv_buf[cur_vert_num + 1] = {uv_rect.x + uv_rect.z, uv_rect.y};
+            cb->_uv_buf[cur_vert_num + 2] = {uv_rect.x, uv_rect.y + uv_rect.w};
+            cb->_uv_buf[cur_vert_num + 3] = {uv_rect.x + uv_rect.z, uv_rect.y + uv_rect.w};
             cb->_color_buf[cur_vert_num] = color;
             cb->_color_buf[cur_vert_num + 1] = color;
             cb->_color_buf[cur_vert_num + 2] = color;
@@ -1009,13 +1064,13 @@ namespace Ailu
             cb->_index_buf[cur_index_num + 4] = cur_vert_num + 3u;
             cb->_index_buf[cur_index_num + 5] = cur_vert_num + 2u;
             AppendNode(cb, 4u, 6u, material != nullptr ? material : _default_material.get(),
-                       brush._texture ? brush._texture : Texture::s_p_default_white,
-                       0.0f, brush._type == EUIBrushType::kBackdropBlur);
+                       main_texture,
+                       0.0f, backdrop);
         }
 
         UIBrush UIRenderer::ResolveBackdropBrush(const UIElement *element, const UIBrush &brush) const
         {
-            if (element == nullptr || brush._type != EUIBrushType::kBackdropBlur)
+            if (element == nullptr || !IsBackdropBrushType(brush._type))
                 return brush;
             if (brush._texture != nullptr)
                 return brush;
@@ -1590,6 +1645,11 @@ namespace Ailu
             {
                 if (node._is_backdrop_blur)
                     GetOrCreateBackdropBlurTexture(node._main_tex, cmd);
+                // Viewport texture is distinct from the UI target. Prepare it for the
+                // lens edge's sharp sample before setting the output render target.
+                if (node._mat == _viewport_glass_material.get() && node._main_tex &&
+                    node._main_tex != color && node._main_tex != depth)
+                    cmd->RequireState(node._main_tex, EResourceState::kPixelShaderResource);
             }
             cmd->SetRenderTarget(color, depth);
             const auto upload_start = UIClock::now();
@@ -1611,6 +1671,7 @@ namespace Ailu
             const auto submit_start = UIClock::now();
             Material *prev_material = nullptr;
             Render::Texture *prev_main_tex = nullptr;
+            Render::Texture *prev_lens_tex = nullptr;
             f32 prev_msdf_px_range = -1.0f;
             for (const auto& node: b->_nodes)
             {
@@ -1629,6 +1690,15 @@ namespace Ailu
                 Render::Texture *resolved_tex = main_tex ? main_tex : Texture::s_p_default_white;
                 if (material != prev_material || resolved_tex != prev_main_tex)
                     material->SetTexture(MainTexPropertyId(), resolved_tex);
+                if (material == _viewport_glass_material.get())
+                {
+                    // Alias-safe fallback to the already blurred source for same-target effects.
+                    Render::Texture *lens_tex = node._main_tex && node._main_tex != color &&
+                        node._main_tex != depth ? node._main_tex : resolved_tex;
+                    if (material != prev_material || lens_tex != prev_lens_tex)
+                        material->SetTexture(LensSourcePropertyId(), lens_tex);
+                    prev_lens_tex = lens_tex;
+                }
                 if (material != prev_material || node._msdf_px_range != prev_msdf_px_range)
                     material->SetFloat(MsdfPxRangePropertyId(), node._msdf_px_range);
                 prev_material = material;

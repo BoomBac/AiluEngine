@@ -23,8 +23,16 @@ namespace Ailu
             kColor,
             kTexture,
             kNineSlice,
-            kBackdropBlur
+            kBackdropBlur,
+            kBackdropGlassPanel,
+            kBackdropGlassLens
         };
+
+        inline bool IsBackdropBrushType(EUIBrushType type)
+        {
+            return type == EUIBrushType::kBackdropBlur || type == EUIBrushType::kBackdropGlassPanel ||
+                   type == EUIBrushType::kBackdropGlassLens;
+        }
 
         ASTRUCT()
         struct UIBrush
@@ -45,6 +53,10 @@ namespace Ailu
 
             APROPERTY()
             Padding _slice_margin;
+
+            // Screen-pixel displacement for kBackdropGlassLens; ignored by other brushes.
+            APROPERTY()
+            f32 _lens_offset_px = 5.0f;
 
             Render::Texture *_texture = nullptr;
         };

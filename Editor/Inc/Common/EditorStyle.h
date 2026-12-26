@@ -121,6 +121,14 @@ namespace Ailu
             APROPERTY()
             f32 _toolbar_height = 34.0f;
 
+            // SceneView overlays only: 0 legacy, 1 frosted panels, 2 toolbar lens, 3 both.
+            APROPERTY()
+            u32 _viewport_glass_mode = 3u;
+
+            // 1.5 retains the original soft lens; typical strengthened values: 3, 5, 8 pixels.
+            APROPERTY()
+            f32 _viewport_lens_offset_px = 5.f;
+
             APROPERTY()
             Color _toolbar_bg_color;// 工具栏背景色
 
