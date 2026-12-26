@@ -237,7 +237,7 @@ namespace
         scene.MarkDocumentEdited();
         registry.GetComponent<LightComponent>(actor)->_light._intensity = 3.0f;
         scene.MarkDocumentEdited();
-        registry.GetComponent<ECS::CCamera>(actor)->_camera.FovH(65.0f);
+        registry.GetComponent<ECS::CCamera>(actor)->_camera.VerticalFov(65.0f);
         scene.MarkDocumentEdited();
         registry.GetComponent<EnvironmentComponent>(actor)->_intensity = 2.0f;
         scene.MarkDocumentEdited();
