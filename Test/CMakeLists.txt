@@ -2763,3 +2763,17 @@ target_compile_definitions(CloudRegionListEditSmoke PRIVATE NOMINMAX)
 set_target_properties(CloudRegionListEditSmoke PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
 add_test(NAME CloudRegionListEditSmoke COMMAND CloudRegionListEditSmoke)
+add_executable(WeatherSystemSmoke EXCLUDE_FROM_ALL WeatherSystemSmoke.cpp)
+ailu_configure_test_target(WeatherSystemSmoke)
+add_custom_command(TARGET WeatherSystemSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Engine>" "$<TARGET_FILE_DIR:WeatherSystemSmoke>"
+    VERBATIM)
+add_dependencies(ailu_test_targets WeatherSystemSmoke)
+add_test(NAME WeatherSystemSmoke COMMAND WeatherSystemSmoke)
+add_executable(SnowfallLatticeSmoke EXCLUDE_FROM_ALL SnowfallLatticeSmoke.cpp)
+target_compile_features(SnowfallLatticeSmoke PRIVATE cxx_std_20)
+target_include_directories(SnowfallLatticeSmoke PRIVATE "${CMAKE_SOURCE_DIR}/Engine/Inc")
+set_target_properties(SnowfallLatticeSmoke PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${AiluBuildPath}/out/test/bin/x64/$<LOWER_CASE:$<CONFIG>>")
+add_dependencies(ailu_test_targets SnowfallLatticeSmoke)
+add_test(NAME SnowfallLatticeSmoke COMMAND SnowfallLatticeSmoke)

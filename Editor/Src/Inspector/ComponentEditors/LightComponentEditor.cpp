@@ -8,6 +8,10 @@
 #include "UI/Basic.h"
 #include "UI/ColorPicker.h"
 #include "UI/UIFramework.h"
+#include "UI/ObjectAssetDropdown.h"
+#include "Render/Texture.h"
+#include "Framework/Common/AssetSystem.h"
+#include "Assets/AssetEditor.h"
 
 #include <algorithm>
 #include <cmath>
@@ -418,6 +422,52 @@ namespace Ailu
             }
             if (comp->_type == ECS::ELightType::kPoint || comp->_type == ECS::ELightType::kSpot)
             {
+                auto *profile = Editor::AddObjectAssetDropdownRow(context._content, "IES Light Profile", Render::Texture2D::StaticType(), light_data._ies_profile_guid, true);
+                profile->SetRecordFilter([](const AssetRecord &record)
+                {
+                    const auto *setting = dynamic_cast<const TextureImportSetting *>(AssetSystem::Get().Authoring().GetImportSetting(record._guid));
+                    if (setting) return setting->_content == ETextureContent::kLightProfile;
+                    auto extension = Path(record._source_reference).extension().string();
+                    return TextureImportSetting::IsIesSourceExtension(extension);
+                });
+                profile->_on_object_asset_selected += [this, editor_context, profile](const Guid &guid, const Ref<Object> &)
+                {
+                    if (!guid.IsEmpty())
+                    {
+                        auto &assets = AssetSystem::Get();
+                        assets.LoadSnapshot<Render::Texture2D>(guid);
+                        const auto *setting = dynamic_cast<const TextureImportSetting *>(assets.Authoring().GetImportSetting(guid));
+                        if (!setting || setting->_content != ETextureContent::kLightProfile)
+                        {
+                            if (auto *current = editor_context.ResolveComponent<ECS::LightComponent>())
+                                profile->SetSelectedGuid(current->_light._ies_profile_guid, false);
+                            return;
+                        }
+                    }
+                    EditComponentSnapshot<ECS::LightComponent>(_edit_session, editor_context, "ies_profile", "IES Light Profile", false,
+                        [guid](ECS::LightComponent &component)
+                        {
+                            if (component._light._ies_profile_guid == guid) return false;
+                            component._light._ies_profile_guid = guid;
+                            component._light._ies_profile.SetGuid(guid);
+                            return true;
+                        });
+                };
+                auto *absolute = Editor::AddCheckBoxRow(context._content, "IES Absolute Candela", light_data._ies_absolute);
+                absolute->_on_click += [this, editor_context](bool value)
+                {
+                    EditComponentSnapshot<ECS::LightComponent>(_edit_session, editor_context, "ies_absolute", "IES Absolute Candela", false,
+                        [value](ECS::LightComponent &component) { if (component._light._ies_absolute == value) return false;
+                            component._light._ies_absolute = value; return true; });
+                };
+                Editor::AddFloatSliderRow(context._content, "IES Multiplier", 0.f, 10.f, light_data._ies_multiplier,
+                    [this, editor_context](f32 value)
+                    {
+                        if (!std::isfinite(value)) return;
+                        EditComponentSnapshot<ECS::LightComponent>(_edit_session, editor_context, "ies_multiplier", "IES Multiplier", true,
+                            [value](ECS::LightComponent &component) { if (component._light._ies_multiplier == value) return false;
+                                component._light._ies_multiplier = std::max(0.f,value); return true; });
+                    });
                 Editor::AddFloatSliderRow(context._content, "Source Radius", 0.0f, 10.0f, light_data._source_radius,
                                           [this, editor_context](f32 value)
                 {

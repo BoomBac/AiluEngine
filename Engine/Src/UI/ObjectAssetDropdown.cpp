@@ -127,6 +127,8 @@ namespace Ailu
             query._type = _object_type;
             for (const AssetRecord &record : AssetSystem::Get().Database().Query(query))
             {
+                if (_record_filter && !_record_filter(record))
+                    continue;
                 Entry entry;
                 entry._record = record;
                 entry._guid = record._guid;

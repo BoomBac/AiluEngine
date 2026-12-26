@@ -321,3 +321,7 @@ Version1 output limits are16roots,128returned children,128root parameter slots,2
 truncation marker. Empty state uses a one-second heartbeat; all truncation/availability is explicit. A probe-local Scene epoch uses a weak lifetime
 identity; no cross-frame asset/Scene strong reference is retained. Within-frame births/deaths and unspawned dependency closure are not fully observed.
 Component destruction can precede the next VfxSystem reconciliation; require a later reservation/residency sample before claiming logical release.
+
+## Weather-driven snow world-cell consumer
+
+Scene preparation passes all active camera positions (including capture jobs) to the GPU VFX runtime. The runtime uses stable world lattice IDs, scene clock, and authoritative accumulated wind phase, groups nearby views into at most four scene domains, and prepares retained domain resources once. Each camera draws that domain with independent fade; no per-camera simulation or particle-state duplication for nearby views. GPU hash density and position-level vertical exposure reject candidates and preserve cell identity. The dedicated snowflake texture uses premultiplied, soft alpha; no sort or additive emission. A cached R32F world-Y exposure field is supplied by Weather, not a persistent VFX collision or accumulation system. See weather.md for limitations.

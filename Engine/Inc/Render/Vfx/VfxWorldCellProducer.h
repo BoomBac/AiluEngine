@@ -7,10 +7,13 @@
 #include "Framework/Math/ALMath.hpp"
 #include "Render/RenderGraph/RenderGraphFwd.h"
 #include <array>
+#include <optional>
+#include "Render/Vfx/VfxSnowWorldMotion.h"
 
 namespace Ailu::Render
 {
     class GPUBuffer;
+    struct SnowExposureMap;
 
     // Opt-in prototype; CPU world coordinates and accumulated advection are double, cell IDs are signed64.
     // Only relative cell offsets are converted to floats for the GPU. The renderer's existing float
@@ -22,6 +25,9 @@ namespace Ailu::Render
         u64 _tick = 0;
         std::array<f64,3> _wind_translation{};
         std::array<f64,3> _wind_velocity{};
+        // Missing value retains the legacy constant-speed tick*speed contract.
+        std::optional<f64> _integrated_fall_displacement_m;
+        SnowWorldMotionClock _snow_motion; // snow-only, scene-local, no particle pool
         AILU_API bool AdvanceTicks(u64 ticks, const std::array<f64,3> &wind_mps);
     };
 
@@ -36,6 +42,13 @@ namespace Ailu::Render
         f32 _flutter_amplitude_m = 0.05f;
         f32 _base_size_m = 0.025f;
         Vector4f _color = Vector4f(1.0f,1.0f,1.0f,0.8f);
+        f32 _density = 1.0f; // stable hash occupancy, not particle reseeding
+        f32 _size_variation = 0.0f;
+        bool _scene_domain = false; // defer distance fade to each rendering view
+        // Nonnegative target opts into immutable 32-slot weather layers and quota.
+        // -1 retains generic world-cell hash occupancy and the existing quota.
+        f32 _snow_density_layers = -1.0f;
+        bool _snow_tumbling = false; // only layered scene snow, dedicated ABI/kernel/pass
     };
 
     struct VfxWorldCellView
@@ -71,11 +84,13 @@ namespace Ailu::Render
 
     struct VfxWorldCellDrawable
     {
-        Ref<GPUBuffer> _state, _visible, _args;
+        Ref<GPUBuffer> _state, _visible, _args, _cells;
+        u32 _capacity = 0u, _cell_capacity = 0u;
         RDG::RGHandle _state_handle{}, _visible_handle{}, _args_handle{};
         Matrix4x4f _anchor_transform = Matrix4x4f::Identity();
         VfxWorldCellSelection _selection;
         u32 _count = 0;
+        bool _snow_tumbling = false; // explicit interpretation of the transient 80B records
     };
 
     // No persistent particle state. Each call outputs one transient view-local drawable in the
@@ -86,7 +101,7 @@ namespace Ailu::Render
         VfxWorldCellProducer();
         ~VfxWorldCellProducer();
         bool Record(RDG::RenderGraph &graph, const VfxWorldCellDesc &desc, const VfxWorldCellClock &clock,
-                    const VfxWorldCellView &view, VfxWorldCellDrawable &out, String &error);
+                    const VfxWorldCellView &view, VfxWorldCellDrawable &out, String &error, const SnowExposureMap *exposure = nullptr);
     private:
         struct Impl;
         Scope<Impl> _impl;

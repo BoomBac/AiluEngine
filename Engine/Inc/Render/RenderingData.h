@@ -14,6 +14,7 @@
 #include "Render/RenderFrameContext.h"
 #include "Render/TextureTypes.h"
 #include "Scene/WindField.h"
+#include "Weather/WeatherRuntimeSnapshot.h"
 #include "PostprocessSettings.h"
 #include "SphericalHarmonics.h"
 #include "RenderGraph/RenderGraphFwd.h"
@@ -460,6 +461,7 @@ struct ResolvedRenderViewConfig
         const SceneManagement::Scene *_scene = nullptr;
         const EnvironmentRuntimeData *_environment = nullptr;
         WindFieldSnapshot _wind_field{};
+        WeatherRuntimeSnapshot _weather{};
         bool _is_debug_voxel = false;
         u16 _vxgi_debug_mipmap = 0u;
         Vector4f _mainlight_world_position{};

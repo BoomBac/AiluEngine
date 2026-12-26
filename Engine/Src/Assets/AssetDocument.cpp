@@ -13,6 +13,7 @@
 #include "Framework/Common/Log.h"
 #include "Framework/Common/AssetSystem.h"
 #include "Render/Material.h"
+#include "Render/Texture.h"
 #include "Render/Mesh.h"
 
 #include <Ext/rapidjson/inc/filereadstream.h>
@@ -92,6 +93,10 @@ namespace Ailu
             }
         }
 
+        component._light._ies_profile_guid = Guid(_light._ies_profile_guid);
+        component._light._ies_profile.SetGuid(component._light._ies_profile_guid);
+        component._light._ies_absolute = _light._ies_absolute;
+        component._light._ies_multiplier = std::isfinite(_light._ies_multiplier) ? std::max(_light._ies_multiplier, 0.f) : 1.f;
         component._light._spot_inner_angle = std::min(component._light._spot_inner_angle,
                                                       component._light._spot_outer_angle);
         component._shadow._is_cast_shadow = _shadow._is_cast_shadow;
@@ -129,6 +134,9 @@ namespace Ailu
         _light._area_width = light._area_width;
         _light._area_height = light._area_height;
         _light._area_disc_radius = light._area_disc_radius;
+        _light._ies_profile_guid = light._ies_profile_guid.IsEmpty() ? String{} : light._ies_profile_guid.ToString();
+        _light._ies_absolute = light._ies_absolute;
+        _light._ies_multiplier = light._ies_multiplier;
         if (const Enum *enum_type = StaticEnum<ECS::EAreaLightShape>())
             _light._area_shape = enum_type->GetNameByEnum(light._area_shape);
 

@@ -15,6 +15,10 @@
 #include "Render/ImageCapture/ImageCaptureService.h"
 #include "Render/RenderingStates.h"
 #include "Render/RenderPipeline.h"
+#include "Render/Vfx/VfxGpuRuntime.h"
+#include "Framework/Common/AssetSystem.h"
+#include "Weather/WeatherController.h"
+#include "Weather/WeatherPreset.h"
 #include "Render/Renderer.h"
 #include "Physics/3D/Physics3DSystem.h"
 #include "Render/Features/RayTraceGI.h"
@@ -511,6 +515,91 @@ namespace Ailu
                         for (const auto &[name, time] : Profiler::Get().GetPassGPUTime())
                             timings.emplace(name, AutomationValue(static_cast<double>(time)));
                         return AutomationResult::Ok(AutomationValue(std::move(timings)));
+                    });
+            }
+            {
+                AutomationMethodDesc desc;
+                desc._name = "weather.apply_preset";
+                desc._description = "Apply a WeatherPreset to the active Scene runtime controller without changing authored scene data. Empty GUID clears runtime override.";
+                desc._permission = EAutomationPermission::kSafeWrite;
+                desc._input_schema.AddParam("preset_guid","WeatherPreset GUID, empty to clear.",EAutomationValueType::kString,true);
+                desc._input_schema.AddParam("transition_seconds","Runtime transition duration in seconds.",EAutomationValueType::kFloat,false).SetRange(0.0,120.0);
+                registry.Register("weather.apply_preset",std::move(desc),
+                    [](EditorAutomationContext &,const AutomationObject &args)->AutomationResult
+                    {
+                        auto *scene=SceneManagement::SceneMgr::Get().ActiveScene();
+                        if (!scene) return AutomationResult::Fail(AutomationErrors::kEditorNotReady,"No active Scene");
+                        auto it=args.find("preset_guid");
+                        if (it==args.end() || !it->second.IsString())
+                            return AutomationResult::Fail(AutomationErrors::kInvalidArgument,"preset_guid is required");
+                        f32 duration=0.0f;
+                        if (auto d=args.find("transition_seconds");d!=args.end())
+                            duration=static_cast<f32>(d->second.AsFloat());
+                        auto &controller=scene->GetWeatherController();
+                        if (it->second.AsString().empty())
+                            controller.ClearOverride(duration);
+                        else
+                        {
+                            const auto preset=AssetSystem::Get().LoadSnapshot<WeatherPreset>(Guid(it->second.AsString()));
+                            if (!preset)
+                                return AutomationResult::Fail(AutomationErrors::kInvalidArgument,"WeatherPreset asset unavailable");
+                            controller.SetPreset(preset,duration);
+                        }
+                        return AutomationResult::Ok(AutomationValue(true));
+                    });
+            }
+            {
+                AutomationMethodDesc desc;
+                desc._name = "weather.get_state";
+                desc._description = "Read effective Scene WeatherRuntimeSnapshot without authoring changes.";
+                desc._permission = EAutomationPermission::kReadOnly;
+                registry.Register("weather.get_state",std::move(desc),
+                    [](EditorAutomationContext &,const AutomationObject &)->AutomationResult
+                    {
+                        auto *scene=SceneManagement::SceneMgr::Get().ActiveScene();
+                        if (!scene) return AutomationResult::Fail(AutomationErrors::kEditorNotReady,"No active Scene");
+                        const auto &w=scene->GetWeatherSnapshot();
+                        AutomationObject o;
+                        o.emplace("active",AutomationValue(w._active));
+                        o.emplace("precipitation",AutomationValue(static_cast<double>(w._precipitation_rate)));
+                        o.emplace("snow_fraction",AutomationValue(static_cast<double>(w._snow_fraction)));
+                        o.emplace("snow_particle_density_multiplier",AutomationValue(static_cast<double>(w._snow_particle_density_multiplier)));
+                        o.emplace("snow_particle_size_m",AutomationValue(static_cast<double>(w._snow_particle_size_m)));
+                        o.emplace("snow_fall_speed_mps",AutomationValue(static_cast<double>(w._snow_fall_speed_mps)));
+                        o.emplace("snow_flutter_amplitude_m",AutomationValue(static_cast<double>(w._snow_flutter_amplitude_m)));
+                        o.emplace("snow_3d_tumbling",AutomationValue(w._snow_3d_tumbling));
+                        o.emplace("snowflake_lighting",AutomationValue(w._snowflake_lighting));
+                        o.emplace("snow_particles_per_m3",AutomationValue(static_cast<double>(Snowfall::NominalParticlesPerCubicMeter(
+                            Snowfall::DensityLayers(w._precipitation_rate,w._snow_fraction,w._snow_particle_density_multiplier)))));
+                        o.emplace("wind_speed",AutomationValue(static_cast<double>(w._wind_speed)));
+                        const auto &wind=scene->GetWindFieldSnapshot();
+                        o.emplace("wind_advection",AutomationValue(AutomationArray{AutomationValue(static_cast<double>(wind._cur_advection.x)),AutomationValue(static_cast<double>(wind._cur_advection.y)),AutomationValue(static_cast<double>(wind._cur_advection.z))}));
+                        return AutomationResult::Ok(AutomationValue(std::move(o)));
+                    });
+            }
+            {
+                AutomationMethodDesc desc;
+                desc._name = "render.snowfall_diagnostics";
+                desc._description = "Read last recorded scene snowfall candidate count, view draws, exposure rebuilds and logical allocation bytes. Candidate count is before GPU visibility mask.";
+                desc._permission = EAutomationPermission::kReadOnly;
+                registry.Register("render.snowfall_diagnostics", std::move(desc),
+                    [](EditorAutomationContext &, const AutomationObject &) -> AutomationResult
+                    {
+                        auto *pipeline=RenderPipeline::Instance();
+                        auto *runtime=pipeline?pipeline->GetVfxGpuRuntime():nullptr;
+                        if (!runtime)
+                            return AutomationResult::Fail(AutomationErrors::kEditorNotReady,"VFX runtime is not initialized");
+                        const auto d=runtime->GetDiagnostics();
+                        AutomationObject stats;
+                        stats.emplace("candidate_particles",AutomationValue(static_cast<i64>(d._snow_particles)));
+                        stats.emplace("generated_scenes",AutomationValue(static_cast<i64>(d._snow_scene_generates)));
+                        stats.emplace("view_draws",AutomationValue(static_cast<i64>(d._snow_view_draws)));
+                        stats.emplace("exposure_rebuilds",AutomationValue(static_cast<i64>(d._snow_exposure_rebuilds)));
+                        stats.emplace("logical_resource_bytes",AutomationValue(static_cast<i64>(d._snow_logical_bytes)));
+                        stats.emplace("signature_cpu_ms",AutomationValue(d._snow_signature_cpu_ms));
+                        stats.emplace("tested_submeshes",AutomationValue(static_cast<i64>(d._snow_tested_submeshes)));
+                        stats.emplace("included_submeshes",AutomationValue(static_cast<i64>(d._snow_included_submeshes)));
+                        return AutomationResult::Ok(AutomationValue(std::move(stats)));
                     });
             }
             {

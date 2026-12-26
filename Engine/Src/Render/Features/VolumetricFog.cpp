@@ -327,6 +327,8 @@ namespace Ailu
                 Vector4f active_light_count = Vector4f::kZero;
                 std::array<ShaderDirectionalAndPointLightData, kMaxPointLight> point_lights;
                 std::array<ShaderSpotlLightData, kMaxSpotLight> spot_lights;
+                std::array<ShaderPunctualIESData, kMaxPointLight> point_ies;
+                std::array<ShaderPunctualIESData, kMaxSpotLight> spot_ies;
                 u32 point_count = 0u;
                 u32 spot_count = 0u;
                 if (scene_data != nullptr)
@@ -340,6 +342,10 @@ namespace Ailu
                     if (spot_count > 0u)
                         std::memcpy(spot_lights.data(), scene_data->_SpotLights,
                                     spot_count * sizeof(ShaderSpotlLightData));
+                    if (point_count > 0u)
+                        std::memcpy(point_ies.data(), scene_data->_PointIES, point_count * sizeof(ShaderPunctualIESData));
+                    if (spot_count > 0u)
+                        std::memcpy(spot_ies.data(), scene_data->_SpotIES, spot_count * sizeof(ShaderPunctualIESData));
                 }
                 u64 lighting_signature = Hash::kFnv1a64OffsetBasis;
                 const auto hash_bytes = [&lighting_signature](const void *value, size_t size)
@@ -357,6 +363,8 @@ namespace Ailu
                     hash_bytes(&spot_count, sizeof(spot_count));
                     hash_bytes(point_lights.data(), point_count * sizeof(ShaderDirectionalAndPointLightData));
                     hash_bytes(spot_lights.data(), spot_count * sizeof(ShaderSpotlLightData));
+                    hash_bytes(point_ies.data(), point_count * sizeof(ShaderPunctualIESData));
+                    hash_bytes(spot_ies.data(), spot_count * sizeof(ShaderPunctualIESData));
                     const bool overflow = _local_lights_enabled && point_count + spot_count > _max_local_lights;
                     if (overflow && !_local_light_overflow)
                         LOG_WARNING("[VolumetricFog] {} punctual lights exceed cap {}; truncating",
@@ -804,14 +812,18 @@ namespace Ailu
             const f32 distance = hybrid
                 ? std::min(global_reach, bounded(clouds->_height_fog_near_distance, 1.f, 10000.f, 200.f))
                 : legacy_distance;
-            const f32 density = use_airlight_profile && std::isfinite(clouds->_cloud_airlight_density)
+            const f32 base_density = use_airlight_profile && std::isfinite(clouds->_cloud_airlight_density)
                 ? std::clamp(clouds->_cloud_airlight_density, 0.0f, 1.0f) : _fog_density;
+            const auto &weather = rendering_data._scene_data._weather;
+            const f32 density = weather._fog_weight > 0 ? std::lerp(base_density, weather._fog_density, weather._fog_weight) : base_density;
             const f32 falloff = use_airlight_profile && std::isfinite(clouds->_cloud_airlight_height_falloff)
                 ? std::clamp(clouds->_cloud_airlight_height_falloff, 0.0f, 1.0f) : _height_falloff;
             const f32 anisotropy = use_airlight_profile && std::isfinite(clouds->_cloud_airlight_anisotropy)
                 ? std::clamp(clouds->_cloud_airlight_anisotropy, -0.95f, 0.95f) : _g;
-            const f32 layer0_density = hybrid && clouds->_height_fog_primary_density >= 0.f
-                ? bounded(clouds->_height_fog_primary_density, 0.f, 10.f, density) : density;
+            const f32 base_layer0_density = hybrid && clouds->_height_fog_primary_density >= 0.f
+                ? bounded(clouds->_height_fog_primary_density, 0.f, 10.f, base_density) : base_density;
+            const f32 layer0_density = weather._fog_weight > 0
+                ? std::lerp(base_layer0_density, weather._fog_density, weather._fog_weight) : base_layer0_density;
             const f32 layer0_base = hybrid
                 ? bounded(clouds->_height_fog_primary_base, -100000.f, 100000.f, _fog_height) : _fog_height;
             const f32 layer0_falloff = hybrid && clouds->_height_fog_primary_falloff >= 0.f
@@ -867,7 +879,8 @@ namespace Ailu
                 camera_data->_volumetric_fog_far = fog_far;
                 camera_data->_volumetric_fog_enabled = 1.0f;
                 const f32 far_reach = std::max(fog_far, std::min(camera->Far(), global_reach));
-                camera_data->_HeightFogLayer0 = Vector4f(std::max(layer0_density, 0.f)*.01f, layer0_base, layer0_falloff, 0.f);
+                camera_data->_HeightFogLayer0 = Vector4f(std::max(layer0_density, 0.f)*.01f, layer0_base, layer0_falloff,
+                                                       _medium_debug_mode != 2u ? 1.f : 0.f);
                 camera_data->_HeightFogLayer1 = Vector4f(layer1_density*.01f, layer1_base, layer1_falloff, 0.f);
                 camera_data->_HeightFogParams = Vector4f(hybrid ? 1.f : 0.f, spherical ? 1.f : 0.f,
                                                          far_reach, std::clamp(anisotropy, -.999f, .999f));

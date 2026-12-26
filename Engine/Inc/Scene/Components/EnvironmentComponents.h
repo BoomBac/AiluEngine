@@ -269,6 +269,9 @@ namespace Ailu
             ProceduralSkySettings _procedural_sky;
 
             APROPERTY()
+            Guid _default_weather_preset = Guid::EmptyGuid();
+
+            APROPERTY()
             f32 _intensity = 1.0f;
 
             APROPERTY()

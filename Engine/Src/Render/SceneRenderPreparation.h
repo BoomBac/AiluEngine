@@ -3,6 +3,7 @@
 #include "Framework/Common/NonCopyable.h"
 #include "Framework/Common/LinearAllocator.h"
 #include "Framework/Core/Containers/Map.h"
+#include <set>
 #include "Render/RenderingData.h"
 #include "Render/EnvironmentRuntimeData.h"
 #include "Render/ShaderInterop.h"
@@ -97,6 +98,7 @@ namespace Ailu::Render
         u64 _prepared_frame = ~0ull;
         Vector<ShaderArealLightData> _raster_area_lights;
         u32 _fixed_light_warning_mask = 0u;
+        std::set<Guid> _ies_warned_profiles;
         Vector<MaterialData> _material_data_cache;
         Map<u64, u32> _material_data_lut;
         StaticDiffuseProbeSystem _static_probe_system;

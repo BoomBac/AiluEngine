@@ -14,6 +14,7 @@
 #include "Scene/Components/EnvironmentComponents.h"
 #include "Scene/EntitySerializer.h"
 #include "Scene/Scene.h"
+#include "Weather/WeatherController.h"
 #include "Scene/WindField.h"
 
 #include <cmath>
@@ -196,7 +197,7 @@ namespace
         environment._clouds._aerosol_scattering_albedo = .91f;
         environment._clouds._region_count = 2u;
         const auto stock_medium = Render::ResolveAtmosphereMedium(environment._clouds,true);
-        Require(Near(stock_medium._mie.x,3.996f) && Near(stock_medium._mie.y,4.4f), "legacy atmospheric default coefficients");
+        Require(Near(stock_medium._mie.x,3.996f) && Near(stock_medium._mie.y,.444f), "current atmosphere default scattering and absorption coefficients");
         environment._clouds._m4_airlight = true;
         Require(Render::ResolveAtmosphereMedium(environment._clouds,true) == stock_medium,
                 "M4 transport does not alter physical atmosphere coefficients");
@@ -310,6 +311,31 @@ namespace
         const auto *cloned_wind = registry.GetComponent<WindGlobalComponent>(clone);
         Require(cloned_wind != nullptr && Near(cloned_wind->_speed, 8.0f),
                 "entity clone must copy global wind component");
+
+        const Guid preset_guid("44c17ca3-3e23-4d1f-9a0e-66b382fd329e");
+        auto *authored_environment = registry.GetComponent<EnvironmentComponent>(entity);
+        Require(authored_environment->_default_weather_preset.IsEmpty(),"old scene defaults to empty weather preset");
+        authored_environment->_default_weather_preset = preset_guid;
+        auto weather_doc = EntitySerializer::BuildEntityDocument(scene,entity);
+        Require(weather_doc._environment_component._default_weather_preset_guid == preset_guid.ToString(),"weather preset serialization");
+        authored_environment->_default_weather_preset = Guid::EmptyGuid();
+        const auto before_weather = scene.GetWindFieldSnapshot();
+        const auto authored_speed = registry.GetComponent<WindGlobalComponent>(entity)->_speed;
+        WeatherState weather;
+        weather._override_weight = 1.0f;
+        weather._wind_override_weight = 1.0f;
+        weather._wind_direction = Vector3f(1,0,0);
+        weather._wind_speed = 12.0f;
+        scene.GetWeatherController().SetManualOverride(weather);
+        manager.Update(.25f);
+        const auto during_weather = scene.GetWindFieldSnapshot();
+        Require(Near(during_weather._speed,12.0f) && Near(registry.GetComponent<WindGlobalComponent>(entity)->_speed,authored_speed),"weather overrides wind without mutation");
+        Require(during_weather._prev_advection == before_weather._cur_advection,"weather retains previous wind position");
+        manager.LateUpdate(.25f,0);
+        Require(scene.GetWindFieldSnapshot()._cur_advection == during_weather._cur_advection,"weather no double tick");
+        scene.GetWeatherController().ClearOverride();
+        manager.Update(.25f);
+        Require(Near(scene.GetWindFieldSnapshot()._speed,authored_speed) && !scene.GetWeatherSnapshot()._active,"clear restores base");
         manager.CloseTemporaryScene();
     }
 }// namespace

@@ -1,0 +1,19 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "9764b3de-76d8-4a63-8c4f-cfb366c18e08",
+    "_asset_type": "Ailu::Render::Texture2D",
+    "_asset_name": "T_SnowAtlas_Natural",
+    "_dependencies": []
+  },
+  "_file": "SnowAtlas_Natural_1024_RGBA8_mip9.dds",
+  "_import_setting": {
+    "_content": "kColor",
+    "_is_srgb": false,
+    "_generate_mipmap": false,
+    "_is_readable": false,
+    "_max_size": "k1024x1024",
+    "_compression": "kNone",
+    "_compression_quality": "kNormal"
+  }
+}

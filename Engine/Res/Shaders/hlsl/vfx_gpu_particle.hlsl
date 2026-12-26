@@ -209,6 +209,106 @@
 //ZWrite: Off
 //ZTest: LEqual
 //pass end::
+//pass begin::
+//name: vfx_gpu_world_cell_snow_atlas_premul
+//vert: VfxGpuSnowAtlasVS
+//pixel: VfxGpuSnowAtlasPS
+//Cull: Off
+//Queue: Transparent
+//Blend: One,OneMinusSrc,One,OneMinusSrc
+//ZWrite: Off
+//ZTest: LEqual
+//pass end::
+//pass begin::
+//name: vfx_gpu_world_cell_snow_atlas_medium_premul
+//vert: VfxGpuSnowAtlasVS
+//pixel: VfxGpuSnowAtlasMediumPS
+//Cull: Off
+//Queue: Transparent
+//Blend: One,OneMinusSrc,One,OneMinusSrc
+//ZWrite: Off
+//ZTest: LEqual
+//pass end::
+//pass begin::
+//name: vfx_gpu_world_cell_snow_tumble_atlas_premul
+//vert: VfxGpuSnowTumbleAtlasVS
+//pixel: VfxGpuSnowAtlasPS
+//Cull: Off
+//Queue: Transparent
+//Blend: One,OneMinusSrc,One,OneMinusSrc
+//ZWrite: Off
+//ZTest: LEqual
+//pass end::
+//pass begin::
+//name: vfx_gpu_world_cell_snow_tumble_atlas_medium_premul
+//vert: VfxGpuSnowTumbleAtlasVS
+//pixel: VfxGpuSnowAtlasMediumPS
+//Cull: Off
+//Queue: Transparent
+//Blend: One,OneMinusSrc,One,OneMinusSrc
+//ZWrite: Off
+//ZTest: LEqual
+//pass end::
+//pass begin::
+//name: vfx_gpu_world_cell_snow_lit_atlas_premul
+//vert: VfxGpuSnowLitAtlasVS
+//pixel: VfxGpuSnowAtlasPS
+//Cull: Off
+//Queue: Transparent
+//Blend: One,OneMinusSrc,One,OneMinusSrc
+//ZWrite: Off
+//ZTest: LEqual
+//pass end::
+//pass begin::
+//name: vfx_gpu_world_cell_snow_lit_atlas_medium_premul
+//vert: VfxGpuSnowLitAtlasVS
+//pixel: VfxGpuSnowLitAtlasMediumPS
+//Cull: Off
+//Queue: Transparent
+//Blend: One,OneMinusSrc,One,OneMinusSrc
+//ZWrite: Off
+//ZTest: LEqual
+//pass end::
+//pass begin::
+//name: vfx_gpu_world_cell_snow_compose_atlas_medium_premul
+//vert: VfxGpuSnowAtlasVS
+//pixel: VfxGpuSnowLitAtlasMediumPS
+//Cull: Off
+//Queue: Transparent
+//Blend: One,OneMinusSrc,One,OneMinusSrc
+//ZWrite: Off
+//ZTest: LEqual
+//pass end::
+//pass begin::
+//name: vfx_gpu_world_cell_snow_lit_tumble_atlas_premul
+//vert: VfxGpuSnowTumbleLitAtlasVS
+//pixel: VfxGpuSnowAtlasPS
+//Cull: Off
+//Queue: Transparent
+//Blend: One,OneMinusSrc,One,OneMinusSrc
+//ZWrite: Off
+//ZTest: LEqual
+//pass end::
+//pass begin::
+//name: vfx_gpu_world_cell_snow_lit_tumble_atlas_medium_premul
+//vert: VfxGpuSnowTumbleLitAtlasVS
+//pixel: VfxGpuSnowLitAtlasMediumPS
+//Cull: Off
+//Queue: Transparent
+//Blend: One,OneMinusSrc,One,OneMinusSrc
+//ZWrite: Off
+//ZTest: LEqual
+//pass end::
+//pass begin::
+//name: vfx_gpu_world_cell_snow_compose_tumble_atlas_medium_premul
+//vert: VfxGpuSnowTumbleAtlasVS
+//pixel: VfxGpuSnowLitAtlasMediumPS
+//Cull: Off
+//Queue: Transparent
+//Blend: One,OneMinusSrc,One,OneMinusSrc
+//ZWrite: Off
+//ZTest: LEqual
+//pass end::
 //Properties
 //{
 //  _MainTex("MainTex",Texture2D) = white
@@ -217,12 +317,14 @@
 
 #include "common.hlsli"
 #include "Compute/vfx_gpu_interop.hlsli"
+#include "Compute/snow_world_cell_orientation.hlsli"
 #include "volumetric_fog_common.hlsli"
 
 PerMaterialCBufferBegin
     float _VfxSoftDistance;
     uint _VfxBlendMode;
-    float2 _VfxGpuPadding;
+    float _VfxWorldCellRadius;
+    float _VfxGpuPadding;
     uint _VfxRendererType;
     uint _VfxColumns;
     uint _VfxRows;
@@ -498,6 +600,96 @@ VfxGpuVSOutput VfxGpuWorldCellVS(uint vertex_index : SV_VertexID,uint instance_i
     output._view_depth=mul(_MatrixV,float4(world_position,1.0f)).z;
     output._uv=float2(corner.x+0.5f,0.5f-corner.y);
     output._color=p._base_color;
+    if (_VfxWorldCellRadius>0.0)
+    {
+        const float d=length(center-_CameraPos.xyz);
+        output._color.a*=smoothstep(0.1,0.45,d)*(1.0-smoothstep(0.75*_VfxWorldCellRadius,_VfxWorldCellRadius,d));
+        if (output._color.a < 0.001)
+            output._position=float4(2.0,2.0,2.0,1.0);
+    }
+    return output;
+}
+
+// Basis columns (right, up, normal); robust matrix->unit quaternion.
+float4 SnowBasisQuaternion(float3 right,float3 up,float3 normal)
+{
+    float3x3 m=transpose(float3x3(right,up,normal));
+    float trace=m[0][0]+m[1][1]+m[2][2];
+    float4 q;
+    if(trace>0.f)
+    {
+        float s=2.f*sqrt(max(trace+1.f,1e-8f));
+        q=float4((m[2][1]-m[1][2])/s,(m[0][2]-m[2][0])/s,(m[1][0]-m[0][1])/s,.25f*s);
+    }
+    else if(m[0][0]>m[1][1] && m[0][0]>m[2][2])
+    {
+        float s=2.f*sqrt(max(1.f+m[0][0]-m[1][1]-m[2][2],1e-8f));
+        q=float4(.25f*s,(m[0][1]+m[1][0])/s,(m[0][2]+m[2][0])/s,(m[2][1]-m[1][2])/s);
+    }
+    else if(m[1][1]>m[2][2])
+    {
+        float s=2.f*sqrt(max(1.f+m[1][1]-m[0][0]-m[2][2],1e-8f));
+        q=float4((m[0][1]+m[1][0])/s,.25f*s,(m[1][2]+m[2][1])/s,(m[0][2]-m[2][0])/s);
+    }
+    else
+    {
+        float s=2.f*sqrt(max(1.f+m[2][2]-m[0][0]-m[1][1],1e-8f));
+        q=float4((m[0][2]+m[2][0])/s,(m[1][2]+m[2][1])/s,.25f*s,(m[1][0]-m[0][1])/s);
+    }
+    return normalize(q);
+}
+
+VfxGpuVSOutput VfxGpuSnowTumblingWorldCellVS(uint vertex_index,uint instance_index)
+{
+    // Far path exactly matches the original billboard. Size-only LOD has
+    // no coupling to the instantaneous projected edge-on thickness.
+    const GpuParticleState p=g_vfx_state[g_vfx_visible_indices[instance_index]];
+    const float3 center=mul(_VfxDrawTransform,float4(p._position,1.f)).xyz;
+    const float4 centerClip=mul(_MatrixVP_NoJitter,float4(center,1.f));
+    const float footprint=max(max(p._base_size.x,p._base_size.y),0.f)*.5f*
+        max(abs(_MatrixP[0][0])*_ScreenParams.z,abs(_MatrixP[1][1])*_ScreenParams.w)/max(abs(centerClip.w),1e-4f);
+    const float weight=smoothstep(2.f,8.f,footprint);
+    if(weight<=0.f)
+        return VfxGpuWorldCellVS(vertex_index,instance_index);
+
+    static const float2 corners[4]={float2(-.5f,-.5f),float2(-.5f,.5f),float2(.5f,.5f),float2(.5f,-.5f)};
+    const float2 corner=corners[vertex_index], sized=corner*max(p._base_size,0.f);
+    const float4 worldQ=DecodeSnowOrientation(p);
+    const float3 worldOffset=SnowRotate(worldQ,float3(sized,0.f));
+    float3 offset=worldOffset;
+    if(weight<1.f)
+    {
+        const float3 right=normalize(_MatrixV[0].xyz),up=normalize(_MatrixV[1].xyz);
+        float s,c;sincos(p._rotation,s,c);
+        const float2 spin=float2(sized.x*c-sized.y*s,sized.x*s+sized.y*c);
+        const float3 billboardOffset=right*spin.x+up*spin.y;
+        const float3 billboardR=right*c+up*s;
+        const float3 billboardU=up*c-right*s;
+        const float4 billboardQ=SnowBasisQuaternion(billboardR,billboardU,normalize(cross(billboardR,billboardU)));
+        const float qdot=dot(worldQ,billboardQ);
+        const float4 alignedQ=qdot<0.f?-worldQ:worldQ;
+        const float4 blendedQ=normalize(lerp(billboardQ,alignedQ,weight));
+        const float3 rotationOffset=SnowRotate(blendedQ,float3(sized,0.f));
+        // Nlerp preserves quad edge lengths in the normal case. At relative
+        // 180 degrees the hemisphere sign changes; smoothly shut off that
+        // branch and use the continuous geometric morph (C1 at qdot=0).
+        // No alpha/size gain. Fully near/far endpoints remain exact.
+        const float3 continuousOffset=lerp(billboardOffset,worldOffset,weight);
+        const float validHemisphere=smoothstep(0.f,.1f,abs(qdot));
+        offset=lerp(continuousOffset,rotationOffset,validHemisphere);
+    }
+    const float3 world_position=center+offset;
+    VfxGpuVSOutput output=(VfxGpuVSOutput)0;
+    output._position=mul(_MatrixVP,float4(world_position,1.f));
+    output._view_depth=mul(_MatrixV,float4(world_position,1.f)).z;
+    output._uv=float2(corner.x+.5f,.5f-corner.y);
+    output._color=p._base_color;
+    if(_VfxWorldCellRadius>0.f)
+    {
+        const float distance_m=length(center-_CameraPos.xyz);
+        output._color.a*=smoothstep(.1f,.45f,distance_m)*(1.f-smoothstep(.75f*_VfxWorldCellRadius,_VfxWorldCellRadius,distance_m));
+        if(output._color.a<.001f)output._position=float4(2.f,2.f,2.f,1.f);
+    }
     return output;
 }
 
@@ -554,4 +746,274 @@ float4 VfxGpuWorldCellMediumPS(VfxGpuVSOutput input) : SV_TARGET
     const float3 premul=texel.rgb*input._color.rgb*GetPreExposure()*alpha;
     const float3 rgb=ApplyVolumetricFogPremultiplied(premul,alpha,input._position.xy*_ScreenParams.xy,input._view_depth);
     return float4(rgb,alpha);
+}
+
+// Snow-only stable style selection; identity is the world-cell slot's hash.
+struct VfxGpuSnowAtlasOutput
+{
+    float4 _position : SV_POSITION;
+    float2 _uv : TEXCOORD0;
+    float4 _color : COLOR0;
+    float _view_depth : TEXCOORD1;
+    nointerpolation uint _frame : TEXCOORD2;
+};
+uint SnowAtlasStyle(uint seed)
+{
+    uint h=seed^0xA511E9B3u;
+    h^=h>>16; h*=0x7feb352du;
+    h^=h>>15; h*=0x846ca68bu;
+    h^=h>>16;
+    return h&15u;
+}
+VfxGpuSnowAtlasOutput SnowAtlasVertex(VfxGpuVSOutput base,uint instance_index)
+{
+    VfxGpuSnowAtlasOutput o;
+    o._position=base._position; o._uv=base._uv;
+    o._color=base._color; o._view_depth=base._view_depth;
+    o._frame=SnowAtlasStyle(g_vfx_state[g_vfx_visible_indices[instance_index]]._seed);
+    return o;
+}
+VfxGpuSnowAtlasOutput VfxGpuSnowAtlasVS(uint vertex_index:SV_VertexID,uint instance_index:SV_InstanceID)
+{
+    return SnowAtlasVertex(VfxGpuWorldCellVS(vertex_index,instance_index),instance_index);
+}
+VfxGpuSnowAtlasOutput VfxGpuSnowTumbleAtlasVS(uint vertex_index : SV_VertexID,uint instance_index : SV_InstanceID)
+{
+    return SnowAtlasVertex(VfxGpuSnowTumblingWorldCellVS(vertex_index,instance_index),instance_index);
+}
+float2 SnowAtlasUV(float2 uv,uint frame,uint level)
+{
+    const float inset=0.5/float(256u>>level);
+    return (float2(frame&3u,frame>>2)+clamp(uv,inset,1.0-inset))*0.25;
+}
+float4 SnowAtlasSample(float2 uv,uint frame)
+{
+    // Footprint in one 256-square style; two integer-level samples avoid
+    // coarser-level cross-tile filtering, including the final 1x1 per style.
+    const float rho=max(length(ddx(uv)*256.0),length(ddy(uv)*256.0));
+    const float lod=clamp(log2(max(rho,1.0e-6)),0.0,8.0);
+    const uint lo=(uint)floor(lod),hi=min(lo+1u,8u);
+    return lerp(_MainTex.SampleLevel(g_LinearClampSampler,SnowAtlasUV(uv,frame,lo),float(lo)),
+                _MainTex.SampleLevel(g_LinearClampSampler,SnowAtlasUV(uv,frame,hi),float(hi)),frac(lod));
+}
+float SnowAtlasAlpha(VfxGpuSnowAtlasOutput input,float a)
+{
+    VfxGpuVSOutput fade=(VfxGpuVSOutput)0;
+    fade._position=input._position; fade._view_depth=input._view_depth;
+    return saturate(a*input._color.a*VfxGpuSoftFade(fade));
+}
+float4 VfxGpuSnowAtlasPS(VfxGpuSnowAtlasOutput input):SV_TARGET
+{
+    const float4 t=SnowAtlasSample(input._uv,input._frame);
+    const float a=SnowAtlasAlpha(input,t.a);
+    return float4(t.rgb*input._color.rgb*GetPreExposure()*a,a);
+}
+float4 VfxGpuSnowAtlasMediumPS(VfxGpuSnowAtlasOutput input):SV_TARGET
+{
+    const float4 t=SnowAtlasSample(input._uv,input._frame);
+    const float a=SnowAtlasAlpha(input,t.a);
+    const float3 premul=t.rgb*input._color.rgb*GetPreExposure()*a;
+    return float4(ApplyVolumetricFogPremultiplied(premul,a,input._position.xy*_ScreenParams.xy,input._view_depth),a);
+}
+
+// Independent snow-only incident scattering. Phase is an energy-normalized
+// approximation, not a fit to absolute measured snow crystal optics.
+#include "punctual_lighting.hlsli"
+#include "spherical_harmonics.hlsli"
+Texture2DArray<float> _SnowDirectionalShadow : register(t4, space13);
+Texture2DArray<float> _SnowSpotShadow : register(t5, space13);
+TextureCubeArray<float> _SnowPointShadow : register(t6, space13);
+StructuredBuffer<float4> _SnowEnvironmentSH : register(t7, space13);
+
+#define _VfxSnowLightingFlags ((uint)_VfxGpuPadding) // reserved scalar used only by lit snow entry points
+static const float kSnowAlbedo = .85f;
+float SnowHG(float mu, float anisotropy)
+{
+    const float d=max(1.f+anisotropy*anisotropy-2.f*anisotropy*clamp(mu,-1.f,1.f),1e-5f);
+    return (1.f-anisotropy*anisotropy)/(4.f*PI*d*sqrt(d));
+}
+float SnowIncidentPhase(float mu)
+{
+    return .85f*SnowHG(mu,.7f)+.15f*SnowHG(mu,-.35f);
+}
+float SnowShadowDepth(float depth,float bias)
+{
+#if defined(_REVERSED_Z)
+    return min(depth+max(bias,0.f),1.f);
+#else
+    return max(depth-max(bias,0.f),0.f);
+#endif
+}
+float SnowShadowVisibility(float comparison)
+{
+#if defined(_REVERSED_Z)
+    return 1.f-comparison;
+#else
+    return comparison;
+#endif
+}
+float SnowDirectionalVisibility(ShaderDirectionalAndPointLightData light,float3 center)
+{
+    if(light._shadowmap_index<0) return 1.f;
+    if((_VfxSnowLightingFlags&1u)==0u) return 0.f;
+    const int count=(int)_DirectionalShadowParams.x;
+    [loop] for(int i=0;i<count;i++)
+    {
+        float3 delta=center-_DirectionalShadowSplit[i].xyz;
+        if(dot(delta,delta)>_DirectionalShadowSplit[i].w) continue;
+        const float4 clip=mul(_DirectionalShadowMatrix[i],float4(center,1.f));
+        if(clip.w<=0.f || any(abs(clip.xy)>clip.w) || clip.z<0.f || clip.z>clip.w)continue;
+        const float3 ndc=clip.xyz/clip.w;
+        const float2 uv=ndc.xy*float2(.5f,-.5f)+.5f;
+        // Shadow bias refers to actual depth, not a fabricated quad normal.
+        return SnowShadowVisibility(_SnowDirectionalShadow.SampleCmpLevelZero(g_ShadowSampler,
+            float3(uv,i),SnowShadowDepth(ndc.z,light._constant_bias)));
+    }
+    // This bounded local effect omits contributions outside the known CSM coverage.
+    return 0.f;
+}
+float SnowPointVisibility(ShaderDirectionalAndPointLightData light,float3 travel,float distance_m)
+{
+    if(light._shadowmap_index<0) return 1.f;
+    if((_VfxSnowLightingFlags&4u)==0u || distance_m>light._ShadowDistance || light._ShadowDistance<=.01f)return 0.f;
+    float depth=saturate((distance_m-.01f)/(light._ShadowDistance-.01f));
+#if defined(_REVERSED_Z)
+    depth=1.f-depth;
+#endif
+    return SnowShadowVisibility(_SnowPointShadow.SampleCmpLevelZero(g_ShadowSampler,
+        float4(travel,(float)light._shadowmap_index),SnowShadowDepth(depth,light._constant_bias)));
+}
+float SnowSpotVisibility(ShaderSpotlLightData light,float3 center)
+{
+    if(light._shadowmap_index<0) return 1.f;
+    if((_VfxSnowLightingFlags&2u)==0u) return 0.f;
+    float4 clip=mul(light._shadow_matrix,float4(center,1.f));
+    if(clip.w<=1e-5f || any(abs(clip.xy)>clip.w) || clip.z<0.f || clip.z>clip.w) return 0.f;
+    float3 ndc=clip.xyz/clip.w;
+    float2 uv=ndc.xy*float2(.5f,-.5f)+.5f;
+    return SnowShadowVisibility(_SnowSpotShadow.SampleCmpLevelZero(g_ShadowSampler,
+        float3(uv,(float)light._shadowmap_index),SnowShadowDepth(ndc.z,light._constant_bias)));
+}
+float SnowLocalLightTransmission(float3 origin,float3 travel,float distance_m)
+{
+    if(!HybridHeightFogEnabled())return 1.f;
+    float tau=HeightFogSegmentTau(origin,travel,0.f,distance_m);
+    return exp(-min(max(tau,0.f),80.f));
+}
+float SnowSunTransmission(float3 center,float3 toward_sun)
+{
+    // AtmosphereLUT covers the atmosphere proper (not authored height fog).
+    float transmission=1.f;
+    if(HybridHeightFogEnabled() && !HeightFogUsesPlanetAltitude())
+    {
+        // Bound planar upper half-space integral; horizontal/downward rays of
+        // an infinite planar medium cannot be given infinite unattenuated light.
+        float tau=0.f;
+        float sigma0=HeightFogSigmaLayerAtHeight(center.y,_HeightFogLayer0);
+        float sigma1=HeightFogSigmaLayerAtHeight(center.y,_HeightFogLayer1);
+        if(_HeightFogLayer0.x>0.f && sigma0>0.f)
+            tau+=toward_sun.y>1e-5f && _HeightFogLayer0.z>0.f ? sigma0/(toward_sun.y*_HeightFogLayer0.z) : 80.f;
+        if(_HeightFogLayer1.x>0.f && sigma1>0.f)
+            tau+=toward_sun.y>1e-5f && _HeightFogLayer1.z>0.f ? sigma1/(toward_sun.y*_HeightFogLayer1.z) : 80.f;
+        transmission=exp(-min(max(tau,0.f),80.f));
+    }
+    // Planet-altitude authored medium to sun is not solved by this local snowfall model.
+    return transmission;
+}
+float3 SnowEnvironmentRadiance(float3 view_dir)
+{
+    if((_VfxSnowLightingFlags&8u)==0u || (_RenderFeatureFlags&kRenderFeatureEnvironmentIbl)==0u) return 0.f.xxx;
+    // Environment texture directions point toward incident light (opposite travel).
+    // The SH input was already convolved by diffuse cosine; undo each nonzero
+    // band and convolve with normalized double HG via its Legendre moments.
+    float s,c;sincos(g_EnvironmentRotation,s,c);
+    float3 direction=-float3(c*view_dir.x-s*view_dir.z,view_dir.y,s*view_dir.x+c*view_dir.z);
+    float basis[9];EvaluateSHBasis9(direction,basis);
+    float3 r=_SnowEnvironmentSH[0].rgb*(basis[0]/PI);
+    const float moment1=.85f*.7f+.15f*(-.35f);
+    const float moment2=.85f*.7f*.7f+.15f*.35f*.35f;
+    [unroll]for(uint i=1u;i<4u;i++)
+        r+=_SnowEnvironmentSH[i].rgb*(basis[i]*moment1/(2.f*PI/3.f));
+    [unroll]for(uint i=4u;i<9u;i++)
+        r+=_SnowEnvironmentSH[i].rgb*(basis[i]*moment2/(PI/4.f));
+    // SH truncation can ring below zero. No invented local visibility here;
+    // this is the actual scene-global environment term with IBL on/off honored.
+    return max(r,0.f.xxx)*max(g_EnvironmentIntensity,0.f);
+}
+float3 SnowIncidentRadiance(float3 center)
+{
+    float3 view_dir=_CameraPos.xyz-center;
+    view_dir*=rsqrt(max(dot(view_dir,view_dir),1e-8f));
+    float3 L=0.f.xxx;
+    const uint nDir=min((uint)_ActiveLightCount.x,(uint)kMaxDirectionalLight);
+    [loop]for(uint i=0u;i<nDir;i++)
+    {
+        const ShaderDirectionalAndPointLightData light=_DirectionalLights[i];
+        if(!any(light._LightColor>0.f)) continue;
+        float3 travel=light._LightPosOrDir;
+        float len2=dot(travel,travel);if(len2<=1e-8f)continue;
+        travel*=rsqrt(len2);
+        float shadow=SnowDirectionalVisibility(light,center);if(shadow<=0.f)continue;
+        float3 incident=max(light._LightColor,0.f.xxx);
+        // Only the designated atmospheric sun receives spectral transmission.
+        if(i+1u==nDir && (_VfxSnowLightingFlags&16u)!=0u)
+            incident*=AtmosphereIncidentSunTransmission(center,-travel);
+        L+=incident*shadow*SnowSunTransmission(center,-travel)*SnowIncidentPhase(dot(travel,view_dir));
+    }
+    [loop]for(uint i=0u;i<min((uint)_ActiveLightCount.y,(uint)kMaxPointLight);i++)
+    {
+        const ShaderDirectionalAndPointLightData light=_PointLights[i];
+        const float3 delta=center-light._LightPosOrDir;
+        const float d2=dot(delta,delta);
+        if(d2<=1e-8f || (_PointIES[i]._texture_plus_one==0u && !any(light._LightColor>0.f)) || (light._LightParam0>0.f && d2>=light._LightParam0*light._LightParam0))continue;
+        const float d=sqrt(d2);const float3 travel=delta/d;
+        const float shadow=SnowPointVisibility(light,travel,d);if(shadow<=0.f)continue;
+        L+=max(GetPointAngularRadiance(i,travel,light._LightColor),0.f.xxx)*GetDistanceAtt(d,light._LightParam0,light._LightParam1)*shadow*
+            SnowLocalLightTransmission(light._LightPosOrDir,travel,d)*SnowIncidentPhase(dot(travel,view_dir));
+    }
+    [loop]for(uint i=0u;i<min((uint)_ActiveLightCount.z,(uint)kMaxSpotLight);i++)
+    {
+        const ShaderSpotlLightData light=_SpotLights[i];
+        const float3 delta=center-light._LightPos;
+        const float d2=dot(delta,delta);
+        if(d2<=1e-8f || (_SpotIES[i]._texture_plus_one==0u && !any(light._LightColor>0.f)) || (light._Rdius>0.f && d2>=light._Rdius*light._Rdius))continue;
+        const float d=sqrt(d2);const float3 travel=delta/d;
+        const float3 angular_radiance=GetSpotAngularRadiance(i,travel,light);
+        if(!any(angular_radiance>0.f.xxx))continue;
+        const float shadow=SnowSpotVisibility(light,center);if(shadow<=0.f)continue;
+        L+=max(angular_radiance,0.f.xxx)*GetDistanceAtt(d,light._Rdius)*shadow*
+            SnowLocalLightTransmission(light._LightPos,travel,d)*SnowIncidentPhase(dot(travel,view_dir));
+    }
+    L+=SnowEnvironmentRadiance(view_dir);
+    return all(isfinite(L))?max(L,0.f.xxx)*kSnowAlbedo:0.f.xxx;
+}
+VfxGpuSnowAtlasOutput SnowLitAtlasVertex(VfxGpuVSOutput base,uint instance_index)
+{
+    VfxGpuSnowAtlasOutput output=SnowAtlasVertex(base,instance_index);
+    if(output._color.a<.001f) return output;
+    const GpuParticleState p=g_vfx_state[g_vfx_visible_indices[instance_index]];
+    const float3 center=mul(_VfxDrawTransform,float4(p._position,1.f)).xyz;
+    // Center-based shading preserves authored geometry, stable atlas/opacity and
+    // both billboards and true 3D quads without reorienting the flakes.
+    const float4 clip=mul(_MatrixVP_NoJitter,float4(center,1.f));
+    if(clip.w<=1e-5f || any(abs(clip.xy)>clip.w*1.1f))output._color.rgb=0.f.xxx;
+    else output._color.rgb=SnowIncidentRadiance(center);
+    return output;
+}
+VfxGpuSnowAtlasOutput VfxGpuSnowLitAtlasVS(uint vertex_index:SV_VertexID,uint instance_index:SV_InstanceID)
+{
+    return SnowLitAtlasVertex(VfxGpuWorldCellVS(vertex_index,instance_index),instance_index);
+}
+VfxGpuSnowAtlasOutput VfxGpuSnowTumbleLitAtlasVS(uint vertex_index:SV_VertexID,uint instance_index:SV_InstanceID)
+{
+    return SnowLitAtlasVertex(VfxGpuSnowTumblingWorldCellVS(vertex_index,instance_index),instance_index);
+}
+float4 VfxGpuSnowLitAtlasMediumPS(VfxGpuSnowAtlasOutput input):SV_TARGET
+{
+    const float4 texel=SnowAtlasSample(input._uv,input._frame);
+    const float opacity=SnowAtlasAlpha(input,texel.a);
+    float3 L,T;QueryViewMedium(input._position.xy*_ScreenParams.xy,input._view_depth,L,T);
+    // QueryViewMedium returns unexposed L; both terms receive camera exposure,
+    // matching the existing fog composite target contract.
+    return float4((texel.rgb*input._color.rgb*T+L)*opacity*GetPreExposure(),opacity);
 }

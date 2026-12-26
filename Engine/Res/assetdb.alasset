@@ -1,6 +1,21 @@
 {
   "assets": [
     {
+      "guid": "9764b3de-76d8-4a63-8c4f-cfb366c18e08",
+      "path": "engine://Materials/Snow/T_SnowAtlas_Natural.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "f293eafa-7793-4f63-a399-0b55e231b484",
+      "path": "engine://Materials/Snow/T_SnowfallFlake.alasset",
+      "type": "Ailu::Render::Texture2D"
+    },
+    {
+      "guid": "bc821db7-f4a1-465e-82ab-7904cd86be45",
+      "path": "engine://Shaders/hlsl/snow_precipitation_exposure.alasset",
+      "type": "Ailu::Render::Shader"
+    },
+    {
       "guid": "563aadb0-7eb1-4d9a-b0ff-4a07ac3d53e2",
       "path": "engine://Materials/Snow/T_SnowCrystalMoments.alasset",
       "type": "Ailu::Render::Texture2D"
@@ -29,6 +44,26 @@
       "guid": "6c1c4e3d-deef-4911-be80-dc882af66d01",
       "path": "engine://Materials/Snow/SnowSurface.alasset",
       "type": "Ailu::Render::Material"
+    },
+    {
+      "guid": "44c17ca3-3e23-4d1f-9a0e-66b382fd329e",
+      "path": "engine://Weather/Clear.alasset",
+      "type": "Ailu::WeatherPreset"
+    },
+    {
+      "guid": "7a736e17-a6ea-4dc7-9d47-122a5d8a0f79",
+      "path": "engine://Weather/Overcast.alasset",
+      "type": "Ailu::WeatherPreset"
+    },
+    {
+      "guid": "4f98cb9f-59fe-4d1d-9f1c-c47f71e236e4",
+      "path": "engine://Weather/LightSnow.alasset",
+      "type": "Ailu::WeatherPreset"
+    },
+    {
+      "guid": "ef494336-9c13-4e5a-8d8c-1432095b8f21",
+      "path": "engine://Weather/Blizzard.alasset",
+      "type": "Ailu::WeatherPreset"
     },
     {
       "guid": "92879439-aed7-4aa5-bff2-cd0597de285e",

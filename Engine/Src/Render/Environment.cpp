@@ -6,6 +6,7 @@
 #include "pch.h"
 
 #include "Render/Environment.h"
+#include "Weather/WeatherRuntimeSnapshot.h"
 #include "Render/Camera.h"
 #include "Render/ShaderInterop.h"
 #include "Render/M4AtmosphereSettings.h"
@@ -1122,6 +1123,17 @@ namespace Ailu::Render
         _runtime._ground_color = component._procedural_sky._ground_color;
         const auto previous_medium = ResolveAtmosphereMedium(_runtime._clouds, !_runtime._is_texture_source);
         _runtime._clouds = component._clouds;
+        const auto &weather = scene.GetWeatherSnapshot();
+        // Texture/paint coverage fields retain their authored meaning; scalar region mode only.
+        if (weather._cloud_weight > 0 && component._cloud_coverage_mode != 2u)
+        {
+            const auto count = std::min(_runtime._clouds._region_count, 4u);
+            for (u32 index = 0; index < count; ++index)
+            {
+                auto &region = _runtime._clouds.Region(index);
+                region._coverage = std::lerp(region._coverage, weather._cloud_coverage, weather._cloud_weight);
+            }
+        }
         if (!_runtime._is_texture_source)
         {
             auto active=_atmosphere_luts->Resolve(component._clouds,scene.ID(),frame_index,

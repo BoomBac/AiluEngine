@@ -1,4 +1,5 @@
 #include "Inspector/ComponentEditors/EnvironmentComponentEditor.h"
+#include "Weather/WeatherPreset.h"
 #include "Render/CloudCoveragePreview.h"
 
 #include "Automation/AutomationCommand.h"
@@ -184,6 +185,7 @@ namespace Ailu::Editor
 
         _edit_session.Begin(context);
         _cached_source = component->_source;
+        _cached_default_weather_preset = component->_default_weather_preset;
         _cached_cloud_region_count = component->_clouds._region_count;
         _cached_cloud_region_selection = component->_cloud_structure_selected_region;
         _cached_cloud_coverage_mode = component->_cloud_coverage_mode;
@@ -194,6 +196,13 @@ namespace Ailu::Editor
         _cached_coverage_remap_max = component->_clouds._coverage_remap_max;
         const ComponentEditorContext editor_context = context;
 
+        auto *weather=AddObjectAssetDropdownRow(context._content,"Default Weather",WeatherPreset::StaticType(),component->_default_weather_preset,true);
+        weather->_on_object_asset_selected += [this,editor_context](const Guid &guid,const Ref<Object> &)
+        {
+            EditComponentMember<ECS::EnvironmentComponent>(_edit_session,editor_context,
+                "default_weather_preset","Default Weather",false,&ECS::EnvironmentComponent::_default_weather_preset,
+                [guid](Guid &field){field=guid;});
+        };
         auto *source = AddDropdownRow(context._content, "Source", {"Procedural Sky", "Texture"});
         source->SetSelectedIndex(static_cast<i32>(component->_source), false);
         source->_on_selected_changed += [this, editor_context](i32 index)
@@ -861,6 +870,7 @@ namespace Ailu::Editor
     {
         auto *component = context.GetComponent<ECS::EnvironmentComponent>();
         return component != nullptr && (component->_source != _cached_source ||
+            component->_default_weather_preset != _cached_default_weather_preset ||
             component->_clouds._region_count != _cached_cloud_region_count ||
             component->_cloud_structure_selected_region != _cached_cloud_region_selection ||
             component->_cloud_coverage_mode != _cached_cloud_coverage_mode ||

@@ -121,6 +121,8 @@ namespace Ailu
                 Vector3f light_forward = LightComponent::kDefaultDirectionalLightDir;
                 light_forward.xyz = transform._rotation * light_forward.xyz;
                 light_component->_light._light_dir.xyz = Normalize(Vector3f{light_forward.xyz});
+                light_component->_light._ies_c0_ws = Normalize(transform._rotation * Vector3f(1.f, 0.f, 0.f));
+                light_component->_light._ies_c90_ws = Normalize(transform._rotation * Vector3f(0.f, 0.f, 1.f));
 
                 if (light_component->_type != ELightType::kArea)
                     continue;

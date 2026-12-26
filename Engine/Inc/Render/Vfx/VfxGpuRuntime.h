@@ -3,12 +3,14 @@
 #include "Framework/Core/CoreMinimal.h"
 #include "Framework/Core/Containers/Vector.h"
 #include "Framework/Core/SmartPtr.h"
+#include <span>
 
 namespace Ailu::SceneManagement { class Scene; }
 namespace Ailu { struct VfxRendererDesc; }
 namespace Ailu::Render
 {
     class Texture;
+    class Camera;
     struct VfxWorldCellDrawable;
     struct RenderPassContext;
     namespace RDG { class RenderGraph; }
@@ -19,11 +21,11 @@ namespace Ailu::Render
         VfxGpuRuntime();
         ~VfxGpuRuntime();
         void BeginFrame();
-        void PrepareScene(const SceneManagement::Scene &scene);
+        void PrepareScene(const SceneManagement::Scene &scene, std::span<Camera *const> cameras = {});
         void RecordView(RDG::RenderGraph &graph, RenderPassContext &data);
         bool RecordWorldCellDrawable(RDG::RenderGraph &graph, RenderPassContext &data,
                                     const VfxWorldCellDrawable &drawable, const VfxRendererDesc &renderer,
-                                    Ref<const Texture> texture = {});
+                                    Ref<const Texture> texture = {}, f32 view_radius = 0.0f);
         void ReleaseSceneGpuVfx(u64 scene_id);
         // Device-owner boundary: abandon generations and native resources. A restored device
         // must explicitly re-enable allocation; old asynchronous callbacks cannot publish.
@@ -39,6 +41,10 @@ namespace Ailu::Render
             u64 _logical_pool_bytes = 0u;
             u32 _pool_count = 0u;
             u32 _rejected_emitters = 0u;
+            u64 _snow_particles = 0u, _snow_logical_bytes = 0u;
+            u32 _snow_scene_generates = 0u, _snow_view_draws = 0u, _snow_exposure_rebuilds = 0u;
+            f64 _snow_signature_cpu_ms = 0.0;
+            u64 _snow_tested_submeshes = 0u, _snow_included_submeshes = 0u;
         };
         Diagnostics GetDiagnostics() const;
         // Test-only opt-in asynchronous readback. No steady-state readback/allocation in production.

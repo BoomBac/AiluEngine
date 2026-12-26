@@ -1,0 +1,36 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "ef494336-9c13-4e5a-8d8c-1432095b8f21",
+        "_asset_type": "Ailu::WeatherPreset",
+        "_asset_name": "Blizzard",
+        "_dependencies": []
+    },
+    "_settings": {
+        "_preset_name": "Blizzard",
+        "_state": {
+            "_temperature": -10,
+            "_humidity": 0.9,
+            "_precipitation_rate": 1,
+            "_snow_fraction": 1,
+            "_snow_particle_density_multiplier": 16,
+            "_snow_accumulation": 0,
+            "_cloud_coverage": 1,
+            "_cloud_override_weight": 1,
+            "_fog_density": 0.18,
+            "_fog_override_weight": 1,
+            "_wind_direction": [
+                1,
+                0,
+                0.2
+            ],
+            "_wind_speed": 15,
+            "_wind_gust_strength": 3,
+            "_wind_override_weight": 1,
+            "_override_weight": 1
+        },
+        "_default_transition_seconds": 2,
+        "_accumulation_rate": 0.06,
+        "_melt_rate": 0
+    }
+}

@@ -173,6 +173,13 @@ namespace Ailu
         AssetSaveResult Save(const AssetSaveContext &context) final;
     };
 
+    class AILU_API WeatherPresetHandler : public IAssetHandler
+    {
+        const Type *AssetType() const final;
+        AssetLoadResult Load(const AssetLoadContext &context) final;
+        AssetSaveResult Save(const AssetSaveContext &context) final;
+    };
+
     class AILU_API VfxAssetHandler : public IAssetHandler
     {
         const Type *AssetType() const final;

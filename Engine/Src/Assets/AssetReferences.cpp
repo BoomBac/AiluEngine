@@ -52,9 +52,9 @@ namespace Ailu
             }
         }
 
-        // Save may cache an optional aerosol binding in Header.Dependencies. Mirror the JSON
-        // extractor's typed-field precedence for this field without weakening other required uses.
-        void ApplyAerosolHeaderFallback(Vector<AssetReference> &references)
+        // Save may cache optional light/medium bindings in Header.Dependencies. Mirror JSON
+        // typed-field precedence without weakening any other required uses.
+        void ApplyOptionalLightingHeaderFallback(Vector<AssetReference> &references)
         {
             for (auto &header : references)
             {
@@ -62,18 +62,19 @@ namespace Ailu
                     header._kind != EAssetReferenceKind::kRuntimeRequired ||
                     header._dependency_type != EAssetDependencyType::kRuntime)
                     continue;
-                bool aerosol = false;
+                bool optional_lighting = false;
                 bool another_required = false;
                 for (const auto &typed : references)
                 {
                     if (typed._guid != header._guid || typed._origin_field == "Header.Dependencies")
                         continue;
-                    if (typed._origin_field.ends_with(".Environment.AerosolWeatherTexture"))
-                        aerosol = true;
+                    if (typed._origin_field.ends_with(".Environment.AerosolWeatherTexture") ||
+                        typed._origin_field.ends_with(".Light.IESProfile"))
+                        optional_lighting = true;
                     else if (typed._kind == EAssetReferenceKind::kRuntimeRequired && !typed._allow_unresolved)
                         another_required = true;
                 }
-                if (aerosol && !another_required)
+                if (optional_lighting && !another_required)
                 {
                     header._kind = EAssetReferenceKind::kOptionalRuntime;
                     header._allow_unresolved = true;
@@ -151,11 +152,19 @@ namespace Ailu
                 AddReference(references, entity._sprite_renderer_component._sprite_guid, prefix + ".Sprite.Sprite");
                 AddReference(references, entity._sprite_renderer_component._material_guid, prefix + ".Sprite.Material");
             }
+            if (entity._has_light_component)
+            {
+                const Guid profile(entity._light_component._light._ies_profile_guid);
+                if (!profile.IsEmpty())
+                    references.push_back({profile, Guid::EmptyGuid(), EAssetReferenceKind::kRuntimeRequired,
+                        prefix + ".Light.IESProfile", EAssetDependencyType::kRuntime, {}, "Texture2D", true});
+            }
             if (entity._has_local_volumetric_cloud_component)
                 AddReference(references, entity._local_volumetric_cloud_component._density_texture, prefix + ".LocalVolumetricCloud.Density");
             if (entity._has_environment_component)
             {
                 AddReference(references, entity._environment_component._texture_guid, prefix + ".Environment.Texture");
+                AddReference(references, entity._environment_component._default_weather_preset_guid, prefix + ".Environment.DefaultWeatherPreset");
                 AddReference(references, entity._environment_component._background_texture_guid, prefix + ".Environment.BackgroundTexture");
                 AddReference(references, entity._environment_component._cloud_coverage_texture_guid, prefix + ".Environment.CloudCoverageTexture");
                 AddReference(references, entity._environment_component._cloud_structure_atlas_guid, prefix + ".Environment.CloudStructureAtlas");
@@ -184,7 +193,7 @@ namespace Ailu
             AddReference(references, document._prefab_instances[index]._prefab_asset, std::format("PrefabInstances[{}].Prefab", index));
         }
         AddReference(references, document._game_ui_asset_guid, "GameUIAsset");
-        ApplyAerosolHeaderFallback(references);
+        ApplyOptionalLightingHeaderFallback(references);
         return references;
     }
 
@@ -196,7 +205,7 @@ namespace Ailu
         {
             CollectSceneEntityReferences(references, document._entities[index]._entity, index);
         }
-        ApplyAerosolHeaderFallback(references);
+        ApplyOptionalLightingHeaderFallback(references);
         return references;
     }
 
@@ -353,12 +362,17 @@ namespace Ailu
                 collect(sprite, "_sprite_guid", ".Sprite.Sprite", "Sprite");
                 collect(sprite, "_material_guid", ".Sprite.Material", "Material");
             }
+            if (const auto *light = component("_light_component", "_has_light_component"))
+                if (const auto *data = ReferenceField(*light, "_light"))
+                    AddJsonReference(result, ReferenceField(*data, "_ies_profile_guid"),
+                        prefix + ".Light.IESProfile", EAssetReferenceKind::kRuntimeRequired, "Texture2D", true);
             if (const auto *cloud = component("_local_volumetric_cloud_component", "_has_local_volumetric_cloud_component"))
                 collect(cloud, "_density_texture", ".LocalVolumetricCloud.Density", "Texture3D");
             if (const auto *environment = component("_environment_component", "_has_environment_component"))
             {
                 collect(environment, "_texture_guid", ".Environment.Texture", "Texture2D");
                 collect(environment, "_background_texture_guid", ".Environment.BackgroundTexture", "Texture2D");
+                collect(environment, "_default_weather_preset_guid", ".Environment.DefaultWeatherPreset", "WeatherPreset");
                 collect(environment, "_cloud_coverage_texture_guid", ".Environment.CloudCoverageTexture", "Texture2D");
                 collect(environment, "_cloud_structure_atlas_guid", ".Environment.CloudStructureAtlas", "Texture2D");
                 AddJsonReference(result, ReferenceField(*environment, "_aerosol_weather_texture_guid"),
@@ -598,7 +612,7 @@ namespace Ailu
         }
         else if (!script && type != "Texture2D" && type != "Texture3D" && type != "Shader" && type != "ComputeShader" &&
                  type != "RayTracingShader" && type != "AudioClip" && type != "Skeleton" && type != "SkeletonAsset" &&
-                 type != "InputActionAsset" && type != "GraphAsset" && type != "StaticDiffuseProbeData")
+                 type != "InputActionAsset" && type != "GraphAsset" && type != "StaticDiffuseProbeData" && type != "WeatherPreset")
         {
             result._errors.emplace_back("No typed asset reference extractor for " + String(type_name));
         }

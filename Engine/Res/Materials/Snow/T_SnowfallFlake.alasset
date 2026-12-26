@@ -1,0 +1,19 @@
+{
+  "_header": {
+    "_format_version": 1,
+    "_guid": "f293eafa-7793-4f63-a399-0b55e231b484",
+    "_asset_type": "Ailu::Render::Texture2D",
+    "_asset_name": "T_SnowfallFlake",
+    "_dependencies": []
+  },
+  "_file": "T_SnowfallFlake.png",
+  "_import_setting": {
+    "_content": "kColor",
+    "_is_srgb": false,
+    "_generate_mipmap": true,
+    "_is_readable": false,
+    "_max_size": "k256x256",
+    "_compression": "kNone",
+    "_compression_quality": "kNormal"
+  }
+}

@@ -74,6 +74,17 @@ namespace Ailu::Render
         float _slope_bias;
         float4x4 _shadow_matrix;
     };
+    struct ShaderPunctualIESData
+    {
+        float3 _axis;
+        uint _texture_plus_one; // zero = legacy punctual light
+        float3 _c0;
+        float _ies_pad0;
+        float3 _c90;
+        float _ies_pad1;
+        float3 _radiometric_color_per_cd;
+        uint _revision_low; // runtime asset revision for lighting-history invalidation
+    };
     struct ShaderArealLightData
     {
         float4 _points[4];
@@ -272,6 +283,13 @@ namespace Ailu::Render
         float4 _WindAdvectionPrev;
         float4 _AtmospherePlanet;
         float4 _AtmospherePlanetExtra;
+        float4 _WeatherPrecipitation; // effective precipitation, snow fraction, accumulation, master weight
+        float4 _WeatherEnvironment; // cloud target, fog target, temperature, humidity
+        ShaderPunctualIESData _PointIES[kMaxPointLight];
+        ShaderPunctualIESData _SpotIES[kMaxSpotLight];
+#ifdef __cplusplus
+        float4 _WeatherAlignmentPadding[14]; // preserve CBV 256-byte size contract
+#endif
         //float4x4 _JointMatrix[80];
     } AL_SHADER_INTEROP_CBUFFER_END
 
@@ -322,7 +340,7 @@ namespace Ailu::Render
         float _pre_exposure;
         float _texture_bias_padding;
         // Hybrid height fog consumes reserved slots, without changing the camera CB size.
-        float4 _HeightFogLayer0; // extinction at base (1/m), height (m), falloff (1/m), reserved
+        float4 _HeightFogLayer0; // extinction at base (1/m), height (m), falloff (1/m), base medium active (0/1)
         float4 _HeightFogLayer1;
         float4 _HeightFogParams; // enabled, spherical height, far view depth (m), HG g
         float4 _HeightFogFarSource; // ambient source RGB, direct sun multiplier
@@ -348,6 +366,7 @@ namespace Ailu::Render
 #if !defined(AL_SCENE_PRIMITIVE)
     static_assert((sizeof(CBufferPerObjectData) % 256) == 0, "Constant Buffer size must be 256-byte aligned");
 #endif
+    static_assert(sizeof(ShaderPunctualIESData) == 64, "IES profile must match four 16-byte slots");
     static_assert(sizeof(CBufferPerSceneData) <= 65536, "Scene constant buffer exceeds the DX12 CBV limit");
     static_assert((sizeof(CBufferPerSceneData) % 256) == 0, "Constant Buffer size must be 256-byte aligned");
     //static_assert((sizeof(ScenePerMaterialData) % 256) == 0, "Constant Buffer size must be 256-byte aligned");

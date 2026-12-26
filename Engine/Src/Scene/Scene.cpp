@@ -2,6 +2,9 @@
 #include "Framework/Common/Log.h"
 #include <algorithm>
 #include "Scene/Scene.h"
+#include "Weather/WeatherController.h"
+#include "Weather/WeatherBindings.h"
+#include "Weather/WeatherPreset.h"
 #include "Scene/Components/CoreComponents.h"
 #include "Render/Camera.h"
 #include "Scene/Components/MeshComponents.h"
@@ -203,6 +206,8 @@ namespace Ailu::SceneManagement
     }
 
     #pragma region Scene----------------------------------------------------------------------------
+    Scene::Scene() = default;
+
     Scene::Scene(const String &name, bool create_render_resources) : Object(name)
     {
         _register.RegisterComponent<ECS::TagComponent>();
@@ -349,6 +354,9 @@ namespace Ailu::SceneManagement
         _prepared_assets.clear();
         _wind_field_snapshot = {};
         _wind_updated_in_update = false;
+        _weather_runtime._controller.reset();
+        _weather_runtime._preset_applied = Guid::EmptyGuid();
+        _weather_runtime._wind_was_active = false;
         _total_renderable_count = 0u;
         _dirty = false;
     }
@@ -1732,6 +1740,9 @@ namespace Ailu::SceneManagement
         _pending_delete_entities.clear();
         _wind_field_snapshot = {};
         _wind_updated_in_update = false;
+        _weather_runtime._controller.reset();
+        _weather_runtime._preset_applied = Guid::EmptyGuid();
+        _weather_runtime._wind_was_active = false;
         if (had_streaming_authoring)
             ++_streaming_authoring_revision;
         _pending_structure_delta._requires_full_refresh = true;
@@ -2155,8 +2166,52 @@ namespace Ailu::SceneManagement
         UpdateGpuSceneIfNeeded();
     }
 
+    WeatherController &Scene::GetWeatherController()
+    {
+        if (!_weather_runtime._controller) _weather_runtime._controller = MakeRef<WeatherController>();
+        return *_weather_runtime._controller;
+    }
+
+    const WeatherRuntimeSnapshot &Scene::GetWeatherSnapshot() const
+    {
+        static const WeatherRuntimeSnapshot empty{};
+        return _weather_runtime._controller ? _weather_runtime._controller->Snapshot() : empty;
+    }
+
     void Scene::RefreshWindField(bool advance, f32 delta_time)
     {
+        // Match the environment selection; apply only when the authored GUID changes.
+        Guid preset = Guid::EmptyGuid();
+        ECS::Entity environment_entity = ECS::kInvalidEntity;
+        for (ECS::Entity entity : _register.EntityView<ECS::EnvironmentComponent>())
+        {
+            if (!_register.IsComponentEnabled<ECS::EnvironmentComponent>(entity)) continue;
+            if (environment_entity == ECS::kInvalidEntity || entity < environment_entity)
+            {
+                environment_entity = entity;
+                if (const auto *env = _register.GetComponent<ECS::EnvironmentComponent>(entity))
+                    preset = env->_default_weather_preset;
+            }
+        }
+        if (preset != _weather_runtime._preset_applied)
+        {
+            if (preset.IsEmpty())
+            {
+                if (_weather_runtime._controller) _weather_runtime._controller->ClearOverride();
+                _weather_runtime._preset_applied = preset;
+            }
+            else if (auto *assets = AssetSystem::TryGet())
+            {
+                if (auto resource = assets->LoadSnapshot<WeatherPreset>(preset))
+                    GetWeatherController().SetPreset(resource, 0.0f);
+                else if (_weather_runtime._controller) _weather_runtime._controller->ClearOverride();
+                _weather_runtime._preset_applied = preset;
+            }
+        }
+        if (_weather_runtime._controller) _weather_runtime._controller->Update(advance ? delta_time : 0.0f);
+        const auto &weather = GetWeatherSnapshot();
+        const f32 w = weather._wind_weight;
+        if (w > 0) _weather_runtime._wind_was_active = true;
         const ECS::WindGlobalComponent *active_component = nullptr;
         ECS::Entity active_entity = ECS::kInvalidEntity;
         for (ECS::Entity entity : _register.EntityView<ECS::WindGlobalComponent>())
@@ -2173,29 +2228,46 @@ namespace Ailu::SceneManagement
                 active_entity = entity;
             }
         }
-        if (active_component == nullptr)
+        if (active_component == nullptr && w <= 0)
         {
-            // Removing/disabling wind stops cloud motion at the current displacement.
-            const auto cloud_offset = _wind_field_snapshot._cloud_advection;
-            _wind_field_snapshot = {};
-            _wind_field_snapshot._cloud_advection = cloud_offset;
+            // Preserve legacy no-wind behavior until weather has supplied a phase.
+            if (!_weather_runtime._wind_was_active)
+            {
+                const auto cloud_offset = _wind_field_snapshot._cloud_advection;
+                _wind_field_snapshot = {};
+                _wind_field_snapshot._cloud_advection = cloud_offset;
+            }
+            else
+            {
+                const auto previous = _wind_field_snapshot;
+                _wind_field_snapshot = {};
+                _wind_field_snapshot._cur_advection = _wind_field_snapshot._prev_advection = previous._cur_advection;
+                _wind_field_snapshot._cur_gust_phase = _wind_field_snapshot._prev_gust_phase = previous._cur_gust_phase;
+                _wind_field_snapshot._cloud_advection = previous._cloud_advection;
+            }
             return;
         }
         const auto non_negative = [](f32 value)
         {
             return std::isfinite(value) && value > 0.0f ? value : 0.0f;
         };
-        const Vector3f direction = NormalizeWindDirection(active_component->_direction);
-        const f32 speed = non_negative(active_component->_speed);
-        const f32 gust_frequency = non_negative(active_component->_gust_frequency);
+        const ECS::WindGlobalComponent defaults;
+        const auto &base = active_component ? *active_component : defaults;
+        const auto base_dir = active_component ? NormalizeWindDirection(base._direction) : Vector3f::kZero;
+        const bool base_valid = active_component && Math::SqrMagnitude(base_dir) > 0.5f;
+        const Vector3f direction = w > 0 ? WeatherBindings::BlendDirection(base_dir, weather._wind_direction, w) : base_dir;
+        const f32 base_speed = (w <= 0 || base_valid) && active_component ? non_negative(base._speed) : 0;
+        const f32 base_gust = (w <= 0 || base_valid) && active_component ? non_negative(base._gust_strength) : 0;
+        const f32 speed = w > 0 ? std::lerp(base_speed, weather._wind_speed, w) : base_speed;
+        const f32 gust_frequency = non_negative(base._gust_frequency);
         _wind_field_snapshot._has_global_wind = true;
         _wind_field_snapshot._direction = direction;
         _wind_field_snapshot._speed = speed;
-        _wind_field_snapshot._gust_strength = non_negative(active_component->_gust_strength);
+        _wind_field_snapshot._gust_strength = w > 0 ? std::lerp(base_gust, weather._wind_gust_strength, w) : base_gust;
         _wind_field_snapshot._gust_frequency = gust_frequency;
-        _wind_field_snapshot._gust_spatial_frequency = non_negative(active_component->_gust_spatial_frequency);
-        _wind_field_snapshot._turbulence = non_negative(active_component->_turbulence);
-        _wind_field_snapshot._cloud_speed_scale = non_negative(active_component->_cloud_speed_scale);
+        _wind_field_snapshot._gust_spatial_frequency = non_negative(base._gust_spatial_frequency);
+        _wind_field_snapshot._turbulence = non_negative(base._turbulence);
+        _wind_field_snapshot._cloud_speed_scale = non_negative(base._cloud_speed_scale);
         if (advance)
         {
             _wind_field_snapshot._prev_advection = _wind_field_snapshot._cur_advection;
@@ -3543,6 +3615,9 @@ namespace Ailu::SceneManagement
         runtime_scene->_lifetime_reference.reset();
         runtime_scene->_wind_field_snapshot = {};
         runtime_scene->_wind_updated_in_update = false;
+        runtime_scene->_weather_runtime._controller.reset();
+        runtime_scene->_weather_runtime._preset_applied = Guid::EmptyGuid();
+        runtime_scene->_weather_runtime._wind_was_active = false;
         runtime_scene->Name(_p_current->Name() + "_copy");
         EntitySerializer::ResetRuntimeState(*runtime_scene);
         runtime_scene->_dirty = true;

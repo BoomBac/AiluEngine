@@ -2,6 +2,10 @@
 #include "Render/Vfx/VfxGpuAbi.h"
 #include "Render/Vfx/VfxGpuRenderData.h"
 #include "Render/Vfx/VfxWorldCellProducer.h"
+#include "Render/Vfx/SnowPrecipitationExposure.h"
+#include "Weather/WeatherRuntimeSnapshot.h"
+#include "Weather/SnowfallLattice.h"
+#include "Framework/Common/TimeMgr.h"
 #include "Vfx/VfxSystem.h"
 #include "Scene/Scene.h"
 #include "RHI/Device.h"
@@ -17,6 +21,7 @@
 #include "Render/RenderGraph/RenderGraph.h"
 #include "Render/RenderingData.h"
 #include "Render/Shader.h"
+#include "Render/ShaderInterop.h"
 #include "Render/ShaderBindingLayout.h"
 #include "Render/Texture.h"
 
@@ -341,6 +346,174 @@ namespace Ailu::Render
     struct VfxGpuRuntime::Impl
     {
         std::map<PoolKey, Ref<Pool>> _pools;
+        struct SnowDomain
+        {
+            VfxWorldCellDrawable _drawable;
+            SnowPrecipitationExposure _exposure;
+            Vector3f _center{};
+            f32 _radius=0.0f;
+            bool _active=false;
+        };
+        struct SnowRuntime
+        {
+            std::weak_ptr<SceneManagement::SceneLifetimeReference> _scene;
+            VfxWorldCellClock _clock;
+            Vector<Ref<SnowDomain>> _domains;
+            f64 _step_remainder = 0.0;
+            u64 _generated_frame = 0u;
+            bool _active = false;
+        };
+        std::map<u64,SnowRuntime> _snow;
+        VfxWorldCellProducer _snow_producer;
+        AssetRef<Texture2D> _snow_texture;
+        // Width 64m exposure domain, 12m view radius; stable hash cell grid of 3m.
+        static constexpr f32 kSnowViewRadius = Snowfall::kViewRadiusMeters;
+        static constexpr f32 kSnowExposureExtent = 64.0f;
+        void PrepareSnowfall(const SceneManagement::Scene &scene,std::span<Camera *const> cameras)
+        {
+            const auto &weather=scene.GetWeatherSnapshot();
+            const f32 density_layers=weather._active
+                ? Snowfall::DensityLayers(weather._precipitation_rate,weather._snow_fraction,weather._snow_particle_density_multiplier)
+                : 0.0f;
+            auto found=_snow.find(scene.ID());
+            if (density_layers<=1e-4f && found==_snow.end())
+                return; // No allocations for old/no-snow scenes.
+            auto &[key,snow]=*_snow.try_emplace(scene.ID()).first;
+            (void)key;
+            snow._scene=scene.LifetimeReference();
+            if (snow._generated_frame==_frame)
+                return;
+            snow._active=false;
+            snow._generated_frame=_frame;
+            const auto &wind=scene.GetWindFieldSnapshot();
+            // Existing scene-owned advection is authoritative; no duplicate horizontal
+            // integration or per-camera clock. Fall phase is fixed-step scene-local.
+            const f64 dt=std::isfinite(TimeMgr::s_delta_time)?std::clamp(static_cast<f64>(TimeMgr::s_delta_time),0.0,0.25):0.0;
+            snow._step_remainder+=dt;
+            const u64 ticks=static_cast<u64>(snow._step_remainder/VfxWorldCellClock::kFixedStep);
+            snow._step_remainder-=static_cast<f64>(ticks)*VfxWorldCellClock::kFixedStep;
+            if (!snow._clock.AdvanceTicks(ticks,{0.0,0.0,0.0}))
+            {
+                Reject("snow_clock_tick_overflow");
+                return;
+            }
+            if (!snow._clock._integrated_fall_displacement_m)
+                snow._clock._integrated_fall_displacement_m=0.0;
+            if (!Snowfall::IntegrateFall(*snow._clock._integrated_fall_displacement_m,ticks,VfxWorldCellClock::kFixedStep,
+                                        weather._snow_fall_speed_mps))
+            {
+                Reject("snow_fall_clock_invalid");
+                return;
+            }
+            const auto adv=wind._cur_advection,vel=wind._direction*wind._speed;
+            snow._clock._wind_translation={adv.x,adv.y,adv.z};
+            snow._clock._wind_velocity={vel.x,vel.y,vel.z};
+            const bool snow_tumbling=weather._snow_3d_tumbling;
+            // Keep scene-only motion continuity even across preview mode toggles.
+            // The old producer/draw uses none of these values when disabled.
+            auto &motion=snow._clock._snow_motion;
+            motion.Advance(dt,weather._snow_flutter_amplitude_m,wind._has_global_wind,
+                wind._gust_strength,wind._turbulence,wind._cur_gust_phase,wind._gust_frequency);
+            motion._fractional_tick=std::clamp(snow._step_remainder/VfxWorldCellClock::kFixedStep,0.0,1.0);
+            if (density_layers<=1e-4f || cameras.empty())
+                return;
+            // Nearby cameras share one domain; distant views are partitioned once
+            // during scene preparation, not simulated in their own render graphs.
+            // Worlds remain the same hash lattice, clock and wind across all domains.
+            // Partition by the configured maximum, not the changing precipitation.
+            const f32 max_domain_radius=Snowfall::DomainRadiusCap(Snowfall::SlotsForLayers(weather._snow_particle_density_multiplier));
+            struct Cluster { Vector3f lo,hi; };
+            Vector<Cluster> clusters;
+            for (const Camera *camera:cameras)
+            {
+                if (!camera) continue;
+                const auto p=camera->Position();
+                if (!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z)) continue;
+                bool merged=false;
+                for (auto &cluster:clusters)
+                {
+                    auto lo=cluster.lo,hi=cluster.hi;
+                    for (u32 axis=0;axis<3;++axis) {lo[axis]=std::min(lo[axis],p[axis]);hi[axis]=std::max(hi[axis],p[axis]);}
+                    if (kSnowViewRadius+0.5f*std::sqrt(Math::SqrMagnitude(hi-lo))<=max_domain_radius)
+                    {
+                        cluster={lo,hi};merged=true;break;
+                    }
+                }
+                if (!merged)
+                {
+                    if (clusters.size()>=Snowfall::kMaxSceneDomains) {Reject("snow_world_cell_domain_budget_exceeded"); continue;}
+                    clusters.push_back({p,p});
+                }
+            }
+            for (auto &d:snow._domains) d->_active=false;
+            if (clusters.empty()) return;
+            while (snow._domains.size()<clusters.size()) snow._domains.push_back(MakeRef<SnowDomain>());
+            VfxWorldCellDesc desc;
+            desc._seed=0x534e4f57u;
+            desc._cell_size_m=Snowfall::kCellSizeMeters;
+            desc._slots_per_cell=Snowfall::SlotsForLayers(density_layers);
+            desc._fall_speed_mps=weather._snow_fall_speed_mps;
+            desc._snow_tumbling=snow_tumbling;
+            desc._flutter_amplitude_m=snow_tumbling
+                ? static_cast<f32>(std::clamp(snow._clock._snow_motion._flutter_m._value,0.0,0.5))
+                : weather._snow_flutter_amplitude_m;
+            desc._base_size_m=weather._snow_particle_size_m;
+            desc._color=Vector4f(0.65f,0.70f,0.76f,0.64f);
+            desc._snow_density_layers=density_layers;
+            desc._size_variation=1.0f;
+            desc._scene_domain=true;
+            RDG::RenderGraph graph;
+            u32 generated=0u;
+            for (u32 i=0;i<clusters.size();++i)
+            {
+                auto &domain=*snow._domains[i];
+                const auto &cluster=clusters[i];
+                const Vector3f center=(cluster.lo+cluster.hi)*0.5f;
+                const f32 radius=kSnowViewRadius+0.5f*std::sqrt(Math::SqrMagnitude(cluster.hi-cluster.lo));
+                VfxWorldCellView view;
+                view._world_position={center.x,center.y,center.z};
+                view._outer_radius_m=radius;
+                view._inner_radius_m=radius-1.0f;
+                SnowExposureMap exposure;
+                const bool exposure_ok=domain._exposure.Record(graph,scene,center,kSnowExposureExtent,exposure);
+                if (!exposure_ok)
+                    Reject("snow_exposure_unavailable");
+                String error;
+                if (!_snow_producer.Record(graph,desc,snow._clock,view,domain._drawable,error,exposure_ok?&exposure:nullptr))
+                {
+                    domain._exposure.Reset();
+                    Reject(error.c_str());
+                    // A failed domain must not disable unrelated cameras.
+                    continue;
+                }
+                domain._center=center;
+                domain._radius=radius;
+                domain._active=true;
+                ++generated;
+                if (exposure._rebuilt) ++_diagnostics._snow_exposure_rebuilds;
+                _diagnostics._snow_signature_cpu_ms+=exposure._signature_cpu_ms;
+                _diagnostics._snow_tested_submeshes+=exposure._tested_submeshes;
+                _diagnostics._snow_included_submeshes+=exposure._included_submeshes;
+                _diagnostics._snow_particles+=domain._drawable._count;
+                _diagnostics._snow_logical_bytes+=static_cast<u64>(domain._drawable._capacity)*(sizeof(GpuParticleState)+sizeof(u32))+static_cast<u64>(domain._drawable._cell_capacity)*sizeof(VfxWorldCellGpuCell)+20u;
+                if (exposure._height) _diagnostics._snow_logical_bytes+=256u*256u*(4u+8u);
+            }
+            if (generated>0)
+            {
+                RenderPassContext pass{};
+                auto &graphics=GraphicsContext::Get();
+                if (graphics.HasProducingFrame()) pass._frame=graphics.GetProducingFrameContext();
+                else pass._frame._frame_index=graphics.GetFrameCount();
+                graph.Execute(graphics,pass);
+                graph.EndFrame();
+                for (auto &domain:snow._domains)
+                {
+                    domain->_drawable._state_handle={};domain->_drawable._visible_handle={};domain->_drawable._args_handle={};
+                }
+                snow._active=true;
+                ++_diagnostics._snow_scene_generates;
+            }
+        }
         AssetRef<ComputeShader> _compute_asset;
         AssetRef<Shader> _graphics_asset;
         AssetRef<Shader> _pixel_candidate_asset;
@@ -702,9 +875,15 @@ namespace Ailu::Render
             const auto scene = entry.second->_scene.lock();
             return !scene || scene->_scene == nullptr;
         });
+        std::erase_if(_impl->_snow, [](const auto &entry)
+        {
+            const auto owner=entry.second._scene.lock();
+            return !owner || owner->_scene==nullptr;
+        });
     }
     void VfxGpuRuntime::ReleaseSceneGpuVfx(u64 scene_id)
     {
+        _impl->_snow.erase(scene_id);
         std::erase_if(_impl->_pools,[scene_id](const auto &entry)
         {
             if (std::get<0>(entry.first)!=scene_id)
@@ -735,6 +914,8 @@ namespace Ailu::Render
                     v._allocation_coverage_complete=false;
                 });
         _impl->_pools.clear();
+        _impl->_snow.clear();
+        _impl->_snow_texture.Reset();
         _impl->_compute.reset();
         _impl->_graphics.reset();
         _impl->_pixel_candidate_graphics.reset();
@@ -791,10 +972,11 @@ namespace Ailu::Render
         return result;
     }
 
-    void VfxGpuRuntime::PrepareScene(const SceneManagement::Scene &scene)
+    void VfxGpuRuntime::PrepareScene(const SceneManagement::Scene &scene,std::span<Camera *const> cameras)
     {
         if (_impl->_device_invalidated)
             return;
+        _impl->PrepareSnowfall(scene,cameras);
         Vector<VfxGpuEmitterPacket> packets;
         for (const auto &system : scene.GetRegister().SystemView())
             if (system && system->GetSystemTypeId() == ECS::VfxSystem::StaticSystemTypeId())
@@ -804,7 +986,14 @@ namespace Ailu::Render
             }
         if (packets.empty())
         {
-            ReleaseSceneGpuVfx(scene.ID());
+            // An empty authored VFX scene may still have transient weather.
+            std::erase_if(_impl->_pools,[&](const auto &entry)
+            {
+                if (std::get<0>(entry.first)!=scene.ID()) return false;
+                if (auto mailbox=entry.second->_packet._telemetry)
+                    mailbox->Update([](VfxGpuTelemetry &v){v._logical_bytes=0;v._allocation_sampled=false;v._allocation_coverage_complete=false;v._last_lifecycle_event="scene_released";});
+                return true;
+            });
             return;
         }
         std::set<PoolKey> live;
@@ -980,6 +1169,37 @@ namespace Ailu::Render
             !data._rg_handles._depth_target.IsValid())
             return;
         const auto scene_id = data._scene_data._scene->ID();
+        if (auto it=_impl->_snow.find(scene_id);it!=_impl->_snow.end() && it->second._active &&
+            it->second._generated_frame==_impl->_frame)
+        {
+            if (!_impl->_snow_texture.IsAssigned())
+                _impl->_snow_texture=AssetSystem::Get().Load<Texture2D>("Materials/Snow/T_SnowAtlas_Natural.alasset");
+            auto texture=_impl->_snow_texture.Get();
+            if (texture)
+            {
+                VfxRendererDesc renderer;
+                renderer._type=EVfxRendererType::kBillboard;
+                renderer._blend=EVfxBlendMode::kPremultiplied;
+                renderer._sort=EVfxSortMode::kNone;
+                renderer._soft_particle_distance=0.12f;
+                renderer._apply_medium_fog=data._rg_handles._volumetric_fog_accum.IsValid() &&
+                    data._rg_handles._atmosphere_l.IsValid() && data._rg_handles._atmosphere_t.IsValid();
+                const auto camera_pos=data._view._camera->Position();
+                const Impl::SnowDomain *best=nullptr;
+                f32 best_distance=std::numeric_limits<f32>::max();
+                for (const auto &domain:it->second._domains)
+                {
+                    if (!domain->_active) continue;
+                    const f32 d2=Math::SqrMagnitude(camera_pos-domain->_center);
+                    if (d2<best_distance && std::sqrt(d2)+Impl::kSnowViewRadius<=domain->_radius+0.15f)
+                    {
+                        best=domain.get();best_distance=d2;
+                    }
+                }
+                if (best && RecordWorldCellDrawable(graph,data,best->_drawable,renderer,texture,Impl::kSnowViewRadius))
+                    ++_impl->_diagnostics._snow_view_draws;
+            }
+        }
         for (const auto &[key,p] : _impl->_pools)
         {
             if (std::get<0>(key)!=scene_id || !p->_packet._plan._visible)
@@ -1380,23 +1600,20 @@ namespace Ailu::Render
 
     bool VfxGpuRuntime::RecordWorldCellDrawable(RDG::RenderGraph &graph, RenderPassContext &data,
                                                const VfxWorldCellDrawable &drawable,const VfxRendererDesc &renderer,
-                                               Ref<const Texture> texture)
+                                               Ref<const Texture> texture,f32 view_radius)
     {
         // Stateless producers share the original native particle ABI, shader asset,
         // quad geometry, material bindings and RDG/indirect draw boundary. No Pool entry.
         if (!drawable._state || !drawable._visible || !drawable._args ||
-            !drawable._state_handle.IsValid() || !drawable._visible_handle.IsValid() || !drawable._args_handle.IsValid() ||
             !data._rg_handles._color_target.IsValid() || !data._rg_handles._depth_target.IsValid() ||
             renderer._type!=EVfxRendererType::kBillboard || renderer._sort!=EVfxSortMode::kNone ||
             renderer._blend!=EVfxBlendMode::kPremultiplied || !renderer._material_guid.IsEmpty() ||
             !_impl->EnsureGraphics())
             return false;
-        const bool medium=renderer._apply_medium_fog;
+        const bool original_medium=renderer._apply_medium_fog;
         const auto fog=data._rg_handles._volumetric_fog_accum;
         const auto atmosphere_l=data._rg_handles._atmosphere_l;
         const auto atmosphere_t=data._rg_handles._atmosphere_t;
-        if (medium && (!fog.IsValid() || !atmosphere_l.IsValid() || !atmosphere_t.IsValid()))
-            return false;
         if (!texture && !renderer._texture_guid.IsEmpty())
             return false;
         if (!texture && Texture::s_p_default_white)
@@ -1404,7 +1621,58 @@ namespace Ailu::Render
         if (!texture)
             return false;
         auto mat=MakeRef<Material>(_impl->_graphics.get(),"VFX/WorldCellMaterial");
-        const auto pass=mat->GetActiveShader()->FindPass(medium?"vfx_gpu_world_cell_medium_premul":"vfx_gpu_world_cell_premul");
+        // Only the scene snowfall producer owns this built-in texture. Keep
+        // generic world-cell callers on their existing material/shader passes.
+        const bool snow_atlas=view_radius>0.0f && texture.get()==_impl->_snow_texture.Get().get();
+        if (snow_atlas && (texture->Width()!=1024 || texture->Height()!=1024 || texture->MipmapLevel()!=9))
+        {
+            if (_impl->_logged_errors.insert("snow_atlas_bad_texture").second)
+                LOG_WARNING("Snow atlas requires 1024x1024 and exactly 9 authored mips; got {}x{} mips={}",texture->Width(),texture->Height(),texture->MipmapLevel());
+            return false;
+        }
+        if (drawable._snow_tumbling && !snow_atlas)
+            return false; // never interpret orientation records as generic age/lifetime
+        // Weather-owned quality switch. Unlit snow still uses correct camera medium L/T.
+        // Ordinary world-cell VFX retain their existing material and medium contract.
+        const bool lit=snow_atlas && data._scene_data._scene && data._scene_data._scene->GetWeatherSnapshot()._snowflake_lighting;
+        if (!snow_atlas && original_medium && (!fog.IsValid() || !atmosphere_l.IsValid() || !atmosphere_t.IsValid()))
+            return false;
+        const auto *camera_data=snow_atlas && data._view._p_per_camera_cbuf
+            ? ConstantBuffer::As<CBufferPerCameraData>(data._view._p_per_camera_cbuf) : nullptr;
+        const bool use_atmosphere=camera_data && camera_data->_atmosphere_transport_enabled>.5f;
+        const bool use_legacy_fog=camera_data && !use_atmosphere && camera_data->_volumetric_fog_enabled>.5f;
+        const bool medium=snow_atlas ? (use_atmosphere || use_legacy_fog) : original_medium;
+        if((use_atmosphere && (!atmosphere_l.IsValid() || !atmosphere_t.IsValid())) ||
+           (use_legacy_fog && !fog.IsValid()))
+        {
+            if(_impl->_logged_errors.insert("snow_missing_medium").second)
+                LOG_WARNING("Snowfall: active view medium resource missing; draw rejected.");
+            return false;
+        }
+        const bool compose=snow_atlas && !lit && medium;
+        const bool read_fog=medium && (!snow_atlas || use_legacy_fog);
+        const bool read_atmosphere=medium && (!snow_atlas || use_atmosphere);
+        const auto dir_shadow=data._rg_handles._main_light_shadow_map;
+        const auto spot_shadow=data._rg_handles._addi_shadow_maps;
+        const auto point_shadow=data._rg_handles._point_light_shadow_maps;
+        const auto sh=data._rg_handles._environment_sh;
+        const auto solar_lut=data._rg_handles._environment_transmittance_lut;
+        const char *pass_name=drawable._snow_tumbling
+            ? (medium?"vfx_gpu_world_cell_snow_tumble_atlas_medium_premul":"vfx_gpu_world_cell_snow_tumble_atlas_premul")
+            : (snow_atlas
+                ? (medium?"vfx_gpu_world_cell_snow_atlas_medium_premul":"vfx_gpu_world_cell_snow_atlas_premul")
+                : (medium?"vfx_gpu_world_cell_medium_premul":"vfx_gpu_world_cell_premul"));
+        if(lit)
+            pass_name=drawable._snow_tumbling
+                ? (medium?"vfx_gpu_world_cell_snow_lit_tumble_atlas_medium_premul":"vfx_gpu_world_cell_snow_lit_tumble_atlas_premul")
+                : (medium?"vfx_gpu_world_cell_snow_lit_atlas_medium_premul":"vfx_gpu_world_cell_snow_lit_atlas_premul");
+        else if(compose)
+            pass_name=drawable._snow_tumbling?"vfx_gpu_world_cell_snow_compose_tumble_atlas_medium_premul":"vfx_gpu_world_cell_snow_compose_atlas_medium_premul";
+        if(snow_atlas && _impl->_logged_errors.insert(pass_name).second)
+            LOG_INFO("Snowfall: {} lighting={} view medium fog={} atmosphere={} light resources declared dir={} spot={} point={} sh={} sun={}",
+                     pass_name,lit,read_fog,read_atmosphere,lit&&dir_shadow.IsValid(),lit&&spot_shadow.IsValid(),
+                     lit&&point_shadow.IsValid(),lit&&sh.IsValid(),lit&&solar_lut.IsValid());
+        const auto pass=mat->GetActiveShader()->FindPass(pass_name);
         if (pass<0)
             return false;
         const auto quad=_impl->_quad;
@@ -1419,29 +1687,37 @@ namespace Ailu::Render
         const auto state_handle=drawable._state_handle,visible_handle=drawable._visible_handle,args_handle=drawable._args_handle;
         const auto anchor=drawable._anchor_transform;
         graph.AddPass("VFX/WorldCellDraw",RDG::PassDesc{},
-            [&,state_handle,visible_handle,args_handle,color,depth,soft,exposure,texture,output,medium,fog,atmosphere_l,atmosphere_t](RDG::RenderGraphBuilder &b)
+            [&,state,visible,args,state_handle,visible_handle,args_handle,color,depth,soft,exposure,texture,output,medium,read_fog,read_atmosphere,fog,atmosphere_l,atmosphere_t,lit,dir_shadow,spot_shadow,point_shadow,sh,solar_lut](RDG::RenderGraphBuilder &b)
             {
                 b.Read(color,EResourceUsage::kWriteRTV);
                 b.Read(depth,EResourceUsage::kDSV);
-                b.Read(state_handle);
-                b.Read(visible_handle);
-                b.Read(args_handle,EResourceUsage::kIndirectArgument);
+                b.Read(state_handle.IsValid()?state_handle:b.Import(state.get()));
+                b.Read(visible_handle.IsValid()?visible_handle:b.Import(visible.get()));
+                b.Read(args_handle.IsValid()?args_handle:b.Import(args.get()),EResourceUsage::kIndirectArgument);
                 b.Read(b.Import(const_cast<Texture*>(texture.get())));
                 if (soft.IsValid())
                     b.Read(soft);
                 if (exposure.IsValid())
                     b.Read(exposure);
-                if (medium)
+                if (read_fog) b.Read(fog);
+                if (read_atmosphere)
                 {
-                    b.Read(fog);
                     b.Read(atmosphere_l);
                     b.Read(atmosphere_t);
+                }
+                if(lit)
+                {
+                    if(dir_shadow.IsValid()) b.Read(dir_shadow,EResourceUsage::kReadSRV);
+                    if(spot_shadow.IsValid()) b.Read(spot_shadow,EResourceUsage::kReadSRV);
+                    if(point_shadow.IsValid()) b.Read(point_shadow,EResourceUsage::kReadSRV);
+                    if(sh.IsValid()) b.Read(sh,EResourceUsage::kReadSRV);
+                    if(solar_lut.IsValid()) b.Read(solar_lut,EResourceUsage::kReadSRV);
                 }
                 *output=b.Write(color);
                 data._rg_handles._color_target=*output;
             },
             [impl=_impl.get(),state,visible,args,anchor,mat,quad,pass,renderer,depth,soft,texture,output,medium,
-              fog,atmosphere_l,atmosphere_t](RDG::RenderGraph &g,CommandBuffer *cmd,const RenderPassContext &ctx)
+              read_fog,read_atmosphere,fog,atmosphere_l,atmosphere_t,view_radius,lit,dir_shadow,spot_shadow,point_shadow,sh,solar_lut](RDG::RenderGraph &g,CommandBuffer *cmd,const RenderPassContext &ctx)
             {
                 auto *dst=g.Resolve<RenderTexture>(*output),*ds=g.Resolve<RenderTexture>(depth);
                 if (!dst || !ds)
@@ -1456,18 +1732,37 @@ namespace Ailu::Render
                 mat->SetBuffer("g_vfx_state",state.get());
                 mat->SetBuffer("g_vfx_visible_indices",visible.get());
                 mat->SetMatrix("_VfxDrawTransform",anchor);
+                mat->SetFloat("_VfxWorldCellRadius",view_radius);
                 mat->SetTexture("_MainTex",const_cast<Texture*>(texture.get()));
                 auto *soft_depth=soft.IsValid()?g.Resolve<Texture>(soft):nullptr;
                 mat->SetTexture("_VfxSceneDepth",soft_depth?soft_depth:Texture::s_p_default_white);
                 mat->SetFloat("_VfxSoftDistance",soft_depth?renderer._soft_particle_distance:0.0f);
+                if(lit)
+                {
+                    u32 flags=0u;
+                    if(dir_shadow.IsValid())
+                        if(auto *map=g.Resolve<Texture>(dir_shadow)) { mat->SetTexture("_SnowDirectionalShadow",map); flags|=1u; }
+                    if(spot_shadow.IsValid())
+                        if(auto *map=g.Resolve<Texture>(spot_shadow)) { mat->SetTexture("_SnowSpotShadow",map); flags|=2u; }
+                    if(point_shadow.IsValid())
+                        if(auto *map=g.Resolve<Texture>(point_shadow)) { mat->SetTexture("_SnowPointShadow",map); flags|=4u; }
+                    if(sh.IsValid())
+                        if(auto *buf=g.Resolve<GPUBuffer>(sh)) { mat->SetBuffer("_SnowEnvironmentSH",buf); flags|=8u; }
+                    if(solar_lut.IsValid()) flags|=16u;
+                    mat->SetFloat("_VfxGpuPadding",static_cast<f32>(flags));
+                }
                 if (!medium)
                     mat->SetInt("_VfxBlendMode",2);
-                if (medium)
+                if (read_fog)
                 {
-                    auto *f=g.Resolve<Texture>(fog),*l=g.Resolve<Texture>(atmosphere_l),*t=g.Resolve<Texture>(atmosphere_t);
-                    if (!f || !l || !t)
-                        return;
+                    auto *f=g.Resolve<Texture>(fog);
+                    if(!f) return;
                     mat->SetTexture("_VolumetricFogAccum",f);
+                }
+                if (read_atmosphere)
+                {
+                    auto *l=g.Resolve<Texture>(atmosphere_l),*t=g.Resolve<Texture>(atmosphere_t);
+                    if(!l || !t) return;
                     mat->SetTexture("_AtmosphereL",l);
                     mat->SetTexture("_AtmosphereT",t);
                 }

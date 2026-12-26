@@ -84,6 +84,58 @@ float HeightFogSegmentTau(float3 origin,float3 ray,float a,float b)
     }
     return tau;
 }
+// Shared light-to-sample base medium extinction only. Never camera-prefix, local volume, aerosol, or atmospheric-proper extinction.
+float HeightFogPunctualBaseTransmission(float3 light_pos, float3 travel, float distance_m)
+{
+    if (_volumetric_fog_enabled <= .5f || _HeightFogLayer0.w <= .5f || distance_m <= 0.0f)
+        return 1.0f;
+    float tau = 0.0f;
+    if (HybridHeightFogEnabled())
+    {
+        if (_HeightFogLayer0.x <= 0.0f && _HeightFogLayer1.x <= 0.0f)
+            return 1.0f;
+        if (!HeightFogUsesPlanetAltitude())
+        {
+            if (_HeightFogLayer0.z == 0.0f && _HeightFogLayer1.z == 0.0f)
+                tau = (_HeightFogLayer0.x + _HeightFogLayer1.x) * distance_m;
+            else
+                tau = HeightFogSegmentTau(light_pos, travel, 0.0f, distance_m);
+        }
+        else
+        {
+            // EvaluateFogMedium clips base extinction to the atmosphere shell.
+            // Intersect the same shell then integrate at most two radial chords.
+            float2 outer;
+            if (!AtmosphereSphereInterval(light_pos, travel, AtmosphereTopHeight(), outer))
+                return 1.0f;
+            const float begin = max(0.0f, outer.x);
+            const float end = min(distance_m, outer.y);
+            if (end <= begin)
+                return 1.0f;
+            float2 inner;
+            if (AtmosphereSphereInterval(light_pos, travel, 0.0f, inner) &&
+                inner.y > begin && inner.x < end)
+            {
+                tau = HeightFogSegmentTau(light_pos, travel, begin, min(end, inner.x)) +
+                      HeightFogSegmentTau(light_pos, travel, max(begin, inner.y), end);
+            }
+            else
+                tau = HeightFogSegmentTau(light_pos, travel, begin, end);
+        }
+    }
+    else
+    {
+        // M4 without hybrid excludes legacy base density from EvaluateFogMedium.
+        if (_atmosphere_transport_enabled > .5f || _HeightFogLayer0.x <= 0.0f)
+            return 1.0f;
+        const float ea = -(light_pos.y - _HeightFogLayer0.y) * _HeightFogLayer0.z;
+        const float eb = -(light_pos.y + travel.y * distance_m - _HeightFogLayer0.y) * _HeightFogLayer0.z;
+        tau = _HeightFogLayer0.x *
+              HeightFogIntegrateLinearExponentClamped(ea, eb, distance_m, -10.0f, 10.0f);
+    }
+    return exp(-min(max(tau, 0.0f), 80.0f));
+}
+
 // Stable radial fallback for legacy (non-M4) composition. Split about the
 // tangent and cluster ends to resolve a low atmospheric shell, with a bounded
 // budget. Planar mode still uses a single closed-form integral.

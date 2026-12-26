@@ -34,6 +34,10 @@
 #include "Render/Texture.h"
 #include "Render/Vfx/VfxGpuRuntime.h"
 #include "Render/Vfx/VfxWorldCellProducer.h"
+#include "Weather/SnowfallLattice.h"
+#include "Render/Vfx/SnowPrecipitationExposure.h"
+#include "Render/Material.h"
+#include "Scene/Components/MeshComponents.h"
 #include <map>
 #include "Render/Vfx/VfxGpuAbi.h"
 #include "Scene/Scene.h"
@@ -183,7 +187,7 @@ namespace
         bool _finished = false;
     };
 
-    Ref<const ImageCaptureCpuImage> Readback(RenderTexture *texture, StringView label)
+    Ref<const ImageCaptureCpuImage> Readback(RenderTexture *texture, StringView label, bool height_map = false)
     {
         Require(texture != nullptr, "cannot capture null VFX output");
         std::mutex image_mutex;
@@ -203,7 +207,7 @@ namespace
         source._mip_level = 0u;
         source._array_slice = 0u;
         source._has_explicit_restore_state = true;
-        source._restore_state = EResourceState::kRenderTarget;
+        source._restore_state = height_map ? EResourceState::kAllShaderResource : EResourceState::kRenderTarget;
         auto command = CommandBufferPool::Get("VFX Render Smoke Readback");
         Require(ImageCaptureService::TryCapture(session, *command, texture, source), "VFX readback request was rejected");
         GraphicsContext::Get().ExecuteCommandBuffer(command);
@@ -229,19 +233,22 @@ namespace
         std::lock_guard lock(image_mutex);
         Require(image != nullptr && image->_sub_resources.size() == 1u, "VFX readback requires one mip and slice");
         const auto &subresource = image->_sub_resources.front();
-        const fs::path capture_path = s_output_root / "captures" / (String(label) + ".rgba32f");
+        const fs::path capture_path = s_output_root / "captures" / (String(label) + (height_map ? ".r32f" : ".rgba32f"));
         fs::create_directories(capture_path.parent_path());
         std::ofstream capture(capture_path, std::ios::binary | std::ios::trunc);
         capture.write(reinterpret_cast<const char *>(subresource._data), static_cast<std::streamsize>(subresource._data_size));
         Require(capture.good(), "raw HDR capture file could not be saved");
         std::ofstream metadata(s_output_root / "captures" / (String(label) + ".json"), std::ios::binary | std::ios::trunc);
-        metadata << std::format("{{\"selector\":\"{}\",\"width\":{},\"height\":{},\"format\":\"RGBA32F-linear\",\"row_pitch\":{},\"bytes\":{}}}\n", label,
-                                subresource._width, subresource._height, subresource._row_pitch, subresource._data_size);
+        metadata << std::format("{{\"selector\":\"{}\",\"width\":{},\"height\":{},\"format\":\"{}\",\"row_pitch\":{},\"bytes\":{}}}\n", label,
+                                subresource._width, subresource._height, height_map ? "R32F-world-Y" : "RGBA32F-linear", subresource._row_pitch, subresource._data_size);
         Require(metadata.good(), "raw HDR capture metadata could not be saved");
-        String png_error;
-        PngCaptureEncoder png_encoder;
-        Require(png_encoder.Encode(*image, (s_output_root / "captures" / (String(label) + ".png")).wstring(), png_error),
-                "VFX PNG preview encoding failed: " + png_error);
+        if (!height_map)
+        {
+            String png_error;
+            PngCaptureEncoder png_encoder;
+            Require(png_encoder.Encode(*image, (s_output_root / "captures" / (String(label) + ".png")).wstring(), png_error),
+                    "VFX PNG preview encoding failed: " + png_error);
+        }
         ++s_capture_count;
         return image;
     }
@@ -348,12 +355,13 @@ namespace
         }
 
         Ref<WorldCellReceipt> Record(VfxWorldCellProducer &producer,VfxGpuRuntime &runtime,SceneManagement::Scene &scene,
-            const VfxWorldCellDesc &desc,const VfxWorldCellClock &clock,const VfxWorldCellView &view,VfxWorldCellDrawable &drawable,bool draw)
+            const VfxWorldCellDesc &desc,const VfxWorldCellClock &clock,const VfxWorldCellView &view,VfxWorldCellDrawable &drawable,bool draw,
+            const SnowExposureMap *exposure = nullptr)
         {
             _context._scene_data._scene = &scene;
             Shader::SetGlobalBuffer(RenderConstants::kCBufNamePerCamera, _camera_buffer.get());
             String error;
-            Require(producer.Record(_graph,desc,clock,view,drawable,error),"world cell generate graph recording failed: " + error);
+            Require(producer.Record(_graph,desc,clock,view,drawable,error,exposure),"world cell generate graph recording failed: " + error);
             if (draw)
             {
                 VfxRendererDesc renderer;
@@ -403,6 +411,11 @@ namespace
                     });
                 });
             return receipt;
+        }
+        bool RecordExposure(SnowPrecipitationExposure &exposure, const SceneManagement::Scene &scene,
+                            const Vector3f &anchor, f32 extent, SnowExposureMap &map)
+        {
+            return exposure.Record(_graph, scene, anchor, extent, map);
         }
         bool Compile() { return _graph.Compile(); }
         bool Execute() { return _graph.Execute(GraphicsContext::Get(), _context); }
@@ -504,6 +517,176 @@ namespace
         return result;
     }
 
+    Ref<Mesh> CreateSnowExposureQuad(String name, f32 x0, f32 x1, f32 z0, f32 z1, f32 y)
+    {
+        auto mesh=MakeRef<Mesh>(std::move(name));
+        const std::array<Vector3f,4> positions{{{x0,y,z0},{x1,y,z0},{x1,y,z1},{x0,y,z1}}};
+        const std::array<Vector3f,4> normals{{{0,1,0},{0,1,0},{0,1,0},{0,1,0}}};
+        const std::array<Vector4f,4> tangents{{{1,0,0,1},{1,0,0,1},{1,0,0,1},{1,0,0,1}}};
+        const std::array<Vector2f,4> uvs{{{0,0},{1,0},{1,1},{0,1}}};
+        const std::array<u32,6> indices{{0u,1u,2u,0u,2u,3u}};
+        const std::array<AABB,1> bounds{AABB{{x0,y,z0},{x1,y,z1}}};
+        mesh->SetVertices(std::span<const Vector3f>(positions));
+        mesh->SetNormals(std::span<const Vector3f>(normals));
+        mesh->SetTangents(std::span<const Vector4f>(tangents));
+        mesh->SetUVs(std::span<const Vector2f>(uvs));
+        mesh->AddSubmesh(std::span<const u32>(indices));
+        mesh->SetBounds(std::span<const AABB>(bounds));
+        mesh->BuildDerivedData();
+        mesh->Apply();
+        return mesh;
+    }
+
+    void RunSnowExposureCases()
+    {
+        auto owner=MakeRef<SceneManagement::Scene>("Snow exposure native roof fixture",false);
+        auto &scene=*owner;
+        auto &registry=scene.GetRegister();
+        const auto add_quad=[&](const String &name,f32 x0,f32 x1,f32 z0,f32 z1,f32 y,bool transparent=false)
+        {
+            const auto entity=scene.AddObject(name);
+            auto &component=registry.AddComponent<ECS::StaticMeshComponent>(entity);
+            component._p_mesh=CreateSnowExposureQuad(name,x0,x1,z0,z1,y);
+            if (transparent)
+            {
+                const auto standard_shader=Shader::s_p_defered_standart_lit.lock();
+                Require(standard_shader!=nullptr,"snow exposure fixture standard-lit shader unavailable");
+                auto material=MakeRef<Material>(standard_shader.get(),"SnowExposureTransparentFixture");
+                material->SurfaceType(ESurfaceType::kTransparent);
+                Require(material->SurfaceType()==ESurfaceType::kTransparent,"fixture transparency not applied");
+                component._p_mats.push_back(material);
+            }
+            scene.MarkStructureChanged();
+        };
+        // Asymmetric real raster geometry catches flipped axes; overlap proves highest-surface selection.
+        add_quad("Ground",-6.0f,1.0f,-6.0f,6.0f,-1.0f);
+        add_quad("Roof",-4.0f,-1.0f,-3.0f,2.0f,2.0f);
+        add_quad("TransparentNotBlocker",2.0f,5.0f,-2.0f,2.0f,3.0f,true);
+        add_quad("OutsideDomain",8.5f,10.0f,-2.0f,2.0f,4.0f);
+        registry.ExecutePhase(ECS::ESystemPhase::kTransform,0.0f);
+        scene.UpdateRenderTransforms(1.0f);
+        FinishGpuFrame();
+
+        VfxGpuRuntime runtime;
+        VfxWorldCellProducer producer;
+        SnowPrecipitationExposure exposure;
+        VfxWorldCellClock clock;
+        VfxWorldCellDesc desc;
+        desc._cell_size_m=2.0;
+        desc._slots_per_cell=16;
+        desc._flutter_amplitude_m=0.0f;
+        desc._base_size_m=0.10f;
+        desc._scene_domain=true;
+        desc._density=1.0f;
+        desc._color=Vector4f(1,1,1,0.8f);
+        VfxWorldCellView view;
+        view._world_position={0,0,0};
+        view._inner_radius_m=8.0;
+        view._outer_radius_m=10.0;
+
+        runtime.BeginFrame();
+        RenderFixture baseline(20.0f,0x310u);
+        VfxWorldCellDrawable unmasked;
+        const auto unmasked_receipt=baseline.Record(producer,runtime,scene,desc,clock,view,unmasked,false);
+        Require(baseline.Compile() && baseline.Execute(),"snow exposure baseline compute failed");
+        baseline.EndFrame();
+        FlushReadbacks();
+        const auto unmasked_particles=ReadParticles(unmasked,unmasked_receipt);
+
+        runtime.BeginFrame();
+        RenderFixture masked(20.0f,0x311u);
+        SnowExposureMap map;
+        Require(masked.RecordExposure(exposure,scene,Vector3f::kZero,16.0f,map) && map._rebuilt,
+                "native snow exposure raster record failed");
+        Require(map._bounds.x==-8.0f && map._bounds.y==-8.0f && map._bounds.z==16.0f && map._bounds.w==16.0f,
+                "snow exposure world extent contract mismatch");
+        VfxWorldCellDrawable masked_drawable;
+        const auto masked_receipt=masked.Record(producer,runtime,scene,desc,clock,view,masked_drawable,false,&map);
+        Require(masked.Compile() && masked.Execute(),"snow exposure raster plus world-cell mask graph failed");
+        masked.EndFrame();
+        FlushReadbacks();
+        const auto masked_particles=ReadParticles(masked_drawable,masked_receipt);
+        Require(masked_particles.size()==unmasked_particles.size(),"mask changed world-cell slot count");
+
+        // Actual R32F GPU readback; not a screenshot derived from CPU bounds.
+        const auto image=Readback(map._height.get(),"snow-exposure-native-height",true);
+        Require(image->_format==EALGFormat::kALGFormatR32_FLOAT &&
+                image->_width==SnowPrecipitationExposure::kResolution &&
+                image->_height==SnowPrecipitationExposure::kResolution,"snow exposure raw atlas format mismatch");
+        const auto &raw=image->_sub_resources.front();
+        const auto sample=[&](f64 x,f64 z)
+        {
+            const auto ix=static_cast<u32>((x+8.0)*static_cast<f64>(raw._width)/16.0);
+            const auto iy=static_cast<u32>((z+8.0)*static_cast<f64>(raw._height)/16.0);
+            Require(ix<raw._width && iy<raw._height,"invalid CPU height probe");
+            f32 height=0.0f;
+            std::memcpy(&height,raw._data+iy*raw._row_pitch+ix*sizeof(f32),sizeof(f32));
+            return height;
+        };
+        Require(std::abs(sample(-2.5,0.0)-2.0f)<1.0e-4f,"roof overlapping ground did not win highest-surface raster");
+        Require(std::abs(sample(-2.5,-2.5)-2.0f)<1.0e-4f && std::abs(sample(-2.5,2.5)+1.0f)<1.0e-4f,
+                "snow exposure XZ atlas axis flipped");
+        Require(std::abs(sample(-5.0,0.0)+1.0f)<1.0e-4f,"ground height sample mismatch");
+        Require(sample(3.0,0.0)<-1.0e10f && sample(7.5,0.0)<-1.0e10f,
+                "transparent or empty area incorrectly blocked snow");
+
+        u32 above=0u,below=0u,open=0u,outside=0u,contact=0u,ground_below=0u,visible_count=0u;
+        f64 max_error=0.0;
+        for (const auto &[key,before]:unmasked_particles)
+        {
+            const auto it=masked_particles.find(key);
+            Require(it!=masked_particles.end(),"snow mask changed deterministic particle identity");
+            const auto &after=it->second;
+            Require(after._position==before._position,"atlas altered particle position rather than visibility");
+            const auto &[x,y,z]=before._position;
+            const f32 alpha=after._state._base_color[3];
+            const f32 original=before._state._base_color[3];
+            f32 expected=original;
+            if (x>=-8.0 && x<8.0 && z>=-8.0 && z<8.0)
+            {
+                const f32 height=sample(x,z);
+                if (height>-1.0e10f)
+                    expected*=std::clamp(static_cast<f32>((y-height)/0.2),0.0f,1.0f);
+                if (height>1.5f && y<1.99) ++below;
+                else if (height>1.5f && y>2.21) ++above;
+                else if (height<-1.0e10f) ++open;
+                else if (height>-1.5f && height<-0.5f && y<-1.01) ++ground_below;
+                if (height>-1.0e10f && y>height && y<height+0.2f) ++contact;
+            }
+            else ++outside;
+            max_error=std::max(max_error,static_cast<f64>(std::abs(expected-alpha)));
+            if (alpha>1.0e-4f) ++visible_count;
+        }
+        Require(above>0u && below>0u && open>0u && outside>0u && ground_below>0u && contact>0u,
+                "native snow exposure sample distribution missed a required visibility population");
+        Require(max_error<2.0e-4,"GPU snow exposure alpha disagrees with read-back native height and roof contact fade");
+        Require(visible_count<unmasked_particles.size(),"exposure did not suppress any particle");
+
+        // Simulate an unrelated edit revision (e.g. weather asset choice) with
+        // no physical static mesh change; cached native height must stay valid.
+        scene.SetEditRevision(scene.EditRevision()+1u);
+        RenderFixture cached(20.0f,0x312u);
+        SnowExposureMap cached_map;
+        Require(cached.RecordExposure(exposure,scene,Vector3f(0.25f,0.0f,0.25f),16.0f,cached_map) &&
+                !cached_map._rebuilt && cached_map._height==map._height && cached_map._height_handle.IsValid(),
+                "same snapped anchor rebuilt or discarded cached atlas");
+        VfxWorldCellDrawable cached_drawable;
+        const auto cached_receipt=cached.Record(producer,runtime,scene,desc,clock,view,cached_drawable,false,&cached_map);
+        Require(cached.Compile() && cached.Execute(),"cached snow exposure graph failed");
+        cached.EndFrame();
+        FlushReadbacks();
+        const auto cached_particles=ReadParticles(cached_drawable,cached_receipt);
+        Require(cached_particles.size()==masked_particles.size(),"cached exposure changed particle count");
+        for (const auto &[key,value]:masked_particles)
+            Require(cached_particles.contains(key) && cached_particles.at(key)._state._base_color[3]==value._state._base_color[3],
+                    "cached atlas changed stationary visibility");
+
+        WriteText(s_output_root/"snow-exposure-metrics.json",
+            std::format(R"({{"slots":{},"visible_slots":{},"above_roof_slots":{},"below_roof_slots":{},"empty_inside_slots":{},"outside_slots":{},"ground_below_slots":{},"contact_fade_slots":{},"alpha_max_error":{},"height_format":"R32F-world-Y","roof_height_m":{},"ground_height_m":{},"empty_height":{},"cache_rebuilds":1,"cache_hit":true}})",
+                unmasked_particles.size(),visible_count,above,below,open,outside,ground_below,contact,max_error,
+                sample(-2.5,0),sample(-5,0),sample(3,0)));
+    }
+
     void RunWorldCellCases(NativeMessageState &messages,std::unique_ptr<D3DMessageProbe> &probe,const fs::path &report)
     {
         auto &graphics=GraphicsContext::Get();
@@ -549,6 +732,36 @@ namespace
         const auto all_count=selection._particle_count;
         Require(BuildVfxWorldCellSelection(desc,clock,view_a,selection,error) && selection._particle_count<all_count,
                 "conservative per-view frustum did not reject any full cells");
+
+        // Weather has a specific quota; legacy generic scene-domain limit is unchanged.
+        VfxWorldCellDesc snow_desc;
+        snow_desc._scene_domain=true;
+        snow_desc._cell_size_m=Snowfall::kCellSizeMeters;
+        snow_desc._snow_density_layers=16.0f;
+        snow_desc._slots_per_cell=Snowfall::SlotsForLayers(snow_desc._snow_density_layers);
+        snow_desc._base_size_m=Snowfall::kMaxSizeMeters;
+        snow_desc._flutter_amplitude_m=Snowfall::kMaxFlutterMeters;
+        VfxWorldCellView snow_view;
+        snow_view._outer_radius_m=Snowfall::DomainRadiusCap(snow_desc._slots_per_cell);
+        snow_view._inner_radius_m=snow_view._outer_radius_m-1.0;
+        VfxWorldCellClock snow_clock;
+        snow_clock._tick=120;
+        snow_clock._integrated_fall_displacement_m=1.25;
+        VfxWorldCellSelection snow_a,snow_b;
+        Require(BuildVfxWorldCellSelection(snow_desc,snow_clock,snow_view,snow_a,error) &&
+                snow_a._particle_count>VfxWorldCellDesc::kMaxParticles &&
+                snow_a._particle_count<=Snowfall::kSceneDomainParticleBudget,"layered snow bounded CPU selection");
+        auto generic_desc=snow_desc;
+        generic_desc._snow_density_layers=-1.0f;
+        Require(!BuildVfxWorldCellSelection(generic_desc,snow_clock,snow_view,snow_b,error),"legacy scene-domain quota accidentally raised");
+        snow_desc._fall_speed_mps=5.0f;
+        Require(BuildVfxWorldCellSelection(snow_desc,snow_clock,snow_view,snow_b,error) &&
+                snow_a._particle_count==snow_b._particle_count && snow_a._cells.size()==snow_b._cells.size(),"speed changed integrated selection");
+        for(size_t i=0;i<snow_a._cells.size();++i)
+            for(u32 axis=0;axis<3;++axis)
+                Require(snow_a._cells[i]._origin[axis]==snow_b._cells[i]._origin[axis] &&
+                        snow_a._cells[i]._id_lo[axis]==snow_b._cells[i]._id_lo[axis] &&
+                        snow_a._cells[i]._id_hi[axis]==snow_b._cells[i]._id_hi[axis],"speed slider shifted existing particles");
 
         // Two actual views from a common immutable clock; independent drawable buffers.
         runtime.BeginFrame();
@@ -641,6 +854,7 @@ namespace
             std::format(R"({{"view_a_slots":{},"view_b_slots":{},"shared_slots":{},"camera_anchor_position_max_error_m":{},"wind_shared_slots":{},"wind_position_max_error_m":{},"wind_velocity_max_error_mps":{},"view_a_covered_pixels":{},"view_b_covered_pixels":{},"views_different_pixels":{},"large_cell_slots":{},"long_tick_phase_max_error_m":{},"persistent_particle_pool_bytes":0}})",
                 a._count,b._count,same._overlap,same._position_error,advected._overlap,advected._position_error,advected._velocity_error,
                 covered_a,covered_b,different,high_short.size(),reduced_phase._position_error));
+        RunSnowExposureCases();
     }
 }// namespace
 int wmain(int argc, wchar_t **argv)
@@ -678,9 +892,14 @@ int wmain(int argc, wchar_t **argv)
         {
             const fs::path seed = fs::weakly_canonical(fs::path(argv[3]));
             const fs::path m1_root = fs::weakly_canonical(L"F:/AiluEngine/TestArtifacts/AiluEngine_GPU_VFX_ExecPlan");
-            const auto rel = seed.lexically_relative(m1_root);
-            Require(!rel.empty() && !rel.is_absolute() && *rel.begin() != L".." && fs::is_directory(seed / "shader_artifacts"),
-                    "warm cache must be an existing isolated VFX artifact source");
+            const fs::path snow_root = fs::weakly_canonical(L"F:/AiluEngine/TestArtifacts/SnowfallExposure_20261226");
+            const auto within = [&](const fs::path &root)
+            {
+                const auto rel=seed.lexically_relative(root);
+                return !rel.empty() && !rel.is_absolute() && *rel.begin()!=L"..";
+            };
+            Require((within(m1_root) || within(snow_root)) && fs::is_directory(seed / "shader_artifacts"),
+                    "warm cache must be an existing isolated VFX or snowfall artifact source");
             fs::create_directories(output / "Cache");
             fs::copy(seed / "shader_artifacts", output / "Cache" / "shader_artifacts", fs::copy_options::recursive);
             WriteText(output / "cache-seed.txt", seed.generic_string());

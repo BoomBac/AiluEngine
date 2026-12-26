@@ -1,0 +1,12 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "bc821db7-f4a1-465e-82ab-7904cd86be45",
+        "_asset_type": "Ailu::Render::Shader",
+        "_asset_name": "snow_precipitation_exposure",
+        "_dependencies": []
+    },
+    "_file": "snow_precipitation_exposure.hlsl",
+    "_vs_entry": "VSMain",
+    "_ps_entry": "PSMain"
+}

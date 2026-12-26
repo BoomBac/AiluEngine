@@ -20,6 +20,7 @@
 #include "Render/M4AtmosphereSettings.h"
 #include "Render/FrameResource.h"
 #include "Render/Material.h"
+#include "Render/Texture.h"
 #include "Render/ShadowSystem.h"
 #include "Scene/LightUnits.h"
 #include "Scene/Scene.h"
@@ -91,6 +92,7 @@ namespace Ailu::Render
         }
         _scene_render_data = {};
         _scene_render_data._wind_field = s.GetWindFieldSnapshot();
+        _scene_render_data._weather = s.GetWeatherSnapshot();
         _environment = environment;
         _scene_render_data._environment = &_environment;
         PrepareMaterial(s, frame_resource);
@@ -786,6 +788,12 @@ namespace Ailu::Render
         const auto atmosphere = ResolveAtmosphereMedium(environment ? environment->_clouds : ECS::EnvironmentCloudSettings{}, environment && !environment->_is_texture_source);
         scene_data->_AtmospherePlanet = atmosphere._planet;
         scene_data->_AtmospherePlanetExtra = atmosphere._planet_extra;
+        const auto &weather = _scene_render_data._weather;
+        if (weather._active)
+        {
+            scene_data->_WeatherPrecipitation = Vector4f(weather._precipitation_rate, weather._snow_fraction, weather._snow_accumulation, weather._override_weight);
+            scene_data->_WeatherEnvironment = Vector4f(weather._cloud_coverage, weather._fog_density, weather._temperature, weather._humidity);
+        }
         if (environment && !environment->_is_texture_source && environment->_clouds._unified_cloud_sun_scattering &&
             environment->_transmittance_lut && environment->_transmittance_lut->IsReady())
         {
@@ -821,6 +829,60 @@ namespace Ailu::Render
         const u32 directional_light_capacity = static_cast<u32>(std::size(per_scene_cbuf_data->_DirectionalLights));
         const u32 point_light_capacity = static_cast<u32>(std::size(per_scene_cbuf_data->_PointLights));
         const u32 spot_light_capacity = static_cast<u32>(std::size(per_scene_cbuf_data->_SpotLights));
+        std::fill(std::begin(per_scene_cbuf_data->_PointIES), std::end(per_scene_cbuf_data->_PointIES), ShaderPunctualIESData{});
+        std::fill(std::begin(per_scene_cbuf_data->_SpotIES), std::end(per_scene_cbuf_data->_SpotIES), ShaderPunctualIESData{});
+        const auto prepare_ies = [this, &frame_resource](const ECS::LightComponent &component)
+        {
+            ShaderPunctualIESData result{};
+            const auto &light = component._light;
+            if (light._ies_profile_guid.IsEmpty())
+                return result;
+            const auto invalid_profile = [&](const char *reason)
+            {
+                if (_ies_warned_profiles.insert(light._ies_profile_guid).second)
+                    LOG_WARNING("IES profile {} unavailable/unsupported: {}. Using legacy punctual light.", light._ies_profile_guid.ToString(), reason);
+                return ShaderPunctualIESData{};
+            };
+            auto texture = light._ies_profile.ResolveMutableSnapshot();
+            if (!texture || !texture->IsReady() || texture->GetBindlessSRVIndex() < 0 ||
+                texture->PixelFormat() != EALGFormat::kALGFormatR32G32B32A32_FLOAT ||
+                texture->Width() != 361u || texture->Height() != 722u)
+                return invalid_profile("invalid or unready IES texture");
+            float header[4]{};
+            const auto bytes = texture->TryGetCpuMipData(0u);
+            if (bytes.size() < sizeof(header))
+                return invalid_profile("missing CPU photometric metadata");
+            std::memcpy(header, bytes.data(), sizeof(header));
+            if (header[0] != 731249.f || !std::isfinite(header[1]) || header[1] <= 0.f ||
+                !std::isfinite(header[2]) || header[2] <= 0.f || !std::isfinite(header[3]) || header[3] < 0.f || header[3] > 180.f)
+                return invalid_profile("invalid photometric header");
+            // Existing spot shadow/culling covers at most authored full cone and 90-degree frustum.
+            // Wide IES uses directional Point (cube shadow); no silently clipped photometry.
+            if (component._type == ECS::ELightType::kSpot && header[3] > std::min(45.f, .5f * light._spot_outer_angle))
+                return invalid_profile("profile exceeds Spot cone/shadow coverage; use Point with cube shadow or a narrower profile");
+            float scale = 1.f / ECS::kLuminousEfficacyLmPerWatt;
+            if (!light._ies_absolute)
+            {
+                const float intensity = std::max(light._intensity, 0.f);
+                switch (light._intensity_unit)
+                {
+                case ECS::ELightIntensityUnit::kCandela: scale *= intensity / header[2]; break;
+                case ECS::ELightIntensityUnit::kLumen: scale *= intensity / header[1]; break;
+                case ECS::ELightIntensityUnit::kWatt: scale = intensity / header[1]; break;
+                default: return invalid_profile("normalized IES requires cd, lm, or W intensity unit");
+                }
+            }
+            if (!std::isfinite(light._ies_multiplier) || !std::isfinite(scale))
+                return result;
+            result._axis = light._light_dir.xyz;
+            result._c0 = light._ies_c0_ws;
+            result._c90 = light._ies_c90_ws;
+            result._radiometric_color_per_cd = ECS::GetLightColor(component) * (scale * std::max(light._ies_multiplier, 0.f));
+            result._texture_plus_one = static_cast<u32>(texture->GetBindlessSRVIndex()) + 1u;
+            result._revision_low = static_cast<u32>(light._ies_profile.Handle().GetRevision());
+            frame_resource.RetainAssetSnapshot(texture);
+            return result;
+        };
         for (const auto &comp: s.GetRegister().View<ECS::LightComponent>())
         {
             auto &light_data = comp._light;
@@ -869,6 +931,7 @@ namespace Ailu::Render
                     per_scene_cbuf_data->_PointLights[point_light_index]._LightColor = Colors::kBlack.xyz;
                     continue;
                 }
+                per_scene_cbuf_data->_PointIES[point_light_index] = prepare_ies(comp);
                 per_scene_cbuf_data->_PointLights[point_light_index]._LightColor = light_radiometric_color;
                 per_scene_cbuf_data->_PointLights[point_light_index]._LightPos = light_data._light_pos.xyz;
                 per_scene_cbuf_data->_PointLights[point_light_index]._LightParam0 = light_data._range;
@@ -890,6 +953,7 @@ namespace Ailu::Render
                     per_scene_cbuf_data->_SpotLights[spot_light_index]._LightColor = Colors::kBlack.xyz;
                     continue;
                 }
+                per_scene_cbuf_data->_SpotIES[spot_light_index] = prepare_ies(comp);
                 per_scene_cbuf_data->_SpotLights[spot_light_index]._LightColor = light_radiometric_color;
                 per_scene_cbuf_data->_SpotLights[spot_light_index]._LightPos = light_data._light_pos.xyz;
                 per_scene_cbuf_data->_SpotLights[spot_light_index]._LightDir = light_data._light_dir.xyz;

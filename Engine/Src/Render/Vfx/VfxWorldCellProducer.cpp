@@ -1,5 +1,10 @@
 #include "Render/Vfx/VfxWorldCellProducer.h"
 #include "Render/Vfx/VfxGpuAbi.h"
+#include "Render/Vfx/VfxSnowWorldCellAbi.h"
+#include "Weather/SnowfallLattice.h"
+#include "Render/Vfx/SnowPrecipitationExposure.h"
+#include "Render/Texture.h"
+#include <bit>
 #include "Framework/Common/AssetSystem.h"
 #include "RHI/Device.h"
 #include "Render/GraphicsContext.h"
@@ -80,12 +85,30 @@ namespace Ailu::Render
     {
         out = {};
         error.clear();
+        const bool layered_snow=desc._snow_density_layers>=0.0f;
+        const u32 particle_budget=layered_snow ? Snowfall::kSceneDomainParticleBudget : VfxWorldCellDesc::kMaxParticles;
+        const bool valid_snow_contract=layered_snow
+            ? desc._scene_domain && std::isfinite(desc._snow_density_layers) && desc._snow_density_layers>0.0f &&
+              desc._snow_density_layers<=Snowfall::kMaxDensityMultiplier &&
+              desc._slots_per_cell==Snowfall::SlotsForLayers(desc._snow_density_layers) &&
+              desc._cell_size_m==Snowfall::kCellSizeMeters && desc._base_size_m<=Snowfall::kMaxSizeMeters &&
+              desc._flutter_amplitude_m<=Snowfall::kMaxFlutterMeters &&
+              view._outer_radius_m<=Snowfall::DomainRadiusCap(desc._slots_per_cell)+1e-5
+            : desc._snow_density_layers==-1.0f;
+        if (!valid_snow_contract || (desc._snow_tumbling && !layered_snow) || (clock._integrated_fall_displacement_m &&
+                (!std::isfinite(*clock._integrated_fall_displacement_m) || *clock._integrated_fall_displacement_m<0.0)))
+        {
+            error="world_cell_invalid_input";
+            return false;
+        }
         if (!FiniteVector(view._world_position) || !FiniteVector(clock._wind_translation) || !FiniteVector(clock._wind_velocity) ||
             !std::isfinite(desc._cell_size_m) || desc._cell_size_m<0.01 || desc._cell_size_m>1000.0 ||
-            desc._slots_per_cell==0 || desc._slots_per_cell>VfxWorldCellDesc::kMaxParticles ||
+            desc._slots_per_cell==0 || desc._slots_per_cell>particle_budget ||
             !std::isfinite(desc._fall_speed_mps) || desc._fall_speed_mps<0 || desc._fall_speed_mps>100 ||
             !std::isfinite(desc._flutter_amplitude_m) || desc._flutter_amplitude_m<0 || desc._flutter_amplitude_m>desc._cell_size_m ||
             !std::isfinite(desc._base_size_m) || desc._base_size_m<=0 || desc._base_size_m>desc._cell_size_m ||
+            !std::isfinite(desc._density) || desc._density<0 || desc._density>1 ||
+            !std::isfinite(desc._size_variation) || desc._size_variation<0 || desc._size_variation>1 ||
             view._frustum_planes.size()>6u ||
             !std::isfinite(view._inner_radius_m) || !std::isfinite(view._outer_radius_m) ||
             view._inner_radius_m<0 || view._outer_radius_m<=view._inner_radius_m)
@@ -116,7 +139,8 @@ namespace Ailu::Render
         }
         auto advection = clock._wind_translation;
         // Translation in the infinite source lattice, not watertight wrap/reseed per camera.
-        advection[1] -= static_cast<f64>(clock._tick)*VfxWorldCellClock::kFixedStep*desc._fall_speed_mps;
+        advection[1] -= clock._integrated_fall_displacement_m.value_or(
+            static_cast<f64>(clock._tick)*VfxWorldCellClock::kFixedStep*desc._fall_speed_mps);
         const f64 amplitude = desc._flutter_amplitude_m;
         const f64 extra = amplitude + 0.7071067811865475*desc._base_size_m;
         const f64 cell_radius = desc._cell_size_m*0.8660254037844386+extra;
@@ -181,7 +205,7 @@ namespace Ailu::Render
                         }
                     if (culled)
                         continue;
-                    if (out._cells.size()>=VfxWorldCellDesc::kMaxParticles/desc._slots_per_cell)
+                    if (out._cells.size()>=particle_budget/desc._slots_per_cell)
                     {
                         error = "world_cell_particle_budget_exceeded";
                         out={};
@@ -199,6 +223,7 @@ namespace Ailu::Render
         Ref<ComputeShader> _shader;
         u64 _revision = 0u;
         ComputeShaderKernelId _kernel = kInvalidComputeShaderKernelId;
+        ComputeShaderKernelId _snow_tumbling_kernel = kInvalidComputeShaderKernelId;
 
         bool EnsureShader()
         {
@@ -218,6 +243,7 @@ namespace Ailu::Render
             if (!shader || !shader->Compile())
                 return false;
             _kernel=shader->FindKernel("VfxWorldCellGenerate");
+            _snow_tumbling_kernel=shader->FindKernel("VfxSnowWorldCellTumblingGenerate");
             _shader=std::move(shader);
             _revision=rev;
             return _kernel!=kInvalidComputeShaderKernelId;
@@ -228,9 +254,10 @@ namespace Ailu::Render
     VfxWorldCellProducer::~VfxWorldCellProducer() = default;
 
     bool VfxWorldCellProducer::Record(RDG::RenderGraph &graph,const VfxWorldCellDesc &desc,const VfxWorldCellClock &clock,
-                                     const VfxWorldCellView &view,VfxWorldCellDrawable &out,String &error)
+                                     const VfxWorldCellView &view,VfxWorldCellDrawable &out,String &error,const SnowExposureMap *exposure)
     {
-        out={};
+        out._state_handle={}; out._visible_handle={}; out._args_handle={};
+        out._count=0; out._snow_tumbling=false; out._selection={}; out._anchor_transform=Matrix4x4f::Identity();
         if (!BuildVfxWorldCellSelection(desc,clock,view,out._selection,error))
             return false;
         if (!_impl->EnsureShader())
@@ -238,11 +265,27 @@ namespace Ailu::Render
             error="world_cell_compute_unavailable";
             return false;
         }
+        if (desc._snow_tumbling && _impl->_snow_tumbling_kernel==kInvalidComputeShaderKernelId)
+        {
+            error="snow_tumbling_compute_unavailable";
+            return false;
+        }
+        out._snow_tumbling=desc._snow_tumbling;
         out._count=out._selection._particle_count;
-        out._state=CreateBuffer(sizeof(GpuParticleState),out._count,"VFX/WorldCellState",true);
-        out._visible=CreateBuffer(sizeof(u32),out._count,"VFX/WorldCellVisible",true);
-        out._args=CreateBuffer(sizeof(u32),5,"VFX/WorldCellArgs",true,true);
-        auto cells=CreateBuffer(sizeof(VfxWorldCellGpuCell),static_cast<u32>(out._selection._cells.size()),"VFX/WorldCellSelection",false);
+        const u32 cell_count=static_cast<u32>(out._selection._cells.size());
+        if (!out._state || !out._visible || !out._args || out._capacity<out._count)
+        {
+            out._capacity=std::bit_ceil(std::max(1u,out._count));
+            out._state=CreateBuffer(sizeof(GpuParticleState),out._capacity,"VFX/WorldCellState",true);
+            out._visible=CreateBuffer(sizeof(u32),out._capacity,"VFX/WorldCellVisible",true);
+            out._args=CreateBuffer(sizeof(u32),5,"VFX/WorldCellArgs",true,true);
+        }
+        if (!out._cells || out._cell_capacity<cell_count)
+        {
+            out._cell_capacity=std::bit_ceil(std::max(1u,cell_count));
+            out._cells=CreateBuffer(sizeof(VfxWorldCellGpuCell),out._cell_capacity,"VFX/WorldCellSelection",false);
+        }
+        auto cells=out._cells;
         if (!out._state || !out._visible || !out._args || !cells)
         {
             error="world_cell_buffer_allocation_failed";
@@ -256,7 +299,7 @@ namespace Ailu::Render
         for (u32 axis=0;axis<3;++axis)
             out._anchor_transform[3][axis]=static_cast<f32>(out._selection._anchor[axis]);
         const auto shader=_impl->_shader;
-        const auto kernel=_impl->_kernel;
+        const auto kernel=desc._snow_tumbling?_impl->_snow_tumbling_kernel:_impl->_kernel;
         const auto state=out._state, visible=out._visible,args=out._args;
         const auto count=out._count;
         const Vector4f camera(out._selection._camera_relative,0.0f);
@@ -265,17 +308,38 @@ namespace Ailu::Render
         const Vector4f velocity(static_cast<f32>(clock._wind_velocity[0]),static_cast<f32>(clock._wind_velocity[1])-desc._fall_speed_mps,
                                 static_cast<f32>(clock._wind_velocity[2]),desc._base_size_m);
         const u32 phase=static_cast<u32>(clock._tick%VfxWorldCellClock::kFlutterPeriodTicks);
+        const auto &motion=clock._snow_motion;
+        const Vector4f snow_motion(
+            static_cast<f32>((phase+motion._fractional_tick)/VfxWorldCellClock::kFlutterPeriodTicks),
+            static_cast<f32>(motion.FlutterRate()),
+            static_cast<f32>(motion._wind_blend._value),
+            static_cast<f32>(motion.BlendRate()));
+        const Vector4f snow_wind(static_cast<f32>(motion._gust_phase),
+            static_cast<f32>(motion._gust_phase_rate),
+            static_cast<f32>(motion._angular_amplitude_rad._value),motion._paused?1.0f:0.0f);
+        const auto exposure_texture=exposure?exposure->_height:Ref<RenderTexture>{};
+        const auto exposure_handle=exposure?exposure->_height_handle:RDG::RGHandle{};
+        const auto exposure_bounds=exposure_texture?exposure->_bounds:Vector4f(0.0f);
+        const bool layered_snow=desc._snow_density_layers>=0.0f;
+        // z=0 ordinary, z=1 legacy scene-domain, z=2 weather-layered scene domain.
+        const Vector4f controls(layered_snow?desc._snow_density_layers:desc._density,desc._size_variation,
+                               layered_snow?2.0f:(desc._scene_domain?1.0f:0.0f),exposure_texture?1.0f:0.0f);
+        auto *default_texture=Texture::s_p_default_white;
         RDG::PassDesc pass;
         pass._type=RDG::EPassType::kCompute;
         graph.AddPass("VFX/WorldCellGenerate",pass,
-            [&out,state,visible,args,cells](RDG::RenderGraphBuilder &builder)
+            [&out,state,visible,args,cells,exposure_texture,exposure_handle,default_texture](RDG::RenderGraphBuilder &builder)
             {
                 builder.Read(builder.Import(cells.get()));
+                if (exposure_texture)
+                    builder.Read(exposure_handle.IsValid()?exposure_handle:builder.Import(exposure_texture.get()));
+                else if (default_texture)
+                    builder.Read(builder.Import(default_texture));
                 out._state_handle=builder.Write(builder.Import(state.get()),EResourceUsage::kWriteUAV);
                 out._visible_handle=builder.Write(builder.Import(visible.get()),EResourceUsage::kWriteUAV);
                 out._args_handle=builder.Write(builder.Import(args.get()),EResourceUsage::kWriteUAV);
             },
-            [shader,kernel,state,visible,args,cells,count,desc,camera,radial,velocity,phase](RDG::RenderGraph &,CommandBuffer *cmd,const RenderPassContext &)
+            [shader,kernel,state,visible,args,cells,count,desc,camera,radial,velocity,phase,controls,snow_motion,snow_wind,exposure_texture,exposure_bounds,default_texture,anchor=out._selection._anchor](RDG::RenderGraph &,CommandBuffer *cmd,const RenderPassContext &)
             {
                 shader->SetInts("_WorldCellInfo",{static_cast<i32>(count),static_cast<i32>(desc._slots_per_cell),static_cast<i32>(phase),
                                                  static_cast<i32>(VfxWorldCellClock::kFlutterPeriodTicks)});
@@ -284,6 +348,15 @@ namespace Ailu::Render
                 shader->SetVector("_WorldCellRadius",radial);
                 shader->SetVector("_WorldCellVelocity",velocity);
                 shader->SetVector("_WorldCellColor",desc._color);
+                shader->SetVector("_WorldCellControls",controls);
+                if (desc._snow_tumbling)
+                {
+                    shader->SetVector("_SnowMotion",snow_motion);
+                    shader->SetVector("_SnowWind",snow_wind);
+                }
+                shader->SetVector("_WorldCellExposureBounds",exposure_bounds);
+                shader->SetVector("_WorldCellWorldAnchor",Vector4f(static_cast<f32>(anchor[0]),static_cast<f32>(anchor[1]),static_cast<f32>(anchor[2]),0.0f));
+                shader->SetTexture(kernel,"_WorldCellExposure",exposure_texture?static_cast<Texture*>(exposure_texture.get()):default_texture);
                 shader->SetBuffer(kernel,"_WorldCells",cells.get());
                 shader->SetBuffer(kernel,"_WorldCellState",state.get());
                 shader->SetBuffer(kernel,"_WorldCellVisible",visible.get());

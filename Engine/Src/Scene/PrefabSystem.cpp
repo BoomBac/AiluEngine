@@ -1128,6 +1128,8 @@ namespace Ailu::SceneManagement
                 }
                 const auto &document = entity_doc._environment_component;
                 component->_source = document._source;
+                component->_default_weather_preset = document._default_weather_preset_guid.empty()
+                    ? Guid::EmptyGuid() : Guid(document._default_weather_preset_guid);
                 component->_texture = document._texture_guid.empty() ? Guid::EmptyGuid() : Guid(document._texture_guid);
                 component->_background_texture = document._background_texture_guid.empty()
                     ? Guid::EmptyGuid() : Guid(document._background_texture_guid);

@@ -23,6 +23,7 @@ namespace Ailu::Editor
         f32 _cached_coverage_remap_min = 0.0f;
         f32 _cached_coverage_remap_max = 1.0f;
         Guid _cached_cloud_coverage_texture = Guid::EmptyGuid();
+        Guid _cached_default_weather_preset = Guid::EmptyGuid();
         Guid _cached_aerosol_weather_texture = Guid::EmptyGuid();
     };
 }

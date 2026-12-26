@@ -329,13 +329,23 @@ namespace Ailu::Render
             UI::UIRenderer::Get()->Prepare();
         // Scene GPU simulation records once before any view, including independent previews.
         _gpu_vfx->BeginFrame();
-        _gpu_vfx->PrepareScene(scene);
+        Vector<Camera *> active_cameras=_cameras;
+        for (const auto &job:_capture_jobs)
+            if (job._scene_identity==scene.ID() && job._camera && (!job._is_current || job._is_current()))
+                active_cameras.push_back(job._camera.get());
+        _gpu_vfx->PrepareScene(scene,active_cameras);
         std::unordered_set<ObjectId> prepared_gpu_scenes{scene.ID()};
         for (const auto &job : _capture_jobs)
         {
             if (job._scene_owner && job._scene_identity == job._scene_owner->ID() &&
                 (!job._is_current || job._is_current()) && prepared_gpu_scenes.insert(job._scene_identity).second)
-                _gpu_vfx->PrepareScene(*job._scene_owner);
+            {
+                Vector<Camera *> preview_cameras;
+                for (const auto &other:_capture_jobs)
+                    if (other._scene_identity==job._scene_identity && other._camera && (!other._is_current || other._is_current()))
+                        preview_cameras.push_back(other._camera.get());
+                _gpu_vfx->PrepareScene(*job._scene_owner,preview_cameras);
+            }
         }
         auto record_ui = [this, ui_cmd, frame_index]() mutable
         {

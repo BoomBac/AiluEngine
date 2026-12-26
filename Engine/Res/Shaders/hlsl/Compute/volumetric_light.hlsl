@@ -159,48 +159,7 @@ float PhaseHG(float cosTheta, float g)
 // multiplication of the camera prefix. The base still attenuates ALL scatter.
 float PunctualBaseFogTransmission(float3 light_pos, float3 travel, float distance_m)
 {
-    if (_medium_debug_mode == 2u || distance_m <= 0.0f)
-        return 1.0f;
-    float tau = 0.0f;
-    if (HybridHeightFogEnabled())
-    {
-        if (_HeightFogLayer0.x <= 0.0f && _HeightFogLayer1.x <= 0.0f)
-            return 1.0f;
-        if (!HeightFogUsesPlanetAltitude())
-            tau = HeightFogSegmentTau(light_pos, travel, 0.0f, distance_m);
-        else
-        {
-            // EvaluateFogMedium clips base extinction to the atmosphere shell.
-            // Intersect the same shell then integrate at most two radial chords.
-            float2 outer;
-            if (!AtmosphereSphereInterval(light_pos, travel, AtmosphereTopHeight(), outer))
-                return 1.0f;
-            const float begin = max(0.0f, outer.x);
-            const float end = min(distance_m, outer.y);
-            if (end <= begin)
-                return 1.0f;
-            float2 inner;
-            if (AtmosphereSphereInterval(light_pos, travel, 0.0f, inner) &&
-                inner.y > begin && inner.x < end)
-            {
-                tau = HeightFogSegmentTau(light_pos, travel, begin, min(end, inner.x)) +
-                      HeightFogSegmentTau(light_pos, travel, max(begin, inner.y), end);
-            }
-            else
-                tau = HeightFogSegmentTau(light_pos, travel, begin, end);
-        }
-    }
-    else
-    {
-        // M4 without hybrid excludes legacy base density from EvaluateFogMedium.
-        if (_atmosphere_transport_enabled > .5f || _FogDensity <= 0.0f)
-            return 1.0f;
-        const float ea = -(light_pos.y - _fog_height) * _height_falloff;
-        const float eb = -(light_pos.y + travel.y * distance_m - _fog_height) * _height_falloff;
-        tau = _FogDensity * .01f *
-              HeightFogIntegrateLinearExponentClamped(ea, eb, distance_m, -10.0f, 10.0f);
-    }
-    return exp(-min(max(tau, 0.0f), 80.0f));
+    return HeightFogPunctualBaseTransmission(light_pos, travel, distance_m);
 }
 
 float EvaluatePunctualFogWeight(float3 light_pos, float range, float3 world_pos,
@@ -220,10 +179,10 @@ float3 EvaluateSpotFogLighting(uint light_index, float3 world_pos, float3 sample
     float light_distance;
     const float weight = EvaluatePunctualFogWeight(light._LightPos, light._Rdius, world_pos,
         sample_to_camera_dir, light_travel_dir, light_distance);
-    const float attenuation = weight *
-        GetAngleAtt(light_travel_dir, light._LightDir, light._LightAngleScale, light._LightAngleOffset);
+    const float3 angular_radiance = GetSpotAngularRadiance(light_index, light_travel_dir, light);
+    const float attenuation = weight;
     float shadow = 1.0f;
-    if (_local_light_shadows && _has_spot_light_shadow && light._shadowmap_index >= 0 && attenuation > 0.0f)
+    if (_local_light_shadows && _has_spot_light_shadow && light._shadowmap_index >= 0 && attenuation > 0.0f && any(angular_radiance > 0.f.xxx))
     {
         const float4 shadow_pos = mul(light._shadow_matrix, float4(world_pos, 1.0f));
         if (shadow_pos.w > 1e-5f && all(abs(shadow_pos.xy) <= shadow_pos.w) &&
@@ -233,7 +192,7 @@ float3 EvaluateSpotFogLighting(uint light_index, float3 world_pos, float3 sample
     }
     if (attenuation <= 0.0f || shadow <= 0.0f)
         return 0.0f.xxx;
-    return max(light._LightColor, 0.0f.xxx) * attenuation * shadow *
+    return max(angular_radiance, 0.0f.xxx) * attenuation * shadow *
         PunctualBaseFogTransmission(light._LightPos, light_travel_dir, light_distance);
 }
 
@@ -244,13 +203,14 @@ float3 EvaluatePointFogLighting(uint light_index, float3 world_pos, float3 sampl
     float light_distance;
     const float attenuation = EvaluatePunctualFogWeight(light._LightPosOrDir, light._LightParam0,
         world_pos, sample_to_camera_dir, light_travel_dir, light_distance);
+    const float3 angular_radiance = GetPointAngularRadiance(light_index, light_travel_dir, light._LightColor);
     float shadow = 1.0f;
     if (_local_light_shadows && _has_point_light_shadow && light._shadowmap_index >= 0 && attenuation > 0.0f)
         shadow = ApplyShadowPointLightIndexed(0.01f, light._ShadowDistance, 1.0f, world_pos,
             light._LightPosOrDir, light_index, light._shadowmap_index);
     if (attenuation <= 0.0f || shadow <= 0.0f)
         return 0.0f.xxx;
-    return max(light._LightColor, 0.0f.xxx) * attenuation * shadow *
+    return max(angular_radiance, 0.0f.xxx) * attenuation * shadow *
         PunctualBaseFogTransmission(light._LightPosOrDir, light_travel_dir, light_distance);
 }
 

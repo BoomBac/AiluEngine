@@ -9,6 +9,7 @@
 #include "Render/2D/Sprite.h"
 #include "Render/Mesh.h"
 #include "Render/Material.h"
+#include "Render/Texture.h"
 #include "Terrain/TerrainAsset.h"
 #include "Physics/2D/Physics2DComponents.h"
 #include "Scene/Components/CoreComponents.h"
@@ -130,6 +131,7 @@ namespace Ailu::SceneManagement
                 auto &component = reg.AddComponent<ECS::LightComponent>(entity);
                 reg.SetComponentEnabled<ECS::LightComponent>(entity, !is_component_disabled(entity_doc, "LightComponent"));
                 entity_doc._light_component.ApplyTo(component);
+                component._light._ies_profile = assets.Reference<Render::Texture2D>(component._light._ies_profile_guid);
             }
             if (entity_doc._has_camera_component)
             {
@@ -233,6 +235,8 @@ namespace Ailu::SceneManagement
                                                                     !is_component_disabled(entity_doc, "EnvironmentComponent"));
                 const auto &document = entity_doc._environment_component;
                 component._source = document._source;
+                component._default_weather_preset = document._default_weather_preset_guid.empty()
+                    ? Guid::EmptyGuid() : Guid(document._default_weather_preset_guid);
                 component._texture = document._texture_guid.empty() ? Guid::EmptyGuid() : Guid(document._texture_guid);
                 component._background_texture = document._background_texture_guid.empty()
                     ? Guid::EmptyGuid() : Guid(document._background_texture_guid);
@@ -927,7 +931,8 @@ namespace Ailu::SceneManagement
         dependency_document._entities = normalized;
         for (const auto &reference : ExtractSceneAssetReferences(dependency_document))
         {
-            if (reference._guid.IsEmpty() || reference._kind != EAssetReferenceKind::kRuntimeRequired || assets.AllowsUnresolved(reference._guid))
+            if (reference._guid.IsEmpty() || reference._kind != EAssetReferenceKind::kRuntimeRequired ||
+                reference._allow_unresolved || assets.AllowsUnresolved(reference._guid))
                 continue;
             if (assets.Resolve<Object>(reference._guid))
                 continue;
@@ -1296,6 +1301,8 @@ namespace Ailu::SceneManagement
             entity_doc._has_environment_component = true;
             auto &document = entity_doc._environment_component;
             document._source = environment->_source;
+            document._default_weather_preset_guid = environment->_default_weather_preset.IsEmpty()
+                ? String{} : environment->_default_weather_preset.ToString();
             document._texture_guid = environment->_texture.IsEmpty() ? String{} : environment->_texture.ToString();
             document._background_texture_guid = environment->_background_texture.IsEmpty()
                 ? String{} : environment->_background_texture.ToString();
@@ -1762,6 +1769,7 @@ namespace Ailu::SceneManagement
                     continue;
                 for (const auto &guid_text : {entity_doc._environment_component._texture_guid,
                                               entity_doc._environment_component._background_texture_guid,
+                                              entity_doc._environment_component._default_weather_preset_guid,
                                               entity_doc._environment_component._cloud_coverage_texture_guid,
                                               entity_doc._environment_component._cloud_structure_atlas_guid})
                 {

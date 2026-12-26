@@ -1,0 +1,35 @@
+{
+    "_header": {
+        "_format_version": 1,
+        "_guid": "7a736e17-a6ea-4dc7-9d47-122a5d8a0f79",
+        "_asset_type": "Ailu::WeatherPreset",
+        "_asset_name": "Overcast",
+        "_dependencies": []
+    },
+    "_settings": {
+        "_preset_name": "Overcast",
+        "_state": {
+            "_temperature": 8,
+            "_humidity": 0.8,
+            "_precipitation_rate": 0,
+            "_snow_fraction": 0,
+            "_snow_accumulation": 0,
+            "_cloud_coverage": 0.8,
+            "_cloud_override_weight": 1,
+            "_fog_density": 0.035,
+            "_fog_override_weight": 0.5,
+            "_wind_direction": [
+                0,
+                0,
+                0
+            ],
+            "_wind_speed": 0,
+            "_wind_gust_strength": 0,
+            "_wind_override_weight": 0,
+            "_override_weight": 1
+        },
+        "_default_transition_seconds": 2,
+        "_accumulation_rate": 0,
+        "_melt_rate": 0.005
+    }
+}

@@ -37,10 +37,12 @@ namespace Ailu
             usage.AddString(entity._light_component._type);
             usage.AddString(entity._light_component._light._intensity_unit);
             usage.AddString(entity._light_component._light._area_shape);
+            usage.AddString(entity._light_component._light._ies_profile_guid);
             usage.AddString(entity._hierarchy_component._inv_matrix_attach);
             usage.AddString(entity._camera_component._type);
             usage.AddString(entity._light_probe_group_component._baked_data_guid);
             usage.AddString(entity._environment_component._texture_guid);
+            usage.AddString(entity._environment_component._default_weather_preset_guid);
             usage.AddString(entity._environment_component._background_texture_guid);
             usage.AddString(entity._environment_component._cloud_coverage_texture_guid);
             usage.AddString(entity._environment_component._cloud_structure_atlas_guid);

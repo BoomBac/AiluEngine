@@ -46,25 +46,36 @@ StructuredBuffer<ShaderArealLightData> _RasterAreaLights : register(t0, space12)
 
 
 #include "punctual_lighting.hlsli"
+#include "height_fog_common.hlsli"
+
+void ApplySurfacePunctualBaseFog(inout LightData light, float3 world_pos)
+{
+    [branch] if (_volumetric_fog_enabled <= .5f || _HeightFogLayer0.w <= .5f ||
+                 (_HeightFogLayer0.x <= 0.f && _HeightFogLayer1.x <= 0.f) ||
+                 light.shadow_atten <= 0.f || !any(light.light_color > 0.f.xxx))
+        return;
+    const float3 delta = world_pos - light.light_pos;
+    const float distance_m = length(delta);
+    if (distance_m > 1e-6f)
+        light.light_color *= HeightFogPunctualBaseTransmission(light.light_pos, delta / distance_m, distance_m);
+}
+
 
 float3 GetPointLightIrridance(uint index,float3 world_pos)
 {
 	float dis = distance(_PointLights[index]._LightPosOrDir,world_pos);
 	float atten = 1;
 	atten *= GetDistanceAtt(dis, _PointLights[index]._LightParam0.x, _PointLights[index]._LightParam1);
-	return _PointLights[index]._LightColor * atten;
+	return GetPointAngularRadiance(index, world_pos - _PointLights[index]._LightPosOrDir, _PointLights[index]._LightColor) * atten;
 }
 
 float3 GetSpotLightIrridance(uint index,float3 world_pos)
 {
-	float dis = distance(_SpotLights[index]._LightPos,world_pos);
-	float3 l = normalize(world_pos - _SpotLights[index]._LightPos);
-	float light_angle_scale = _SpotLights[index]._LightAngleScale;
-	float light_angle_offset = _SpotLights[index]._LightAngleOffset;
-	float atten = 1;
-	atten *= GetAngleAtt(l,_SpotLights[index]._LightDir,light_angle_scale,light_angle_offset);
-	atten *= GetDistanceAtt(dis,_SpotLights[index]._Rdius);
-	return _SpotLights[index]._LightColor * atten;
+    const ShaderSpotlLightData light = _SpotLights[index];
+    const float3 delta = world_pos - light._LightPos;
+    const float dis = length(delta);
+    const float3 travel = delta * rsqrt(max(dot(delta,delta), 1e-12f));
+    return GetSpotAngularRadiance(index,travel,light) * GetDistanceAtt(dis,light._Rdius);
 }
 
 float3 AmbientLighting(SurfaceData surface, ShadingData data, float3 irradiance, float3 prefiltered_color, float2 lut,
@@ -335,6 +346,7 @@ float3 CalculateLightPBR(SurfaceData surface, float3 world_pos, float2 screen_uv
 				world_pos,light_data.light_pos,j);
 		}
 		light_data.shadow_atten = shadow_factor;
+		ApplySurfacePunctualBaseFog(light_data, world_pos);
 #if defined(AL_SNOW_OPTICS)
 #if defined(AL_SNOW_GLINT)
 		light += light_data.shadow_atten * EvaluateRasterDirectContribution(surface, shading_data, diffuse_scale, dielectric_specular, snow_optics, ibl_roughness, snow_view_factor, diffuse_normal, snow_diffuse_nv, light_data.light_dir, crystal_area, crystal_normal, crystal_nv, crystal_view_factor)
@@ -365,6 +377,7 @@ float3 CalculateLightPBR(SurfaceData surface, float3 world_pos, float2 screen_uv
 				_SpotLights[k]._constant_bias,_SpotLights[k]._slope_bias);
 		}
 		light_data.shadow_atten = shadow_factor;
+		ApplySurfacePunctualBaseFog(light_data, world_pos);
 #if defined(AL_SNOW_OPTICS)
 #if defined(AL_SNOW_GLINT)
 		light += light_data.shadow_atten * EvaluateRasterDirectContribution(surface, shading_data, diffuse_scale, dielectric_specular, snow_optics, ibl_roughness, snow_view_factor, diffuse_normal, snow_diffuse_nv, light_data.light_dir, crystal_area, crystal_normal, crystal_nv, crystal_view_factor)
@@ -518,6 +531,7 @@ float3 CalculateLightSimple(SurfaceData surface,float3 world_pos,float2 screen_u
 				world_pos,light_data.light_pos,j);
 		}
 		light_data.shadow_atten = shadow_factor;
+		ApplySurfacePunctualBaseFog(light_data, world_pos);
 		light += light_data.shadow_atten * surface.albedo.rgb * shading_data.nl * light_data.light_color;
 	}
 	shadow_factor = 1.0;
@@ -532,6 +546,7 @@ float3 CalculateLightSimple(SurfaceData surface,float3 world_pos,float2 screen_u
 				_SpotLights[k]._constant_bias,_SpotLights[k]._slope_bias);
 		}
 		light_data.shadow_atten = shadow_factor;
+		ApplySurfacePunctualBaseFog(light_data, world_pos);
 		light += (light_data.shadow_atten * surface.albedo.rgb * shading_data.nl * light_data.light_color);
 	}
 	shadow_factor = 1.0;

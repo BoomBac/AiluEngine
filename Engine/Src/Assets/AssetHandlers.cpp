@@ -33,6 +33,7 @@
 #include "Assets/VolumeTextureImport.h"
 #include "Assets/WidgetAsset.h"
 #include "Vfx/VfxAsset.h"
+#include "Weather/WeatherPreset.h"
 #include "Vfx/VfxCodec.h"
 #include "Vfx/VfxDependencies.h"
 #include "Assets/WidgetAssetValidation.h"
@@ -3090,6 +3091,33 @@ AssetSaveResult WidgetAssetHandler::Save(const AssetSaveContext &context)
     doc._root = widget_asset->RootRef();
 
     return FinishAssetSave(context, doc);
+}
+
+const Type *WeatherPresetHandler::AssetType() const
+{
+    return WeatherPreset::StaticType();
+}
+
+AssetLoadResult WeatherPresetHandler::Load(const AssetLoadContext &context)
+{
+    WeatherPresetDocument doc;
+    if (!LoadAssetDocument(context,doc)) return {._error = "Weather preset document could not be decoded"};
+    auto result = BeginAssetLoad(context,doc._header);
+    if (!result._error.empty()) return result;
+    auto object = MakeRef<WeatherPreset>(doc._header._asset_name);
+    object->SetSettings(doc._settings);
+    result._object = std::move(object);
+    return result;
+}
+
+AssetSaveResult WeatherPresetHandler::Save(const AssetSaveContext &context)
+{
+    const auto *object = dynamic_cast<const WeatherPreset *>(context._snapshot.get());
+    if (!object || !context._record) return {._error = "Weather preset save requires object and record"};
+    WeatherPresetDocument doc;
+    doc._header = MakeAssetDocumentHeader(*context._record);
+    doc._settings = object->Settings();
+    return FinishAssetSave(context,doc);
 }
 
 const Type *VfxAssetHandler::AssetType() const

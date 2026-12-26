@@ -126,6 +126,12 @@ namespace Ailu
         f32 _area_disc_radius = 0.5f;
         APROPERTY()
         String _area_shape = "kRectangle";
+        APROPERTY()
+        String _ies_profile_guid;
+        APROPERTY()
+        bool _ies_absolute = true;
+        APROPERTY()
+        f32 _ies_multiplier = 1.f;
     };
 
     ASTRUCT()
@@ -360,6 +366,8 @@ namespace Ailu
         String _texture_guid;
         APROPERTY()
         String _background_texture_guid;
+        APROPERTY()
+        String _default_weather_preset_guid;
         APROPERTY()
         Color _sky_color = Color(0.18f, 0.32f, 0.58f, 1.0f);
         APROPERTY()

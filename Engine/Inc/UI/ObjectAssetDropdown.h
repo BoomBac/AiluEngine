@@ -37,6 +37,7 @@ namespace Ailu
             const Guid &GetSelectedGuid() const { return _selected_guid; }
             Ref<Object> GetSelectedObject() const;
             void RefreshItems();
+            void SetRecordFilter(std::function<bool(const AssetRecord &)> filter) { _record_filter = std::move(filter); RefreshItems(); }
 
         private:
             struct Entry
@@ -56,6 +57,7 @@ namespace Ailu
             Ref<Render::Texture> GetPreviewTexture(Entry &entry) const;
 
         private:
+            std::function<bool(const AssetRecord &)> _record_filter;
             const Type *_object_type = nullptr;
             Vector<Entry> _entries;
             Guid _selected_guid = Guid::EmptyGuid();

@@ -26,6 +26,8 @@
 namespace Ailu
 {
     class ScriptSystem;
+    class WeatherController;
+    struct WeatherRuntimeSnapshot;
     class SceneAssetDocument;
     class Physics3DRuntime;
     namespace Render
@@ -69,7 +71,7 @@ namespace Ailu
             GENERATED_BODY()
             friend class SceneMgr;
         public:
-            Scene() = default;
+            Scene();
             explicit Scene(const String &name, bool create_render_resources = true);
             ~Scene();
             CpuPayloadUsage GetCpuPayloadUsage() const final;
@@ -153,6 +155,8 @@ namespace Ailu
             const Guid &GameUIAssetGuid() const { return _game_ui_asset_guid; }
             void SetGameUIAssetGuid(const Guid &guid) { _game_ui_asset_guid = guid; }
             const WindFieldSnapshot &GetWindFieldSnapshot() const { return _wind_field_snapshot; }
+            WeatherController &GetWeatherController();
+            const WeatherRuntimeSnapshot &GetWeatherSnapshot() const;
             bool StreamingEnabled() const { return _streaming_enabled; }
             bool IsStreamingRuntime() const { return _streaming_runtime; }
             bool IsEditorStreaming() const { return _streaming_editor; }
@@ -340,6 +344,25 @@ namespace Ailu
             std::unordered_set<Guid, GuidHasher> _streaming_entities;
             Physics3DCollisionConfig _physics3d_collision_config;
             WindFieldSnapshot _wind_field_snapshot;
+            struct WeatherSceneState
+            {
+                Ref<WeatherController> _controller;
+                Guid _preset_applied = Guid::EmptyGuid();
+                bool _wind_was_active = false;
+                WeatherSceneState() = default;
+                // Scene copies are runtime-isolated: authorship is in EnvironmentComponent only.
+                WeatherSceneState(const WeatherSceneState &) {}
+                WeatherSceneState &operator=(const WeatherSceneState &other)
+                {
+                    if (this != &other)
+                    {
+                        _controller.reset();
+                        _preset_applied = Guid::EmptyGuid();
+                        _wind_was_active = false;
+                    }
+                    return *this;
+                }
+            } _weather_runtime;
             bool _wind_updated_in_update = false;
             Vector<PrefabInstance> _prefab_instances;
         };

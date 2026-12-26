@@ -3,6 +3,7 @@
 // Components access only their own fields: no Registry/World, other components, hierarchy traversal or cross-component side effects.
 // Helpers maintain local data consistency or convenience access; they do not trigger rendering, physics, scripts or subsystem behavior.
 #include "Scene/ComponentTypes.h"
+#include "Assets/AssetRef.h"
 #include "Framework/Math/Color.h"
 #include "Framework/Math/Vector.hpp"
 #include "Framework/Core/ReflectionMacros.h"
@@ -11,6 +12,10 @@
 
 namespace Ailu
 {
+    namespace Render
+    {
+        class Texture2D;
+    }
     namespace ECS
     {
         using Math::Color;
@@ -55,6 +60,12 @@ namespace Ailu
             EAreaLightShape _area_shape = EAreaLightShape::kRectangle;
             bool _is_two_side = false;
             Vector3f _area_points[4] = {};
+            Guid _ies_profile_guid = Guid::EmptyGuid();
+            AssetRef<Render::Texture2D> _ies_profile;
+            bool _ies_absolute = true;
+            f32 _ies_multiplier = 1.f;
+            Vector3f _ies_c0_ws = Vector3f(1.f, 0.f, 0.f);
+            Vector3f _ies_c90_ws = Vector3f(0.f, 0.f, 1.f);
         };
 
         struct ShadowData
